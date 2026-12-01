@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.26](https://github.com/kent8192/reinhardt-web/compare/reinhardt-tasks@v0.3.25...reinhardt-tasks@v0.3.26) - 2026-12-01
+
+### Fixed
+
+- *(deps)* remove legacy aws tls from the stable line
+- *(deps)* remove the AWS Smithy compatibility pin
+
 ### Fixed
 
 - Use the current AWS HTTPS transport for SQS without retaining the legacy rustls 0.21 client.
