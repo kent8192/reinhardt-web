@@ -17,8 +17,8 @@ its `streaming` feature exposes the Kafka configuration type:
 <!-- reinhardt-version-sync:2 -->
 ```toml
 [dependencies]
-reinhardt = { package = "reinhardt-web", version = "0.3.25", features = ["tasks", "streaming"] }
-reinhardt-tasks = { version = "0.3.25", features = ["kafka-backend"] }
+reinhardt = { package = "reinhardt-web", version = "0.3.26", features = ["tasks", "streaming"] }
+reinhardt-tasks = { version = "0.3.26", features = ["kafka-backend"] }
 ```
 
 Then import task features:
