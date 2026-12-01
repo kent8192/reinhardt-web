@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.26](https://github.com/kent8192/reinhardt-web/compare/reinhardt-graphql@v0.3.25...reinhardt-graphql@v0.3.26) - 2026-12-01
+
+### Fixed
+
+- *(graphql)* remove the unused async-graphql-warp dependency
+
 ## [0.3.17](https://github.com/kent8192/reinhardt-web/compare/reinhardt-graphql@v0.3.16...reinhardt-graphql@v0.3.17) - 2026-09-13
 
 ### Documentation
