@@ -30,7 +30,10 @@ pub enum AcceptErrorAction {
 
 /// Decides what a listener does when accepting a connection fails.
 ///
-/// Install one with [`HttpServer::with_accept_error_handler`](super::HttpServer::with_accept_error_handler).
+/// Install one with the `with_accept_error_handler` method of each server:
+/// [`HttpServer`](super::HttpServer::with_accept_error_handler),
+/// [`Http2Server`](super::Http2Server::with_accept_error_handler), and
+/// `WebSocketServer` (with the `websocket` feature).
 /// The listener calls it from its accept loop, so it must not block.
 pub trait AcceptErrorHandler: Send + Sync {
 	/// Called after each failed `accept`.

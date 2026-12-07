@@ -319,7 +319,7 @@ impl HttpServer {
 	/// Start the server and listen on the given address
 	///
 	/// This method starts the server and begins accepting connections.
-	/// It runs indefinitely until an error occurs.
+	/// It runs until binding fails or the accept error handler stops the server.
 	///
 	/// # Examples
 	///
