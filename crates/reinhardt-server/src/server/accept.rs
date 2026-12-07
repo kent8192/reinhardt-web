@@ -7,7 +7,12 @@
 //! that one connection, so the listener accepts again at once.
 
 use std::io;
+use std::net::SocketAddr;
+use std::sync::Arc;
 use std::time::Duration;
+
+use tokio::net::{TcpListener, TcpStream};
+use tokio::time::Instant;
 
 /// What a listener does after a failed `accept`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -18,13 +23,17 @@ pub enum AcceptErrorAction {
 	/// Connections already accepted keep being served while the listener waits.
 	/// [`Duration::ZERO`] accepts again immediately.
 	RetryAfter(Duration),
-	/// Stop accepting, drain the accepted connections, and return the error.
+	/// Stop accepting, shut the server down as a shutdown signal would, and
+	/// return the error.
 	Stop,
 }
 
 /// Decides what a listener does when accepting a connection fails.
 ///
-/// Install one with [`HttpServer::with_accept_error_handler`](super::HttpServer::with_accept_error_handler).
+/// Install one with the `with_accept_error_handler` method of each server:
+/// [`HttpServer`](super::HttpServer::with_accept_error_handler),
+/// [`Http2Server`](super::Http2Server::with_accept_error_handler), and
+/// `WebSocketServer` (with the `websocket` feature).
 /// The listener calls it from its accept loop, so it must not block.
 pub trait AcceptErrorHandler: Send + Sync {
 	/// Called after each failed `accept`.
@@ -83,6 +92,57 @@ impl AcceptErrorHandler for RetryAcceptErrors {
 			"accepting a connection failed; retrying"
 		);
 		AcceptErrorAction::RetryAfter(self.delay)
+	}
+}
+
+/// Takes connections off a listener, asking an [`AcceptErrorHandler`] what to
+/// do after each failed `accept`.
+///
+/// The retry deadline lives here rather than in the future returned by
+/// [`Acceptor::accept`], so that future can be a `tokio::select!` branch:
+/// dropping it when another branch completes does not restart the wait.
+pub(crate) struct Acceptor {
+	handler: Arc<dyn AcceptErrorHandler>,
+	retry_at: Option<Instant>,
+}
+
+impl Acceptor {
+	pub(crate) fn new(handler: Arc<dyn AcceptErrorHandler>) -> Self {
+		Self {
+			handler,
+			retry_at: None,
+		}
+	}
+
+	/// Returns the next connection, or the error the handler chose to stop on.
+	pub(crate) async fn accept(
+		&mut self,
+		listener: &TcpListener,
+	) -> io::Result<(TcpStream, SocketAddr)> {
+		loop {
+			if let Some(retry_at) = self.retry_at {
+				tokio::time::sleep_until(retry_at).await;
+				self.retry_at = None;
+			}
+			match listener.accept().await {
+				Ok(connection) => {
+					self.handler.on_accepted();
+					return Ok(connection);
+				}
+				Err(error) => match self.handler.on_error(&error) {
+					AcceptErrorAction::RetryAfter(delay) if delay.is_zero() => {
+						// A failure that persists, such as EMFILE on Linux where
+						// the connection stays queued, fails every retry at once.
+						// Yielding lets the server's other work and shutdown run.
+						tokio::task::yield_now().await;
+					}
+					AcceptErrorAction::RetryAfter(delay) => {
+						self.retry_at = Some(Instant::now() + delay);
+					}
+					AcceptErrorAction::Stop => return Err(error),
+				},
+			}
+		}
 	}
 }
 

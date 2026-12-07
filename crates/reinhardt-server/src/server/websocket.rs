@@ -16,6 +16,9 @@ use tokio_tungstenite::{WebSocketStream, accept_async, tungstenite::Message};
 #[cfg(feature = "websocket")]
 use crate::shutdown::ShutdownCoordinator;
 
+#[cfg(feature = "websocket")]
+use super::accept::{AcceptErrorHandler, Acceptor, RetryAcceptErrors};
+
 /// Type alias for WebSocket stream writer
 #[cfg(feature = "websocket")]
 type WsWriter = futures_util::stream::SplitSink<WebSocketStream<TcpStream>, Message>;
@@ -132,6 +135,7 @@ pub struct WebSocketServer {
 	handler: Arc<dyn WebSocketHandler>,
 	/// Optional broadcast manager for sending messages to multiple connected clients.
 	pub broadcast_manager: Option<BroadcastManager>,
+	accept_error_handler: Arc<dyn AcceptErrorHandler>,
 }
 
 #[cfg(feature = "websocket")]
@@ -159,6 +163,7 @@ impl WebSocketServer {
 		Self {
 			handler: Arc::new(handler),
 			broadcast_manager: None,
+			accept_error_handler: Arc::new(RetryAcceptErrors::default()),
 		}
 	}
 
@@ -215,6 +220,7 @@ impl WebSocketServer {
 		Self {
 			handler,
 			broadcast_manager: None,
+			accept_error_handler: Arc::new(RetryAcceptErrors::default()),
 		}
 	}
 
@@ -247,10 +253,24 @@ impl WebSocketServer {
 	pub fn broadcast_manager(&self) -> Option<&BroadcastManager> {
 		self.broadcast_manager.as_ref()
 	}
+
+	/// Decide what happens when accepting a connection fails.
+	///
+	/// By default the server logs a warning and accepts again after one second
+	/// ([`RetryAcceptErrors`]), because running out of file descriptors is the
+	/// usual cause and ends once connections close. A handler can record the
+	/// failures, change the delay, or return
+	/// [`AcceptErrorAction::Stop`](super::AcceptErrorAction::Stop) to end the
+	/// server with the error.
+	pub fn with_accept_error_handler(mut self, handler: Arc<dyn AcceptErrorHandler>) -> Self {
+		self.accept_error_handler = handler;
+		self
+	}
+
 	/// Start the WebSocket server and listen on the given address
 	///
 	/// This method starts the server and begins accepting WebSocket connections.
-	/// It runs indefinitely until an error occurs.
+	/// It runs until binding fails or the accept error handler stops the server.
 	///
 	/// # Examples
 	///
@@ -276,22 +296,11 @@ impl WebSocketServer {
 	/// # }
 	/// ```
 	pub async fn listen(self, addr: SocketAddr) -> Result<(), Box<dyn std::error::Error>> {
-		let listener = TcpListener::bind(addr).await?;
-		println!("WebSocket server listening on ws://{}", addr);
-
-		let broadcast_manager = self.broadcast_manager.clone();
-
-		loop {
-			let (stream, peer_addr) = listener.accept().await?;
-			let handler = self.handler.clone();
-			let manager = broadcast_manager.clone();
-
-			tokio::spawn(async move {
-				if let Err(e) = Self::handle_connection(stream, handler, peer_addr, manager).await {
-					eprintln!("Error handling WebSocket connection: {:?}", e);
-				}
-			});
-		}
+		self.listen_with_shutdown(
+			addr,
+			ShutdownCoordinator::new(std::time::Duration::from_secs(30)),
+		)
+		.await
 	}
 
 	/// Start the WebSocket server with graceful shutdown support
@@ -331,14 +340,33 @@ impl WebSocketServer {
 	) -> Result<(), Box<dyn std::error::Error>> {
 		let listener = TcpListener::bind(addr).await?;
 		println!("WebSocket server listening on ws://{}", addr);
+		self.listen_on_with_shutdown(listener, coordinator).await
+	}
 
+	/// Serves a pre-bound listener until shutdown or until the accept error
+	/// handler stops the server.
+	#[doc(hidden)]
+	pub async fn listen_on_with_shutdown(
+		self,
+		listener: TcpListener,
+		coordinator: ShutdownCoordinator,
+	) -> Result<(), Box<dyn std::error::Error>> {
 		let broadcast_manager = self.broadcast_manager.clone();
 		let mut shutdown_rx = coordinator.subscribe();
+		let mut acceptor = Acceptor::new(Arc::clone(&self.accept_error_handler));
+		let mut accept_error = None;
 
 		loop {
 			tokio::select! {
-				result = listener.accept() => {
-					let (stream, peer_addr) = result?;
+				result = acceptor.accept(&listener) => {
+					let (stream, peer_addr) = match result {
+						Ok(connection) => connection,
+						Err(error) => {
+							accept_error = Some(error);
+							coordinator.shutdown();
+							break;
+						}
+					};
 					let handler = self.handler.clone();
 					let manager = broadcast_manager.clone();
 					let mut conn_shutdown = coordinator.subscribe();
@@ -364,7 +392,10 @@ impl WebSocketServer {
 		}
 
 		coordinator.notify_shutdown_complete();
-		Ok(())
+		match accept_error {
+			Some(error) => Err(error.into()),
+			None => Ok(()),
+		}
 	}
 
 	/// Handle a single WebSocket connection
