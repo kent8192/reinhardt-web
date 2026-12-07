@@ -130,7 +130,12 @@ impl Acceptor {
 					return Ok(connection);
 				}
 				Err(error) => match self.handler.on_error(&error) {
-					AcceptErrorAction::RetryAfter(delay) if delay.is_zero() => {}
+					AcceptErrorAction::RetryAfter(delay) if delay.is_zero() => {
+						// A failure that persists, such as EMFILE on Linux where
+						// the connection stays queued, fails every retry at once.
+						// Yielding lets the server's other work and shutdown run.
+						tokio::task::yield_now().await;
+					}
 					AcceptErrorAction::RetryAfter(delay) => {
 						self.retry_at = Some(Instant::now() + delay);
 					}

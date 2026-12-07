@@ -2,6 +2,8 @@
 //! ending the server, for every server that owns a listener. Running out of
 //! file descriptors is the real way to get one, and it affects the whole
 //! process, so these tests have a binary to themselves and run one at a time.
+//! `#[serial]` sits below `#[tokio::test]` so each test holds the lock before
+//! its runtime opens descriptors, not only while its body runs.
 #![cfg(unix)]
 
 use bytes::Bytes;
@@ -283,8 +285,8 @@ async fn serve(server: Server, handler: Arc<Recording>) -> Serving {
 #[case::http1(Server::Http1)]
 #[case::http2(Server::Http2)]
 #[cfg_attr(feature = "websocket", case::websocket(Server::WebSocket))]
-#[serial(descriptors)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial(descriptors)]
 async fn retrying_outlives_running_out_of_descriptors(#[case] server: Server) {
 	// Arrange
 	lower_descriptor_limit();
@@ -327,8 +329,8 @@ async fn retrying_outlives_running_out_of_descriptors(#[case] server: Server) {
 #[case::http1(Server::Http1)]
 #[case::http2(Server::Http2)]
 #[cfg_attr(feature = "websocket", case::websocket(Server::WebSocket))]
-#[serial(descriptors)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial(descriptors)]
 async fn stopping_returns_the_accept_error(#[case] server: Server) {
 	// Arrange
 	lower_descriptor_limit();
@@ -359,4 +361,39 @@ async fn stopping_returns_the_accept_error(#[case] server: Server) {
 	);
 	assert_eq!(handler.errors.load(Ordering::SeqCst), 1);
 	assert_eq!(handler.out_of_descriptors.load(Ordering::SeqCst), 1);
+}
+
+#[rstest]
+#[case::http1(Server::Http1)]
+#[case::http2(Server::Http2)]
+#[cfg_attr(feature = "websocket", case::websocket(Server::WebSocket))]
+#[tokio::test(flavor = "current_thread")]
+#[serial(descriptors)]
+async fn shutdown_ends_immediate_retries(#[case] server: Server) {
+	// Arrange: retrying at once while descriptors stay exhausted fails every
+	// accept, so the listener never waits on a timer.
+	lower_descriptor_limit();
+	let handler = Recording::new(AcceptErrorAction::RetryAfter(Duration::ZERO));
+	let mut serving = serve(server, Arc::clone(&handler)).await;
+	let socket = TcpSocket::new_v4().unwrap();
+	let mut held = fill_descriptor_table();
+	// On one thread, the startup request's connections close only once this
+	// task yields, so take the descriptors they free as well.
+	tokio::time::sleep(RETRY_AFTER).await;
+	held.extend(fill_descriptor_table());
+	let _waiting = socket.connect(serving.address).await;
+	// On one thread, this sleep only ends if the retrying listener yields.
+	tokio::time::sleep(OUT_OF_DESCRIPTORS).await;
+
+	// Act
+	serving.coordinator.shutdown();
+	let result = tokio::time::timeout(Duration::from_secs(5), serving.finished()).await;
+	drop(held);
+
+	// Assert
+	assert_eq!(
+		result.expect("shutdown should end a server that keeps retrying"),
+		Ok(())
+	);
+	assert!(handler.out_of_descriptors.load(Ordering::SeqCst) >= 1);
 }
