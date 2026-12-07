@@ -20,6 +20,7 @@ use fixtures::{
 #[cfg(feature = "compression")]
 use hyper::header::ACCEPT_ENCODING;
 use hyper::header::CONTENT_TYPE;
+use hyper::header::HeaderValue;
 use hyper::{HeaderMap, Method, Version};
 use reinhardt_core::exception::Result;
 use reinhardt_http::{Handler, Middleware};
@@ -173,11 +174,13 @@ async fn test_session_unicode_cookie_value() {
 	let middleware = Arc::new(SessionMiddleware::new(config));
 	let handler = Arc::new(ConfigurableTestHandler::always_success());
 
-	// Request with Unicode characters in User-Agent (shouldn't affect session)
+	// Request with Unicode characters in User-Agent (shouldn't affect session).
+	// String-based `HeaderValue` constructors reject non-ASCII since http 1.6, so
+	// build the value from its UTF-8 bytes, as they would arrive on the wire.
 	let mut headers = HeaderMap::new();
 	headers.insert(
 		"User-Agent",
-		"テスト・ブラウザ/1.0 (日本語)".parse().unwrap(),
+		HeaderValue::from_bytes("テスト・ブラウザ/1.0 (日本語)".as_bytes()).unwrap(),
 	);
 
 	let request = Request::builder()
