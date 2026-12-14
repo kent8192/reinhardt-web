@@ -645,6 +645,25 @@ async fn run_matrix(fixture: BackendFixture) {
 				contains_err.database_kind(),
 				Some(DatabaseErrorKind::Unsupported)
 			);
+			let delete_err = key_qs
+				.delete_with_conn(&mut connection)
+				.await
+				.expect_err("SQLite filtered delete with ambiguous quoted key must fail");
+			assert_eq!(
+				delete_err.database_kind(),
+				Some(DatabaseErrorKind::Unsupported)
+			);
+			let update_err = key_qs
+				.update_fields_with_conn(
+					&mut connection,
+					[JsonDoc::field_category().assign("mutated".to_owned())],
+				)
+				.await
+				.expect_err("SQLite filtered update with ambiguous quoted key must fail");
+			assert_eq!(
+				update_err.database_kind(),
+				Some(DatabaseErrorKind::Unsupported)
+			);
 		} else {
 			assert_eq!(
 				query_ids(
@@ -667,6 +686,21 @@ async fn run_matrix(fixture: BackendFixture) {
 				vec![1],
 			);
 		}
+	}
+	if backend == "sqlite" {
+		assert_eq!(
+			QuerySet::<JsonDoc>::new()
+				.count_with_db(&mut connection)
+				.await
+				.expect("row count"),
+			7,
+		);
+		let mutated_rows = QuerySet::<JsonDoc>::new()
+			.filter(JsonDoc::field_category().eq("mutated".to_owned()))
+			.count_with_db(&mut connection)
+			.await
+			.expect("mutated count");
+		assert_eq!(mutated_rows, 0);
 	}
 
 	// 5. Membership & string lookups

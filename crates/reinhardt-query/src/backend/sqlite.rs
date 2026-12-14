@@ -745,10 +745,15 @@ impl SqliteQueryBuilder {
 		for segment in segments {
 			match segment {
 				JsonPathSegment::Key(key) => {
-					assert!(
-						!crate::expr::is_unsupported_sqlite_json_key(key),
-						"SQLite cannot safely address JSON key combining '\"' with leading '\"', '.', or '['"
-					);
+					// Primary rejection happens in `validate_simple_expr(..., "SQLite")` via
+					// `build_*_checked`. For unchecked builders (`build_select`, `build_update`,
+					// `build_delete`, `build_insert`), never panic on request-controlled keys; emit
+					// a deliberately malformed rootless JSONPath (`!`) so SQLite raises a
+					// "bad JSON path" error on non-null JSON values instead of silently reading
+					// another key (note: `$[` only errors when the JSON root is an array).
+					if crate::expr::is_unsupported_sqlite_json_key(key) {
+						return "!".to_owned();
+					}
 					// SQLite <= 3.46 stops quoted member scanning at `"` without checking preceding
 					// backslashes. Unquoted `.key` avoids that when safe (no `.`, `[`, or leading `"`).
 					if key.contains('"') {

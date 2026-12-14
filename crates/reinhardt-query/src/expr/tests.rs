@@ -669,3 +669,49 @@ fn test_sqlite_rejects_ambiguous_quoted_json_keys_while_postgres_and_mysql_accep
 		);
 	}
 }
+
+#[rstest]
+#[case(r#""quoted""#)]
+#[case(r#"a."b"#)]
+#[case(r#"a["b"#)]
+fn test_sqlite_unchecked_builders_do_not_panic_and_emit_malformed_path(#[case] key_name: &str) {
+	// Arrange
+	let pred = SimpleExpr::JsonExtract {
+		expr: Box::new(Expr::col(("docs", "data")).into_simple_expr()),
+		path: vec![JsonPathSegment::Key(key_name.to_owned())],
+		read_as: JsonReadType::Text,
+	}
+	.eq("v");
+	use crate::backend::QueryBuilder;
+	let select_stmt = Query::select()
+		.from("docs")
+		.column(crate::Alias::new("id"))
+		.and_where(pred.clone())
+		.to_owned();
+	let update_stmt = Query::update()
+		.table("docs")
+		.value_expr(
+			crate::Alias::new("category"),
+			Expr::val("mutated").into_simple_expr(),
+		)
+		.and_where(pred.clone())
+		.to_owned();
+	let delete_stmt = Query::delete()
+		.from_table("docs")
+		.and_where(pred)
+		.to_owned();
+
+	// Act
+	let (select_sql, select_values) = crate::SqliteQueryBuilder.build_select(&select_stmt);
+	let (update_sql, update_values) = crate::SqliteQueryBuilder.build_update(&update_stmt);
+	let (delete_sql, delete_values) = crate::SqliteQueryBuilder.build_delete(&delete_stmt);
+
+	// Assert
+	let malformed = Value::String(Some(Box::new("!".into())));
+	assert!(select_sql.contains(r#"json_type("docs"."data", ?)"#));
+	assert!(update_sql.contains(r#"json_type("docs"."data", ?)"#));
+	assert!(delete_sql.contains(r#"json_type("docs"."data", ?)"#));
+	assert!(select_values.0.contains(&malformed));
+	assert!(update_values.0.contains(&malformed));
+	assert!(delete_values.0.contains(&malformed));
+}
