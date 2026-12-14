@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.26](https://github.com/kent8192/reinhardt-web/compare/reinhardt-middleware@v0.3.25...reinhardt-middleware@v0.3.26) - 2026-12-14
+
+### Fixed
+
+- *(test)* build non-ASCII User-Agent header from bytes for http 1.6
+
 ## [0.3.25](https://github.com/kent8192/reinhardt-web/compare/reinhardt-middleware@v0.3.24...reinhardt-middleware@v0.3.25) - 2026-10-20
 
 ### Security
