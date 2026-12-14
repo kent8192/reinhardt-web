@@ -250,6 +250,128 @@ pub enum SimpleExpr {
 	///
 	/// Retains grouping through every backend renderer without custom SQL text.
 	Grouped(Box<SimpleExpr>),
+
+	/// Type-guarded JSON key/index extraction projected as a SQL scalar type.
+	///
+	/// Missing keys, JSON `null`, SQL `NULL` inputs, and type mismatches all
+	/// evaluate to SQL `NULL` rather than raising a runtime conversion error.
+	JsonExtract {
+		/// Source JSON/JSONB expression.
+		expr: Box<SimpleExpr>,
+		/// Path of object keys and array indexes to traverse.
+		path: Vec<JsonPathSegment>,
+		/// Scalar SQL type to validate and decode as.
+		read_as: JsonReadType,
+	},
+
+	/// Whether a JSON key/index path resolves to any value (including JSON `null`).
+	JsonExists {
+		/// Source JSON/JSONB expression.
+		expr: Box<SimpleExpr>,
+		/// Path of object keys and array indexes to check.
+		path: Vec<JsonPathSegment>,
+	},
+
+	/// Whether a JSON key/index path resolves specifically to JSON `null`.
+	JsonIsNull {
+		/// Source JSON/JSONB expression.
+		expr: Box<SimpleExpr>,
+		/// Path of object keys and array indexes to check.
+		path: Vec<JsonPathSegment>,
+	},
+
+	/// JSON object containment predicate with validated scalar leaves.
+	///
+	/// PostgreSQL renders `@>`, MySQL renders `JSON_CONTAINS`, and SQLite
+	/// lowers the entries into a conjunction of per-leaf typed checks.
+	JsonContains {
+		/// Source JSON/JSONB expression.
+		expr: Box<SimpleExpr>,
+		/// Flattened path/value pairs representing the containment object.
+		entries: Vec<(Vec<JsonPathSegment>, JsonContainsValue)>,
+	},
+
+	/// Regular expression match (`~` / `~*` on PostgreSQL, `REGEXP_LIKE` on MySQL).
+	///
+	/// Checked builders reject SQLite because SQLite has no built-in `REGEXP`.
+	Regex {
+		/// Left-hand text expression.
+		expr: Box<SimpleExpr>,
+		/// Regular expression pattern expression.
+		pattern: Box<SimpleExpr>,
+		/// Whether matching is case-insensitive.
+		case_insensitive: bool,
+	},
+}
+
+/// A single segment in a JSON key or array-index path.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum JsonPathSegment {
+	/// Object key segment.
+	Key(String),
+	/// Array element index segment.
+	Index(i64),
+}
+
+/// Target SQL scalar type for type-guarded JSON extraction.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum JsonReadType {
+	/// JSON string decoded as SQL text.
+	Text,
+	/// JSON number decoded as IEEE 754 `f64`.
+	Float64,
+	/// JSON number with zero fractional part decoded as `i64`.
+	Int64,
+	/// JSON boolean decoded as SQL boolean.
+	Bool,
+	/// RFC 3339 JSON string normalized to UTC timestamp.
+	Timestamp,
+}
+
+/// Scalar leaf value (or empty object marker) for [`SimpleExpr::JsonContains`].
+#[derive(Debug, Clone, PartialEq)]
+pub enum JsonContainsValue {
+	/// JSON `null`.
+	Null,
+	/// JSON boolean.
+	Bool(bool),
+	/// Signed 64-bit integer.
+	Int(i64),
+	/// Unsigned 64-bit integer.
+	UInt(u64),
+	/// 64-bit floating-point number.
+	Float(f64),
+	/// JSON string.
+	String(String),
+	/// Empty JSON object `{}`.
+	EmptyObject,
+}
+
+/// Format a slice of [`JsonPathSegment`]s into an RFC 9535 / SQL JSONPath string
+/// suitable for MySQL and SQLite (`$` followed by `."<escaped>"` and `[n]`).
+#[must_use]
+pub fn format_json_path(segments: &[JsonPathSegment]) -> String {
+	use std::fmt::Write;
+	let mut path = String::from("$");
+	for segment in segments {
+		match segment {
+			JsonPathSegment::Key(key) => {
+				path.push_str(".\"");
+				for ch in key.chars() {
+					match ch {
+						'\\' => path.push_str("\\\\"),
+						'"' => path.push_str("\\\""),
+						_ => path.push(ch),
+					}
+				}
+				path.push('"');
+			}
+			JsonPathSegment::Index(index) => {
+				let _ = write!(path, "[{index}]");
+			}
+		}
+	}
+	path
 }
 
 /// SQL keywords that can appear as constants.

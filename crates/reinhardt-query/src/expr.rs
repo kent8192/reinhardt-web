@@ -23,8 +23,8 @@ pub use expr::{CaseExprBuilder, Expr};
 pub use expr_trait::ExprTrait;
 pub use func::Func;
 pub use simple_expr::{
-	CaseStatement, Keyword, SimpleExpr, SubQueryOper, TemporalTimeZone, TemporalTruncKind,
-	TemporalTruncOutput,
+	CaseStatement, JsonContainsValue, JsonPathSegment, JsonReadType, Keyword, SimpleExpr,
+	SubQueryOper, TemporalTimeZone, TemporalTruncKind, TemporalTruncOutput, format_json_path,
 };
 
 #[cfg(test)]

@@ -397,3 +397,225 @@ fn test_expr_as_not_as_enum() {
 		"expr_as should NOT produce AsEnum (type cast)"
 	);
 }
+
+#[rstest]
+#[case(&[JsonPathSegment::Key("simple".into())], "$.\"simple\"")]
+#[case(&[JsonPathSegment::Key("a'b".into())], "$.\"a'b\"")]
+#[case(&[JsonPathSegment::Key(r#"a"b"#.into())], r#"$."a\"b""#)]
+#[case(&[JsonPathSegment::Key(r"a\b".into())], r#"$."a\\b""#)]
+#[case(&[JsonPathSegment::Key("$.x".into())], "$.\"$.x\"")]
+#[case(&[JsonPathSegment::Key("a.b".into())], "$.\"a.b\"")]
+#[case(&[JsonPathSegment::Key("".into())], "$.\"\"")]
+#[case(
+	&[
+		JsonPathSegment::Key("items".into()),
+		JsonPathSegment::Index(0),
+		JsonPathSegment::Key("price".into()),
+	],
+	"$.\"items\"[0].\"price\""
+)]
+fn test_format_json_path_escapes_keys_and_indexes(
+	#[case] segments: &[JsonPathSegment],
+	#[case] expected: &str,
+) {
+	// Act
+	let formatted = format_json_path(segments);
+
+	// Assert
+	assert_eq!(formatted, expected);
+}
+
+#[rstest]
+fn test_json_extract_renders_type_guarded_sql_with_bound_paths() {
+	// Arrange
+	let expr = SimpleExpr::JsonExtract {
+		expr: Box::new(Expr::col(("docs", "data")).into_simple_expr()),
+		path: vec![JsonPathSegment::Key("amount".into())],
+		read_as: JsonReadType::Float64,
+	};
+	let stmt = Query::select().expr(expr).from("docs").to_owned();
+
+	// Act
+	let (pg_sql, pg_values) = stmt.build(PostgresQueryBuilder);
+	let (mysql_sql, mysql_values) = stmt.build(crate::MySqlQueryBuilder);
+	let (sqlite_sql, sqlite_values) = stmt.build(crate::SqliteQueryBuilder);
+
+	// Assert
+	assert_eq!(
+		pg_sql,
+		r#"SELECT CASE WHEN jsonb_typeof("docs"."data" #> $1::text[]) = 'number' THEN ("docs"."data" #>> $2::text[])::double precision END FROM "docs""#
+	);
+	assert_eq!(pg_values.0.len(), 2);
+	assert_eq!(
+		mysql_sql,
+		"SELECT CASE WHEN JSON_TYPE(JSON_EXTRACT(`docs`.`data`, ?)) IN ('INTEGER', 'DOUBLE', 'DECIMAL') THEN CAST(JSON_UNQUOTE(JSON_EXTRACT(`docs`.`data`, ?)) AS DOUBLE) END FROM `docs`"
+	);
+	assert_eq!(
+		mysql_values.0,
+		vec!["$.\"amount\"".into(), "$.\"amount\"".into()]
+	);
+	assert_eq!(
+		sqlite_sql,
+		r#"SELECT CASE WHEN json_type("docs"."data", ?) IN ('integer', 'real') THEN json_extract("docs"."data", ?) END FROM "docs""#
+	);
+	assert_eq!(
+		sqlite_values.0,
+		vec!["$.\"amount\"".into(), "$.\"amount\"".into()]
+	);
+}
+
+#[rstest]
+fn test_json_exists_and_is_null_render_across_backends() {
+	// Arrange
+	let col = Box::new(Expr::col(("docs", "data")).into_simple_expr());
+	let path = vec![JsonPathSegment::Key("kind".into())];
+	let exists_stmt = Query::select()
+		.from("docs")
+		.and_where(SimpleExpr::JsonExists {
+			expr: col.clone(),
+			path: path.clone(),
+		})
+		.to_owned();
+	let is_null_stmt = Query::select()
+		.from("docs")
+		.and_where(SimpleExpr::JsonIsNull { expr: col, path })
+		.to_owned();
+
+	// Act
+	let (pg_exists, _) = exists_stmt.build(PostgresQueryBuilder);
+	let (mysql_exists, _) = exists_stmt.build(crate::MySqlQueryBuilder);
+	let (sqlite_exists, _) = exists_stmt.build(crate::SqliteQueryBuilder);
+	let (pg_null, _) = is_null_stmt.build(PostgresQueryBuilder);
+	let (mysql_null, _) = is_null_stmt.build(crate::MySqlQueryBuilder);
+	let (sqlite_null, _) = is_null_stmt.build(crate::SqliteQueryBuilder);
+
+	// Assert
+	assert_eq!(
+		pg_exists,
+		r#"SELECT * FROM "docs" WHERE ("docs"."data" #> $1::text[]) IS NOT NULL"#
+	);
+	assert_eq!(
+		mysql_exists,
+		"SELECT * FROM `docs` WHERE JSON_EXTRACT(`docs`.`data`, ?) IS NOT NULL"
+	);
+	assert_eq!(
+		sqlite_exists,
+		r#"SELECT * FROM "docs" WHERE json_type("docs"."data", ?) IS NOT NULL"#
+	);
+	assert_eq!(
+		pg_null,
+		r#"SELECT * FROM "docs" WHERE jsonb_typeof("docs"."data" #> $1::text[]) = 'null'"#
+	);
+	assert_eq!(
+		mysql_null,
+		"SELECT * FROM `docs` WHERE JSON_TYPE(JSON_EXTRACT(`docs`.`data`, ?)) = 'NULL'"
+	);
+	assert_eq!(
+		sqlite_null,
+		r#"SELECT * FROM "docs" WHERE json_type("docs"."data", ?) = 'null'"#
+	);
+}
+
+#[rstest]
+fn test_regex_renders_on_postgres_mysql_and_is_rejected_on_sqlite() {
+	// Arrange
+	let regex_expr = SimpleExpr::Regex {
+		expr: Box::new(Expr::col("name").into_simple_expr()),
+		pattern: Box::new(Expr::val("^a").into_simple_expr()),
+		case_insensitive: true,
+	};
+	let stmt = Query::select()
+		.from("docs")
+		.and_where(regex_expr)
+		.to_owned();
+
+	// Act
+	let (pg_sql, pg_values) = PostgresQueryBuilder
+		.build_select_checked(&stmt)
+		.expect("Postgres supports regex");
+	let (mysql_sql, mysql_values) = crate::MySqlQueryBuilder
+		.build_select_checked(&stmt)
+		.expect("MySQL supports regex");
+	let sqlite_err = crate::SqliteQueryBuilder
+		.build_select_checked(&stmt)
+		.expect_err("SQLite must reject regex");
+
+	// Assert
+	assert_eq!(pg_sql, r#"SELECT * FROM "docs" WHERE "name" ~* $1"#);
+	assert_eq!(pg_values, Values(vec!["^a".into()]));
+	assert_eq!(
+		mysql_sql,
+		"SELECT * FROM `docs` WHERE REGEXP_LIKE(`name`, ?, 'i')"
+	);
+	assert_eq!(mysql_values, Values(vec!["^a".into()]));
+	assert_eq!(
+		sqlite_err,
+		crate::QueryBuildError::UnsupportedBackendFeature {
+			feature: "regular expression matching",
+			backend: "SQLite",
+		}
+	);
+}
+
+#[rstest]
+fn test_mysql_null_ordering_emulates_nulls_first_and_last() {
+	// Arrange
+	let mut stmt = Query::select();
+	stmt.from("docs")
+		.order_by_expr_with_nulls(
+			Expr::col("score"),
+			crate::types::Order::Desc,
+			Some(crate::types::NullOrdering::Last),
+		)
+		.order_by_expr_with_nulls(
+			Expr::col("id"),
+			crate::types::Order::Asc,
+			Some(crate::types::NullOrdering::First),
+		);
+
+	// Act
+	let (mysql_sql, _) = stmt.build(crate::MySqlQueryBuilder);
+	let (pg_sql, _) = stmt.build(PostgresQueryBuilder);
+	let (sqlite_sql, _) = stmt.build(crate::SqliteQueryBuilder);
+
+	// Assert
+	assert_eq!(
+		mysql_sql,
+		"SELECT * FROM `docs` ORDER BY (`score` IS NULL) ASC, `score` DESC, (`id` IS NULL) DESC, `id` ASC"
+	);
+	assert_eq!(
+		pg_sql,
+		r#"SELECT * FROM "docs" ORDER BY "score" DESC NULLS LAST, "id" ASC NULLS FIRST"#
+	);
+	assert_eq!(
+		sqlite_sql,
+		r#"SELECT * FROM "docs" ORDER BY "score" DESC NULLS LAST, "id" ASC NULLS FIRST"#
+	);
+}
+
+#[rstest]
+fn test_sqlite_wraps_json_timestamp_comparisons_in_julianday() {
+	// Arrange
+	let ts = SimpleExpr::JsonExtract {
+		expr: Box::new(Expr::col(("docs", "data")).into_simple_expr()),
+		path: vec![JsonPathSegment::Key("ts".into())],
+		read_as: JsonReadType::Timestamp,
+	};
+	let stmt = Query::select()
+		.from("docs")
+		.and_where(ts.eq(Expr::val("2024-06-01T12:00:00Z")))
+		.to_owned();
+
+	// Act
+	let (sqlite_sql, sqlite_values) = stmt.build(crate::SqliteQueryBuilder);
+
+	// Assert
+	assert!(sqlite_sql.contains("WHERE julianday(CASE WHEN"));
+	assert!(sqlite_sql.ends_with("= julianday(?)"));
+	assert_eq!(
+		sqlite_values.0.last(),
+		Some(&Value::String(Some(Box::new(
+			"2024-06-01T12:00:00Z".into()
+		))))
+	);
+}

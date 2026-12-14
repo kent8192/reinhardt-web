@@ -447,12 +447,27 @@ fn contains_aggregate(expr: &SimpleExpr) -> bool {
 		| SimpleExpr::PgExtractEpoch(expression)
 		| SimpleExpr::TemporalTrunc {
 			expr: expression, ..
+		}
+		| SimpleExpr::JsonExtract {
+			expr: expression, ..
+		}
+		| SimpleExpr::JsonExists {
+			expr: expression, ..
+		}
+		| SimpleExpr::JsonIsNull {
+			expr: expression, ..
+		}
+		| SimpleExpr::JsonContains {
+			expr: expression, ..
 		} => contains_aggregate(expression),
 		SimpleExpr::Binary(left, _, right)
 		| SimpleExpr::LikeWithEscape(left, right)
-		| SimpleExpr::InsensitiveLikeWithEscape(left, right) => {
-			contains_aggregate(left) || contains_aggregate(right)
-		}
+		| SimpleExpr::InsensitiveLikeWithEscape(left, right)
+		| SimpleExpr::Regex {
+			expr: left,
+			pattern: right,
+			..
+		} => contains_aggregate(left) || contains_aggregate(right),
 		SimpleExpr::Tuple(expressions) | SimpleExpr::CustomWithExpr(_, expressions) => {
 			expressions.iter().any(contains_aggregate)
 		}
@@ -495,12 +510,27 @@ fn contains_window(expr: &SimpleExpr) -> bool {
 		| SimpleExpr::PgExtractEpoch(expression)
 		| SimpleExpr::TemporalTrunc {
 			expr: expression, ..
+		}
+		| SimpleExpr::JsonExtract {
+			expr: expression, ..
+		}
+		| SimpleExpr::JsonExists {
+			expr: expression, ..
+		}
+		| SimpleExpr::JsonIsNull {
+			expr: expression, ..
+		}
+		| SimpleExpr::JsonContains {
+			expr: expression, ..
 		} => contains_window(expression),
 		SimpleExpr::Binary(left, _, right)
 		| SimpleExpr::LikeWithEscape(left, right)
-		| SimpleExpr::InsensitiveLikeWithEscape(left, right) => {
-			contains_window(left) || contains_window(right)
-		}
+		| SimpleExpr::InsensitiveLikeWithEscape(left, right)
+		| SimpleExpr::Regex {
+			expr: left,
+			pattern: right,
+			..
+		} => contains_window(left) || contains_window(right),
 		SimpleExpr::FunctionCall(_, arguments)
 		| SimpleExpr::Tuple(arguments)
 		| SimpleExpr::CustomWithExpr(_, arguments) => arguments.iter().any(contains_window),
@@ -684,10 +714,27 @@ fn validate_simple_expr_lock(
 		| SimpleExpr::PgExtractEpoch(expression)
 		| SimpleExpr::TemporalTrunc {
 			expr: expression, ..
+		}
+		| SimpleExpr::JsonExtract {
+			expr: expression, ..
+		}
+		| SimpleExpr::JsonExists {
+			expr: expression, ..
+		}
+		| SimpleExpr::JsonIsNull {
+			expr: expression, ..
+		}
+		| SimpleExpr::JsonContains {
+			expr: expression, ..
 		} => validate_simple_expr_lock(expression, backend, visible_cte_names),
 		SimpleExpr::Binary(left, _, right)
 		| SimpleExpr::LikeWithEscape(left, right)
-		| SimpleExpr::InsensitiveLikeWithEscape(left, right) => {
+		| SimpleExpr::InsensitiveLikeWithEscape(left, right)
+		| SimpleExpr::Regex {
+			expr: left,
+			pattern: right,
+			..
+		} => {
 			validate_simple_expr_lock(left, backend, visible_cte_names)?;
 			validate_simple_expr_lock(right, backend, visible_cte_names)
 		}
@@ -1244,7 +1291,30 @@ fn validate_simple_expr(expr: &SimpleExpr, backend: &'static str) -> Result<(), 
 		| SimpleExpr::Cast(expression, _)
 		| SimpleExpr::Grouped(expression)
 		| SimpleExpr::TextCast(expression)
-		| SimpleExpr::SignedIntegerCast(expression) => validate_simple_expr(expression, backend),
+		| SimpleExpr::SignedIntegerCast(expression)
+		| SimpleExpr::JsonExtract {
+			expr: expression, ..
+		}
+		| SimpleExpr::JsonExists {
+			expr: expression, ..
+		}
+		| SimpleExpr::JsonIsNull {
+			expr: expression, ..
+		}
+		| SimpleExpr::JsonContains {
+			expr: expression, ..
+		} => validate_simple_expr(expression, backend),
+		SimpleExpr::Regex {
+			expr: left,
+			pattern: right,
+			..
+		} => {
+			if backend == "SQLite" {
+				return Err(unsupported("regular expression matching", backend));
+			}
+			validate_simple_expr(left, backend)?;
+			validate_simple_expr(right, backend)
+		}
 		SimpleExpr::PgExtractEpoch(expression) => {
 			if backend != "PostgreSQL" {
 				return Err(unsupported("PostgreSQL numeric epoch extraction", backend));
@@ -1540,6 +1610,18 @@ fn collect_simple_expr_pgvector_features_with_values(
 		| SimpleExpr::PgExtractEpoch(expression)
 		| SimpleExpr::TemporalTrunc {
 			expr: expression, ..
+		}
+		| SimpleExpr::JsonExtract {
+			expr: expression, ..
+		}
+		| SimpleExpr::JsonExists {
+			expr: expression, ..
+		}
+		| SimpleExpr::JsonIsNull {
+			expr: expression, ..
+		}
+		| SimpleExpr::JsonContains {
+			expr: expression, ..
 		} => {
 			collect_simple_expr_pgvector_features_with_values(
 				expression,
@@ -1548,7 +1630,12 @@ fn collect_simple_expr_pgvector_features_with_values(
 			);
 		}
 		SimpleExpr::LikeWithEscape(left, right)
-		| SimpleExpr::InsensitiveLikeWithEscape(left, right) => {
+		| SimpleExpr::InsensitiveLikeWithEscape(left, right)
+		| SimpleExpr::Regex {
+			expr: left,
+			pattern: right,
+			..
+		} => {
 			collect_simple_expr_pgvector_features_with_values(
 				left,
 				features,

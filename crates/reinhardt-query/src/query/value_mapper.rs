@@ -153,10 +153,19 @@ impl<E> ValueMapper<'_, E> {
 			| SimpleExpr::SignedIntegerCast(inner)
 			| SimpleExpr::PgExtractEpoch(inner)
 			| SimpleExpr::TemporalTrunc { expr: inner, .. }
+			| SimpleExpr::JsonExtract { expr: inner, .. }
+			| SimpleExpr::JsonExists { expr: inner, .. }
+			| SimpleExpr::JsonIsNull { expr: inner, .. }
+			| SimpleExpr::JsonContains { expr: inner, .. }
 			| SimpleExpr::WindowNamed { func: inner, .. } => self.expression(inner)?,
 			SimpleExpr::Binary(left, _, right)
 			| SimpleExpr::LikeWithEscape(left, right)
-			| SimpleExpr::InsensitiveLikeWithEscape(left, right) => {
+			| SimpleExpr::InsensitiveLikeWithEscape(left, right)
+			| SimpleExpr::Regex {
+				expr: left,
+				pattern: right,
+				..
+			} => {
 				self.expression(left)?;
 				self.expression(right)?;
 			}

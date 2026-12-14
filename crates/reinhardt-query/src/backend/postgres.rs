@@ -44,7 +44,10 @@ use std::fmt::Write as FmtWrite;
 
 use super::{QueryBuilder, SqlWriter};
 use crate::{
-	expr::{Condition, SimpleExpr, TemporalTimeZone, TemporalTruncKind, TemporalTruncOutput},
+	expr::{
+		Condition, JsonPathSegment, JsonReadType, SimpleExpr, TemporalTimeZone, TemporalTruncKind,
+		TemporalTruncOutput,
+	},
 	query::{
 		AlterIndexStatement, AlterTableOperation, AlterTableStatement, CheckTableStatement,
 		CreateIndexStatement, CreateTableStatement, CreateTriggerStatement, CreateViewStatement,
@@ -903,9 +906,11 @@ impl PostgresQueryBuilder {
 					|| (child_precedence == parent_precedence
 						&& (non_associative || (right_operand && !associative_logical)))
 			}
-			SimpleExpr::LikeWithEscape(..) => {
-				parent_precedence >= Self::binary_precedence(BinOper::Like)
-			}
+			SimpleExpr::LikeWithEscape(..)
+			| SimpleExpr::JsonExists { .. }
+			| SimpleExpr::JsonIsNull { .. }
+			| SimpleExpr::JsonContains { .. }
+			| SimpleExpr::Regex { .. } => parent_precedence >= Self::binary_precedence(BinOper::Like),
 			SimpleExpr::Unary(_, _) => parent_precedence > 3,
 			// Opaque predicates have unknown precedence. Group them at boolean
 			// composition boundaries without interpreting their SQL text.
@@ -967,6 +972,10 @@ impl PostgresQueryBuilder {
 				let parenthesized = matches!(
 					expr.as_ref(),
 					SimpleExpr::Binary(_, BinOper::And | BinOper::Or, _)
+						| SimpleExpr::JsonExists { .. }
+						| SimpleExpr::JsonIsNull { .. }
+						| SimpleExpr::JsonContains { .. }
+						| SimpleExpr::Regex { .. }
 						| SimpleExpr::Custom(_)
 						| SimpleExpr::CustomWithExpr(..)
 				);
@@ -1163,7 +1172,160 @@ impl PostgresQueryBuilder {
 				time_zone,
 				output,
 			} => self.write_temporal_trunc(writer, expr, *kind, time_zone.as_ref(), *output, false),
+			SimpleExpr::JsonExtract {
+				expr,
+				path,
+				read_as,
+			} => self.write_json_extract(writer, expr, path, *read_as, false),
+			SimpleExpr::JsonExists { expr, path } => {
+				self.write_json_exists(writer, expr, path, false);
+			}
+			SimpleExpr::JsonIsNull { expr, path } => {
+				self.write_json_is_null(writer, expr, path, false);
+			}
+			SimpleExpr::JsonContains { expr, entries } => {
+				self.write_json_contains(writer, expr, entries, false);
+			}
+			SimpleExpr::Regex {
+				expr,
+				pattern,
+				case_insensitive,
+			} => {
+				self.write_binary_operand(writer, expr, BinOper::Matches, false, false);
+				writer.push(if *case_insensitive { " ~* " } else { " ~ " });
+				self.write_binary_operand(writer, pattern, BinOper::Matches, true, false);
+			}
 		}
+	}
+
+	fn pg_json_path_value(path: &[JsonPathSegment]) -> Value {
+		let segments = path
+			.iter()
+			.map(|segment| match segment {
+				JsonPathSegment::Key(key) => Value::String(Some(Box::new(key.clone()))),
+				JsonPathSegment::Index(index) => Value::String(Some(Box::new(index.to_string()))),
+			})
+			.collect();
+		Value::Array(ArrayType::String, Some(Box::new(segments)))
+	}
+
+	fn write_json_target(&self, writer: &mut SqlWriter, expr: &SimpleExpr, unquoted: bool) {
+		let needs_parens = !matches!(
+			expr,
+			SimpleExpr::Column(_) | SimpleExpr::TableColumn(..) | SimpleExpr::Grouped(_)
+		);
+		self.write_grouped_expr(writer, expr, needs_parens, unquoted);
+	}
+
+	fn write_json_path_traversal(
+		&self,
+		writer: &mut SqlWriter,
+		expr: &SimpleExpr,
+		path: &[JsonPathSegment],
+		as_text: bool,
+		unquoted: bool,
+	) {
+		self.write_json_target(writer, expr, unquoted);
+		writer.push(if as_text { " #>> " } else { " #> " });
+		let path_value = Self::pg_json_path_value(path);
+		if unquoted {
+			self.write_simple_expr_unquoted(writer, &SimpleExpr::Value(path_value));
+		} else {
+			writer.push_value(path_value, |i| self.placeholder(i));
+		}
+		writer.push("::text[]");
+	}
+
+	fn write_json_extract(
+		&self,
+		writer: &mut SqlWriter,
+		expr: &SimpleExpr,
+		path: &[JsonPathSegment],
+		read_as: JsonReadType,
+		unquoted: bool,
+	) {
+		writer.push("CASE WHEN jsonb_typeof(");
+		self.write_json_path_traversal(writer, expr, path, false, unquoted);
+		match read_as {
+			JsonReadType::Text => {
+				writer.push(") = 'string' THEN ");
+				self.write_json_path_traversal(writer, expr, path, true, unquoted);
+			}
+			JsonReadType::Float64 => {
+				writer.push(") = 'number' THEN (");
+				self.write_json_path_traversal(writer, expr, path, true, unquoted);
+				writer.push(")::double precision");
+			}
+			JsonReadType::Int64 => {
+				writer.push(") = 'number' AND (");
+				self.write_json_path_traversal(writer, expr, path, true, unquoted);
+				writer.push(")::numeric = trunc((");
+				self.write_json_path_traversal(writer, expr, path, true, unquoted);
+				writer.push(")::numeric) AND (");
+				self.write_json_path_traversal(writer, expr, path, true, unquoted);
+				writer
+					.push(")::numeric BETWEEN -9223372036854775808 AND 9223372036854775807 THEN (");
+				self.write_json_path_traversal(writer, expr, path, true, unquoted);
+				writer.push(")::numeric::bigint");
+			}
+			JsonReadType::Bool => {
+				writer.push(") = 'boolean' THEN (");
+				self.write_json_path_traversal(writer, expr, path, true, unquoted);
+				writer.push(")::boolean");
+			}
+			JsonReadType::Timestamp => {
+				writer.push(") = 'string' AND (");
+				self.write_json_path_traversal(writer, expr, path, true, unquoted);
+				writer.push(") ~ '");
+				writer.push(super::RFC3339_TIMESTAMP_REGEX);
+				writer.push("' THEN (");
+				self.write_json_path_traversal(writer, expr, path, true, unquoted);
+				writer.push(")::timestamptz");
+			}
+		}
+		writer.push(" END");
+	}
+
+	fn write_json_exists(
+		&self,
+		writer: &mut SqlWriter,
+		expr: &SimpleExpr,
+		path: &[JsonPathSegment],
+		unquoted: bool,
+	) {
+		writer.push("(");
+		self.write_json_path_traversal(writer, expr, path, false, unquoted);
+		writer.push(") IS NOT NULL");
+	}
+
+	fn write_json_is_null(
+		&self,
+		writer: &mut SqlWriter,
+		expr: &SimpleExpr,
+		path: &[JsonPathSegment],
+		unquoted: bool,
+	) {
+		writer.push("jsonb_typeof(");
+		self.write_json_path_traversal(writer, expr, path, false, unquoted);
+		writer.push(") = 'null'");
+	}
+
+	fn write_json_contains(
+		&self,
+		writer: &mut SqlWriter,
+		expr: &SimpleExpr,
+		entries: &[(Vec<JsonPathSegment>, crate::expr::JsonContainsValue)],
+		unquoted: bool,
+	) {
+		self.write_json_target(writer, expr, unquoted);
+		writer.push(" @> ");
+		let doc_value = super::json_contains_document_value(entries);
+		if unquoted {
+			self.write_simple_expr_unquoted(writer, &SimpleExpr::Value(doc_value));
+		} else {
+			writer.push_value(doc_value, |i| self.placeholder(i));
+		}
+		writer.push("::jsonb");
 	}
 
 	/// Write a simple expression with values inlined (no placeholders)
@@ -1326,6 +1488,10 @@ impl PostgresQueryBuilder {
 				let parenthesized = matches!(
 					expr.as_ref(),
 					SimpleExpr::Binary(_, BinOper::And | BinOper::Or, _)
+						| SimpleExpr::JsonExists { .. }
+						| SimpleExpr::JsonIsNull { .. }
+						| SimpleExpr::JsonContains { .. }
+						| SimpleExpr::Regex { .. }
 						| SimpleExpr::Custom(_)
 						| SimpleExpr::CustomWithExpr(..)
 				);
@@ -1448,6 +1614,29 @@ impl PostgresQueryBuilder {
 				time_zone,
 				output,
 			} => self.write_temporal_trunc(writer, expr, *kind, time_zone.as_ref(), *output, true),
+			SimpleExpr::JsonExtract {
+				expr,
+				path,
+				read_as,
+			} => self.write_json_extract(writer, expr, path, *read_as, true),
+			SimpleExpr::JsonExists { expr, path } => {
+				self.write_json_exists(writer, expr, path, true);
+			}
+			SimpleExpr::JsonIsNull { expr, path } => {
+				self.write_json_is_null(writer, expr, path, true);
+			}
+			SimpleExpr::JsonContains { expr, entries } => {
+				self.write_json_contains(writer, expr, entries, true);
+			}
+			SimpleExpr::Regex {
+				expr,
+				pattern,
+				case_insensitive,
+			} => {
+				self.write_binary_operand(writer, expr, BinOper::Matches, false, true);
+				writer.push(if *case_insensitive { " ~* " } else { " ~ " });
+				self.write_binary_operand(writer, pattern, BinOper::Matches, true, true);
+			}
 		}
 	}
 
