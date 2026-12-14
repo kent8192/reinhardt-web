@@ -217,7 +217,10 @@ async fn seed_data(connection: &DatabaseConnection, backend: &str) {
 				"a\\b": "bs",
 				"$.x": "dol",
 				"a.b": "dot",
-				"": "empty"
+				"": "empty",
+				"\"quoted\"": "quoted_val",
+				"a.\"b": "dot_q_val",
+				"a[\"b": "brk_q_val"
 			})),
 			json!({"tag": "rust", "priority": 1}),
 		),
@@ -611,6 +614,61 @@ async fn run_matrix(fixture: BackendFixture) {
 		);
 	}
 
+	// Keys combining `"` with leading `"`, `.`, or `[` succeed on PostgreSQL/MySQL and are rejected on SQLite.
+	for (ambiguous_key, expected_val) in [
+		(r#""quoted""#, "quoted_val"),
+		(r#"a."b"#, "dot_q_val"),
+		(r#"a["b"#, "brk_q_val"),
+	] {
+		let key_qs = QuerySet::<JsonDoc>::new().filter(
+			JsonDoc::field_data()
+				.key(ambiguous_key)
+				.as_text()
+				.eq(expected_val),
+		);
+		let contains_qs = QuerySet::<JsonDoc>::new()
+			.filter(JsonDoc::field_data().json_contains(json!({ambiguous_key: expected_val})));
+		if backend == "sqlite" {
+			let key_err = key_qs
+				.all_with_db(&mut connection)
+				.await
+				.expect_err("SQLite must reject ambiguous quoted key");
+			assert_eq!(
+				key_err.database_kind(),
+				Some(DatabaseErrorKind::Unsupported)
+			);
+			let contains_err = contains_qs
+				.all_with_db(&mut connection)
+				.await
+				.expect_err("SQLite must reject ambiguous quoted key in json_contains");
+			assert_eq!(
+				contains_err.database_kind(),
+				Some(DatabaseErrorKind::Unsupported)
+			);
+		} else {
+			assert_eq!(
+				query_ids(
+					key_qs,
+					&mut connection,
+					backend,
+					&format!("ambiguous quoted key {ambiguous_key:?}"),
+				)
+				.await,
+				vec![1],
+			);
+			assert_eq!(
+				query_ids(
+					contains_qs,
+					&mut connection,
+					backend,
+					&format!("ambiguous quoted key json_contains {ambiguous_key:?}"),
+				)
+				.await,
+				vec![1],
+			);
+		}
+	}
+
 	// 5. Membership & string lookups
 	assert_eq!(
 		query_ids(
@@ -820,12 +878,12 @@ async fn run_matrix(fixture: BackendFixture) {
 	// 6. Containment
 	assert_eq!(
 		query_ids(
-			QuerySet::<JsonDoc>::new().filter(JsonDoc::field_data().contains(json!({
+			QuerySet::<JsonDoc>::new().filter(JsonDoc::field_data().json_contains(json!({
 				"meta": {"tier": "silver", "note": null, "empty": {}}
 			}))),
 			&mut connection,
 			backend,
-			"contains nested object + null + empty object",
+			"json_contains nested object + null + empty object",
 		)
 		.await,
 		vec![2],
@@ -833,20 +891,20 @@ async fn run_matrix(fixture: BackendFixture) {
 	assert_eq!(
 		query_ids(
 			QuerySet::<JsonDoc>::new()
-				.filter(JsonDoc::field_data().contains(json!({"flag": true}))),
+				.filter(JsonDoc::field_data().json_contains(json!({"flag": true}))),
 			&mut connection,
 			backend,
-			"contains bool distinguishes true from 'true' and 1",
+			"json_contains bool distinguishes true from 'true' and 1",
 		)
 		.await,
 		vec![1],
 	);
 	assert_eq!(
 		query_ids(
-			QuerySet::<JsonDoc>::new().filter(JsonDoc::field_data().contains(json!({}))),
+			QuerySet::<JsonDoc>::new().filter(JsonDoc::field_data().json_contains(json!({}))),
 			&mut connection,
 			backend,
-			"contains empty object excludes SQL NULL",
+			"json_contains empty object excludes SQL NULL",
 		)
 		.await,
 		vec![1, 2, 3, 4, 5, 6],
@@ -854,16 +912,16 @@ async fn run_matrix(fixture: BackendFixture) {
 	assert_eq!(
 		query_ids(
 			QuerySet::<JsonDoc>::new()
-				.filter(JsonDoc::field_typed_json().contains(json!({"tag": "orm"}))),
+				.filter(JsonDoc::field_typed_json().json_contains(json!({"tag": "orm"}))),
 			&mut connection,
 			backend,
-			"contains on Json<T> field",
+			"json_contains on Json<T> field",
 		)
 		.await,
 		vec![2],
 	);
 	let invalid_contains = QuerySet::<JsonDoc>::new()
-		.filter(JsonDoc::field_data().contains(json!({"tags": ["a"]})))
+		.filter(JsonDoc::field_data().json_contains(json!({"tags": ["a"]})))
 		.all_with_db(&mut connection)
 		.await
 		.expect_err("array containment must return Validation error");
