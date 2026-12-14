@@ -32,6 +32,7 @@ pub mod comparison;
 pub mod compiler;
 pub(crate) mod expression;
 mod field;
+pub mod json_key;
 mod lookup;
 mod traits;
 
@@ -44,6 +45,7 @@ pub use expression::{
 	coalesce, literal,
 };
 pub use field::Field;
+pub use json_key::{JsonKeyPath, JsonStorage};
 pub use lookup::{Lookup, LookupType, LookupValue};
 pub use traits::{Comparable, Date, DateTime, DateTimeType, NumericType, StringType};
 

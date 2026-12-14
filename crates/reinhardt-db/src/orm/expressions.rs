@@ -692,17 +692,28 @@ impl<M, T, Origin> FieldRef<M, T, Origin> {
 		)
 	}
 
-	/// Create a LIKE `%value%` containment filter.
-	pub fn contains<V>(&self, value: V) -> Filter
+	/// Create a containment filter on this field reference.
+	///
+	/// For scalar text/value fields this produces a `LIKE '%value%'` [`Filter`].
+	/// For generated JSON-storage fields (`serde_json::Value`, `Json<T>`,
+	/// `JSONBField`, and their `Option<...>` wrappers), passing a
+	/// `serde_json::Value` object produces a parameterized JSON containment
+	/// [`TypedPredicate`](crate::orm::query_fields::TypedPredicate) (`@>` on
+	/// PostgreSQL, `JSON_CONTAINS` on MySQL, per-leaf typed equality on
+	/// SQLite).
+	///
+	/// # Indexing notes
+	///
+	/// On PostgreSQL, a GIN index serves `@>` containment queries:
+	///
+	/// ```sql
+	/// CREATE INDEX idx_docs_data_gin ON docs USING GIN (data jsonb_path_ops);
+	/// ```
+	pub fn contains<V>(&self, value: V) -> <Self as FieldContains<V>>::Output
 	where
-		T: DatabaseField,
-		V: IntoFieldValue<T>,
+		Self: FieldContains<V>,
 	{
-		Filter::new(
-			self.column_name.to_string(),
-			FilterOperator::Contains,
-			FilterValue::Typed(value.into_field_value_with_context(&self.codec_context())),
-		)
+		FieldContains::build_contains(self, value)
 	}
 
 	/// Create a case-insensitive containment filter.
@@ -1160,6 +1171,199 @@ impl<M, T: DatabaseField> FieldRef<M, T, GeneratedModelField> {
 			name: self.column_name,
 			_phantom: PhantomData,
 		}
+	}
+}
+
+mod field_contains_private {
+	pub trait Sealed {}
+}
+
+/// Sealed dispatch trait backing [`FieldRef::contains`].
+///
+/// Routes non-JSON fields to `Filter` (`LIKE '%value%'`) and generated
+/// JSON-storage fields (`JsonStorage`) to `TypedPredicate<M>` (JSON containment).
+pub trait FieldContains<V>: field_contains_private::Sealed {
+	/// Predicate type returned by [`FieldRef::contains`].
+	type Output;
+
+	#[doc(hidden)]
+	fn build_contains(&self, value: V) -> Self::Output;
+}
+
+impl<M, T, Origin> field_contains_private::Sealed for FieldRef<M, T, Origin> {}
+
+macro_rules! impl_filter_contains {
+	($($ty:ty),+ $(,)?) => {
+		$(
+			impl<M, Origin, V> FieldContains<V> for FieldRef<M, $ty, Origin>
+			where
+				V: IntoFieldValue<$ty>,
+			{
+				type Output = Filter;
+
+				fn build_contains(&self, value: V) -> Self::Output {
+					Filter::new(
+						self.column_name.to_string(),
+						FilterOperator::Contains,
+						FilterValue::Typed(
+							value.into_field_value_with_context(&self.codec_context()),
+						),
+					)
+				}
+			}
+
+			impl<M, Origin, V> FieldContains<V> for FieldRef<M, Option<$ty>, Origin>
+			where
+				V: IntoFieldValue<Option<$ty>>,
+			{
+				type Output = Filter;
+
+				fn build_contains(&self, value: V) -> Self::Output {
+					Filter::new(
+						self.column_name.to_string(),
+						FilterOperator::Contains,
+						FilterValue::Typed(
+							value.into_field_value_with_context(&self.codec_context()),
+						),
+					)
+				}
+			}
+		)+
+	};
+}
+
+impl_filter_contains!(
+	bool,
+	i32,
+	i64,
+	f32,
+	f64,
+	rust_decimal::Decimal,
+	String,
+	Vec<u8>,
+	uuid::Uuid,
+	chrono::NaiveDate,
+	chrono::NaiveTime,
+	chrono::DateTime<chrono::Utc>,
+	chrono::NaiveDateTime,
+	std::collections::HashMap<String, String>,
+	Vec<String>,
+	Vec<i32>,
+	Vec<i64>,
+	Vec<f32>,
+	Vec<f64>,
+	Vec<bool>,
+	Vec<uuid::Uuid>,
+	Vec<Option<String>>,
+	Vec<Option<i32>>,
+	Vec<Option<i64>>,
+	Vec<Option<f32>>,
+	Vec<Option<f64>>,
+	Vec<Option<bool>>,
+	Vec<Option<uuid::Uuid>>,
+);
+
+#[cfg(feature = "file-storage")]
+impl_filter_contains!(crate::orm::FileField);
+
+#[cfg(all(feature = "file-storage", feature = "image-fields"))]
+impl_filter_contains!(crate::orm::ImageField);
+
+fn json_contains_predicate<M, T, Origin>(
+	field: &FieldRef<M, T, Origin>,
+	value: serde_json::Value,
+) -> crate::orm::query_fields::TypedPredicate<M> {
+	let joins = crate::orm::query_fields::expression::node::JoinRequirements::default();
+	match crate::orm::query_fields::json_key::compile_contains_entries(value) {
+		Ok(entries) => {
+			let target = crate::orm::query_fields::expression::node::ExpressionNode::RootColumn(
+				crate::orm::query_fields::expression::node::RootColumnOperand {
+					logical_name: field.logical_name.to_owned(),
+					physical_column: field.column_name.to_owned(),
+					storage_kind: crate::orm::field_codec::DatabaseStorageKind::Json,
+				},
+			);
+			crate::orm::query_fields::TypedPredicate::from_node(
+				crate::orm::query_fields::expression::node::ExpressionNode::JsonContains {
+					target: Box::new(target),
+					entries,
+				},
+				joins,
+			)
+		}
+		Err(message) => crate::orm::query_fields::TypedPredicate::from_error(message, joins),
+	}
+}
+
+macro_rules! impl_json_contains_concrete {
+	($($ty:ty),+ $(,)?) => {
+		$(
+			impl<M> FieldContains<serde_json::Value> for FieldRef<M, $ty, GeneratedModelField> {
+				type Output = crate::orm::query_fields::TypedPredicate<M>;
+
+				fn build_contains(&self, value: serde_json::Value) -> Self::Output {
+					json_contains_predicate(self, value)
+				}
+			}
+
+			impl<M> FieldContains<serde_json::Value>
+				for FieldRef<M, Option<$ty>, GeneratedModelField>
+			{
+				type Output = crate::orm::query_fields::TypedPredicate<M>;
+
+				fn build_contains(&self, value: serde_json::Value) -> Self::Output {
+					json_contains_predicate(self, value)
+				}
+			}
+		)+
+	};
+}
+
+impl_json_contains_concrete!(serde_json::Value, crate::orm::JSONBField);
+
+impl<M, U> FieldContains<serde_json::Value>
+	for FieldRef<M, crate::orm::Json<U>, GeneratedModelField>
+{
+	type Output = crate::orm::query_fields::TypedPredicate<M>;
+
+	fn build_contains(&self, value: serde_json::Value) -> Self::Output {
+		json_contains_predicate(self, value)
+	}
+}
+
+impl<M, U> FieldContains<serde_json::Value>
+	for FieldRef<M, Option<crate::orm::Json<U>>, GeneratedModelField>
+{
+	type Output = crate::orm::query_fields::TypedPredicate<M>;
+
+	fn build_contains(&self, value: serde_json::Value) -> Self::Output {
+		json_contains_predicate(self, value)
+	}
+}
+
+impl<M, T> FieldRef<M, T, GeneratedModelField>
+where
+	T: crate::orm::query_fields::JsonStorage,
+{
+	/// Start a typed JSON key path on this JSON/JSONB column.
+	///
+	/// Accepts any runtime key string without character restrictions; keys are
+	/// always bound as query parameters. See
+	/// [`JsonKeyPath`](crate::orm::query_fields::JsonKeyPath) for supported
+	/// scalar readers, null semantics, and backend indexing notes.
+	pub fn key(&self, name: impl Into<String>) -> crate::orm::query_fields::JsonKeyPath<M> {
+		let target = crate::orm::query_fields::expression::node::ExpressionNode::RootColumn(
+			crate::orm::query_fields::expression::node::RootColumnOperand {
+				logical_name: self.logical_name.to_owned(),
+				physical_column: self.column_name.to_owned(),
+				storage_kind: crate::orm::field_codec::DatabaseStorageKind::Json,
+			},
+		);
+		crate::orm::query_fields::JsonKeyPath::new(
+			target,
+			crate::orm::query_fields::expression::node::JoinRequirements::default(),
+			name,
+		)
 	}
 }
 

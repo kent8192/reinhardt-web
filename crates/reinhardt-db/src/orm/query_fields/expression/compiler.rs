@@ -8,7 +8,7 @@ use crate::orm::relations::RelationJoinGraph;
 use reinhardt_core::exception::{DatabaseError, DatabaseErrorKind, Error, Result};
 #[cfg(test)]
 use reinhardt_query::prelude::IntoIden;
-use reinhardt_query::prelude::{Alias, BinOper, Expr, ExprTrait, Func, SimpleExpr};
+use reinhardt_query::prelude::{Alias, BinOper, Expr, ExprTrait, Func, Keyword, SimpleExpr};
 
 /// Lower one erased typed expression after its relation aliases have been planned.
 pub(crate) fn compile_expression(
@@ -141,6 +141,83 @@ fn compile_node(
 				ComparisonOperator::Lte => left.lte(right),
 			})
 		}
+		ExpressionNode::IsNull(inner) => Ok(compile_node(inner, root_alias, graph)?.is_null()),
+		ExpressionNode::IsNotNull(inner) => {
+			Ok(compile_node(inner, root_alias, graph)?.is_not_null())
+		}
+		ExpressionNode::In {
+			expr,
+			values,
+			negated,
+		} => {
+			if values.is_empty() {
+				return Ok(SimpleExpr::Constant(if *negated {
+					Keyword::True
+				} else {
+					Keyword::False
+				}));
+			}
+			let left = compile_node(expr, root_alias, graph)?;
+			let vals: Vec<_> = values
+				.iter()
+				.cloned()
+				.map(database_value_to_query_value)
+				.collect();
+			Ok(if *negated {
+				left.is_not_in(vals)
+			} else {
+				left.is_in(vals)
+			})
+		}
+		ExpressionNode::Between { expr, lower, upper } => {
+			let left = compile_node(expr, root_alias, graph)?;
+			let lower = compile_node(lower, root_alias, graph)?;
+			let upper = compile_node(upper, root_alias, graph)?;
+			Ok(left.between(lower, upper))
+		}
+		ExpressionNode::Like {
+			expr,
+			pattern,
+			case_insensitive,
+		} => {
+			let left = Box::new(compile_node(expr, root_alias, graph)?);
+			let right = Box::new(Expr::val(pattern.clone()).into_simple_expr());
+			Ok(if *case_insensitive {
+				SimpleExpr::InsensitiveLikeWithEscape(left, right)
+			} else {
+				SimpleExpr::LikeWithEscape(left, right)
+			})
+		}
+		ExpressionNode::Regex {
+			expr,
+			pattern,
+			case_insensitive,
+		} => Ok(SimpleExpr::Regex {
+			expr: Box::new(compile_node(expr, root_alias, graph)?),
+			pattern: Box::new(Expr::val(pattern.clone()).into_simple_expr()),
+			case_insensitive: *case_insensitive,
+		}),
+		ExpressionNode::JsonExtract {
+			target,
+			path,
+			read_as,
+		} => Ok(SimpleExpr::JsonExtract {
+			expr: Box::new(compile_node(target, root_alias, graph)?),
+			path: path.clone(),
+			read_as: *read_as,
+		}),
+		ExpressionNode::JsonExists { target, path } => Ok(SimpleExpr::JsonExists {
+			expr: Box::new(compile_node(target, root_alias, graph)?),
+			path: path.clone(),
+		}),
+		ExpressionNode::JsonIsNull { target, path } => Ok(SimpleExpr::JsonIsNull {
+			expr: Box::new(compile_node(target, root_alias, graph)?),
+			path: path.clone(),
+		}),
+		ExpressionNode::JsonContains { target, entries } => Ok(SimpleExpr::JsonContains {
+			expr: Box::new(compile_node(target, root_alias, graph)?),
+			entries: entries.clone(),
+		}),
 		ExpressionNode::ExistingSimpleExpr(expression) => Ok(
 			crate::orm::query_fields::qualify_model_root(expression, root_alias),
 		),
@@ -210,15 +287,22 @@ fn count_unqualified_columns(expression: &SimpleExpr) -> Option<usize> {
 		SimpleExpr::Column(_) | SimpleExpr::TableColumn(_, _) => Some(0),
 		SimpleExpr::Binary(left, _, right)
 		| SimpleExpr::LikeWithEscape(left, right)
-		| SimpleExpr::InsensitiveLikeWithEscape(left, right) => {
-			Some(count_unqualified_columns(left)? + count_unqualified_columns(right)?)
-		}
+		| SimpleExpr::InsensitiveLikeWithEscape(left, right)
+		| SimpleExpr::Regex {
+			expr: left,
+			pattern: right,
+			..
+		} => Some(count_unqualified_columns(left)? + count_unqualified_columns(right)?),
 		SimpleExpr::Unary(_, value)
 		| SimpleExpr::ExprAlias(value, _)
 		| SimpleExpr::Cast(value, _)
 		| SimpleExpr::PgExtractEpoch(value)
 		| SimpleExpr::AsEnum(_, value)
 		| SimpleExpr::TemporalTrunc { expr: value, .. }
+		| SimpleExpr::JsonExtract { expr: value, .. }
+		| SimpleExpr::JsonExists { expr: value, .. }
+		| SimpleExpr::JsonIsNull { expr: value, .. }
+		| SimpleExpr::JsonContains { expr: value, .. }
 		| SimpleExpr::WindowNamed { func: value, .. } => count_unqualified_columns(value),
 		SimpleExpr::FunctionCall(_, values) | SimpleExpr::Tuple(values) => Some(
 			values
@@ -297,15 +381,22 @@ fn qualify_related_columns(expression: &mut SimpleExpr, alias: &str) -> bool {
 		SimpleExpr::Column(_) | SimpleExpr::TableColumn(_, _) => true,
 		SimpleExpr::Binary(left, _, right)
 		| SimpleExpr::LikeWithEscape(left, right)
-		| SimpleExpr::InsensitiveLikeWithEscape(left, right) => {
-			qualify_related_columns(left, alias) && qualify_related_columns(right, alias)
-		}
+		| SimpleExpr::InsensitiveLikeWithEscape(left, right)
+		| SimpleExpr::Regex {
+			expr: left,
+			pattern: right,
+			..
+		} => qualify_related_columns(left, alias) && qualify_related_columns(right, alias),
 		SimpleExpr::Unary(_, value)
 		| SimpleExpr::ExprAlias(value, _)
 		| SimpleExpr::Cast(value, _)
 		| SimpleExpr::PgExtractEpoch(value)
 		| SimpleExpr::AsEnum(_, value)
 		| SimpleExpr::TemporalTrunc { expr: value, .. }
+		| SimpleExpr::JsonExtract { expr: value, .. }
+		| SimpleExpr::JsonExists { expr: value, .. }
+		| SimpleExpr::JsonIsNull { expr: value, .. }
+		| SimpleExpr::JsonContains { expr: value, .. }
 		| SimpleExpr::WindowNamed { func: value, .. } => qualify_related_columns(value, alias),
 		SimpleExpr::FunctionCall(_, values) | SimpleExpr::Tuple(values) => values
 			.iter_mut()

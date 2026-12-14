@@ -244,7 +244,7 @@ where
 			"terminal aggregate cannot run on a QuerySet containing annotations",
 		));
 	}
-	if !queryset.group_by_fields.is_empty() {
+	if !queryset.group_by_fields.is_empty() || !queryset.group_by_expressions.is_empty() {
 		return Err(unsupported_aggregate_shape(
 			"terminal aggregate cannot run on a QuerySet containing GROUP BY",
 		));

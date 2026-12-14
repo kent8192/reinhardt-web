@@ -16,6 +16,7 @@ use node::{ExpressionNode, JoinRequirements, RootColumnOperand, StoredExpression
 use operand::ArithmeticOperation;
 use reinhardt_core::exception::Error;
 use reinhardt_query::prelude::{Alias, ColumnRef, Expr, IntoIden, Order, SimpleExpr};
+use reinhardt_query::types::NullOrdering;
 use std::marker::PhantomData;
 use std::ops::{Add, Div, Mul, Sub};
 
@@ -40,8 +41,23 @@ fn qualify_model_root_in_place(expr: &mut SimpleExpr, root_alias: &str) {
 		| SimpleExpr::AsEnum(_, expression)
 		| SimpleExpr::ExprAlias(expression, _)
 		| SimpleExpr::Cast(expression, _)
+		| SimpleExpr::Grouped(expression)
+		| SimpleExpr::TextCast(expression)
+		| SimpleExpr::SignedIntegerCast(expression)
 		| SimpleExpr::PgExtractEpoch(expression)
 		| SimpleExpr::TemporalTrunc {
+			expr: expression, ..
+		}
+		| SimpleExpr::JsonExtract {
+			expr: expression, ..
+		}
+		| SimpleExpr::JsonExists {
+			expr: expression, ..
+		}
+		| SimpleExpr::JsonIsNull {
+			expr: expression, ..
+		}
+		| SimpleExpr::JsonContains {
 			expr: expression, ..
 		}
 		| SimpleExpr::WindowNamed {
@@ -49,7 +65,12 @@ fn qualify_model_root_in_place(expr: &mut SimpleExpr, root_alias: &str) {
 		} => qualify_model_root_in_place(expression, root_alias),
 		SimpleExpr::Binary(left, _, right)
 		| SimpleExpr::LikeWithEscape(left, right)
-		| SimpleExpr::InsensitiveLikeWithEscape(left, right) => {
+		| SimpleExpr::InsensitiveLikeWithEscape(left, right)
+		| SimpleExpr::Regex {
+			expr: left,
+			pattern: right,
+			..
+		} => {
 			qualify_model_root_in_place(left, root_alias);
 			qualify_model_root_in_place(right, root_alias);
 		}
@@ -138,14 +159,28 @@ impl<M, R, K> TypedExpression<M, R, K> {
 		})
 	}
 
+	fn default_null_ordering(&self) -> Option<NullOrdering> {
+		matches!(self.node, ExpressionNode::JsonExtract { .. }).then_some(NullOrdering::Last)
+	}
+
 	/// Order this expression in ascending order.
+	///
+	/// Typed JSON key expressions default to `NULLS LAST` so missing keys and
+	/// mismatched values appear at the end in both directions; override with
+	/// [`OrderedExpression::nulls_first`].
 	pub fn asc(self) -> OrderedExpression<M> {
-		OrderedExpression::new(self.into_stored_expression(None), Order::Asc)
+		let nulls = self.default_null_ordering();
+		OrderedExpression::new(self.into_stored_expression(None), Order::Asc, nulls)
 	}
 
 	/// Order this expression in descending order.
+	///
+	/// Typed JSON key expressions default to `NULLS LAST` so missing keys and
+	/// mismatched values appear at the end in both directions; override with
+	/// [`OrderedExpression::nulls_first`].
 	pub fn desc(self) -> OrderedExpression<M> {
-		OrderedExpression::new(self.into_stored_expression(None), Order::Desc)
+		let nulls = self.default_null_ordering();
+		OrderedExpression::new(self.into_stored_expression(None), Order::Desc, nulls)
 	}
 }
 
@@ -219,6 +254,191 @@ where
 			marker: PhantomData,
 		}
 	}
+
+	/// Match rows where this expression evaluates to SQL `NULL` (including missing
+	/// JSON keys, JSON `null`, and type-mismatched JSON values).
+	pub fn is_null(self) -> TypedPredicate<M> {
+		let joins = self.joins;
+		TypedPredicate::from_node(ExpressionNode::IsNull(Box::new(self.node)), joins)
+	}
+
+	/// Match rows where this expression is not SQL `NULL`.
+	pub fn is_not_null(self) -> TypedPredicate<M> {
+		let joins = self.joins;
+		TypedPredicate::from_node(ExpressionNode::IsNotNull(Box::new(self.node)), joins)
+	}
+
+	/// Match rows where this expression equals any value in `values`.
+	///
+	/// An empty iterator matches no rows (`FALSE`).
+	pub fn is_in<I, V>(self, values: I) -> TypedPredicate<M>
+	where
+		I: IntoIterator<Item = V>,
+		V: crate::orm::IntoFieldValue<R>,
+	{
+		self.membership(values, false)
+	}
+
+	/// Match rows where this expression does not equal any value in `values`.
+	///
+	/// An empty iterator matches all rows (`TRUE`).
+	pub fn not_in<I, V>(self, values: I) -> TypedPredicate<M>
+	where
+		I: IntoIterator<Item = V>,
+		V: crate::orm::IntoFieldValue<R>,
+	{
+		self.membership(values, true)
+	}
+
+	/// Match rows where this expression falls within the inclusive `[lower, upper]` range.
+	pub fn range<L, H>(self, lower: L, upper: H) -> TypedPredicate<M>
+	where
+		L: crate::orm::IntoFieldValue<R>,
+		H: crate::orm::IntoFieldValue<R>,
+	{
+		let joins = self.joins;
+		let expression = match (lower.into_field_value(), upper.into_field_value()) {
+			(Ok(lower), Ok(upper)) => Ok(StoredExpression::new(
+				ExpressionNode::Between {
+					expr: Box::new(self.node),
+					lower: Box::new(ExpressionNode::Literal(lower)),
+					upper: Box::new(ExpressionNode::Literal(upper)),
+				},
+				joins.clone(),
+				None,
+			)),
+			(Err(error), _) | (_, Err(error)) => Err(error.to_string()),
+		};
+		TypedPredicate {
+			expression,
+			joins,
+			marker: PhantomData,
+		}
+	}
+
+	fn membership<I, V>(self, values: I, negated: bool) -> TypedPredicate<M>
+	where
+		I: IntoIterator<Item = V>,
+		V: crate::orm::IntoFieldValue<R>,
+	{
+		let joins = self.joins;
+		let encoded = values
+			.into_iter()
+			.map(crate::orm::IntoFieldValue::into_field_value)
+			.collect::<std::result::Result<Vec<_>, _>>();
+		let expression = encoded
+			.map(|values| {
+				StoredExpression::new(
+					ExpressionNode::In {
+						expr: Box::new(self.node),
+						values,
+						negated,
+					},
+					joins.clone(),
+					None,
+				)
+			})
+			.map_err(|error| error.to_string());
+		TypedPredicate {
+			expression,
+			joins,
+			marker: PhantomData,
+		}
+	}
+}
+
+impl<M> TypedExpression<M, String, ScalarKind> {
+	/// Case-sensitive substring match (`LIKE '%value%' ESCAPE '\'`), escaping
+	/// `%`, `_`, and `\` in `value`.
+	pub fn contains(self, value: impl AsRef<str>) -> TypedPredicate<M> {
+		self.like_lookup(format!("%{}%", escape_like_literal(value.as_ref())), false)
+	}
+
+	/// Case-insensitive substring match (`ILIKE` on PostgreSQL, `LOWER(...) LIKE LOWER(...)`
+	/// on MySQL/SQLite), escaping `%`, `_`, and `\` in `value`.
+	pub fn icontains(self, value: impl AsRef<str>) -> TypedPredicate<M> {
+		self.like_lookup(format!("%{}%", escape_like_literal(value.as_ref())), true)
+	}
+
+	/// Case-sensitive prefix match (`LIKE 'value%' ESCAPE '\'`), escaping `%`,
+	/// `_`, and `\` in `value`.
+	pub fn startswith(self, value: impl AsRef<str>) -> TypedPredicate<M> {
+		self.like_lookup(format!("{}%", escape_like_literal(value.as_ref())), false)
+	}
+
+	/// Case-insensitive prefix match, escaping `%`, `_`, and `\` in `value`.
+	pub fn istartswith(self, value: impl AsRef<str>) -> TypedPredicate<M> {
+		self.like_lookup(format!("{}%", escape_like_literal(value.as_ref())), true)
+	}
+
+	/// Case-sensitive suffix match (`LIKE '%value' ESCAPE '\'`), escaping `%`,
+	/// `_`, and `\` in `value`.
+	pub fn endswith(self, value: impl AsRef<str>) -> TypedPredicate<M> {
+		self.like_lookup(format!("%{}", escape_like_literal(value.as_ref())), false)
+	}
+
+	/// Case-insensitive suffix match, escaping `%`, `_`, and `\` in `value`.
+	pub fn iendswith(self, value: impl AsRef<str>) -> TypedPredicate<M> {
+		self.like_lookup(format!("%{}", escape_like_literal(value.as_ref())), true)
+	}
+
+	/// Case-insensitive exact match, escaping `%`, `_`, and `\` in `value`.
+	pub fn iexact(self, value: impl AsRef<str>) -> TypedPredicate<M> {
+		self.like_lookup(escape_like_literal(value.as_ref()), true)
+	}
+
+	/// Case-sensitive regular expression match (`~` on PostgreSQL,
+	/// `REGEXP_LIKE(..., 'c')` on MySQL).
+	///
+	/// Returns `DatabaseErrorKind::Unsupported` on SQLite, which has no
+	/// built-in `REGEXP` operator.
+	pub fn regex(self, pattern: impl AsRef<str>) -> TypedPredicate<M> {
+		self.regex_lookup(pattern.as_ref().to_owned(), false)
+	}
+
+	/// Case-insensitive regular expression match (`~*` on PostgreSQL,
+	/// `REGEXP_LIKE(..., 'i')` on MySQL).
+	///
+	/// Returns `DatabaseErrorKind::Unsupported` on SQLite, which has no
+	/// built-in `REGEXP` operator.
+	pub fn iregex(self, pattern: impl AsRef<str>) -> TypedPredicate<M> {
+		self.regex_lookup(pattern.as_ref().to_owned(), true)
+	}
+
+	fn like_lookup(self, pattern: String, case_insensitive: bool) -> TypedPredicate<M> {
+		let joins = self.joins;
+		TypedPredicate::from_node(
+			ExpressionNode::Like {
+				expr: Box::new(self.node),
+				pattern,
+				case_insensitive,
+			},
+			joins,
+		)
+	}
+
+	fn regex_lookup(self, pattern: String, case_insensitive: bool) -> TypedPredicate<M> {
+		let joins = self.joins;
+		TypedPredicate::from_node(
+			ExpressionNode::Regex {
+				expr: Box::new(self.node),
+				pattern,
+				case_insensitive,
+			},
+			joins,
+		)
+	}
+}
+
+fn escape_like_literal(value: &str) -> String {
+	let mut escaped = String::with_capacity(value.len());
+	for ch in value.chars() {
+		if matches!(ch, '\\' | '%' | '_') {
+			escaped.push('\\');
+		}
+		escaped.push(ch);
+	}
+	escaped
 }
 
 impl<M, R> TypedExpression<M, R, AggregateKind>
@@ -583,6 +803,25 @@ pub struct TypedPredicate<M> {
 	marker: PhantomData<fn() -> M>,
 }
 
+impl<M> TypedPredicate<M> {
+	pub(crate) fn from_node(node: ExpressionNode, joins: JoinRequirements) -> Self {
+		let expression = Ok(StoredExpression::new(node, joins.clone(), None));
+		Self {
+			expression,
+			joins,
+			marker: PhantomData,
+		}
+	}
+
+	pub(crate) fn from_error(message: impl Into<String>, joins: JoinRequirements) -> Self {
+		Self {
+			expression: Err(message.into()),
+			joins,
+			marker: PhantomData,
+		}
+	}
+}
+
 /// A boolean aggregate comparison to be compiled as a HAVING predicate.
 #[derive(Debug, Clone)]
 pub struct HavingPredicate<M> {
@@ -603,16 +842,30 @@ impl<M> HavingPredicate<M> {
 pub struct OrderedExpression<M> {
 	pub(crate) expression: StoredExpression,
 	pub(crate) order: Order,
+	pub(crate) nulls: Option<NullOrdering>,
 	marker: PhantomData<fn() -> M>,
 }
 
 impl<M> OrderedExpression<M> {
-	fn new(expression: StoredExpression, order: Order) -> Self {
+	fn new(expression: StoredExpression, order: Order, nulls: Option<NullOrdering>) -> Self {
 		Self {
 			expression,
 			order,
+			nulls,
 			marker: PhantomData,
 		}
+	}
+
+	/// Place `NULL` / missing values before non-`NULL` values in this ordering.
+	pub fn nulls_first(mut self) -> Self {
+		self.nulls = Some(NullOrdering::First);
+		self
+	}
+
+	/// Place `NULL` / missing values after non-`NULL` values in this ordering.
+	pub fn nulls_last(mut self) -> Self {
+		self.nulls = Some(NullOrdering::Last);
+		self
 	}
 }
 

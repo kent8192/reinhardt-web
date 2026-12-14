@@ -6,12 +6,18 @@
 use super::connection::{OrmExecutor, QueryRow, RowStream};
 use super::expressions::{OrderingField, UniqueFieldRef};
 use super::field_codec::{
-	DatabaseField, DatabaseValue, FieldCodecError, IntoFieldValue, database_value_to_query_value,
+	DatabaseField, DatabaseStorageKind, DatabaseValue, FieldCodecError, IntoFieldValue,
+	database_value_to_query_value,
 };
 use super::{FieldSelector, Model};
 use crate::naming::to_snake_case;
 use crate::orm::query_fields::comparison::FieldComparison;
-use crate::orm::query_fields::expression::{compiler::compile_expression, node::StoredExpression};
+use crate::orm::query_fields::expression::{
+	compiler::compile_expression,
+	node::{
+		ExpressionNode, JoinRequirements, RelatedColumnOperand, RootColumnOperand, StoredExpression,
+	},
+};
 use crate::orm::query_fields::{
 	AnnotationExpressionKind, GroupByFields, HavingPredicate, LabeledExpression, OrderedExpression,
 	TypedExpression,
@@ -2205,6 +2211,7 @@ where
 	lateral_joins: super::lateral_join::LateralJoins,
 	joins: Vec<JoinClause>,
 	group_by_fields: Vec<String>,
+	group_by_expressions: Vec<StoredExpression>,
 	subquery_conditions: Vec<SubqueryCondition>,
 	from_alias: Option<String>,
 	empty_result: bool,
@@ -2251,6 +2258,7 @@ where
 			lateral_joins: super::lateral_join::LateralJoins::new(),
 			joins: Vec::new(),
 			group_by_fields: Vec::new(),
+			group_by_expressions: Vec::new(),
 			subquery_conditions: Vec::new(),
 			from_alias: None,
 			empty_result: false,
@@ -2290,11 +2298,13 @@ where
 		}
 	}
 
-	fn build_select_statement(&self) -> reinhardt_core::exception::Result<SelectStatement> {
+	pub(crate) fn build_select_statement(
+		&self,
+	) -> reinhardt_core::exception::Result<SelectStatement> {
 		self.build_select_statement_for_backend(crate::backends::types::DatabaseType::Postgres)
 	}
 
-	fn build_select_statement_for_backend(
+	pub(crate) fn build_select_statement_for_backend(
 		&self,
 		backend: crate::backends::types::DatabaseType,
 	) -> reinhardt_core::exception::Result<SelectStatement> {
@@ -2302,6 +2312,14 @@ where
 		if self.has_select_related() {
 			return self.select_related_query_with_condition(
 				self.build_where_condition_for_backend(backend)?,
+			);
+		}
+		let grouped_scalars = self.grouped_scalar_expressions();
+		if Self::requires_grouped_subquery(&grouped_scalars) {
+			return self.build_grouped_json_subquery_select_statement_for_backend(
+				backend,
+				&grouped_scalars,
+				false,
 			);
 		}
 
@@ -2320,7 +2338,12 @@ where
 					stmt.column(self.root_column_reference(field.db_column_name()));
 				}
 			}
-		} else {
+		} else if self.group_by_expressions.is_empty()
+			|| (self.selected_expressions.is_empty()
+				&& self.typed_annotations.is_empty()
+				&& self.annotations.is_empty()
+				&& self.backend_annotations.is_empty())
+		{
 			self.add_default_select_columns(&mut stmt);
 		}
 		self.apply_typed_select_expressions(&mut stmt)?;
@@ -2412,6 +2435,7 @@ where
 			&& self.ctes.is_empty()
 			&& self.lateral_joins.is_empty()
 			&& self.group_by_fields.is_empty()
+			&& self.group_by_expressions.is_empty()
 			&& self.typed_havings.is_empty()
 			&& (self.from_subquery_sql.is_none()
 				|| (self.from_subquery_model_shaped == Some(true)
@@ -2466,6 +2490,325 @@ where
 		!self.typed_havings.is_empty()
 	}
 
+	fn grouped_scalar_expressions(&self) -> Vec<StoredExpression> {
+		if !self.has_aggregate_annotation() && self.group_by_expressions.is_empty() {
+			return Vec::new();
+		}
+		if self.has_aggregate_annotation() {
+			StoredExpression::deduplicate(
+				self.group_by_expressions
+					.iter()
+					.chain(
+						self.selected_expressions
+							.iter()
+							.map(|(_, expression)| expression),
+					)
+					.chain(self.typed_annotations.iter())
+					.chain(
+						self.order_by_expressions
+							.iter()
+							.map(|ordering| &ordering.expression),
+					)
+					.flat_map(|expression| {
+						expression
+							.node
+							.scalar_grouping_nodes()
+							.into_iter()
+							.map(|node| StoredExpression::new(node, expression.joins.clone(), None))
+					})
+					.collect(),
+			)
+		} else {
+			StoredExpression::deduplicate(self.group_by_expressions.clone())
+		}
+	}
+
+	fn requires_grouped_subquery(grouped_scalars: &[StoredExpression]) -> bool {
+		!grouped_scalars.is_empty()
+			&& grouped_scalars
+				.iter()
+				.any(|expression| expression.node.contains_json_operation())
+	}
+
+	fn build_grouped_json_subquery_select_statement_for_backend(
+		&self,
+		backend: crate::backends::types::DatabaseType,
+		grouped_scalars: &[StoredExpression],
+		include_empty_limit: bool,
+	) -> reinhardt_core::exception::Result<SelectStatement> {
+		self.ensure_typed_aggregate_query_shape()?;
+
+		let graph = self.expression_relation_join_graph_for_query();
+		let table_alias = self.root_alias();
+		let has_joins = !graph.is_empty() || !self.joins.is_empty();
+		let mut related_operands: Vec<RelatedColumnOperand> = Vec::new();
+		let mut extra_root_columns: BTreeSet<String> = BTreeSet::new();
+
+		let rewrite_expression =
+			|expression: &StoredExpression,
+			 related_operands: &mut Vec<RelatedColumnOperand>,
+			 extra_root_columns: &mut BTreeSet<String>| {
+				let rewritten_node = expression.node.rewrite_subtrees(&mut |sub| {
+					if let Some(idx) = grouped_scalars
+						.iter()
+						.position(|scalar| scalar.node.structurally_eq(sub))
+					{
+						let col_name = format!("__reinhardt_grp_{idx}");
+						return Some(ExpressionNode::RootColumn(RootColumnOperand {
+							logical_name: col_name.clone(),
+							physical_column: col_name,
+							storage_kind: sub
+								.scalar_storage_kind()
+								.unwrap_or(DatabaseStorageKind::String),
+						}));
+					}
+					if has_joins {
+						match sub {
+							ExpressionNode::RelatedColumn(rel) => {
+								let pos = related_operands
+									.iter()
+									.position(|existing| existing == rel)
+									.unwrap_or_else(|| {
+										related_operands.push(rel.clone());
+										related_operands.len() - 1
+									});
+								let col_name = format!("__reinhardt_rel_{pos}");
+								return Some(ExpressionNode::RootColumn(RootColumnOperand {
+									logical_name: col_name.clone(),
+									physical_column: col_name,
+									storage_kind: rel.storage_kind,
+								}));
+							}
+							ExpressionNode::RootColumn(col) => {
+								extra_root_columns.insert(col.physical_column.clone());
+							}
+							_ => {}
+						}
+					}
+					None
+				});
+				StoredExpression::new(
+					rewritten_node,
+					JoinRequirements::default(),
+					expression.label.clone(),
+				)
+			};
+
+		let rewritten_selected: Vec<(String, StoredExpression)> = self
+			.selected_expressions
+			.iter()
+			.map(|(alias, expression)| {
+				(
+					alias.clone(),
+					rewrite_expression(expression, &mut related_operands, &mut extra_root_columns),
+				)
+			})
+			.collect();
+		let rewritten_annotations: Vec<StoredExpression> = self
+			.typed_annotations
+			.iter()
+			.map(|expression| {
+				rewrite_expression(expression, &mut related_operands, &mut extra_root_columns)
+			})
+			.collect();
+		let rewritten_havings: Vec<StoredExpression> = self
+			.typed_havings
+			.iter()
+			.map(|expression| {
+				rewrite_expression(expression, &mut related_operands, &mut extra_root_columns)
+			})
+			.collect();
+		let rewritten_order_bys: Vec<(
+			StoredExpression,
+			Order,
+			Option<reinhardt_query::NullOrdering>,
+		)> = self
+			.order_by_expressions
+			.iter()
+			.map(|ordering| {
+				(
+					rewrite_expression(
+						&ordering.expression,
+						&mut related_operands,
+						&mut extra_root_columns,
+					),
+					ordering.order,
+					ordering.nulls,
+				)
+			})
+			.collect();
+
+		let mut inner_stmt = Query::select();
+		self.apply_model_from_for_backend(&mut inner_stmt, backend);
+		self.apply_relation_joins(&mut inner_stmt);
+		self.apply_manual_joins(&mut inner_stmt);
+
+		if !has_joins {
+			inner_stmt.column(ColumnRef::table_asterisk(Alias::new(table_alias)));
+		} else {
+			let mut root_columns: BTreeSet<String> = T::field_metadata()
+				.iter()
+				.map(|field| field.db_column_name().to_owned())
+				.collect();
+			if let Some(ref fields) = self.selected_fields {
+				for field in fields {
+					root_columns.insert(Self::database_column_for_field(field).to_owned());
+				}
+			}
+			for group_field in &self.group_by_fields {
+				if !group_field.contains('.') && !self.is_projection_alias(group_field) {
+					root_columns.insert(group_field.clone());
+				}
+			}
+			for order_field in &self.order_by_fields {
+				let field = order_field
+					.strip_prefix('-')
+					.unwrap_or(order_field.as_str());
+				if !field.contains('.') && !self.is_projection_alias(field) {
+					root_columns.insert(field.to_owned());
+				}
+			}
+			root_columns.extend(extra_root_columns);
+			for col in root_columns {
+				inner_stmt.column(ColumnRef::table_column(
+					Alias::new(table_alias),
+					Alias::new(col),
+				));
+			}
+			for (pos, rel) in related_operands.iter().enumerate() {
+				let rel_expr = StoredExpression::new(
+					ExpressionNode::RelatedColumn(rel.clone()),
+					JoinRequirements::from_relation_steps(rel.relation_steps.clone()),
+					None,
+				);
+				inner_stmt.expr_as(
+					compile_expression(&rel_expr, table_alias, &graph)?,
+					Alias::new(format!("__reinhardt_rel_{pos}")),
+				);
+			}
+		}
+
+		for (idx, scalar) in grouped_scalars.iter().enumerate() {
+			inner_stmt.expr_as(
+				compile_expression(scalar, table_alias, &graph)?,
+				Alias::new(format!("__reinhardt_grp_{idx}")),
+			);
+		}
+		if let Some(condition) = self.build_where_condition_for_backend(backend)? {
+			inner_stmt.cond_where(condition);
+		}
+
+		let empty_graph = RelationJoinGraph::new(T::table_name())
+			.with_root_alias_and_reserved_aliases(table_alias, std::iter::empty::<String>());
+		let mut stmt = Query::select();
+		stmt.from_subquery(inner_stmt, Alias::new(table_alias));
+		if self.distinct_enabled {
+			stmt.distinct();
+		}
+		if let Some(ref fields) = self.selected_fields {
+			for field in fields {
+				stmt.column(self.root_column_reference(field));
+			}
+		} else if !self.deferred_fields.is_empty() {
+			for field in T::field_metadata() {
+				if !self.deferred_fields.contains(&field.name) {
+					stmt.column(self.root_column_reference(field.db_column_name()));
+				}
+			}
+		} else if self.group_by_expressions.is_empty()
+			&& self.selected_expressions.is_empty()
+			&& self.typed_annotations.is_empty()
+			&& self.annotations.is_empty()
+			&& self.backend_annotations.is_empty()
+		{
+			if T::field_metadata().is_empty() {
+				stmt.column(ColumnRef::Asterisk);
+			} else {
+				for field in T::field_metadata() {
+					stmt.column(ColumnRef::table_column(
+						Alias::new(table_alias),
+						Alias::new(field.db_column_name()),
+					));
+				}
+			}
+		}
+
+		for (alias, expression) in &rewritten_selected {
+			stmt.expr_as(
+				compile_expression(expression, table_alias, &empty_graph)?,
+				Alias::new(alias),
+			);
+		}
+		for expression in &rewritten_annotations {
+			let alias = expression
+				.label
+				.as_deref()
+				.expect("typed annotations always retain their validated label");
+			stmt.expr_as(
+				compile_expression(expression, table_alias, &empty_graph)?,
+				Alias::new(alias),
+			);
+		}
+		self.apply_annotations_to_select(&mut stmt);
+
+		if self.has_aggregate_annotation() {
+			if let Some(fields) = &self.selected_fields {
+				for field in fields {
+					stmt.group_by_col(ColumnRef::table_column(
+						Alias::new(table_alias),
+						Alias::new(Self::database_column_for_field(field)),
+					));
+				}
+			} else if self.group_by_expressions.is_empty() {
+				for field in T::field_metadata() {
+					stmt.group_by_col(ColumnRef::table_column(
+						Alias::new(table_alias),
+						Alias::new(field.db_column_name()),
+					));
+				}
+			}
+		}
+		for group_field in &self.group_by_fields {
+			stmt.group_by_col(self.root_column_reference(group_field));
+		}
+		for idx in 0..grouped_scalars.len() {
+			stmt.group_by_col(ColumnRef::table_column(
+				Alias::new(table_alias),
+				Alias::new(format!("__reinhardt_grp_{idx}")),
+			));
+		}
+		for expression in &rewritten_havings {
+			stmt.and_having(compile_expression(expression, table_alias, &empty_graph)?);
+		}
+		for order_field in &self.order_by_fields {
+			let (field, order) = order_field
+				.strip_prefix('-')
+				.map_or((order_field.as_str(), Order::Asc), |field| {
+					(field, Order::Desc)
+				});
+			stmt.order_by_expr(Expr::col(self.root_column_reference(field)), order);
+		}
+		for (expression, order, nulls) in &rewritten_order_bys {
+			stmt.order_by_expr_with_nulls(
+				compile_expression(expression, table_alias, &empty_graph)?,
+				*order,
+				*nulls,
+			);
+		}
+		if include_empty_limit && self.empty_result {
+			stmt.limit(0);
+		} else if let Some(limit) = self.limit {
+			stmt.limit(limit as u64);
+		}
+		if let Some(offset) = self.offset {
+			stmt.offset(offset as u64);
+		}
+		if !include_empty_limit {
+			self.apply_select_for_update(&mut stmt);
+		}
+		Ok(stmt.to_owned())
+	}
+
 	fn apply_typed_annotation_grouping(
 		&self,
 		stmt: &mut SelectStatement,
@@ -2482,7 +2825,7 @@ where
 					Alias::new(Self::database_column_for_field(field)),
 				));
 			}
-		} else {
+		} else if self.group_by_expressions.is_empty() {
 			for field in T::field_metadata() {
 				stmt.group_by_col(ColumnRef::table_column(
 					Alias::new(self.root_alias()),
@@ -2492,25 +2835,7 @@ where
 		}
 
 		let graph = self.expression_relation_join_graph_for_query();
-		let scalar_expressions = StoredExpression::deduplicate(
-			self.selected_expressions
-				.iter()
-				.map(|(_, expression)| expression)
-				.chain(self.typed_annotations.iter())
-				.chain(
-					self.order_by_expressions
-						.iter()
-						.map(|ordering| &ordering.expression),
-				)
-				.flat_map(|expression| {
-					expression
-						.node
-						.scalar_grouping_nodes()
-						.into_iter()
-						.map(|node| StoredExpression::new(node, expression.joins.clone(), None))
-				})
-				.collect(),
-		);
+		let scalar_expressions = self.grouped_scalar_expressions();
 		for expression in scalar_expressions {
 			stmt.group_by_expr(compile_expression(&expression, self.root_alias(), &graph)?);
 		}
@@ -2530,6 +2855,7 @@ where
 		}
 		if self.has_aggregate_annotation()
 			&& self.selected_fields.is_none()
+			&& self.group_by_expressions.is_empty()
 			&& T::field_metadata().is_empty()
 		{
 			return Err(DatabaseError::new(
@@ -2591,6 +2917,7 @@ where
 			.any(|ordering| ordering.expression.node.contains_aggregate())
 			&& !self.has_aggregate_annotation()
 			&& self.group_by_fields.is_empty()
+			&& self.group_by_expressions.is_empty()
 		{
 			return Err(DatabaseError::new(
 				DatabaseErrorKind::Unsupported,
@@ -2601,6 +2928,7 @@ where
 		if self.has_typed_having()
 			&& !self.has_aggregate_annotation()
 			&& self.group_by_fields.is_empty()
+			&& self.group_by_expressions.is_empty()
 		{
 			return Err(DatabaseError::new(
 				DatabaseErrorKind::Unsupported,
@@ -2663,6 +2991,21 @@ where
 		Ok(())
 	}
 
+	fn apply_explicit_group_by_expressions(
+		&self,
+		stmt: &mut SelectStatement,
+	) -> reinhardt_core::exception::Result<()> {
+		if self.has_aggregate_annotation() || self.group_by_expressions.is_empty() {
+			return Ok(());
+		}
+		let graph = self.expression_relation_join_graph_for_query();
+		let unique = StoredExpression::deduplicate(self.group_by_expressions.clone());
+		for expression in &unique {
+			stmt.group_by_expr(compile_expression(expression, self.root_alias(), &graph)?);
+		}
+		Ok(())
+	}
+
 	fn apply_grouping_and_having(
 		&self,
 		stmt: &mut SelectStatement,
@@ -2670,6 +3013,7 @@ where
 		for group_field in &self.group_by_fields {
 			stmt.group_by_col(self.root_column_reference(group_field));
 		}
+		self.apply_explicit_group_by_expressions(stmt)?;
 
 		self.apply_typed_having(stmt)
 	}
@@ -2882,6 +3226,7 @@ where
 			&& !has_outer_join
 			&& !self.distinct_enabled
 			&& self.group_by_fields.is_empty()
+			&& self.group_by_expressions.is_empty()
 			&& !self.has_typed_having()
 			&& !self.has_raw_aggregate_projection()
 			&& !self.has_aggregate_annotation()
@@ -3282,6 +3627,7 @@ where
 			lateral_joins: super::lateral_join::LateralJoins::new(),
 			joins: Vec::new(),
 			group_by_fields: Vec::new(),
+			group_by_expressions: Vec::new(),
 			subquery_conditions: Vec::new(),
 			from_alias: None,
 			empty_result: false,
@@ -3694,6 +4040,7 @@ where
 			lateral_joins: super::lateral_join::LateralJoins::new(),
 			joins: Vec::new(),
 			group_by_fields: Vec::new(),
+			group_by_expressions: Vec::new(),
 			subquery_conditions: Vec::new(),
 			from_alias: Some(alias.to_string()),
 			empty_result,
@@ -4660,6 +5007,17 @@ where
 		self
 	}
 
+	/// Add a typed scalar expression to the `GROUP BY` clause.
+	///
+	/// Can be called repeatedly to group by multiple expressions (for example,
+	/// typed JSON key extractions combined with [`Self::select_expr`] and
+	/// [`Self::annotate`]).
+	pub fn group_by_expr<R>(mut self, expression: TypedExpression<T, R>) -> Self {
+		self.group_by_expressions
+			.push(expression.into_stored_expression(None));
+		self
+	}
+
 	/// Add a typed aggregate predicate to the `HAVING` clause.
 	///
 	/// Aggregate comparisons are lowered from the same structured expression
@@ -5120,6 +5478,7 @@ where
 			.iter()
 			.map(|(_, expression)| expression)
 			.chain(self.typed_annotations.iter())
+			.chain(self.group_by_expressions.iter())
 			.chain(self.typed_havings.iter())
 			.chain(
 				self.order_by_expressions
@@ -5600,13 +5959,14 @@ where
 			stmt.order_by_expr(Expr::col(self.root_column_reference(field)), order);
 		}
 		for ordering in &self.order_by_expressions {
-			stmt.order_by_expr(
+			stmt.order_by_expr_with_nulls(
 				compile_expression(
 					&ordering.expression,
 					self.root_alias(),
 					&self.expression_relation_join_graph_for_query(),
 				)?,
 				ordering.order,
+				ordering.nulls,
 			);
 		}
 		Ok(())
@@ -10231,73 +10591,87 @@ where
 		backend: crate::backends::types::DatabaseType,
 	) -> reinhardt_core::exception::Result<String> {
 		self.validate_selected_fields()?;
-		let mut stmt = if !self.has_select_related() {
-			// Simple SELECT without JOINs
-			let mut stmt = Query::select();
+		let grouped_scalars = self.grouped_scalar_expressions();
+		let mut stmt =
+			if !self.has_select_related() && Self::requires_grouped_subquery(&grouped_scalars) {
+				self.build_grouped_json_subquery_select_statement_for_backend(
+					backend,
+					&grouped_scalars,
+					true,
+				)?
+			} else if !self.has_select_related() {
+				// Simple SELECT without JOINs
+				let mut stmt = Query::select();
 
-			self.apply_model_from(&mut stmt);
+				self.apply_model_from(&mut stmt);
 
-			// Apply DISTINCT if enabled
-			if self.distinct_enabled {
-				stmt.distinct();
-			}
-
-			// Column selection considering selected_fields and deferred_fields
-			if let Some(ref fields) = self.selected_fields {
-				for field in fields {
-					stmt.column(self.root_column_reference(field));
+				// Apply DISTINCT if enabled
+				if self.distinct_enabled {
+					stmt.distinct();
 				}
-			} else if !self.deferred_fields.is_empty() {
-				let all_fields = T::field_metadata();
-				for field in all_fields {
-					if !self.deferred_fields.contains(&field.name) {
-						let col_ref = self.root_column_reference(&field.name);
-						stmt.column(col_ref);
+
+				// Column selection considering selected_fields and deferred_fields
+				if let Some(ref fields) = self.selected_fields {
+					for field in fields {
+						stmt.column(self.root_column_reference(field));
 					}
+				} else if !self.deferred_fields.is_empty() {
+					let all_fields = T::field_metadata();
+					for field in all_fields {
+						if !self.deferred_fields.contains(&field.name) {
+							let col_ref = self.root_column_reference(&field.name);
+							stmt.column(col_ref);
+						}
+					}
+				} else if self.group_by_expressions.is_empty()
+					|| (self.selected_expressions.is_empty()
+						&& self.typed_annotations.is_empty()
+						&& self.annotations.is_empty()
+						&& self.backend_annotations.is_empty())
+				{
+					self.add_default_select_columns(&mut stmt);
 				}
+				self.apply_typed_select_expressions(&mut stmt)?;
+
+				self.apply_relation_joins(&mut stmt);
+
+				self.apply_manual_joins(&mut stmt);
+
+				// Apply WHERE conditions
+				if let Some(cond) = self.build_where_condition_for_backend(backend)? {
+					stmt.cond_where(cond);
+				}
+				// Apply GROUP BY
+				for group_field in &self.group_by_fields {
+					stmt.group_by_col(self.root_column_reference(group_field));
+				}
+				self.apply_explicit_group_by_expressions(&mut stmt)?;
+				self.apply_typed_annotation_grouping(&mut stmt)?;
+
+				// Apply HAVING
+				self.apply_typed_having(&mut stmt)?;
+
+				self.apply_ordering(&mut stmt)?;
+
+				// Apply LIMIT/OFFSET
+				if self.empty_result {
+					stmt.limit(0);
+				} else if let Some(limit) = self.limit {
+					stmt.limit(limit as u64);
+				}
+				if let Some(offset) = self.offset {
+					stmt.offset(offset as u64);
+				}
+
+				stmt.to_owned()
 			} else {
-				self.add_default_select_columns(&mut stmt);
-			}
-			self.apply_typed_select_expressions(&mut stmt)?;
+				// SELECT with JOINs for select_related
+				self.select_related_query_with_condition(
+					self.build_where_condition_for_backend(backend)?,
+				)?
+			};
 
-			self.apply_relation_joins(&mut stmt);
-
-			self.apply_manual_joins(&mut stmt);
-
-			// Apply WHERE conditions
-			if let Some(cond) = self.build_where_condition_for_backend(backend)? {
-				stmt.cond_where(cond);
-			}
-			// Apply GROUP BY
-			for group_field in &self.group_by_fields {
-				stmt.group_by_col(self.root_column_reference(group_field));
-			}
-			self.apply_typed_annotation_grouping(&mut stmt)?;
-
-			// Apply HAVING
-			self.apply_typed_having(&mut stmt)?;
-
-			self.apply_ordering(&mut stmt)?;
-
-			// Apply LIMIT/OFFSET
-			if self.empty_result {
-				stmt.limit(0);
-			} else if let Some(limit) = self.limit {
-				stmt.limit(limit as u64);
-			}
-			if let Some(offset) = self.offset {
-				stmt.offset(offset as u64);
-			}
-
-			stmt.to_owned()
-		} else {
-			// SELECT with JOINs for select_related
-			self.select_related_query_with_condition(
-				self.build_where_condition_for_backend(backend)?,
-			)?
-		};
-
-		if !self.has_select_related() {
+		if !self.has_select_related() && !Self::requires_grouped_subquery(&grouped_scalars) {
 			self.apply_annotations_to_select(&mut stmt);
 		}
 
