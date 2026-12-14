@@ -98,7 +98,7 @@
 //! - **Scoped N+1 Detection**: Opt-in query shape detection for focused diagnostics and tests
 //! - **Typed JSON Key Lookups**: Parameterized `.key()` and `.index()` path lookups,
 //!   type-guarded scalar projections (`.as_text()`, `.as_f64()`, `.as_i64()`, `.as_bool()`,
-//!   `.as_timestamp()`), containment (`contains`), ordering with default `NULLS LAST`,
+//!   `.as_timestamp()`), containment (`json_contains`), ordering with default `NULLS LAST`,
 //!   and `QuerySet::group_by_expr` / typed aggregates across PostgreSQL, MySQL, and SQLite
 //! - **Plan-only Query Diagnostics**: Backend-aware `QuerySet::explain` with
 //!   typed formats and no data-executing options

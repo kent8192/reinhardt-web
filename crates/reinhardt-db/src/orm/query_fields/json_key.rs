@@ -36,7 +36,7 @@
 //!   `CASE WHEN jsonb_typeof(col #> $1::text[]) = 'boolean' THEN (col #>> $2::text[])::boolean END`
 //! - `.as_timestamp()`:
 //!   `CASE WHEN jsonb_typeof(col #> $1::text[]) = 'string' AND (col #>> $2::text[]) ~ '<rfc3339>' THEN (col #>> $3::text[])::timestamptz END`
-//! - `FieldRef::contains`:
+//! - `FieldRef::json_contains`:
 //!   `col @> $1::jsonb`
 //!
 //! For equality/containment over multiple keys, create a GIN index:
@@ -65,7 +65,7 @@
 //!   `CASE WHEN JSON_TYPE(JSON_EXTRACT(col, ?)) IN ('INTEGER', 'DOUBLE', 'DECIMAL') THEN CAST(JSON_UNQUOTE(JSON_EXTRACT(col, ?)) AS DOUBLE) END`
 //! - `.as_bool()`:
 //!   `CASE WHEN JSON_TYPE(JSON_EXTRACT(col, ?)) = 'BOOLEAN' THEN (JSON_EXTRACT(col, ?) = true) END`
-//! - `FieldRef::contains`:
+//! - `FieldRef::json_contains`:
 //!   `JSON_CONTAINS(col, ?)`
 //!
 //! MySQL supports generated columns and functional indexes for fixed paths (queries
@@ -89,7 +89,7 @@
 //!   `CASE WHEN json_type(col, ?) IN ('integer', 'real') THEN json_extract(col, ?) END`
 //! - `.as_bool()`:
 //!   `CASE WHEN json_type(col, ?) IN ('true', 'false') THEN json_extract(col, ?) END`
-//! - `FieldRef::contains`:
+//! - `FieldRef::json_contains`:
 //!   `CASE WHEN col IS NULL THEN NULL WHEN <per-leaf checks> THEN 1 ELSE 0 END`
 //!
 //! SQLite supports expression indexes for fixed literal paths (queries with bound
@@ -101,6 +101,17 @@
 //!          THEN json_extract(data, '$."kind"') END
 //! );
 //! ```
+//!
+//! ### SQLite JSONPath key limitation
+//!
+//! Bundled SQLite (`<= 3.46.0`) scans quoted `$."..."` path segments only up to
+//! the first `"` without handling `\"` escapes. Keys containing `"` without
+//! `.`, `[`, or a leading `"` (such as `a"b`) use unquoted `.key` syntax on
+//! SQLite and work identically across all backends; however, keys that combine
+//! `"` with a leading `"`, `.`, or `[` (such as `"quoted"`, `a."b`, or `a["b`)
+//! cannot be represented safely in SQLite `<= 3.46.0` and are rejected with
+//! `DatabaseErrorKind::Unsupported` instead of silently addressing a different
+//! key. PostgreSQL and MySQL accept all key names.
 //!
 //! # Examples
 //!
@@ -139,8 +150,10 @@
 //!     unsafe { FieldRef::from_generated_model_field_with_names("data", "data") };
 //!
 //! let predicate = data_field.key("amount").as_i64().gt(100_i64);
+//! let indexed = data_field.key("items").index(0).key("price").as_f64();
+//! let contains = data_field.json_contains(serde_json::json!({"kind": "invoice"}));
 //! let ordering = data_field.key("created_at").as_timestamp().desc();
-//! let _ = (predicate, ordering);
+//! let _ = (predicate, indexed, contains, ordering);
 //! ```
 
 use super::expression::node::{ExpressionNode, JoinRequirements};
@@ -175,6 +188,10 @@ impl<T: JsonStorage> JsonStorage for Option<T> {}
 /// A typed path of object keys and array indexes into a JSON column of model `M`.
 ///
 /// Constructed via [`FieldRef::key`](crate::orm::expressions::FieldRef::key).
+/// Keys are bound as parameters across PostgreSQL, MySQL, and SQLite. Because
+/// bundled SQLite (`<= 3.46.0`) cannot represent keys combining `"` with a
+/// leading `"`, `.`, or `[` in JSONPath syntax without misparsing, checked
+/// SQLite query builds reject those keys with `DatabaseErrorKind::Unsupported`.
 #[derive(Debug, Clone)]
 pub struct JsonKeyPath<M> {
 	target: ExpressionNode,
@@ -199,17 +216,19 @@ impl<M> JsonKeyPath<M> {
 
 	/// Append an object key segment to this JSON path.
 	///
-	/// Accepts any runtime key string without character restrictions; keys are
-	/// always bound as parameters rather than interpolated into SQL.
+	/// Accepts any runtime key string without character restrictions on
+	/// PostgreSQL and MySQL; keys are bound as parameters rather than
+	/// interpolated into SQL. SQLite rejects keys combining `"` with a leading
+	/// `"`, `.`, or `[` with `DatabaseErrorKind::Unsupported`.
 	#[must_use]
 	pub fn key(mut self, name: impl Into<String>) -> Self {
 		self.segments.push(JsonPathSegment::Key(name.into()));
 		self
 	}
 
-	/// Append a zero-based array index segment to this JSON path.
+	/// Append a non-negative zero-based array index segment to this JSON path.
 	#[must_use]
-	pub fn index(mut self, index: i64) -> Self {
+	pub fn index(mut self, index: usize) -> Self {
 		self.segments.push(JsonPathSegment::Index(index));
 		self
 	}
@@ -501,7 +520,7 @@ mod tests {
 	}
 
 	#[rstest]
-	fn field_ref_contains_supports_all_json_storage_types_and_preserves_string_filter() {
+	fn field_ref_json_contains_supports_all_json_storage_types_and_preserves_scalar_contains() {
 		// Arrange
 		let title_field = unit_field::<String>("title");
 		let value_field = unit_field::<serde_json::Value>("data");
@@ -511,13 +530,16 @@ mod tests {
 
 		// Act
 		let title_filter: crate::orm::query::Filter = title_field.contains("rust");
-		let value_pred: TypedPredicate<UnitDoc> = value_field.contains(json!({"kind": "a"}));
-		let opt_pred: TypedPredicate<UnitDoc> = opt_value_field.contains(json!({"kind": "b"}));
-		let json_pred: TypedPredicate<UnitDoc> = json_field.contains(json!({"kind": "c"}));
-		let jsonb_pred: TypedPredicate<UnitDoc> = jsonb_field.contains(json!({"kind": "d"}));
+		let legacy_json_filter: crate::orm::query::Filter =
+			value_field.contains(json!({"kind": "legacy"}));
+		let value_pred: TypedPredicate<UnitDoc> = value_field.json_contains(json!({"kind": "a"}));
+		let opt_pred: TypedPredicate<UnitDoc> = opt_value_field.json_contains(json!({"kind": "b"}));
+		let json_pred: TypedPredicate<UnitDoc> = json_field.json_contains(json!({"kind": "c"}));
+		let jsonb_pred: TypedPredicate<UnitDoc> = jsonb_field.json_contains(json!({"kind": "d"}));
 
 		// Assert
 		assert_eq!(title_filter.field, "title");
+		assert_eq!(legacy_json_filter.field, "data");
 		assert!(value_pred.expression.is_ok());
 		assert!(opt_pred.expression.is_ok());
 		assert!(json_pred.expression.is_ok());
@@ -721,11 +743,11 @@ mod tests {
 	}
 
 	#[rstest]
-	fn contains_array_validation_error_surfaces_on_query_compile() {
+	fn json_contains_array_validation_error_surfaces_on_query_compile() {
 		// Arrange
 		let data = unit_field::<serde_json::Value>("data");
 		let qs = crate::orm::query::QuerySet::<UnitDoc>::new()
-			.filter(data.contains(json!({"tags": ["a", "b"]})));
+			.filter(data.json_contains(json!({"tags": ["a", "b"]})));
 
 		// Act
 		let err = qs.to_sql().expect_err("array containment must fail");
@@ -734,6 +756,51 @@ mod tests {
 		assert!(matches!(
 			err,
 			reinhardt_core::exception::Error::Validation(_)
+		));
+	}
+
+	#[rstest]
+	#[case(r#""quoted""#)]
+	#[case(r#"a."b"#)]
+	#[case(r#"a["b"#)]
+	fn sqlite_checked_build_rejects_ambiguous_quoted_keys(#[case] key_name: &str) {
+		// Arrange
+		let data = unit_field::<serde_json::Value>("data");
+		let key_qs = crate::orm::query::QuerySet::<UnitDoc>::new()
+			.filter(data.key(key_name).as_text().eq("v"));
+		let contains_qs = crate::orm::query::QuerySet::<UnitDoc>::new()
+			.filter(data.json_contains(json!({key_name: "v"})));
+
+		// Act
+		let key_stmt = key_qs.build_select_statement().expect("AST builds");
+		let contains_stmt = contains_qs.build_select_statement().expect("AST builds");
+
+		// Assert
+		PostgresQueryBuilder
+			.build_select_checked(&key_stmt)
+			.expect("PG key");
+		MySqlQueryBuilder
+			.build_select_checked(&key_stmt)
+			.expect("MySQL key");
+		let key_err = SqliteQueryBuilder
+			.build_select_checked(&key_stmt)
+			.expect_err("SQLite key must reject");
+		let contains_err = SqliteQueryBuilder
+			.build_select_checked(&contains_stmt)
+			.expect_err("SQLite json_contains must reject");
+		assert!(matches!(
+			key_err,
+			reinhardt_query::QueryBuildError::UnsupportedBackendFeature {
+				backend: "SQLite",
+				..
+			}
+		));
+		assert!(matches!(
+			contains_err,
+			reinhardt_query::QueryBuildError::UnsupportedBackendFeature {
+				backend: "SQLite",
+				..
+			}
 		));
 	}
 }
