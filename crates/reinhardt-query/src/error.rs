@@ -1291,19 +1291,44 @@ fn validate_simple_expr(expr: &SimpleExpr, backend: &'static str) -> Result<(), 
 		| SimpleExpr::Cast(expression, _)
 		| SimpleExpr::Grouped(expression)
 		| SimpleExpr::TextCast(expression)
-		| SimpleExpr::SignedIntegerCast(expression)
-		| SimpleExpr::JsonExtract {
-			expr: expression, ..
+		| SimpleExpr::SignedIntegerCast(expression) => validate_simple_expr(expression, backend),
+		SimpleExpr::JsonExtract {
+			expr: expression,
+			path,
+			..
 		}
 		| SimpleExpr::JsonExists {
-			expr: expression, ..
+			expr: expression,
+			path,
 		}
 		| SimpleExpr::JsonIsNull {
-			expr: expression, ..
+			expr: expression,
+			path,
+		} => {
+			if backend == "SQLite" && crate::expr::has_unsupported_sqlite_json_path(path) {
+				return Err(unsupported(
+					"JSON key paths combining '\"' with a leading '\"', '.', or '['",
+					backend,
+				));
+			}
+			validate_simple_expr(expression, backend)
 		}
-		| SimpleExpr::JsonContains {
-			expr: expression, ..
-		} => validate_simple_expr(expression, backend),
+		SimpleExpr::JsonContains {
+			expr: expression,
+			entries,
+		} => {
+			if backend == "SQLite"
+				&& entries
+					.iter()
+					.any(|(path, _)| crate::expr::has_unsupported_sqlite_json_path(path))
+			{
+				return Err(unsupported(
+					"JSON key paths combining '\"' with a leading '\"', '.', or '['",
+					backend,
+				));
+			}
+			validate_simple_expr(expression, backend)
+		}
 		SimpleExpr::Regex {
 			expr: left,
 			pattern: right,

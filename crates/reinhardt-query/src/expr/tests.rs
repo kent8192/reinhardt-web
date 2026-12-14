@@ -619,3 +619,53 @@ fn test_sqlite_wraps_json_timestamp_comparisons_in_julianday() {
 		))))
 	);
 }
+
+#[rstest]
+#[case(r#""quoted""#)]
+#[case(r#"a."b"#)]
+#[case(r#"a["b"#)]
+fn test_sqlite_rejects_ambiguous_quoted_json_keys_while_postgres_and_mysql_accept(
+	#[case] key_name: &str,
+) {
+	let col = Box::new(Expr::col(("docs", "data")).into_simple_expr());
+	let path = vec![JsonPathSegment::Key(key_name.to_owned())];
+	let variants = vec![
+		SimpleExpr::JsonExtract {
+			expr: col.clone(),
+			path: path.clone(),
+			read_as: JsonReadType::Text,
+		},
+		SimpleExpr::JsonExists {
+			expr: col.clone(),
+			path: path.clone(),
+		},
+		SimpleExpr::JsonIsNull {
+			expr: col.clone(),
+			path: path.clone(),
+		},
+		SimpleExpr::JsonContains {
+			expr: col,
+			entries: vec![(path, crate::JsonContainsValue::String("v".into()))],
+		},
+	];
+
+	for expr in variants {
+		let stmt = Query::select().from("docs").and_where(expr).to_owned();
+		PostgresQueryBuilder
+			.build_select_checked(&stmt)
+			.expect("PostgreSQL supports arbitrary quoted JSON key names");
+		crate::MySqlQueryBuilder
+			.build_select_checked(&stmt)
+			.expect("MySQL supports arbitrary quoted JSON key names");
+		let sqlite_err = crate::SqliteQueryBuilder
+			.build_select_checked(&stmt)
+			.expect_err("SQLite must reject ambiguous quoted JSON keys");
+		assert_eq!(
+			sqlite_err,
+			crate::QueryBuildError::UnsupportedBackendFeature {
+				feature: "JSON key paths combining '\"' with a leading '\"', '.', or '['",
+				backend: "SQLite",
+			}
+		);
+	}
+}

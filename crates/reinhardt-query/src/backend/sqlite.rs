@@ -745,13 +745,13 @@ impl SqliteQueryBuilder {
 		for segment in segments {
 			match segment {
 				JsonPathSegment::Key(key) => {
+					assert!(
+						!crate::expr::is_unsupported_sqlite_json_key(key),
+						"SQLite cannot safely address JSON key combining '\"' with leading '\"', '.', or '['"
+					);
 					// SQLite <= 3.46 stops quoted member scanning at `"` without checking preceding
 					// backslashes. Unquoted `.key` avoids that when safe (no `.`, `[`, or leading `"`).
-					if key.contains('"')
-						&& !key.is_empty() && !key.starts_with('"')
-						&& !key.contains('.')
-						&& !key.contains('[')
-					{
+					if key.contains('"') {
 						path.push('.');
 						path.push_str(key);
 					} else {

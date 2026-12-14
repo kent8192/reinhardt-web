@@ -309,8 +309,8 @@ pub enum SimpleExpr {
 pub enum JsonPathSegment {
 	/// Object key segment.
 	Key(String),
-	/// Array element index segment.
-	Index(i64),
+	/// Non-negative zero-based array element index segment.
+	Index(usize),
 }
 
 /// Target SQL scalar type for type-guarded JSON extraction.
@@ -372,6 +372,16 @@ pub fn format_json_path(segments: &[JsonPathSegment]) -> String {
 		}
 	}
 	path
+}
+
+pub(crate) fn is_unsupported_sqlite_json_key(key: &str) -> bool {
+	key.contains('"') && (key.starts_with('"') || key.contains('.') || key.contains('['))
+}
+
+pub(crate) fn has_unsupported_sqlite_json_path(segments: &[JsonPathSegment]) -> bool {
+	segments.iter().any(
+		|segment| matches!(segment, JsonPathSegment::Key(key) if is_unsupported_sqlite_json_key(key)),
+	)
 }
 
 /// SQL keywords that can appear as constants.

@@ -26,6 +26,7 @@ pub use simple_expr::{
 	CaseStatement, JsonContainsValue, JsonPathSegment, JsonReadType, Keyword, SimpleExpr,
 	SubQueryOper, TemporalTimeZone, TemporalTruncKind, TemporalTruncOutput, format_json_path,
 };
+pub(crate) use simple_expr::{has_unsupported_sqlite_json_path, is_unsupported_sqlite_json_key};
 
 #[cfg(test)]
 mod tests;
