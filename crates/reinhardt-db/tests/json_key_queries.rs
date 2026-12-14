@@ -1105,8 +1105,264 @@ async fn run_matrix(fixture: BackendFixture) {
 		AggregateValue::DateTime(AggregateDateTime::Utc(dt)) if *dt == utc_noon
 	));
 
-	// 10. EXPLAIN / EXPLAIN QUERY PLAN probe (Phase 0 item 4)
-	run_explain_probe(&mut connection, backend).await;
+	// 10. Key vs. index container distinction & SQLite unquoted keys with backslashes/spaces
+	Box::pin(run_key_vs_index_and_backslash_checks(
+		&mut connection,
+		backend,
+		utc_noon,
+	))
+	.await;
+
+	// 11. EXPLAIN / EXPLAIN QUERY PLAN probe (Phase 0 item 4)
+	Box::pin(run_explain_probe(&mut connection, backend)).await;
+}
+
+async fn run_key_vs_index_and_backslash_checks(
+	connection: &mut DatabaseConnection,
+	backend: &str,
+	utc_noon: DateTime<Utc>,
+) {
+	let insert_extra_sql = match backend {
+		"postgres" => {
+			"INSERT INTO json_docs (id, category, data, typed_json) VALUES ($1, $2, $3, $4)"
+		}
+		"mysql" | "sqlite" => {
+			"INSERT INTO json_docs (id, category, data, typed_json) VALUES (?, ?, ?, ?)"
+		}
+		_ => unreachable!(),
+	};
+	for (id, cat, doc) in [
+		(
+			8_i64,
+			"edge_array",
+			json!(["arr_zero", 42, true, "2024-06-01T12:00:00Z"]),
+		),
+		(
+			9_i64,
+			"edge_object",
+			json!({
+				"0": "obj_zero",
+				"items": {"0": "nested_obj_zero"},
+				r#"a"\b"#: "v_bs",
+				r#"a"\\"#: "v_dbs",
+				r#"a"b\"#: "v_trail",
+				r#"a" b"#: "v_space",
+				"other": "trap"
+			}),
+		),
+		(10_i64, "edge_scalar", json!("scalar_root")),
+	] {
+		connection
+			.execute(
+				insert_extra_sql,
+				vec![
+					QueryValue::Int(id),
+					QueryValue::String(cat.to_owned()),
+					QueryValue::Json(Some(Box::new(doc))),
+					QueryValue::Json(Some(Box::new(json!({})))),
+				],
+			)
+			.await
+			.expect("extra edge row should insert");
+	}
+
+	let edge_scope = || QuerySet::<JsonDoc>::new().filter(JsonDoc::field_id().gte(8_i64));
+	// (a) .key("0") matches ONLY object member (row 9), never array row 8 or scalar row 10
+	assert_eq!(
+		query_ids(
+			edge_scope().filter(JsonDoc::field_data().key("0").exists()),
+			connection,
+			backend,
+			"edge key(0) exists matches only object",
+		)
+		.await,
+		vec![9],
+	);
+	assert_eq!(
+		query_ids(
+			edge_scope().filter(JsonDoc::field_data().key("0").is_json_null()),
+			connection,
+			backend,
+			"edge key(0) is_json_null empty",
+		)
+		.await,
+		Vec::<i64>::new(),
+	);
+	assert_eq!(
+		query_ids(
+			edge_scope().filter(JsonDoc::field_data().key("0").as_text().eq("obj_zero")),
+			connection,
+			backend,
+			"edge key(0) as_text eq",
+		)
+		.await,
+		vec![9],
+	);
+	assert_eq!(
+		query_ids(
+			edge_scope().filter(JsonDoc::field_data().key("0").as_text().is_null()),
+			connection,
+			backend,
+			"edge key(0) as_text is_null excludes object row 9",
+		)
+		.await,
+		vec![8, 10],
+	);
+	for (scenario, pred) in [
+		(
+			"edge key(0) as_i64 is_not_null",
+			JsonDoc::field_data().key("0").as_i64().is_not_null(),
+		),
+		(
+			"edge key(0) as_f64 is_not_null",
+			JsonDoc::field_data().key("0").as_f64().is_not_null(),
+		),
+		(
+			"edge key(0) as_bool is_not_null",
+			JsonDoc::field_data().key("0").as_bool().is_not_null(),
+		),
+		(
+			"edge key(0) as_timestamp is_not_null",
+			JsonDoc::field_data().key("0").as_timestamp().is_not_null(),
+		),
+	] {
+		assert_eq!(
+			query_ids(edge_scope().filter(pred), connection, backend, scenario).await,
+			Vec::<i64>::new(),
+		);
+	}
+
+	// (b) & (c) .index(0) matches ONLY array row 8, never object row 9 or scalar row 10
+	assert_eq!(
+		query_ids(
+			edge_scope().filter(JsonDoc::field_data().index(0).exists()),
+			connection,
+			backend,
+			"edge index(0) exists matches only array",
+		)
+		.await,
+		vec![8],
+	);
+	assert_eq!(
+		query_ids(
+			edge_scope().filter(JsonDoc::field_data().index(0).is_json_null()),
+			connection,
+			backend,
+			"edge index(0) is_json_null empty",
+		)
+		.await,
+		Vec::<i64>::new(),
+	);
+	assert_eq!(
+		query_ids(
+			edge_scope().filter(JsonDoc::field_data().index(0).as_text().eq("arr_zero")),
+			connection,
+			backend,
+			"edge index(0) as_text eq",
+		)
+		.await,
+		vec![8],
+	);
+	assert_eq!(
+		query_ids(
+			edge_scope().filter(JsonDoc::field_data().index(0).as_text().is_null()),
+			connection,
+			backend,
+			"edge index(0) as_text is_null includes object and scalar",
+		)
+		.await,
+		vec![9, 10],
+	);
+	for (scenario, pred, expected) in [
+		(
+			"edge index(1) as_i64",
+			JsonDoc::field_data().index(1).as_i64().eq(42_i64),
+			vec![8],
+		),
+		(
+			"edge index(1) as_f64",
+			JsonDoc::field_data().index(1).as_f64().eq(42.0_f64),
+			vec![8],
+		),
+		(
+			"edge index(2) as_bool",
+			JsonDoc::field_data().index(2).as_bool().eq(true),
+			vec![8],
+		),
+		(
+			"edge index(3) as_timestamp",
+			JsonDoc::field_data().index(3).as_timestamp().eq(utc_noon),
+			vec![8],
+		),
+		(
+			"nested object items with .index(0) does not exist",
+			JsonDoc::field_data().key("items").index(0).exists(),
+			Vec::new(),
+		),
+		(
+			"nested object items with .index(0).as_text() is null",
+			JsonDoc::field_data()
+				.key("items")
+				.index(0)
+				.as_text()
+				.is_not_null(),
+			Vec::new(),
+		),
+		(
+			"root non-array/non-int scalar index(0) as_i64 is null",
+			JsonDoc::field_data().index(0).as_i64().is_not_null(),
+			Vec::new(),
+		),
+		(
+			"root non-array/non-bool index(0) as_bool is null",
+			JsonDoc::field_data().index(0).as_bool().is_not_null(),
+			Vec::new(),
+		),
+		(
+			"root non-array/non-ts index(0) as_timestamp is null",
+			JsonDoc::field_data().index(0).as_timestamp().is_not_null(),
+			Vec::new(),
+		),
+	] {
+		assert_eq!(
+			query_ids(edge_scope().filter(pred), connection, backend, scenario).await,
+			expected,
+		);
+	}
+
+	// Item 2: SQLite unquoted keys with backslashes and spaces across all 3 backends
+	for (key_name, expected_val) in [
+		(r#"a"\b"#, "v_bs"),
+		(r#"a"\\"#, "v_dbs"),
+		(r#"a"b\"#, "v_trail"),
+		(r#"a" b"#, "v_space"),
+	] {
+		assert_eq!(
+			query_ids(
+				edge_scope().filter(
+					JsonDoc::field_data()
+						.key(key_name)
+						.as_text()
+						.eq(expected_val)
+				),
+				connection,
+				backend,
+				&format!("backslash/space key {key_name:?}"),
+			)
+			.await,
+			vec![9],
+		);
+		assert_eq!(
+			query_ids(
+				edge_scope().filter(JsonDoc::field_data().key(key_name).as_text().eq("trap")),
+				connection,
+				backend,
+				&format!("backslash/space key {key_name:?} must not read other key"),
+			)
+			.await,
+			Vec::<i64>::new(),
+		);
+	}
 }
 
 async fn run_explain_probe(connection: &mut DatabaseConnection, backend: &str) {
@@ -1122,7 +1378,7 @@ async fn run_explain_probe(connection: &mut DatabaseConnection, backend: &str) {
 				.expect("PG GIN index should create");
 			connection
 				.execute(
-					"CREATE INDEX idx_json_docs_kind_expr ON json_docs ((CASE WHEN jsonb_typeof(data #> ARRAY['kind']::text[]) = 'string' THEN data #>> ARRAY['kind']::text[] END))",
+					"CREATE INDEX idx_json_docs_kind_expr ON json_docs ((CASE WHEN jsonb_typeof(data) = 'object' AND jsonb_typeof(data #> ARRAY['kind']::text[]) = 'string' THEN data #>> ARRAY['kind']::text[] END))",
 					Vec::new(),
 				)
 				.await
@@ -1141,7 +1397,7 @@ async fn run_explain_probe(connection: &mut DatabaseConnection, backend: &str) {
 
 			let expr_bound_plan = connection
 				.query(
-					"EXPLAIN SELECT id FROM json_docs WHERE (CASE WHEN jsonb_typeof(data #> $1::text[]) = 'string' THEN data #>> $2::text[] END) = $3",
+					"EXPLAIN SELECT id FROM json_docs WHERE (CASE WHEN jsonb_typeof(data) = 'object' AND jsonb_typeof(data #> $1::text[]) = 'string' THEN data #>> $2::text[] END) = $3",
 					vec![
 						QueryValue::StringArray(vec!["kind".to_owned()]),
 						QueryValue::StringArray(vec!["kind".to_owned()]),
