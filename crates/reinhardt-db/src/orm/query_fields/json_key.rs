@@ -6,9 +6,15 @@
 //!
 //! # Missing keys vs. JSON `null` vs. type mismatches
 //!
+//! Object keys (`.key(name)`) only traverse JSON objects (`object`), and array
+//! indexes (`.index(idx)`) only traverse JSON arrays (`array`). Using
+//! `.key("0")` on an array, `.index(0)` on an object (even one with key `"0"`),
+//! or `.index(0)` on a scalar treats the step as a missing key across
+//! PostgreSQL, MySQL, and SQLite.
+//!
 //! Typed extraction methods (`.as_text()`, `.as_f64()`, `.as_i64()`, `.as_bool()`,
-//! `.as_timestamp()`) guard against mismatched JSON types at query time and yield
-//! SQL `NULL` for:
+//! `.as_timestamp()`) guard both container types at every path step and the
+//! target scalar type at query time, yielding SQL `NULL` for:
 //!
 //! - a missing key or out-of-bounds array index,
 //! - a JSON `null` value at the target path,
@@ -26,16 +32,20 @@
 //!
 //! ## PostgreSQL (`jsonb`)
 //!
+//! Every traversal checks `jsonb_typeof(col) = 'object'` (for `.key()`) or
+//! `'array'` (for `.index()`) at each prefix step so key `"0"` cannot match an
+//! array element and index `0` cannot match an object member:
+//!
 //! - `.as_text()`:
-//!   `CASE WHEN jsonb_typeof(col #> $1::text[]) = 'string' THEN col #>> $2::text[] END`
+//!   `CASE WHEN jsonb_typeof(col) = 'object' AND jsonb_typeof(col #> $1::text[]) = 'string' THEN col #>> $2::text[] END`
 //! - `.as_f64()`:
-//!   `CASE WHEN jsonb_typeof(col #> $1::text[]) = 'number' THEN (col #>> $2::text[])::double precision END`
+//!   `CASE WHEN jsonb_typeof(col) = 'object' AND jsonb_typeof(col #> $1::text[]) = 'number' THEN (col #>> $2::text[])::double precision END`
 //! - `.as_i64()`:
-//!   `CASE WHEN jsonb_typeof(col #> $1::text[]) = 'number' AND (col #>> $2::text[])::numeric = trunc((col #>> $3::text[])::numeric) AND (col #>> $4::text[])::numeric BETWEEN -9223372036854775808 AND 9223372036854775807 THEN (col #>> $5::text[])::numeric::bigint END`
+//!   `CASE WHEN jsonb_typeof(col) = 'object' AND jsonb_typeof(col #> $1::text[]) = 'number' AND (col #>> $2::text[])::numeric = trunc((col #>> $3::text[])::numeric) AND (col #>> $4::text[])::numeric BETWEEN -9223372036854775808 AND 9223372036854775807 THEN (col #>> $5::text[])::numeric::bigint END`
 //! - `.as_bool()`:
-//!   `CASE WHEN jsonb_typeof(col #> $1::text[]) = 'boolean' THEN (col #>> $2::text[])::boolean END`
+//!   `CASE WHEN jsonb_typeof(col) = 'object' AND jsonb_typeof(col #> $1::text[]) = 'boolean' THEN (col #>> $2::text[])::boolean END`
 //! - `.as_timestamp()`:
-//!   `CASE WHEN jsonb_typeof(col #> $1::text[]) = 'string' AND (col #>> $2::text[]) ~ '<rfc3339>' THEN (col #>> $3::text[])::timestamptz END`
+//!   `CASE WHEN jsonb_typeof(col) = 'object' AND jsonb_typeof(col #> $1::text[]) = 'string' AND (col #>> $2::text[]) ~ '<rfc3339>' THEN (col #>> $3::text[])::timestamptz END`
 //! - `FieldRef::json_contains`:
 //!   `col @> $1::jsonb`
 //!
@@ -52,19 +62,23 @@
 //!
 //! ```sql
 //! CREATE INDEX idx_docs_kind ON docs (
-//!     (CASE WHEN jsonb_typeof(data #> ARRAY['kind']::text[]) = 'string'
+//!     (CASE WHEN jsonb_typeof(data) = 'object'
+//!                AND jsonb_typeof(data #> ARRAY['kind']::text[]) = 'string'
 //!           THEN data #>> ARRAY['kind']::text[] END)
 //! );
 //! ```
 //!
 //! ## MySQL (`JSON`)
 //!
+//! Every step guards `JSON_TYPE(prefix) = 'OBJECT'` / `'ARRAY'` so MySQL does
+//! not autowrap objects or scalars when evaluating `$[n]` array paths:
+//!
 //! - `.as_text()`:
-//!   `CASE WHEN JSON_TYPE(JSON_EXTRACT(col, ?)) = 'STRING' THEN JSON_UNQUOTE(JSON_EXTRACT(col, ?)) COLLATE utf8mb4_bin END`
+//!   `CASE WHEN JSON_TYPE(col) = 'OBJECT' AND JSON_TYPE(JSON_EXTRACT(col, ?)) = 'STRING' THEN JSON_UNQUOTE(JSON_EXTRACT(col, ?)) COLLATE utf8mb4_bin END`
 //! - `.as_f64()`:
-//!   `CASE WHEN JSON_TYPE(JSON_EXTRACT(col, ?)) IN ('INTEGER', 'DOUBLE', 'DECIMAL') THEN CAST(JSON_UNQUOTE(JSON_EXTRACT(col, ?)) AS DOUBLE) END`
+//!   `CASE WHEN JSON_TYPE(col) = 'OBJECT' AND JSON_TYPE(JSON_EXTRACT(col, ?)) IN ('INTEGER', 'DOUBLE', 'DECIMAL') THEN CAST(JSON_UNQUOTE(JSON_EXTRACT(col, ?)) AS DOUBLE) END`
 //! - `.as_bool()`:
-//!   `CASE WHEN JSON_TYPE(JSON_EXTRACT(col, ?)) = 'BOOLEAN' THEN (JSON_EXTRACT(col, ?) = true) END`
+//!   `CASE WHEN JSON_TYPE(col) = 'OBJECT' AND JSON_TYPE(JSON_EXTRACT(col, ?)) = 'BOOLEAN' THEN (JSON_EXTRACT(col, ?) = true) END`
 //! - `FieldRef::json_contains`:
 //!   `JSON_CONTAINS(col, ?)`
 //!
@@ -75,7 +89,8 @@
 //! ALTER TABLE docs
 //!     ADD COLUMN kind VARCHAR(255) COLLATE utf8mb4_bin
 //!     GENERATED ALWAYS AS (
-//!         CASE WHEN JSON_TYPE(JSON_EXTRACT(data, '$.kind')) = 'STRING'
+//!         CASE WHEN JSON_TYPE(data) = 'OBJECT'
+//!                   AND JSON_TYPE(JSON_EXTRACT(data, '$.kind')) = 'STRING'
 //!              THEN JSON_UNQUOTE(JSON_EXTRACT(data, '$.kind')) COLLATE utf8mb4_bin END
 //!     ) VIRTUAL,
 //!     ADD INDEX idx_docs_kind (kind);
@@ -187,11 +202,15 @@ impl<T: JsonStorage> JsonStorage for Option<T> {}
 
 /// A typed path of object keys and array indexes into a JSON column of model `M`.
 ///
-/// Constructed via [`FieldRef::key`](crate::orm::expressions::FieldRef::key).
-/// Keys are bound as parameters across PostgreSQL, MySQL, and SQLite. Because
-/// bundled SQLite (`<= 3.46.0`) cannot represent keys combining `"` with a
-/// leading `"`, `.`, or `[` in JSONPath syntax without misparsing, checked
-/// SQLite query builds reject those keys with `DatabaseErrorKind::Unsupported`.
+/// Constructed via [`FieldRef::key`](crate::orm::expressions::FieldRef::key) or
+/// [`FieldRef::index`](crate::orm::expressions::FieldRef::index). Key segments
+/// match only JSON object members and index segments match only JSON array
+/// elements; mismatched container kinds evaluate as missing across PostgreSQL,
+/// MySQL, and SQLite. Keys are bound as parameters across PostgreSQL, MySQL, and
+/// SQLite. Because bundled SQLite (`<= 3.46.0`) cannot represent keys combining
+/// `"` with a leading `"`, `.`, or `[` in JSONPath syntax without misparsing,
+/// checked SQLite query builds reject those keys with
+/// `DatabaseErrorKind::Unsupported`.
 #[derive(Debug, Clone)]
 pub struct JsonKeyPath<M> {
 	target: ExpressionNode,
@@ -210,6 +229,19 @@ impl<M> JsonKeyPath<M> {
 			target,
 			joins,
 			segments: vec![JsonPathSegment::Key(first_key.into())],
+			marker: PhantomData,
+		}
+	}
+
+	pub(crate) fn from_index(
+		target: ExpressionNode,
+		joins: JoinRequirements,
+		index: usize,
+	) -> Self {
+		Self {
+			target,
+			joins,
+			segments: vec![JsonPathSegment::Index(index)],
 			marker: PhantomData,
 		}
 	}

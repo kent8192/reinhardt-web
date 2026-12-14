@@ -1214,6 +1214,25 @@ where
 		)
 	}
 
+	/// Start a typed JSON path at a non-negative zero-based array index on this column.
+	///
+	/// Matches only when the root JSON value is an array. See
+	/// [`JsonKeyPath`](crate::orm::query_fields::JsonKeyPath) for details.
+	pub fn index(&self, index: usize) -> crate::orm::query_fields::JsonKeyPath<M> {
+		let target = crate::orm::query_fields::expression::node::ExpressionNode::RootColumn(
+			crate::orm::query_fields::expression::node::RootColumnOperand {
+				logical_name: self.logical_name.to_owned(),
+				physical_column: self.column_name.to_owned(),
+				storage_kind: crate::orm::field_codec::DatabaseStorageKind::Json,
+			},
+		);
+		crate::orm::query_fields::JsonKeyPath::from_index(
+			target,
+			crate::orm::query_fields::expression::node::JoinRequirements::default(),
+			index,
+		)
+	}
+
 	/// Build a parameterized JSON containment predicate on this JSON/JSONB column.
 	///
 	/// Accepts a JSON object whose leaves are scalars (nested objects are
