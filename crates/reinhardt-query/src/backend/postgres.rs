@@ -1236,6 +1236,32 @@ impl PostgresQueryBuilder {
 		writer.push("::text[]");
 	}
 
+	fn write_json_container_guards(
+		&self,
+		writer: &mut SqlWriter,
+		expr: &SimpleExpr,
+		path: &[JsonPathSegment],
+		unquoted: bool,
+	) {
+		for (idx, segment) in path.iter().enumerate() {
+			if idx > 0 {
+				writer.push(" AND ");
+			}
+			writer.push("jsonb_typeof(");
+			if idx == 0 {
+				self.write_json_target(writer, expr, unquoted);
+			} else {
+				self.write_json_path_traversal(writer, expr, &path[..idx], false, unquoted);
+			}
+			writer.push(") = '");
+			writer.push(match segment {
+				JsonPathSegment::Key(_) => "object",
+				JsonPathSegment::Index(_) => "array",
+			});
+			writer.push("'");
+		}
+	}
+
 	fn write_json_extract(
 		&self,
 		writer: &mut SqlWriter,
@@ -1244,7 +1270,12 @@ impl PostgresQueryBuilder {
 		read_as: JsonReadType,
 		unquoted: bool,
 	) {
-		writer.push("CASE WHEN jsonb_typeof(");
+		writer.push("CASE WHEN ");
+		if !path.is_empty() {
+			self.write_json_container_guards(writer, expr, path, unquoted);
+			writer.push(" AND ");
+		}
+		writer.push("jsonb_typeof(");
 		self.write_json_path_traversal(writer, expr, path, false, unquoted);
 		match read_as {
 			JsonReadType::Text => {
@@ -1293,9 +1324,17 @@ impl PostgresQueryBuilder {
 		path: &[JsonPathSegment],
 		unquoted: bool,
 	) {
-		writer.push("(");
-		self.write_json_path_traversal(writer, expr, path, false, unquoted);
-		writer.push(") IS NOT NULL");
+		if path.is_empty() {
+			writer.push("(");
+			self.write_json_target(writer, expr, unquoted);
+			writer.push(") IS NOT NULL");
+		} else {
+			writer.push("CASE WHEN ");
+			self.write_json_container_guards(writer, expr, path, unquoted);
+			writer.push(" THEN (");
+			self.write_json_path_traversal(writer, expr, path, false, unquoted);
+			writer.push(") IS NOT NULL ELSE FALSE END");
+		}
 	}
 
 	fn write_json_is_null(
@@ -1305,9 +1344,17 @@ impl PostgresQueryBuilder {
 		path: &[JsonPathSegment],
 		unquoted: bool,
 	) {
-		writer.push("jsonb_typeof(");
-		self.write_json_path_traversal(writer, expr, path, false, unquoted);
-		writer.push(") = 'null'");
+		if path.is_empty() {
+			writer.push("jsonb_typeof(");
+			self.write_json_target(writer, expr, unquoted);
+			writer.push(") = 'null'");
+		} else {
+			writer.push("(");
+			self.write_json_container_guards(writer, expr, path, unquoted);
+			writer.push(" AND jsonb_typeof(");
+			self.write_json_path_traversal(writer, expr, path, false, unquoted);
+			writer.push(") = 'null')");
+		}
 	}
 
 	fn write_json_contains(

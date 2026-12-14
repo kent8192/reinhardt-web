@@ -443,12 +443,12 @@ fn test_json_extract_renders_type_guarded_sql_with_bound_paths() {
 	// Assert
 	assert_eq!(
 		pg_sql,
-		r#"SELECT CASE WHEN jsonb_typeof("docs"."data" #> $1::text[]) = 'number' THEN ("docs"."data" #>> $2::text[])::double precision END FROM "docs""#
+		r#"SELECT CASE WHEN jsonb_typeof("docs"."data") = 'object' AND jsonb_typeof("docs"."data" #> $1::text[]) = 'number' THEN ("docs"."data" #>> $2::text[])::double precision END FROM "docs""#
 	);
 	assert_eq!(pg_values.0.len(), 2);
 	assert_eq!(
 		mysql_sql,
-		"SELECT CASE WHEN JSON_TYPE(JSON_EXTRACT(`docs`.`data`, ?)) IN ('INTEGER', 'DOUBLE', 'DECIMAL') THEN CAST(JSON_UNQUOTE(JSON_EXTRACT(`docs`.`data`, ?)) AS DOUBLE) END FROM `docs`"
+		"SELECT CASE WHEN JSON_TYPE(`docs`.`data`) = 'OBJECT' AND JSON_TYPE(JSON_EXTRACT(`docs`.`data`, ?)) IN ('INTEGER', 'DOUBLE', 'DECIMAL') THEN CAST(JSON_UNQUOTE(JSON_EXTRACT(`docs`.`data`, ?)) AS DOUBLE) END FROM `docs`"
 	);
 	assert_eq!(
 		mysql_values.0,
@@ -492,11 +492,11 @@ fn test_json_exists_and_is_null_render_across_backends() {
 	// Assert
 	assert_eq!(
 		pg_exists,
-		r#"SELECT * FROM "docs" WHERE ("docs"."data" #> $1::text[]) IS NOT NULL"#
+		r#"SELECT * FROM "docs" WHERE CASE WHEN jsonb_typeof("docs"."data") = 'object' THEN ("docs"."data" #> $1::text[]) IS NOT NULL ELSE FALSE END"#
 	);
 	assert_eq!(
 		mysql_exists,
-		"SELECT * FROM `docs` WHERE JSON_EXTRACT(`docs`.`data`, ?) IS NOT NULL"
+		"SELECT * FROM `docs` WHERE CASE WHEN JSON_TYPE(`docs`.`data`) = 'OBJECT' THEN JSON_EXTRACT(`docs`.`data`, ?) IS NOT NULL ELSE FALSE END"
 	);
 	assert_eq!(
 		sqlite_exists,
@@ -504,11 +504,11 @@ fn test_json_exists_and_is_null_render_across_backends() {
 	);
 	assert_eq!(
 		pg_null,
-		r#"SELECT * FROM "docs" WHERE jsonb_typeof("docs"."data" #> $1::text[]) = 'null'"#
+		r#"SELECT * FROM "docs" WHERE (jsonb_typeof("docs"."data") = 'object' AND jsonb_typeof("docs"."data" #> $1::text[]) = 'null')"#
 	);
 	assert_eq!(
 		mysql_null,
-		"SELECT * FROM `docs` WHERE JSON_TYPE(JSON_EXTRACT(`docs`.`data`, ?)) = 'NULL'"
+		"SELECT * FROM `docs` WHERE (JSON_TYPE(`docs`.`data`) = 'OBJECT' AND JSON_TYPE(JSON_EXTRACT(`docs`.`data`, ?)) = 'NULL')"
 	);
 	assert_eq!(
 		sqlite_null,
@@ -714,4 +714,45 @@ fn test_sqlite_unchecked_builders_do_not_panic_and_emit_malformed_path(#[case] k
 	assert!(select_values.0.contains(&malformed));
 	assert!(update_values.0.contains(&malformed));
 	assert!(delete_values.0.contains(&malformed));
+}
+
+#[rstest]
+fn test_nested_key_and_index_container_guards() {
+	// Arrange
+	let expr = SimpleExpr::JsonExtract {
+		expr: Box::new(Expr::col(("docs", "data")).into_simple_expr()),
+		path: vec![
+			JsonPathSegment::Key("items".into()),
+			JsonPathSegment::Index(0),
+			JsonPathSegment::Key("price".into()),
+		],
+		read_as: JsonReadType::Int64,
+	};
+	let stmt = Query::select().expr(expr).from("docs").to_owned();
+
+	// Act
+	let (pg_sql, _) = stmt.build(PostgresQueryBuilder);
+	let (mysql_sql, _) = stmt.build(crate::MySqlQueryBuilder);
+
+	// Assert
+	assert!(
+		pg_sql.contains(
+			r#"jsonb_typeof("docs"."data") = 'object' AND jsonb_typeof("docs"."data" #> $1::text[]) = 'array' AND jsonb_typeof("docs"."data" #> $2::text[]) = 'object' AND jsonb_typeof("docs"."data" #> $3::text[]) = 'number'"#
+		),
+		"pg_sql: {pg_sql}"
+	);
+	assert!(
+		mysql_sql.contains(
+			"JSON_TYPE(`docs`.`data`) = 'OBJECT' AND JSON_TYPE(JSON_EXTRACT(`docs`.`data`, ?)) = 'ARRAY' AND JSON_TYPE(JSON_EXTRACT(`docs`.`data`, ?)) = 'OBJECT' AND JSON_TYPE(JSON_EXTRACT(`docs`.`data`, ?)) = 'INTEGER'"
+		),
+		"mysql_sql: {mysql_sql}"
+	);
+	assert!(
+		mysql_sql.contains(
+			"WHEN JSON_TYPE(`docs`.`data`) = 'OBJECT' AND JSON_TYPE(JSON_EXTRACT(`docs`.`data`, ?)) = 'ARRAY' AND JSON_TYPE(JSON_EXTRACT(`docs`.`data`, ?)) = 'OBJECT' AND JSON_TYPE(JSON_EXTRACT(`docs`.`data`, ?)) IN ('INTEGER', 'DOUBLE', 'DECIMAL')"
+		) || mysql_sql.contains(
+			"WHEN JSON_TYPE(`docs`.`data`) = 'OBJECT' AND JSON_TYPE(JSON_EXTRACT(`docs`.`data`, ?)) = 'ARRAY' AND JSON_TYPE(JSON_EXTRACT(`docs`.`data`, ?)) = 'OBJECT' AND JSON_TYPE(JSON_EXTRACT(`docs`.`data`, ?)) IN ('DOUBLE', 'DECIMAL')"
+		),
+		"mysql_sql second Int64 WHEN branch must also guard container types: {mysql_sql}"
+	);
 }

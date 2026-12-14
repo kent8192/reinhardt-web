@@ -702,13 +702,29 @@ impl MySqlQueryBuilder {
 				read_as,
 			} => self.write_json_extract(writer, expr, path, *read_as),
 			SimpleExpr::JsonExists { expr, path } => {
-				self.write_json_extract_fn(writer, expr, path);
-				writer.push(" IS NOT NULL");
+				if path.is_empty() {
+					self.write_simple_expr(writer, expr);
+					writer.push(" IS NOT NULL");
+				} else {
+					writer.push("CASE WHEN ");
+					self.write_json_container_guards(writer, expr, path);
+					writer.push(" THEN ");
+					self.write_json_extract_fn(writer, expr, path);
+					writer.push(" IS NOT NULL ELSE FALSE END");
+				}
 			}
 			SimpleExpr::JsonIsNull { expr, path } => {
-				writer.push("JSON_TYPE(");
-				self.write_json_extract_fn(writer, expr, path);
-				writer.push(") = 'NULL'");
+				if path.is_empty() {
+					writer.push("JSON_TYPE(");
+					self.write_simple_expr(writer, expr);
+					writer.push(") = 'NULL'");
+				} else {
+					writer.push("(");
+					self.write_json_container_guards(writer, expr, path);
+					writer.push(" AND JSON_TYPE(");
+					self.write_json_extract_fn(writer, expr, path);
+					writer.push(") = 'NULL')");
+				}
 			}
 			SimpleExpr::JsonContains { expr, entries } => {
 				writer.push("JSON_CONTAINS(");
@@ -768,6 +784,31 @@ impl MySqlQueryBuilder {
 		writer.push(")");
 	}
 
+	fn write_json_container_guards(
+		&self,
+		writer: &mut SqlWriter,
+		expr: &SimpleExpr,
+		path: &[JsonPathSegment],
+	) {
+		for (idx, segment) in path.iter().enumerate() {
+			if idx > 0 {
+				writer.push(" AND ");
+			}
+			writer.push("JSON_TYPE(");
+			if idx == 0 {
+				self.write_simple_expr(writer, expr);
+			} else {
+				self.write_json_extract_fn(writer, expr, &path[..idx]);
+			}
+			writer.push(") = '");
+			writer.push(match segment {
+				JsonPathSegment::Key(_) => "OBJECT",
+				JsonPathSegment::Index(_) => "ARRAY",
+			});
+			writer.push("'");
+		}
+	}
+
 	fn write_json_extract(
 		&self,
 		writer: &mut SqlWriter,
@@ -775,7 +816,12 @@ impl MySqlQueryBuilder {
 		path: &[JsonPathSegment],
 		read_as: JsonReadType,
 	) {
-		writer.push("CASE WHEN JSON_TYPE(");
+		writer.push("CASE WHEN ");
+		if !path.is_empty() {
+			self.write_json_container_guards(writer, expr, path);
+			writer.push(" AND ");
+		}
+		writer.push("JSON_TYPE(");
 		self.write_json_extract_fn(writer, expr, path);
 		match read_as {
 			JsonReadType::Text => {
@@ -791,7 +837,12 @@ impl MySqlQueryBuilder {
 			JsonReadType::Int64 => {
 				writer.push(") = 'INTEGER' THEN CAST(");
 				self.write_json_unquote_fn(writer, expr, path);
-				writer.push(" AS SIGNED) WHEN JSON_TYPE(");
+				writer.push(" AS SIGNED) WHEN ");
+				if !path.is_empty() {
+					self.write_json_container_guards(writer, expr, path);
+					writer.push(" AND ");
+				}
+				writer.push("JSON_TYPE(");
 				self.write_json_extract_fn(writer, expr, path);
 				writer.push(") IN ('DOUBLE', 'DECIMAL') AND CAST(");
 				self.write_json_unquote_fn(writer, expr, path);
