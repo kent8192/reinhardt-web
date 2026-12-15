@@ -30,7 +30,13 @@
 //! Key paths and comparison values are always bound as query parameters (`$1::text[]`
 //! on PostgreSQL; JSONPath string `?` on MySQL and SQLite), never interpolated into SQL.
 //!
-//! ## PostgreSQL (`jsonb`)
+//! ## PostgreSQL (`jsonb` and `json`)
+//!
+//! In the expressions below, `col` is the JSON operand cast to `jsonb`
+//! (`data::jsonb`), so `json` columns work with the `jsonb_*` functions and
+//! `@>`. PostgreSQL drops the cast on a `jsonb` column, so the index
+//! definitions below still match. A path binds as a text value holding a
+//! `text[]` literal, such as `'{"kind"}'`, which every driver can send.
 //!
 //! Every traversal checks `jsonb_typeof(col) = 'object'` (for `.key()`) or
 //! `'array'` (for `.index()`) at each prefix step so key `"0"` cannot match an
@@ -39,7 +45,7 @@
 //! - `.as_text()`:
 //!   `CASE WHEN jsonb_typeof(col) = 'object' AND jsonb_typeof(col #> $1::text[]) = 'string' THEN col #>> $2::text[] END`
 //! - `.as_f64()`:
-//!   `CASE WHEN jsonb_typeof(col) = 'object' AND jsonb_typeof(col #> $1::text[]) = 'number' THEN (col #>> $2::text[])::double precision END`
+//!   `CASE WHEN jsonb_typeof(col) = 'object' AND jsonb_typeof(col #> $1::text[]) = 'number' AND <magnitude within the normal double precision range> THEN (col #>> $2::text[])::double precision END`
 //! - `.as_i64()`:
 //!   `CASE WHEN jsonb_typeof(col) = 'object' AND jsonb_typeof(col #> $1::text[]) = 'number' AND (col #>> $2::text[])::numeric = trunc((col #>> $3::text[])::numeric) AND (col #>> $4::text[])::numeric BETWEEN -9223372036854775808 AND 9223372036854775807 THEN (col #>> $5::text[])::numeric::bigint END`
 //! - `.as_bool()`:
@@ -76,7 +82,7 @@
 //! - `.as_text()`:
 //!   `CASE WHEN JSON_TYPE(col) = 'OBJECT' AND JSON_TYPE(JSON_EXTRACT(col, ?)) = 'STRING' THEN JSON_UNQUOTE(JSON_EXTRACT(col, ?)) COLLATE utf8mb4_bin END`
 //! - `.as_f64()`:
-//!   `CASE WHEN JSON_TYPE(col) = 'OBJECT' AND JSON_TYPE(JSON_EXTRACT(col, ?)) IN ('INTEGER', 'DOUBLE', 'DECIMAL') THEN CAST(JSON_UNQUOTE(JSON_EXTRACT(col, ?)) AS DOUBLE) END`
+//!   `CASE WHEN JSON_TYPE(col) = 'OBJECT' AND JSON_TYPE(JSON_EXTRACT(col, ?)) IN ('INTEGER', 'UNSIGNED INTEGER', 'DOUBLE', 'DECIMAL') THEN CAST(JSON_UNQUOTE(JSON_EXTRACT(col, ?)) AS DOUBLE) END`
 //! - `.as_bool()`:
 //!   `CASE WHEN JSON_TYPE(col) = 'OBJECT' AND JSON_TYPE(JSON_EXTRACT(col, ?)) = 'BOOLEAN' THEN (JSON_EXTRACT(col, ?) = true) END`
 //! - `FieldRef::json_contains`:
@@ -106,6 +112,11 @@
 //!   `CASE WHEN json_type(col, ?) IN ('true', 'false') THEN json_extract(col, ?) END`
 //! - `FieldRef::json_contains`:
 //!   `CASE WHEN col IS NULL THEN NULL WHEN <per-leaf checks> THEN 1 ELSE 0 END`
+//!
+//! `.as_timestamp()` normalizes through SQLite's date functions, which keep
+//! millisecond precision: fractional seconds beyond three digits are
+//! truncated, so two values that differ only in microseconds compare equal on
+//! SQLite but not on PostgreSQL or MySQL.
 //!
 //! SQLite supports expression indexes for fixed literal paths (queries with bound
 //! JSONPath parameters `?` require a literal path to use the expression index):
@@ -298,7 +309,9 @@ impl<M> JsonKeyPath<M> {
 	/// Read this JSON path as a 64-bit floating-point scalar (`f64`).
 	///
 	/// Non-numeric JSON values, JSON `null`, missing keys, and SQL `NULL`
-	/// columns yield SQL `NULL`.
+	/// columns yield SQL `NULL`. On PostgreSQL, whose `jsonb` numbers are
+	/// arbitrary-precision, a number outside the normal `f64` range also
+	/// yields SQL `NULL` instead of failing the query.
 	pub fn as_f64(self) -> TypedExpression<M, f64, ScalarKind> {
 		self.extract(JsonReadType::Float64)
 	}
@@ -324,7 +337,8 @@ impl<M> JsonKeyPath<M> {
 	///
 	/// Only JSON strings matching RFC 3339 (`YYYY-MM-DDTHH:MM:SS[.frac](Z|±HH:MM)`)
 	/// with valid calendar dates are accepted and normalized to UTC; all other
-	/// values yield SQL `NULL`.
+	/// values yield SQL `NULL`. SQLite keeps millisecond precision only; see the
+	/// module documentation.
 	pub fn as_timestamp(self) -> TypedExpression<M, DateTime<Utc>, ScalarKind> {
 		self.extract(JsonReadType::Timestamp)
 	}
@@ -455,10 +469,11 @@ mod tests {
 		assert!(!pg_sql.contains("a'b") && !pg_sql.contains("$.x") && !pg_sql.contains("a.b"));
 		assert!(!mysql_sql.contains("a'b") && !mysql_sql.contains("$.x"));
 		assert!(!sqlite_sql.contains("a'b") && !sqlite_sql.contains("$.x"));
+		let escaped_key = key_name.replace('\\', "\\\\").replace('"', "\\\"");
+		let expected_path = format!("{{\"{escaped_key}\"}}");
 		assert!(matches!(
 			pg_values.0.first(),
-			Some(reinhardt_query::Value::Array(_, Some(items)))
-				if matches!(items.first(), Some(reinhardt_query::Value::String(Some(s))) if s.as_str() == key_name)
+			Some(reinhardt_query::Value::String(Some(s))) if s.as_str() == expected_path
 		));
 		assert!(matches!(
 			mysql_values.0.last(),
@@ -770,8 +785,9 @@ mod tests {
 			),
 			"sql: {sql}"
 		);
-		// 2 path params in inner kind + 2 in inner tier + 2 in outer SUM = 6
-		assert_eq!(values.0.len(), 6);
+		// 2 path params in inner kind + 2 in inner tier + 5 in the outer SUM,
+		// whose f64 read also checks the PostgreSQL double precision range = 9
+		assert_eq!(values.0.len(), 9);
 	}
 
 	#[rstest]
@@ -834,5 +850,60 @@ mod tests {
 				..
 			}
 		));
+	}
+
+	#[rstest]
+	fn grouped_json_query_keeps_composite_key_distinct_rejection() {
+		// Arrange: grouping by a JSON key moves related columns into a derived
+		// table, which must not hide the composite-key DISTINCT rejection.
+		let step = crate::orm::relations::RelationStep {
+			name: "lines".into(),
+			source_table: "unit_docs".into(),
+			target_table: "unit_lines".into(),
+			source_column: "id".into(),
+			target_column: "doc_id".into(),
+			default_join_kind: crate::orm::relations::RelationJoinKind::Inner,
+			multiplicity: crate::orm::relations::RelationMultiplicity::Multiple,
+		};
+		let distinct_lines = ExpressionNode::Aggregate {
+			operation: crate::orm::query_fields::expression::operand::AggregateOperation::Count,
+			operand: Box::new(ExpressionNode::RelatedColumn(
+				crate::orm::query_fields::expression::node::RelatedColumnOperand {
+					relation_steps: vec![step.clone()],
+					terminal_column: "doc_id".to_owned(),
+					storage_kind: DatabaseStorageKind::I64,
+					composite_primary_key: true,
+				},
+			)),
+			distinct: true,
+			output_kind: None,
+		};
+		let count = TypedExpression::<
+			UnitDoc,
+			i64,
+			crate::orm::query_fields::expression::AggregateKind,
+		>::from_parts(
+			distinct_lines,
+			JoinRequirements::from_relation_steps(vec![step]),
+		);
+		let kind = unit_field::<serde_json::Value>("data")
+			.key("kind")
+			.as_text();
+		let qs = crate::orm::query::QuerySet::<UnitDoc>::new()
+			.group_by_expr(kind.clone())
+			.select_expr("kind", kind)
+			.annotate(count.label("line_count").expect("valid label"))
+			.expect("valid annotation");
+
+		// Act
+		let error = qs
+			.build_select_statement()
+			.expect_err("composite-key DISTINCT must be rejected");
+
+		// Assert
+		assert_eq!(
+			error.database_error().expect("database error").message(),
+			"COUNT(DISTINCT relation) does not support composite primary keys on PostgreSQL, MySQL, and SQLite"
+		);
 	}
 }

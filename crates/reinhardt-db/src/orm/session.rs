@@ -4124,6 +4124,27 @@ mod tests {
 	}
 
 	#[rstest]
+	fn postgres_json_key_path_binds_through_any_text_codecs() {
+		// Arrange: the JSON path parameter is created while rendering, after
+		// the Any value mapping, so it must already be a text value.
+		let mut statement = RQuery::select();
+		statement.column("id").from("docs").and_where(
+			SimpleExpr::JsonExtract {
+				expr: Box::new(Expr::col("data").into_simple_expr()),
+				path: vec![reinhardt_query::JsonPathSegment::Key("kind".into())],
+				read_as: reinhardt_query::JsonReadType::Text,
+			}
+			.eq("invoice"),
+		);
+
+		// Act
+		let prepared = prepare_any_select(&statement, DbBackend::Postgres);
+
+		// Assert
+		assert!(prepared.is_ok(), "{:?}", prepared.err());
+	}
+
+	#[rstest]
 	fn postgres_temporal_and_uuid_parameters_are_structural() {
 		// Arrange
 		let date = chrono::NaiveDate::from_ymd_opt(2026, 7, 18).unwrap();

@@ -347,9 +347,17 @@ where
 	}
 }
 
+/// Text lookups on a scalar string expression.
+///
+/// `contains`, `startswith`, and `endswith` compile to `LIKE`, so their case
+/// sensitivity is the backend's: case-sensitive on PostgreSQL; on MySQL it
+/// follows the operand's collation (JSON key text uses `utf8mb4_bin`, so it is
+/// case-sensitive); on SQLite `LIKE` ignores ASCII case. This matches the
+/// ORM's other `LIKE` lookups. On PostgreSQL and MySQL, [`Self::regex`] is
+/// case-sensitive regardless of collation.
 impl<M> TypedExpression<M, String, ScalarKind> {
-	/// Case-sensitive substring match (`LIKE '%value%' ESCAPE '\'`), escaping
-	/// `%`, `_`, and `\` in `value`.
+	/// Substring match (`LIKE '%value%' ESCAPE '\'`), escaping `%`, `_`, and
+	/// `\` in `value`. See the impl docs for case sensitivity per backend.
 	pub fn contains(self, value: impl AsRef<str>) -> TypedPredicate<M> {
 		self.like_lookup(format!("%{}%", escape_like_literal(value.as_ref())), false)
 	}
@@ -360,8 +368,8 @@ impl<M> TypedExpression<M, String, ScalarKind> {
 		self.like_lookup(format!("%{}%", escape_like_literal(value.as_ref())), true)
 	}
 
-	/// Case-sensitive prefix match (`LIKE 'value%' ESCAPE '\'`), escaping `%`,
-	/// `_`, and `\` in `value`.
+	/// Prefix match (`LIKE 'value%' ESCAPE '\'`), escaping `%`, `_`, and `\`
+	/// in `value`. See the impl docs for case sensitivity per backend.
 	pub fn startswith(self, value: impl AsRef<str>) -> TypedPredicate<M> {
 		self.like_lookup(format!("{}%", escape_like_literal(value.as_ref())), false)
 	}
@@ -371,8 +379,8 @@ impl<M> TypedExpression<M, String, ScalarKind> {
 		self.like_lookup(format!("{}%", escape_like_literal(value.as_ref())), true)
 	}
 
-	/// Case-sensitive suffix match (`LIKE '%value' ESCAPE '\'`), escaping `%`,
-	/// `_`, and `\` in `value`.
+	/// Suffix match (`LIKE '%value' ESCAPE '\'`), escaping `%`, `_`, and `\`
+	/// in `value`. See the impl docs for case sensitivity per backend.
 	pub fn endswith(self, value: impl AsRef<str>) -> TypedPredicate<M> {
 		self.like_lookup(format!("%{}", escape_like_literal(value.as_ref())), false)
 	}

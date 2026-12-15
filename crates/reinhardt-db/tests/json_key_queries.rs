@@ -220,7 +220,10 @@ async fn seed_data(connection: &DatabaseConnection, backend: &str) {
 				"": "empty",
 				"\"quoted\"": "quoted_val",
 				"a.\"b": "dot_q_val",
-				"a[\"b": "brk_q_val"
+				"a[\"b": "brk_q_val",
+				"a\nb": "nl",
+				"leap": "2024-02-29T00:00:00Z",
+				"big": 9_223_372_036_854_775_808_u64
 			})),
 			json!({"tag": "rust", "priority": 1}),
 		),
@@ -233,7 +236,9 @@ async fn seed_data(connection: &DatabaseConnection, backend: &str) {
 				"qty": 1.0,
 				"flag": false,
 				"ts": "2024-06-01T14:00:00+02:00",
-				"meta": {"tier": "silver", "note": null, "empty": {}}
+				"meta": {"tier": "silver", "note": null, "empty": {}},
+				"leap": "2023-02-29T00:00:00Z",
+				"big": i64::MAX
 			})),
 			json!({"tag": "orm", "priority": 2}),
 		),
@@ -246,7 +251,8 @@ async fn seed_data(connection: &DatabaseConnection, backend: &str) {
 				"qty": 1.5,
 				"flag": "true",
 				"ts": "2024-02-30T00:00:00Z",
-				"meta": {"tier": null}
+				"meta": {"tier": null},
+				"leap": "2024-2024-02-29T00:00:00Z"
 			})),
 			json!({"tag": "rust", "priority": 3}),
 		),
@@ -270,7 +276,8 @@ async fn seed_data(connection: &DatabaseConnection, backend: &str) {
 				"amount": 50.0,
 				"qty": "1",
 				"flag": 1,
-				"ts": "not-a-date"
+				"ts": "not-a-date",
+				"leap": "2000-02-29T00:00:00Z"
 			})),
 			json!({"tag": "special", "priority": 5}),
 		),
@@ -551,6 +558,9 @@ async fn run_matrix(fixture: BackendFixture) {
 		.await,
 		vec![3, 4, 5, 6, 7],
 	);
+	// Leap days, integers beyond i64, control-character keys, plain `json`
+	// columns, and out-of-range numbers.
+	Box::pin(run_scalar_edge_checks(&mut connection, backend)).await;
 
 	// 3. Nested object path & array index
 	assert_eq!(
@@ -779,6 +789,27 @@ async fn run_matrix(fixture: BackendFixture) {
 		.await,
 		vec![5],
 	);
+	// LIKE case sensitivity is the backend's: JSON key text is case-sensitive on
+	// PostgreSQL and MySQL (utf8mb4_bin), while SQLite's LIKE ignores ASCII case.
+	assert_eq!(
+		query_ids(
+			QuerySet::<JsonDoc>::new().filter(
+				JsonDoc::field_data()
+					.key("kind")
+					.as_text()
+					.contains("invoice")
+			),
+			&mut connection,
+			backend,
+			"contains case sensitivity",
+		)
+		.await,
+		if backend == "sqlite" {
+			vec![1, 2]
+		} else {
+			vec![1]
+		},
+	);
 	assert_eq!(
 		query_ids(
 			QuerySet::<JsonDoc>::new().filter(
@@ -954,6 +985,29 @@ async fn run_matrix(fixture: BackendFixture) {
 		.await,
 		vec![2],
 	);
+	// A candidate object or scalar does not match inside a stored array.
+	assert_eq!(
+		query_ids(
+			QuerySet::<JsonDoc>::new()
+				.filter(JsonDoc::field_data().json_contains(json!({"items": {"price": 100}}))),
+			&mut connection,
+			backend,
+			"json_contains object does not match array element",
+		)
+		.await,
+		Vec::<i64>::new(),
+	);
+	assert_eq!(
+		query_ids(
+			QuerySet::<JsonDoc>::new()
+				.filter(JsonDoc::field_data().json_contains(json!({"meta": {"tags": "a"}}))),
+			&mut connection,
+			backend,
+			"json_contains scalar does not match array element",
+		)
+		.await,
+		Vec::<i64>::new(),
+	);
 	let invalid_contains = QuerySet::<JsonDoc>::new()
 		.filter(JsonDoc::field_data().json_contains(json!({"tags": ["a"]})))
 		.all_with_db(&mut connection)
@@ -1045,6 +1099,9 @@ async fn run_matrix(fixture: BackendFixture) {
 		"{backend} group_by_expr summary"
 	);
 
+	// 8b/8c. Model-shaped JSON annotations and HAVING on timestamp aggregates.
+	Box::pin(run_grouping_edge_checks(&mut connection, backend, utc_noon)).await;
+
 	// 9. Terminal aggregates: count, sum, avg, min, max
 	let agg = QuerySet::<JsonDoc>::new()
 		.aggregate_with_db(
@@ -1115,6 +1172,199 @@ async fn run_matrix(fixture: BackendFixture) {
 
 	// 11. EXPLAIN / EXPLAIN QUERY PLAN probe (Phase 0 item 4)
 	Box::pin(run_explain_probe(&mut connection, backend)).await;
+}
+
+async fn run_grouping_edge_checks(
+	connection: &mut DatabaseConnection,
+	backend: &str,
+	utc_noon: DateTime<Utc>,
+) {
+	// 8b. A JSON key scalar annotation plus an aggregate, without an explicit
+	// GROUP BY, keeps rows model-shaped.
+	assert_eq!(
+		query_ids(
+			QuerySet::<JsonDoc>::new()
+				.annotate(label(
+					JsonDoc::field_data().key("kind").as_text(),
+					"kind_label",
+				))
+				.expect("annotate JSON key")
+				.annotate(label(func::count_all(), "row_count"))
+				.expect("annotate count_all"),
+			connection,
+			backend,
+			"JSON key annotation with aggregate stays model-shaped",
+		)
+		.await,
+		vec![1, 2, 3, 4, 5, 6, 7],
+	);
+
+	// 8c. HAVING on MAX of a timestamp compares instants, not strings.
+	let ts_groups = QuerySet::<JsonDoc>::new()
+		.filter(JsonDoc::field_data().key("kind").as_text().is_not_null())
+		.group_by_expr(JsonDoc::field_data().key("kind").as_text())
+		.select_expr("kind", JsonDoc::field_data().key("kind").as_text())
+		.annotate(label(
+			func::max(JsonDoc::field_data().key("ts").as_timestamp()),
+			"ts_max",
+		))
+		.expect("annotate max timestamp")
+		.having(func::max(JsonDoc::field_data().key("ts").as_timestamp()).eq(utc_noon))
+		.rows_with_db(connection)
+		.await
+		.unwrap_or_else(|err| panic!("{backend} HAVING max timestamp failed: {err}"));
+	let mut ts_kinds: Vec<String> = ts_groups
+		.iter()
+		.map(|row| row.get::<String>("kind").expect("kind string"))
+		.collect();
+	ts_kinds.sort();
+	assert_eq!(
+		ts_kinds,
+		vec!["Invoice".to_owned(), "invoice".to_owned()],
+		"{backend} HAVING max(ts) = utc_noon"
+	);
+}
+
+async fn run_scalar_edge_checks(connection: &mut DatabaseConnection, backend: &str) {
+	// Feb 29 is valid only in leap years, and the year appears once.
+	assert_eq!(
+		query_ids(
+			QuerySet::<JsonDoc>::new().filter(
+				JsonDoc::field_data()
+					.key("leap")
+					.as_timestamp()
+					.is_not_null()
+			),
+			connection,
+			backend,
+			"as_timestamp() accepts Feb 29 only in leap years",
+		)
+		.await,
+		vec![1, 5],
+	);
+
+	// Integers outside i64 read as NULL through as_i64 but stay numbers for as_f64.
+	assert_eq!(
+		query_ids(
+			QuerySet::<JsonDoc>::new()
+				.filter(JsonDoc::field_data().key("big").as_i64().is_not_null()),
+			connection,
+			backend,
+			"as_i64() rejects integers above i64::MAX",
+		)
+		.await,
+		vec![2],
+	);
+	assert_eq!(
+		query_ids(
+			QuerySet::<JsonDoc>::new()
+				.filter(JsonDoc::field_data().key("big").as_i64().eq(i64::MAX)),
+			connection,
+			backend,
+			"as_i64() reads i64::MAX",
+		)
+		.await,
+		vec![2],
+	);
+	assert_eq!(
+		query_ids(
+			QuerySet::<JsonDoc>::new()
+				.filter(JsonDoc::field_data().key("big").as_f64().is_not_null()),
+			connection,
+			backend,
+			"as_f64() reads integers beyond i64",
+		)
+		.await,
+		vec![1, 2],
+	);
+
+	// A key containing a control character is addressable on every backend.
+	assert_eq!(
+		query_ids(
+			QuerySet::<JsonDoc>::new().filter(JsonDoc::field_data().key("a\nb").as_text().eq("nl")),
+			connection,
+			backend,
+			"key with a newline",
+		)
+		.await,
+		vec![1],
+	);
+
+	// Plain `json` columns, which `FieldType::Json` migrations create on
+	// PostgreSQL, use the same typed lookups and containment.
+	if backend == "postgres" {
+		connection
+			.execute(
+				"ALTER TABLE json_docs ALTER COLUMN typed_json TYPE json",
+				Vec::new(),
+			)
+			.await
+			.expect("typed_json should convert to json");
+	}
+	assert_eq!(
+		query_ids(
+			QuerySet::<JsonDoc>::new()
+				.filter(JsonDoc::field_typed_json().key("tag").as_text().eq("rust")),
+			connection,
+			backend,
+			"typed key lookup on Json<T> field",
+		)
+		.await,
+		vec![1, 3],
+	);
+	assert_eq!(
+		query_ids(
+			QuerySet::<JsonDoc>::new()
+				.filter(JsonDoc::field_typed_json().json_contains(json!({"tag": "orm"}))),
+			connection,
+			backend,
+			"json_contains on Json<T> field",
+		)
+		.await,
+		vec![2],
+	);
+	if backend == "postgres" {
+		// Later grouping scenarios GROUP BY every model column, and `json` has
+		// no equality operator.
+		connection
+			.execute(
+				"ALTER TABLE json_docs ALTER COLUMN typed_json TYPE jsonb",
+				Vec::new(),
+			)
+			.await
+			.expect("typed_json should convert back to jsonb");
+	}
+
+	if backend == "postgres" {
+		// jsonb keeps numbers beyond f64; as_f64 reads them as NULL instead of
+		// failing the whole query.
+		connection
+			.execute(
+				r#"UPDATE json_docs SET data = data || '{"huge": 1e309}'::jsonb WHERE id = 1"#,
+				Vec::new(),
+			)
+			.await
+			.expect("huge number should store in jsonb");
+		// Select only `id`: `serde_json::Value` cannot decode 1e309.
+		let mut huge_ids: Vec<i64> = QuerySet::<JsonDoc>::new()
+			.only(&["id"])
+			.filter(JsonDoc::field_data().key("huge").as_f64().is_null())
+			.rows_with_db(connection)
+			.await
+			.unwrap_or_else(|err| panic!("{backend} out-of-range as_f64 failed: {err}"))
+			.iter()
+			.map(|row| row.get::<i64>("id").expect("id"))
+			.collect();
+		huge_ids.sort_unstable();
+		assert_eq!(huge_ids, vec![1, 2, 3, 4, 5, 6, 7]);
+		connection
+			.execute(
+				"UPDATE json_docs SET data = data - 'huge' WHERE id = 1",
+				Vec::new(),
+			)
+			.await
+			.expect("huge number should be removed");
+	}
 }
 
 async fn run_key_vs_index_and_backslash_checks(

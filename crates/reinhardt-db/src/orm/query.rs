@@ -2540,6 +2540,22 @@ where
 
 		let graph = self.expression_relation_join_graph_for_query();
 		let table_alias = self.root_alias();
+		// Rewriting replaces related columns with subquery columns and drops
+		// their metadata, such as a composite primary key under DISTINCT.
+		// Compile the original expressions first so the same checks apply.
+		for expression in self
+			.selected_expressions
+			.iter()
+			.map(|(_, expression)| expression)
+			.chain(self.typed_annotations.iter())
+			.chain(self.typed_havings.iter())
+			.chain(
+				self.order_by_expressions
+					.iter()
+					.map(|ordering| &ordering.expression),
+			) {
+			compile_expression(expression, table_alias, &graph)?;
+		}
 		let has_joins = !graph.is_empty() || !self.joins.is_empty();
 		let mut related_operands: Vec<RelatedColumnOperand> = Vec::new();
 		let mut extra_root_columns: BTreeSet<String> = BTreeSet::new();
@@ -2716,11 +2732,13 @@ where
 				}
 			}
 		} else if self.group_by_expressions.is_empty()
-			&& self.selected_expressions.is_empty()
-			&& self.typed_annotations.is_empty()
-			&& self.annotations.is_empty()
-			&& self.backend_annotations.is_empty()
+			|| (self.selected_expressions.is_empty()
+				&& self.typed_annotations.is_empty()
+				&& self.annotations.is_empty()
+				&& self.backend_annotations.is_empty())
 		{
+			// Same rule as the flat path in `build_select_statement_for_backend`:
+			// without an explicit GROUP BY the rows stay model-shaped.
 			if T::field_metadata().is_empty() {
 				stmt.column(ColumnRef::Asterisk);
 			} else {
@@ -2969,6 +2987,7 @@ where
 			paths.extend(
 				self.typed_havings
 					.iter()
+					.chain(self.group_by_expressions.iter())
 					.flat_map(|expression| expression.joins.paths.iter())
 					.filter(|path| {
 						path.iter().any(|step| {
@@ -16954,6 +16973,57 @@ mod tests {
 			.to_sql()
 			.expect_err("independent selected relation paths must be rejected");
 
+		assert_eq!(
+			error.database_kind(),
+			Some(reinhardt_core::exception::DatabaseErrorKind::Unsupported)
+		);
+	}
+
+	#[test]
+	fn typed_aggregate_rejects_group_by_expression_cross_multiplication() {
+		// Arrange
+		let projects = unsafe {
+			// SAFETY: the steps come from the generated TestUserProjects descriptor.
+			crate::orm::relations::RelationPath::<
+				TestUser,
+				TestProject,
+				crate::orm::relations::GeneratedRelationPath,
+			>::from_generated_steps(
+				<TestUserProjects as crate::orm::relations::RelationDescriptor>::steps()
+			)
+		};
+		let tags = unsafe {
+			// SAFETY: the steps come from the generated TestUserTags descriptor.
+			crate::orm::relations::RelationPath::<
+				TestUser,
+				TestTag,
+				crate::orm::relations::GeneratedRelationPath,
+			>::from_generated_steps(
+				<TestUserTags as crate::orm::relations::RelationDescriptor>::steps()
+			)
+		};
+		let tag_name = tags.field(unsafe {
+			// SAFETY: `name` is a persisted TestTag field in this query fixture.
+			crate::orm::expressions::FieldRef::<
+				TestTag,
+				String,
+				crate::orm::expressions::GeneratedModelField,
+			>::from_model_field("name")
+		});
+
+		// Act
+		let error = QuerySet::<TestUser>::new()
+			.annotate(
+				crate::orm::func::count(projects)
+					.label("project_count")
+					.expect("valid aggregate label"),
+			)
+			.expect("aggregate annotation should compile")
+			.group_by_expr(tag_name.into_expression())
+			.to_sql()
+			.expect_err("independent GROUP BY relation paths must be rejected");
+
+		// Assert
 		assert_eq!(
 			error.database_kind(),
 			Some(reinhardt_core::exception::DatabaseErrorKind::Unsupported)
