@@ -7,6 +7,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.0-alpha.24](https://github.com/kent8192/reinhardt-web/compare/reinhardt-web@v0.4.0-alpha.23...reinhardt-web@v0.4.0-alpha.24) - 2026-12-15
+
+### Fixed
+
+- *(ci)* build wasm-bindgen-cli from source on main
+- *(ci)* retry DTO schema fixture after offline dependency resolution
+- *(test)* retry the facade binary-model consumer after offline cache misses
+- *(test)* retry the REST scaffold routing consumer after offline cache misses
+- *(deps)* restore removed feature edges as empty features
+- *(test)* build non-ASCII User-Agent header from bytes for http 1.6
+- *(ci)* allow pre-0.101 windows-registry, windows-result, and windows-strings duplicates
+- *(query)* align JSON key reads and containment across backends
+- *(db)* keep grouped JSON queries model-shaped and validated
+
+### Maintenance
+
+- *(sync)* merge main into develop/0.4.0
+- merge develop/0.4.0 to pick up CI drift fixes
+
+### Testing
+
+- *(pages)* update multipart alias UI expectation for serde 1.0.230
+
 ## [0.4.0-alpha.23](https://github.com/kent8192/reinhardt-web/compare/reinhardt-web@v0.4.0-alpha.22...reinhardt-web@v0.4.0-alpha.23) - 2026-11-28
 
 ### Documentation

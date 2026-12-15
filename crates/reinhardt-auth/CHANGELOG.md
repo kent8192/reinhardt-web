@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.0-alpha.24](https://github.com/kent8192/reinhardt-web/compare/reinhardt-auth@v0.4.0-alpha.23...reinhardt-auth@v0.4.0-alpha.24) - 2026-12-15
+
+### Maintenance
+
+- *(sync)* merge main into develop/0.4.0
+
 ## [0.4.0-alpha.23](https://github.com/kent8192/reinhardt-web/compare/reinhardt-auth@v0.4.0-alpha.22...reinhardt-auth@v0.4.0-alpha.23) - 2026-11-28
 
 ### Added
