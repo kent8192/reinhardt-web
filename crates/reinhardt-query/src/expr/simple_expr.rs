@@ -361,6 +361,11 @@ pub fn format_json_path(segments: &[JsonPathSegment]) -> String {
 					match ch {
 						'\\' => path.push_str("\\\\"),
 						'"' => path.push_str("\\\""),
+						// MySQL parses a quoted member as a JSON string, which
+						// cannot hold raw control characters.
+						c if u32::from(c) < 0x20 => {
+							let _ = write!(path, "\\u{:04x}", u32::from(c));
+						}
 						_ => path.push(ch),
 					}
 				}

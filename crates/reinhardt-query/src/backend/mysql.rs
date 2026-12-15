@@ -727,7 +727,25 @@ impl MySqlQueryBuilder {
 				}
 			}
 			SimpleExpr::JsonContains { expr, entries } => {
-				writer.push("JSON_CONTAINS(");
+				// MySQL's JSON_CONTAINS also matches a candidate object or
+				// scalar inside a stored array. PostgreSQL's `@>` and the SQLite
+				// rendering do not, so require objects along every candidate
+				// path and a non-array value at each leaf.
+				writer.push("(JSON_TYPE(");
+				self.write_simple_expr(writer, expr);
+				writer.push(") = 'OBJECT'");
+				for (path, _) in entries {
+					if path.len() > 1 {
+						writer.push(" AND ");
+						self.write_json_container_guards(writer, expr, path);
+					}
+					if !path.is_empty() {
+						writer.push(" AND JSON_TYPE(");
+						self.write_json_extract_fn(writer, expr, path);
+						writer.push(") <> 'ARRAY'");
+					}
+				}
+				writer.push(" AND JSON_CONTAINS(");
 				self.write_simple_expr(writer, expr);
 				writer.push(", ");
 				let doc_value = super::json_contains_document_value(entries);
@@ -739,7 +757,7 @@ impl MySqlQueryBuilder {
 				if needs_cast {
 					writer.push(" AS JSON)");
 				}
-				writer.push(")");
+				writer.push("))");
 			}
 			SimpleExpr::Regex {
 				expr,
@@ -830,12 +848,25 @@ impl MySqlQueryBuilder {
 				writer.push(" COLLATE utf8mb4_bin");
 			}
 			JsonReadType::Float64 => {
-				writer.push(") IN ('INTEGER', 'DOUBLE', 'DECIMAL') THEN CAST(");
+				writer.push(") IN ('INTEGER', 'UNSIGNED INTEGER', 'DOUBLE', 'DECIMAL') THEN CAST(");
 				self.write_json_unquote_fn(writer, expr, path);
 				writer.push(" AS DOUBLE)");
 			}
 			JsonReadType::Int64 => {
 				writer.push(") = 'INTEGER' THEN CAST(");
+				self.write_json_unquote_fn(writer, expr, path);
+				writer.push(" AS SIGNED) WHEN ");
+				// MySQL may store a non-negative integer as UNSIGNED INTEGER even
+				// when it fits in i64.
+				if !path.is_empty() {
+					self.write_json_container_guards(writer, expr, path);
+					writer.push(" AND ");
+				}
+				writer.push("JSON_TYPE(");
+				self.write_json_extract_fn(writer, expr, path);
+				writer.push(") = 'UNSIGNED INTEGER' AND CAST(");
+				self.write_json_unquote_fn(writer, expr, path);
+				writer.push(" AS UNSIGNED) <= 9223372036854775807 THEN CAST(");
 				self.write_json_unquote_fn(writer, expr, path);
 				writer.push(" AS SIGNED) WHEN ");
 				if !path.is_empty() {

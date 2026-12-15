@@ -702,6 +702,20 @@ impl SqliteQueryBuilder {
 				..
 			} => true,
 			SimpleExpr::Grouped(inner) => Self::is_json_timestamp_expr(inner),
+			// MIN and MAX return one of their inputs, so the result is still a
+			// timestamp that needs `julianday()` when compared.
+			SimpleExpr::FunctionCall(name, args) if args.len() == 1 => {
+				let mut function = String::new();
+				name.unquoted(&mut function);
+				(function.eq_ignore_ascii_case("MIN") || function.eq_ignore_ascii_case("MAX"))
+					&& Self::is_json_timestamp_expr(&args[0])
+			}
+			// `func::min(..).distinct()` wraps its operand as `DISTINCT ?`.
+			SimpleExpr::CustomWithExpr(template, args)
+				if template == "DISTINCT ?" && args.len() == 1 =>
+			{
+				Self::is_json_timestamp_expr(&args[0])
+			}
 			_ => false,
 		}
 	}
@@ -798,7 +812,11 @@ impl SqliteQueryBuilder {
 				self.write_json_fn(writer, "json_extract", expr, path);
 			}
 			JsonReadType::Int64 => {
-				writer.push(" = 'integer' THEN ");
+				// `json_type` reports `integer` for any integer literal, but
+				// `json_extract` returns REAL for one outside the i64 range.
+				writer.push(" = 'integer' AND typeof(");
+				self.write_json_fn(writer, "json_extract", expr, path);
+				writer.push(") = 'integer' THEN ");
 				self.write_json_fn(writer, "json_extract", expr, path);
 				writer.push(" WHEN ");
 				self.write_json_fn(writer, "json_type", expr, path);

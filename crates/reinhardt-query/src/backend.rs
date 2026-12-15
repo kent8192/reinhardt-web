@@ -250,7 +250,10 @@ fn write_grouped_operand(
 
 /// Shared regex validating RFC 3339 timestamps (`YYYY-MM-DDTHH:MM:SS[.frac](Z|±HH:MM)`),
 /// including calendar month lengths and leap-year Feb 29 validation.
-pub(crate) const RFC3339_TIMESTAMP_REGEX: &str = "^[0-9]{4}-(((0[13578]|1[02])-(0[1-9]|[12][0-9]|3[01]))|((0[469]|11)-(0[1-9]|[12][0-9]|30))|(02-(0[1-9]|1[0-9]|2[0-8]))|(((([0-9]{2})(0[48]|[2468][048]|[13579][26]))|(([02468][048]|[13579][26])00))-02-29))[Tt]([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]([.][0-9]+)?([Zz]|[+-]([01][0-9]|2[0-3]):[0-5][0-9])$";
+///
+/// The year is matched once per alternative: ordinary dates take any `YYYY`,
+/// while Feb 29 takes only a leap year.
+pub(crate) const RFC3339_TIMESTAMP_REGEX: &str = "^(([0-9]{4}-(((0[13578]|1[02])-(0[1-9]|[12][0-9]|3[01]))|((0[469]|11)-(0[1-9]|[12][0-9]|30))|(02-(0[1-9]|1[0-9]|2[0-8]))))|((([0-9]{2})(0[48]|[2468][048]|[13579][26]))|(([02468][048]|[13579][26])00))-02-29)[Tt]([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]([.][0-9]+)?([Zz]|[+-]([01][0-9]|2[0-3]):[0-5][0-9])$";
 
 #[derive(Debug)]
 enum JsonDocTree {

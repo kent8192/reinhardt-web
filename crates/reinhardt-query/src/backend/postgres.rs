@@ -1198,23 +1198,43 @@ impl PostgresQueryBuilder {
 		}
 	}
 
+	/// Binds a JSON path as a `text[]` literal string, cast by the caller.
+	///
+	/// A text parameter works on every driver, including the `sqlx::Any`
+	/// connection behind `Session`, which cannot bind native arrays.
 	fn pg_json_path_value(path: &[JsonPathSegment]) -> Value {
-		let segments = path
-			.iter()
-			.map(|segment| match segment {
-				JsonPathSegment::Key(key) => Value::String(Some(Box::new(key.clone()))),
-				JsonPathSegment::Index(index) => Value::String(Some(Box::new(index.to_string()))),
-			})
-			.collect();
-		Value::Array(ArrayType::String, Some(Box::new(segments)))
+		let mut literal = String::from("{");
+		for (idx, segment) in path.iter().enumerate() {
+			if idx > 0 {
+				literal.push(',');
+			}
+			literal.push('"');
+			let element = match segment {
+				JsonPathSegment::Key(key) => std::borrow::Cow::Borrowed(key.as_str()),
+				JsonPathSegment::Index(index) => std::borrow::Cow::Owned(index.to_string()),
+			};
+			for ch in element.chars() {
+				if matches!(ch, '"' | '\\') {
+					literal.push('\\');
+				}
+				literal.push(ch);
+			}
+			literal.push('"');
+		}
+		literal.push('}');
+		Value::String(Some(Box::new(literal)))
 	}
 
+	/// Writes the JSON operand as `jsonb`, so `json` columns work with the
+	/// `jsonb_*` functions and `@>`. On a `jsonb` operand PostgreSQL drops the
+	/// cast, so expression and GIN indexes still match.
 	fn write_json_target(&self, writer: &mut SqlWriter, expr: &SimpleExpr, unquoted: bool) {
 		let needs_parens = !matches!(
 			expr,
 			SimpleExpr::Column(_) | SimpleExpr::TableColumn(..) | SimpleExpr::Grouped(_)
 		);
 		self.write_grouped_expr(writer, expr, needs_parens, unquoted);
+		writer.push("::jsonb");
 	}
 
 	fn write_json_path_traversal(
@@ -1283,7 +1303,16 @@ impl PostgresQueryBuilder {
 				self.write_json_path_traversal(writer, expr, path, true, unquoted);
 			}
 			JsonReadType::Float64 => {
-				writer.push(") = 'number' THEN (");
+				// `jsonb` numbers are arbitrary-precision `numeric`; casting one
+				// outside the normal `double precision` range raises an error, so
+				// it reads as NULL instead.
+				writer.push(") = 'number' AND abs((");
+				self.write_json_path_traversal(writer, expr, path, true, unquoted);
+				writer.push(")::numeric) <= 1.7976931348623157e308 AND (abs((");
+				self.write_json_path_traversal(writer, expr, path, true, unquoted);
+				writer.push(")::numeric) = 0 OR abs((");
+				self.write_json_path_traversal(writer, expr, path, true, unquoted);
+				writer.push(")::numeric) >= 2.2250738585072014e-308) THEN (");
 				self.write_json_path_traversal(writer, expr, path, true, unquoted);
 				writer.push(")::double precision");
 			}

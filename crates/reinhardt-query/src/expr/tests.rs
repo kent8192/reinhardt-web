@@ -406,6 +406,7 @@ fn test_expr_as_not_as_enum() {
 #[case(&[JsonPathSegment::Key("$.x".into())], "$.\"$.x\"")]
 #[case(&[JsonPathSegment::Key("a.b".into())], "$.\"a.b\"")]
 #[case(&[JsonPathSegment::Key("".into())], "$.\"\"")]
+#[case(&[JsonPathSegment::Key("a\nb\u{1}".into())], r#"$."a\u000ab\u0001""#)]
 #[case(
 	&[
 		JsonPathSegment::Key("items".into()),
@@ -443,12 +444,16 @@ fn test_json_extract_renders_type_guarded_sql_with_bound_paths() {
 	// Assert
 	assert_eq!(
 		pg_sql,
-		r#"SELECT CASE WHEN jsonb_typeof("docs"."data") = 'object' AND jsonb_typeof("docs"."data" #> $1::text[]) = 'number' THEN ("docs"."data" #>> $2::text[])::double precision END FROM "docs""#
+		r#"SELECT CASE WHEN jsonb_typeof("docs"."data"::jsonb) = 'object' AND jsonb_typeof("docs"."data"::jsonb #> $1::text[]) = 'number' AND abs(("docs"."data"::jsonb #>> $2::text[])::numeric) <= 1.7976931348623157e308 AND (abs(("docs"."data"::jsonb #>> $3::text[])::numeric) = 0 OR abs(("docs"."data"::jsonb #>> $4::text[])::numeric) >= 2.2250738585072014e-308) THEN ("docs"."data"::jsonb #>> $5::text[])::double precision END FROM "docs""#
 	);
-	assert_eq!(pg_values.0.len(), 2);
+	assert_eq!(pg_values.0.len(), 5);
+	assert_eq!(
+		pg_values.0[0],
+		Value::String(Some(Box::new(r#"{"amount"}"#.into())))
+	);
 	assert_eq!(
 		mysql_sql,
-		"SELECT CASE WHEN JSON_TYPE(`docs`.`data`) = 'OBJECT' AND JSON_TYPE(JSON_EXTRACT(`docs`.`data`, ?)) IN ('INTEGER', 'DOUBLE', 'DECIMAL') THEN CAST(JSON_UNQUOTE(JSON_EXTRACT(`docs`.`data`, ?)) AS DOUBLE) END FROM `docs`"
+		"SELECT CASE WHEN JSON_TYPE(`docs`.`data`) = 'OBJECT' AND JSON_TYPE(JSON_EXTRACT(`docs`.`data`, ?)) IN ('INTEGER', 'UNSIGNED INTEGER', 'DOUBLE', 'DECIMAL') THEN CAST(JSON_UNQUOTE(JSON_EXTRACT(`docs`.`data`, ?)) AS DOUBLE) END FROM `docs`"
 	);
 	assert_eq!(
 		mysql_values.0,
@@ -492,7 +497,7 @@ fn test_json_exists_and_is_null_render_across_backends() {
 	// Assert
 	assert_eq!(
 		pg_exists,
-		r#"SELECT * FROM "docs" WHERE CASE WHEN jsonb_typeof("docs"."data") = 'object' THEN ("docs"."data" #> $1::text[]) IS NOT NULL ELSE FALSE END"#
+		r#"SELECT * FROM "docs" WHERE CASE WHEN jsonb_typeof("docs"."data"::jsonb) = 'object' THEN ("docs"."data"::jsonb #> $1::text[]) IS NOT NULL ELSE FALSE END"#
 	);
 	assert_eq!(
 		mysql_exists,
@@ -504,7 +509,7 @@ fn test_json_exists_and_is_null_render_across_backends() {
 	);
 	assert_eq!(
 		pg_null,
-		r#"SELECT * FROM "docs" WHERE (jsonb_typeof("docs"."data") = 'object' AND jsonb_typeof("docs"."data" #> $1::text[]) = 'null')"#
+		r#"SELECT * FROM "docs" WHERE (jsonb_typeof("docs"."data"::jsonb) = 'object' AND jsonb_typeof("docs"."data"::jsonb #> $1::text[]) = 'null')"#
 	);
 	assert_eq!(
 		mysql_null,
@@ -737,7 +742,7 @@ fn test_nested_key_and_index_container_guards() {
 	// Assert
 	assert!(
 		pg_sql.contains(
-			r#"jsonb_typeof("docs"."data") = 'object' AND jsonb_typeof("docs"."data" #> $1::text[]) = 'array' AND jsonb_typeof("docs"."data" #> $2::text[]) = 'object' AND jsonb_typeof("docs"."data" #> $3::text[]) = 'number'"#
+			r#"jsonb_typeof("docs"."data"::jsonb) = 'object' AND jsonb_typeof("docs"."data"::jsonb #> $1::text[]) = 'array' AND jsonb_typeof("docs"."data"::jsonb #> $2::text[]) = 'object' AND jsonb_typeof("docs"."data"::jsonb #> $3::text[]) = 'number'"#
 		),
 		"pg_sql: {pg_sql}"
 	);
@@ -754,5 +759,140 @@ fn test_nested_key_and_index_container_guards() {
 			"WHEN JSON_TYPE(`docs`.`data`) = 'OBJECT' AND JSON_TYPE(JSON_EXTRACT(`docs`.`data`, ?)) = 'ARRAY' AND JSON_TYPE(JSON_EXTRACT(`docs`.`data`, ?)) = 'OBJECT' AND JSON_TYPE(JSON_EXTRACT(`docs`.`data`, ?)) IN ('DOUBLE', 'DECIMAL')"
 		),
 		"mysql_sql second Int64 WHEN branch must also guard container types: {mysql_sql}"
+	);
+}
+
+#[rstest]
+#[case::max("MAX")]
+#[case::min("MIN")]
+fn test_sqlite_wraps_min_max_of_json_timestamps_in_julianday(#[case] function: &str) {
+	// Arrange
+	let ts = SimpleExpr::JsonExtract {
+		expr: Box::new(Expr::col(("docs", "data")).into_simple_expr()),
+		path: vec![JsonPathSegment::Key("ts".into())],
+		read_as: JsonReadType::Timestamp,
+	};
+	let aggregate = match function {
+		"MAX" => crate::Func::max(ts),
+		_ => crate::Func::min(ts),
+	};
+	let stmt = Query::select()
+		.from("docs")
+		.and_having(aggregate.eq(Expr::val("2024-06-01T12:00:00+00:00")))
+		.to_owned();
+
+	// Act
+	let (sqlite_sql, _) = stmt.build(crate::SqliteQueryBuilder);
+
+	// Assert
+	assert!(
+		sqlite_sql.contains(&format!("HAVING julianday({function}(CASE WHEN")),
+		"{sqlite_sql}"
+	);
+	assert!(sqlite_sql.ends_with("= julianday(?)"), "{sqlite_sql}");
+}
+
+#[rstest]
+fn test_sqlite_int64_extraction_requires_an_integer_value() {
+	// Arrange
+	let stmt = Query::select()
+		.expr(SimpleExpr::JsonExtract {
+			expr: Box::new(Expr::col(("docs", "data")).into_simple_expr()),
+			path: vec![JsonPathSegment::Key("n".into())],
+			read_as: JsonReadType::Int64,
+		})
+		.from("docs")
+		.to_owned();
+
+	// Act
+	let (sqlite_sql, _) = stmt.build(crate::SqliteQueryBuilder);
+
+	// Assert: json_type says 'integer' even when json_extract returns REAL.
+	assert!(
+		sqlite_sql.starts_with(
+			r#"SELECT CASE WHEN json_type("docs"."data", ?) = 'integer' AND typeof(json_extract("docs"."data", ?)) = 'integer' THEN"#
+		),
+		"{sqlite_sql}"
+	);
+}
+
+#[rstest]
+fn test_mysql_json_contains_requires_objects_and_non_array_leaves() {
+	// Arrange
+	let stmt = Query::select()
+		.from("docs")
+		.and_where(SimpleExpr::JsonContains {
+			expr: Box::new(Expr::col(("docs", "data")).into_simple_expr()),
+			entries: vec![(
+				vec![
+					JsonPathSegment::Key("meta".into()),
+					JsonPathSegment::Key("tier".into()),
+				],
+				crate::JsonContainsValue::String("gold".into()),
+			)],
+		})
+		.to_owned();
+
+	// Act
+	let (mysql_sql, mysql_values) = stmt.build(crate::MySqlQueryBuilder);
+
+	// Assert
+	// The document binds as JSON or as text cast to JSON, depending on features.
+	assert!(
+		mysql_sql.starts_with(
+			"SELECT * FROM `docs` WHERE (JSON_TYPE(`docs`.`data`) = 'OBJECT' AND JSON_TYPE(`docs`.`data`) = 'OBJECT' AND JSON_TYPE(JSON_EXTRACT(`docs`.`data`, ?)) = 'OBJECT' AND JSON_TYPE(JSON_EXTRACT(`docs`.`data`, ?)) <> 'ARRAY' AND JSON_CONTAINS(`docs`.`data`, "
+		),
+		"{mysql_sql}"
+	);
+	assert_eq!(mysql_values.0[0], "$.\"meta\"".into());
+	assert_eq!(mysql_values.0[1], "$.\"meta\".\"tier\"".into());
+}
+
+#[rstest]
+fn test_mysql_int64_extraction_accepts_unsigned_integers_within_i64() {
+	// Arrange
+	let stmt = Query::select()
+		.expr(SimpleExpr::JsonExtract {
+			expr: Box::new(Expr::col(("docs", "data")).into_simple_expr()),
+			path: vec![JsonPathSegment::Key("n".into())],
+			read_as: JsonReadType::Int64,
+		})
+		.from("docs")
+		.to_owned();
+
+	// Act
+	let (mysql_sql, _) = stmt.build(crate::MySqlQueryBuilder);
+
+	// Assert
+	assert!(
+		mysql_sql.contains(
+			"= 'UNSIGNED INTEGER' AND CAST(JSON_UNQUOTE(JSON_EXTRACT(`docs`.`data`, ?)) AS UNSIGNED) <= 9223372036854775807 THEN CAST(JSON_UNQUOTE(JSON_EXTRACT(`docs`.`data`, ?)) AS SIGNED)"
+		),
+		"{mysql_sql}"
+	);
+}
+
+#[rstest]
+fn test_postgres_json_path_binds_text_array_literal() {
+	// Arrange
+	let stmt = Query::select()
+		.expr(SimpleExpr::JsonExtract {
+			expr: Box::new(Expr::col(("docs", "data")).into_simple_expr()),
+			path: vec![
+				JsonPathSegment::Key(r#"a"b\c"#.into()),
+				JsonPathSegment::Index(2),
+			],
+			read_as: JsonReadType::Text,
+		})
+		.from("docs")
+		.to_owned();
+
+	// Act
+	let (_, pg_values) = stmt.build(PostgresQueryBuilder);
+
+	// Assert: quotes and backslashes are escaped inside the array element.
+	assert_eq!(
+		pg_values.0.last(),
+		Some(&Value::String(Some(Box::new(r#"{"a\"b\\c","2"}"#.into()))))
 	);
 }
