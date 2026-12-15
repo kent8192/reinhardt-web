@@ -93,6 +93,16 @@ fn lower_descriptor_limit() {
 	}
 }
 
+/// Fill the descriptor table, then fill it again after a pause, so that
+/// descriptors the startup exchange frees late are taken as well. A
+/// descriptor freed after the table is full would let the next accept succeed.
+async fn exhaust_descriptors() -> Vec<File> {
+	let mut held = fill_descriptor_table();
+	tokio::time::sleep(RETRY_AFTER).await;
+	held.extend(fill_descriptor_table());
+	held
+}
+
 /// Open files until the process may open no more, and hold them.
 fn fill_descriptor_table() -> Vec<File> {
 	let mut held = Vec::new();
@@ -213,8 +223,10 @@ async fn http2_status(stream: TcpStream) -> String {
 		.body(Empty::<Bytes>::new())
 		.unwrap();
 	let status = sender.send_request(request).await.unwrap().status();
+	// Dropping the sender closes the connection; waiting for it releases the
+	// client socket before the caller fills the descriptor table.
 	drop(sender);
-	connection.abort();
+	let _ = connection.await;
 	status.to_string()
 }
 
@@ -232,6 +244,9 @@ async fn websocket_echo(stream: TcpStream) -> String {
 		.await
 		.expect("the server should reply")
 		.unwrap();
+	// Finish the close handshake so both ends release their sockets.
+	let _ = socket.close(None).await;
+	while let Some(Ok(_)) = socket.next().await {}
 	reply.into_text().unwrap().to_string()
 }
 
@@ -294,7 +309,7 @@ async fn retrying_outlives_running_out_of_descriptors(#[case] server: Server) {
 	let mut serving = serve(server, Arc::clone(&handler)).await;
 	// A socket made now can connect later without needing a new descriptor.
 	let socket = TcpSocket::new_v4().unwrap();
-	let held = fill_descriptor_table();
+	let held = exhaust_descriptors().await;
 
 	// Act
 	let waiting = socket.connect(serving.address).await.unwrap();
@@ -337,7 +352,7 @@ async fn stopping_returns_the_accept_error(#[case] server: Server) {
 	let handler = Recording::new(AcceptErrorAction::Stop);
 	let mut serving = serve(server, Arc::clone(&handler)).await;
 	let socket = TcpSocket::new_v4().unwrap();
-	let held = fill_descriptor_table();
+	let held = exhaust_descriptors().await;
 
 	// Act
 	// The connection only has to reach the queue to make accept fail. Once the
@@ -376,11 +391,9 @@ async fn shutdown_ends_immediate_retries(#[case] server: Server) {
 	let handler = Recording::new(AcceptErrorAction::RetryAfter(Duration::ZERO));
 	let mut serving = serve(server, Arc::clone(&handler)).await;
 	let socket = TcpSocket::new_v4().unwrap();
-	let mut held = fill_descriptor_table();
 	// On one thread, the startup request's connections close only once this
-	// task yields, so take the descriptors they free as well.
-	tokio::time::sleep(RETRY_AFTER).await;
-	held.extend(fill_descriptor_table());
+	// task yields; exhausting waits, so it takes those descriptors as well.
+	let held = exhaust_descriptors().await;
 	let _waiting = socket.connect(serving.address).await;
 	// On one thread, this sleep only ends if the retrying listener yields.
 	tokio::time::sleep(OUT_OF_DESCRIPTORS).await;
