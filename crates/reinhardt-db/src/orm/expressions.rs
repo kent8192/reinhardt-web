@@ -1163,6 +1163,98 @@ impl<M, T: DatabaseField> FieldRef<M, T, GeneratedModelField> {
 	}
 }
 
+fn json_contains_predicate<M, T, Origin>(
+	field: &FieldRef<M, T, Origin>,
+	value: serde_json::Value,
+) -> crate::orm::query_fields::TypedPredicate<M> {
+	let joins = crate::orm::query_fields::expression::node::JoinRequirements::default();
+	match crate::orm::query_fields::json_key::compile_contains_entries(value) {
+		Ok(entries) => {
+			let target = crate::orm::query_fields::expression::node::ExpressionNode::RootColumn(
+				crate::orm::query_fields::expression::node::RootColumnOperand {
+					logical_name: field.logical_name.to_owned(),
+					physical_column: field.column_name.to_owned(),
+					storage_kind: crate::orm::field_codec::DatabaseStorageKind::Json,
+				},
+			);
+			crate::orm::query_fields::TypedPredicate::from_node(
+				crate::orm::query_fields::expression::node::ExpressionNode::JsonContains {
+					target: Box::new(target),
+					entries,
+				},
+				joins,
+			)
+		}
+		Err(message) => crate::orm::query_fields::TypedPredicate::from_error(message, joins),
+	}
+}
+
+impl<M, T> FieldRef<M, T, GeneratedModelField>
+where
+	T: crate::orm::query_fields::JsonStorage,
+{
+	/// Start a typed JSON key path on this JSON/JSONB column.
+	///
+	/// Accepts any runtime key string without character restrictions on PostgreSQL
+	/// and MySQL; keys are always bound as query parameters. See
+	/// [`JsonKeyPath`](crate::orm::query_fields::JsonKeyPath) for supported
+	/// scalar readers, null semantics, SQLite path limitations, and backend indexing notes.
+	pub fn key(&self, name: impl Into<String>) -> crate::orm::query_fields::JsonKeyPath<M> {
+		let target = crate::orm::query_fields::expression::node::ExpressionNode::RootColumn(
+			crate::orm::query_fields::expression::node::RootColumnOperand {
+				logical_name: self.logical_name.to_owned(),
+				physical_column: self.column_name.to_owned(),
+				storage_kind: crate::orm::field_codec::DatabaseStorageKind::Json,
+			},
+		);
+		crate::orm::query_fields::JsonKeyPath::new(
+			target,
+			crate::orm::query_fields::expression::node::JoinRequirements::default(),
+			name,
+		)
+	}
+
+	/// Start a typed JSON path at a non-negative zero-based array index on this column.
+	///
+	/// Matches only when the root JSON value is an array. See
+	/// [`JsonKeyPath`](crate::orm::query_fields::JsonKeyPath) for details.
+	pub fn index(&self, index: usize) -> crate::orm::query_fields::JsonKeyPath<M> {
+		let target = crate::orm::query_fields::expression::node::ExpressionNode::RootColumn(
+			crate::orm::query_fields::expression::node::RootColumnOperand {
+				logical_name: self.logical_name.to_owned(),
+				physical_column: self.column_name.to_owned(),
+				storage_kind: crate::orm::field_codec::DatabaseStorageKind::Json,
+			},
+		);
+		crate::orm::query_fields::JsonKeyPath::from_index(
+			target,
+			crate::orm::query_fields::expression::node::JoinRequirements::default(),
+			index,
+		)
+	}
+
+	/// Build a parameterized JSON containment predicate on this JSON/JSONB column.
+	///
+	/// Accepts a JSON object whose leaves are scalars (nested objects are
+	/// supported; arrays and non-object roots fail with `Error::Validation` at
+	/// query compile time). Compiles to `col @> $1::jsonb` on PostgreSQL,
+	/// `JSON_CONTAINS(col, ?)` on MySQL, and per-leaf typed checks on SQLite.
+	///
+	/// # Indexing notes
+	///
+	/// On PostgreSQL, a GIN index serves `@>` containment queries:
+	///
+	/// ```sql
+	/// CREATE INDEX idx_docs_data_gin ON docs USING GIN (data jsonb_path_ops);
+	/// ```
+	pub fn json_contains(
+		&self,
+		value: serde_json::Value,
+	) -> crate::orm::query_fields::TypedPredicate<M> {
+		json_contains_predicate(self, value)
+	}
+}
+
 #[derive(Debug, Clone)]
 /// A SQL transform applied to a model field for Django-style date/time lookups.
 pub struct TransformedFieldRef<M> {

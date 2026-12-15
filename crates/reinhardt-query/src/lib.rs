@@ -448,8 +448,9 @@ pub mod prelude {
 	// Expression system
 	pub use crate::expr::{
 		CaseExprBuilder, CaseStatement, Cond, Condition, ConditionExpression, ConditionHolder,
-		ConditionType, Expr, ExprTrait, Func, IntoCondition, Keyword, SimpleExpr, TemporalTimeZone,
-		TemporalTruncKind, TemporalTruncOutput,
+		ConditionType, Expr, ExprTrait, Func, IntoCondition, JsonContainsValue, JsonPathSegment,
+		JsonReadType, Keyword, SimpleExpr, TemporalTimeZone, TemporalTruncKind,
+		TemporalTruncOutput, format_json_path,
 	};
 	// DML query builders
 	pub use crate::query::{
@@ -472,8 +473,8 @@ pub mod prelude {
 	};
 	// Type system
 	pub use crate::types::{
-		Alias, ColumnRef, DynIden, Iden, IdenStatic, IntoColumnRef, IntoIden, IntoTableRef, Order,
-		TableRef,
+		Alias, ColumnRef, DynIden, Iden, IdenStatic, IntoColumnRef, IntoIden, IntoTableRef,
+		NullOrdering, Order, TableRef,
 	};
 	// DDL types
 	pub use crate::types::{BinOper, JoinType};

@@ -4,7 +4,10 @@
 
 use super::{QueryBuilder, SqlWriter, write_binary_operand, write_not_operand};
 use crate::{
-	expr::{Condition, SimpleExpr, TemporalTimeZone, TemporalTruncKind, TemporalTruncOutput},
+	expr::{
+		Condition, JsonPathSegment, JsonReadType, SimpleExpr, TemporalTimeZone, TemporalTruncKind,
+		TemporalTruncOutput, format_json_path,
+	},
 	query::{
 		AlterIndexStatement, AlterTableOperation, AlterTableStatement, CheckTableStatement,
 		CreateIndexStatement, CreateTableStatement, CreateTriggerStatement, CreateViewStatement,
@@ -12,8 +15,11 @@ use crate::{
 		DropViewStatement, InsertStatement, OptimizeTableStatement, ReindexStatement,
 		RepairTableStatement, SelectStatement, TruncateTableStatement, UpdateStatement,
 	},
-	types::{BinOper, ColumnRef, GeneratedColumn, SchemaBinOper, SchemaExpr, SchemaFunc, TableRef},
-	value::Values,
+	types::{
+		BinOper, ColumnRef, GeneratedColumn, NullOrdering, SchemaBinOper, SchemaExpr, SchemaFunc,
+		TableRef,
+	},
+	value::{Value, Values},
 };
 
 /// MySQL query builder
@@ -690,7 +696,229 @@ impl MySqlQueryBuilder {
 				time_zone,
 				output,
 			} => self.write_temporal_trunc(writer, expr, *kind, time_zone.as_ref(), *output),
+			SimpleExpr::JsonExtract {
+				expr,
+				path,
+				read_as,
+			} => self.write_json_extract(writer, expr, path, *read_as),
+			SimpleExpr::JsonExists { expr, path } => {
+				if path.is_empty() {
+					self.write_simple_expr(writer, expr);
+					writer.push(" IS NOT NULL");
+				} else {
+					writer.push("CASE WHEN ");
+					self.write_json_container_guards(writer, expr, path);
+					writer.push(" THEN ");
+					self.write_json_extract_fn(writer, expr, path);
+					writer.push(" IS NOT NULL ELSE FALSE END");
+				}
+			}
+			SimpleExpr::JsonIsNull { expr, path } => {
+				if path.is_empty() {
+					writer.push("JSON_TYPE(");
+					self.write_simple_expr(writer, expr);
+					writer.push(") = 'NULL'");
+				} else {
+					writer.push("(");
+					self.write_json_container_guards(writer, expr, path);
+					writer.push(" AND JSON_TYPE(");
+					self.write_json_extract_fn(writer, expr, path);
+					writer.push(") = 'NULL')");
+				}
+			}
+			SimpleExpr::JsonContains { expr, entries } => {
+				// MySQL's JSON_CONTAINS also matches a candidate object or
+				// scalar inside a stored array. PostgreSQL's `@>` and the SQLite
+				// rendering do not, so require objects along every candidate
+				// path and a non-array value at each leaf.
+				writer.push("(JSON_TYPE(");
+				self.write_simple_expr(writer, expr);
+				writer.push(") = 'OBJECT'");
+				for (path, _) in entries {
+					if path.len() > 1 {
+						writer.push(" AND ");
+						self.write_json_container_guards(writer, expr, path);
+					}
+					if !path.is_empty() {
+						writer.push(" AND JSON_TYPE(");
+						self.write_json_extract_fn(writer, expr, path);
+						writer.push(") <> 'ARRAY'");
+					}
+				}
+				writer.push(" AND JSON_CONTAINS(");
+				self.write_simple_expr(writer, expr);
+				writer.push(", ");
+				let doc_value = super::json_contains_document_value(entries);
+				let needs_cast = matches!(doc_value, Value::String(_));
+				if needs_cast {
+					writer.push("CAST(");
+				}
+				writer.push_value(doc_value, |_i| self.placeholder(0));
+				if needs_cast {
+					writer.push(" AS JSON)");
+				}
+				writer.push("))");
+			}
+			SimpleExpr::Regex {
+				expr,
+				pattern,
+				case_insensitive,
+			} => {
+				writer.push("REGEXP_LIKE(");
+				self.write_simple_expr(writer, expr);
+				writer.push(", ");
+				self.write_simple_expr(writer, pattern);
+				writer.push(if *case_insensitive {
+					", 'i')"
+				} else {
+					", 'c')"
+				});
+			}
 		}
+	}
+
+	fn write_json_extract_fn(
+		&self,
+		writer: &mut SqlWriter,
+		expr: &SimpleExpr,
+		path: &[JsonPathSegment],
+	) {
+		let path_value = Value::String(Some(Box::new(format_json_path(path))));
+		writer.push("JSON_EXTRACT(");
+		self.write_simple_expr(writer, expr);
+		writer.push(", ");
+		writer.push_value(path_value, |_i| self.placeholder(0));
+		writer.push(")");
+	}
+
+	fn write_json_unquote_fn(
+		&self,
+		writer: &mut SqlWriter,
+		expr: &SimpleExpr,
+		path: &[JsonPathSegment],
+	) {
+		writer.push("JSON_UNQUOTE(");
+		self.write_json_extract_fn(writer, expr, path);
+		writer.push(")");
+	}
+
+	fn write_json_container_guards(
+		&self,
+		writer: &mut SqlWriter,
+		expr: &SimpleExpr,
+		path: &[JsonPathSegment],
+	) {
+		for (idx, segment) in path.iter().enumerate() {
+			if idx > 0 {
+				writer.push(" AND ");
+			}
+			writer.push("JSON_TYPE(");
+			if idx == 0 {
+				self.write_simple_expr(writer, expr);
+			} else {
+				self.write_json_extract_fn(writer, expr, &path[..idx]);
+			}
+			writer.push(") = '");
+			writer.push(match segment {
+				JsonPathSegment::Key(_) => "OBJECT",
+				JsonPathSegment::Index(_) => "ARRAY",
+			});
+			writer.push("'");
+		}
+	}
+
+	fn write_json_extract(
+		&self,
+		writer: &mut SqlWriter,
+		expr: &SimpleExpr,
+		path: &[JsonPathSegment],
+		read_as: JsonReadType,
+	) {
+		writer.push("CASE WHEN ");
+		if !path.is_empty() {
+			self.write_json_container_guards(writer, expr, path);
+			writer.push(" AND ");
+		}
+		writer.push("JSON_TYPE(");
+		self.write_json_extract_fn(writer, expr, path);
+		match read_as {
+			JsonReadType::Text => {
+				writer.push(") = 'STRING' THEN ");
+				self.write_json_unquote_fn(writer, expr, path);
+				writer.push(" COLLATE utf8mb4_bin");
+			}
+			JsonReadType::Float64 => {
+				writer.push(") IN ('INTEGER', 'UNSIGNED INTEGER', 'DOUBLE', 'DECIMAL') THEN CAST(");
+				self.write_json_unquote_fn(writer, expr, path);
+				writer.push(" AS DOUBLE)");
+			}
+			JsonReadType::Int64 => {
+				writer.push(") = 'INTEGER' THEN CAST(");
+				self.write_json_unquote_fn(writer, expr, path);
+				writer.push(" AS SIGNED) WHEN ");
+				// MySQL may store a non-negative integer as UNSIGNED INTEGER even
+				// when it fits in i64.
+				if !path.is_empty() {
+					self.write_json_container_guards(writer, expr, path);
+					writer.push(" AND ");
+				}
+				writer.push("JSON_TYPE(");
+				self.write_json_extract_fn(writer, expr, path);
+				writer.push(") = 'UNSIGNED INTEGER' AND CAST(");
+				self.write_json_unquote_fn(writer, expr, path);
+				writer.push(" AS UNSIGNED) <= 9223372036854775807 THEN CAST(");
+				self.write_json_unquote_fn(writer, expr, path);
+				writer.push(" AS SIGNED) WHEN ");
+				if !path.is_empty() {
+					self.write_json_container_guards(writer, expr, path);
+					writer.push(" AND ");
+				}
+				writer.push("JSON_TYPE(");
+				self.write_json_extract_fn(writer, expr, path);
+				writer.push(") IN ('DOUBLE', 'DECIMAL') AND CAST(");
+				self.write_json_unquote_fn(writer, expr, path);
+				writer.push(" AS DOUBLE) = TRUNCATE(CAST(");
+				self.write_json_unquote_fn(writer, expr, path);
+				writer.push(" AS DOUBLE), 0) AND CAST(");
+				self.write_json_unquote_fn(writer, expr, path);
+				writer.push(" AS DOUBLE) >= -9223372036854775808.0 AND CAST(");
+				self.write_json_unquote_fn(writer, expr, path);
+				writer.push(" AS DOUBLE) < 9223372036854775808.0 THEN CAST(CAST(");
+				self.write_json_unquote_fn(writer, expr, path);
+				writer.push(" AS DOUBLE) AS SIGNED)");
+			}
+			JsonReadType::Bool => {
+				writer.push(") = 'BOOLEAN' THEN (");
+				self.write_json_extract_fn(writer, expr, path);
+				writer.push(" = true)");
+			}
+			JsonReadType::Timestamp => {
+				writer.push(") = 'STRING' AND REGEXP_LIKE(");
+				self.write_json_unquote_fn(writer, expr, path);
+				writer.push(", '");
+				writer.push(super::RFC3339_TIMESTAMP_REGEX);
+				writer.push("', 'c') THEN TIMESTAMPADD(MINUTE, IF(RIGHT(");
+				self.write_json_unquote_fn(writer, expr, path);
+				writer.push(", 1) IN ('Z', 'z'), 0, IF(SUBSTRING(RIGHT(");
+				self.write_json_unquote_fn(writer, expr, path);
+				writer.push(", 6), 1, 1) = '+', -1, 1) * (CAST(SUBSTRING(RIGHT(");
+				self.write_json_unquote_fn(writer, expr, path);
+				writer.push(", 6), 2, 2) AS SIGNED) * 60 + CAST(SUBSTRING(RIGHT(");
+				self.write_json_unquote_fn(writer, expr, path);
+				writer.push(", 6), 5, 2) AS SIGNED))), CAST(REPLACE(REPLACE(LEFT(IF(RIGHT(");
+				self.write_json_unquote_fn(writer, expr, path);
+				writer.push(", 1) IN ('Z', 'z'), LEFT(");
+				self.write_json_unquote_fn(writer, expr, path);
+				writer.push(", CHAR_LENGTH(");
+				self.write_json_unquote_fn(writer, expr, path);
+				writer.push(") - 1), LEFT(");
+				self.write_json_unquote_fn(writer, expr, path);
+				writer.push(", CHAR_LENGTH(");
+				self.write_json_unquote_fn(writer, expr, path);
+				writer.push(") - 6)), 26), 'T', ' '), 't', ' ') AS DATETIME(6)))");
+			}
+		}
+		writer.push(" END");
 	}
 
 	/// Write an operand of a binary operator, preserving the expression tree's grouping.
@@ -1072,7 +1300,7 @@ impl QueryBuilder for MySqlQueryBuilder {
 			writer.push_space();
 			writer.push_list(&stmt.orders, ", ", |w, order_expr| {
 				use crate::types::OrderExprKind;
-				match &order_expr.expr {
+				let write_order_target = |w: &mut SqlWriter| match &order_expr.expr {
 					OrderExprKind::Column(iden) => {
 						w.push_identifier(&iden.to_string(), |s| self.escape_iden(s));
 					}
@@ -1084,7 +1312,19 @@ impl QueryBuilder for MySqlQueryBuilder {
 					OrderExprKind::Expr(expr) => {
 						self.write_simple_expr(w, expr);
 					}
+				};
+				if let Some(nulls) = order_expr.nulls {
+					// MySQL has no NULLS FIRST / NULLS LAST syntax; emulate with a leading IS NULL sort key.
+					w.push("(");
+					write_order_target(w);
+					w.push(" IS NULL) ");
+					w.push_keyword(match nulls {
+						NullOrdering::Last => "ASC",
+						NullOrdering::First => "DESC",
+					});
+					w.push(", ");
 				}
+				write_order_target(w);
 				match order_expr.order {
 					crate::types::Order::Asc => {
 						w.push_keyword("ASC");
@@ -1092,10 +1332,6 @@ impl QueryBuilder for MySqlQueryBuilder {
 					crate::types::Order::Desc => {
 						w.push_keyword("DESC");
 					}
-				}
-				if let Some(nulls) = order_expr.nulls {
-					w.push_space();
-					w.push(nulls.as_str());
 				}
 			});
 		}

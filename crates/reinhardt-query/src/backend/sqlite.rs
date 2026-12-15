@@ -4,7 +4,10 @@
 
 use super::{QueryBuilder, SqlWriter, write_binary_operand, write_not_operand};
 use crate::{
-	expr::{Condition, SimpleExpr, TemporalTruncKind, TemporalTruncOutput},
+	expr::{
+		Condition, JsonContainsValue, JsonPathSegment, JsonReadType, SimpleExpr, TemporalTruncKind,
+		TemporalTruncOutput,
+	},
 	query::{
 		AlterIndexStatement, AlterTableOperation, AlterTableStatement, CheckTableStatement,
 		CreateIndexStatement, CreateTableStatement, CreateTriggerStatement, CreateViewStatement,
@@ -17,7 +20,7 @@ use crate::{
 		BinOper, ColumnRef, GeneratedColumn, GeneratedStorage, SchemaBinOper, SchemaExpr,
 		SchemaFunc, TableRef,
 	},
-	value::Values,
+	value::{Value, Values},
 };
 
 /// SQLite query builder
@@ -430,36 +433,46 @@ impl SqliteQueryBuilder {
 			SimpleExpr::Value(value) => {
 				writer.push_value(value.clone(), |_i| self.placeholder(0));
 			}
-			SimpleExpr::Binary(left, op, right) => match (op, right.as_ref()) {
-				(BinOper::Between | BinOper::NotBetween, SimpleExpr::Tuple(items))
-					if items.len() == 2 =>
-				{
-					self.write_binary_operand(writer, left, *op, false);
-					writer.push_space();
-					writer.push(op.as_str());
-					writer.push_space();
-					self.write_binary_operand(writer, &items[0], *op, true);
-					writer.push(" AND ");
-					self.write_binary_operand(writer, &items[1], *op, true);
+			SimpleExpr::Binary(left, op, right) => {
+				let is_ts_cmp = Self::is_timestamp_comparison(*op)
+					&& (Self::is_json_timestamp_expr(left) || Self::is_json_timestamp_expr(right));
+				match (op, right.as_ref()) {
+					(BinOper::Between | BinOper::NotBetween, SimpleExpr::Tuple(items))
+						if items.len() == 2 =>
+					{
+						self.write_sqlite_cmp_operand(writer, left, *op, false, is_ts_cmp);
+						writer.push_space();
+						writer.push(op.as_str());
+						writer.push_space();
+						self.write_sqlite_cmp_operand(writer, &items[0], *op, true, is_ts_cmp);
+						writer.push(" AND ");
+						self.write_sqlite_cmp_operand(writer, &items[1], *op, true, is_ts_cmp);
+					}
+					(BinOper::In | BinOper::NotIn, SimpleExpr::Tuple(items)) => {
+						self.write_sqlite_cmp_operand(writer, left, *op, false, is_ts_cmp);
+						writer.push_space();
+						writer.push(op.as_str());
+						writer.push(" (");
+						writer.push_list(items, ", ", |w, item| {
+							if is_ts_cmp {
+								w.push("julianday(");
+								self.write_simple_expr(w, item);
+								w.push(")");
+							} else {
+								self.write_simple_expr(w, item);
+							}
+						});
+						writer.push(")");
+					}
+					_ => {
+						self.write_sqlite_cmp_operand(writer, left, *op, false, is_ts_cmp);
+						writer.push_space();
+						writer.push(op.as_str());
+						writer.push_space();
+						self.write_sqlite_cmp_operand(writer, right, *op, true, is_ts_cmp);
+					}
 				}
-				(BinOper::In | BinOper::NotIn, SimpleExpr::Tuple(items)) => {
-					self.write_binary_operand(writer, left, *op, false);
-					writer.push_space();
-					writer.push(op.as_str());
-					writer.push(" (");
-					writer.push_list(items, ", ", |w, item| {
-						self.write_simple_expr(w, item);
-					});
-					writer.push(")");
-				}
-				_ => {
-					self.write_binary_operand(writer, left, *op, false);
-					writer.push_space();
-					writer.push(op.as_str());
-					writer.push_space();
-					self.write_binary_operand(writer, right, *op, true);
-				}
-			},
+			}
 			SimpleExpr::Unary(op, expr) => {
 				writer.push(op.as_str());
 				writer.push_space();
@@ -644,7 +657,320 @@ impl SqliteQueryBuilder {
 			SimpleExpr::TemporalTrunc {
 				expr, kind, output, ..
 			} => self.write_temporal_trunc(writer, expr, *kind, *output),
+			SimpleExpr::JsonExtract {
+				expr,
+				path,
+				read_as,
+			} => self.write_json_extract(writer, expr, path, *read_as),
+			SimpleExpr::JsonExists { expr, path } => {
+				self.write_json_fn(writer, "json_type", expr, path);
+				writer.push(" IS NOT NULL");
+			}
+			SimpleExpr::JsonIsNull { expr, path } => {
+				self.write_json_fn(writer, "json_type", expr, path);
+				writer.push(" = 'null'");
+			}
+			SimpleExpr::JsonContains { expr, entries } => {
+				self.write_json_contains(writer, expr, entries);
+			}
+			SimpleExpr::Regex { .. } => {
+				panic!("REGEX matching is not supported by sqlite")
+			}
 		}
+	}
+
+	fn is_timestamp_comparison(op: BinOper) -> bool {
+		matches!(
+			op,
+			BinOper::Equal
+				| BinOper::NotEqual
+				| BinOper::GreaterThan
+				| BinOper::GreaterThanOrEqual
+				| BinOper::SmallerThan
+				| BinOper::SmallerThanOrEqual
+				| BinOper::Between
+				| BinOper::NotBetween
+				| BinOper::In
+				| BinOper::NotIn
+		)
+	}
+
+	fn is_json_timestamp_expr(expr: &SimpleExpr) -> bool {
+		match expr {
+			SimpleExpr::JsonExtract {
+				read_as: JsonReadType::Timestamp,
+				..
+			} => true,
+			SimpleExpr::Grouped(inner) => Self::is_json_timestamp_expr(inner),
+			// MIN and MAX return one of their inputs, so the result is still a
+			// timestamp that needs `julianday()` when compared.
+			SimpleExpr::FunctionCall(name, args) if args.len() == 1 => {
+				let mut function = String::new();
+				name.unquoted(&mut function);
+				(function.eq_ignore_ascii_case("MIN") || function.eq_ignore_ascii_case("MAX"))
+					&& Self::is_json_timestamp_expr(&args[0])
+			}
+			// `func::min(..).distinct()` wraps its operand as `DISTINCT ?`.
+			SimpleExpr::CustomWithExpr(template, args)
+				if template == "DISTINCT ?" && args.len() == 1 =>
+			{
+				Self::is_json_timestamp_expr(&args[0])
+			}
+			_ => false,
+		}
+	}
+
+	fn write_sqlite_cmp_operand(
+		&self,
+		writer: &mut SqlWriter,
+		expr: &SimpleExpr,
+		parent: BinOper,
+		right_operand: bool,
+		wrap_julianday: bool,
+	) {
+		if wrap_julianday {
+			writer.push("julianday(");
+			self.write_simple_expr(writer, expr);
+			writer.push(")");
+		} else {
+			self.write_binary_operand(writer, expr, parent, right_operand);
+		}
+	}
+
+	fn write_json_fn(
+		&self,
+		writer: &mut SqlWriter,
+		func_name: &str,
+		expr: &SimpleExpr,
+		path: &[JsonPathSegment],
+	) {
+		let path_value = Value::String(Some(Box::new(Self::format_sqlite_json_path(path))));
+		writer.push(func_name);
+		writer.push("(");
+		self.write_simple_expr(writer, expr);
+		writer.push(", ");
+		writer.push_value(path_value, |_i| self.placeholder(0));
+		writer.push(")");
+	}
+
+	fn format_sqlite_json_path(segments: &[JsonPathSegment]) -> String {
+		use std::fmt::Write;
+		let mut path = String::from("$");
+		for segment in segments {
+			match segment {
+				JsonPathSegment::Key(key) => {
+					// Primary rejection happens in `validate_simple_expr(..., "SQLite")` via
+					// `build_*_checked`. For unchecked builders (`build_select`, `build_update`,
+					// `build_delete`, `build_insert`), never panic on request-controlled keys; emit
+					// a deliberately malformed rootless JSONPath (`!`) so SQLite raises a
+					// "bad JSON path" error on non-null JSON values instead of silently reading
+					// another key (note: `$[` only errors when the JSON root is an array).
+					if crate::expr::is_unsupported_sqlite_json_key(key) {
+						return "!".to_owned();
+					}
+					// SQLite <= 3.46 stops quoted member scanning at `"` without checking preceding
+					// backslashes. Unquoted `.key` avoids that when safe (no `.`, `[`, or leading `"`).
+					if key.contains('"') {
+						path.push('.');
+						path.push_str(key);
+					} else {
+						path.push_str(".\"");
+						for ch in key.chars() {
+							match ch {
+								'\\' => path.push_str("\\\\"),
+								'"' => path.push_str("\\\""),
+								_ => path.push(ch),
+							}
+						}
+						path.push('"');
+					}
+				}
+				JsonPathSegment::Index(index) => {
+					let _ = write!(path, "[{index}]");
+				}
+			}
+		}
+		path
+	}
+
+	fn write_json_extract(
+		&self,
+		writer: &mut SqlWriter,
+		expr: &SimpleExpr,
+		path: &[JsonPathSegment],
+		read_as: JsonReadType,
+	) {
+		writer.push("CASE WHEN ");
+		self.write_json_fn(writer, "json_type", expr, path);
+		match read_as {
+			JsonReadType::Text => {
+				writer.push(" = 'text' THEN ");
+				self.write_json_fn(writer, "json_extract", expr, path);
+			}
+			JsonReadType::Float64 => {
+				writer.push(" IN ('integer', 'real') THEN ");
+				self.write_json_fn(writer, "json_extract", expr, path);
+			}
+			JsonReadType::Int64 => {
+				// `json_type` reports `integer` for any integer literal, but
+				// `json_extract` returns REAL for one outside the i64 range.
+				writer.push(" = 'integer' AND typeof(");
+				self.write_json_fn(writer, "json_extract", expr, path);
+				writer.push(") = 'integer' THEN ");
+				self.write_json_fn(writer, "json_extract", expr, path);
+				writer.push(" WHEN ");
+				self.write_json_fn(writer, "json_type", expr, path);
+				writer.push(" = 'real' AND ");
+				self.write_json_fn(writer, "json_extract", expr, path);
+				writer.push(" = CAST(");
+				self.write_json_fn(writer, "json_extract", expr, path);
+				writer.push(" AS INTEGER) AND ");
+				self.write_json_fn(writer, "json_extract", expr, path);
+				writer.push(" >= -9223372036854775808.0 AND ");
+				self.write_json_fn(writer, "json_extract", expr, path);
+				writer.push(" < 9223372036854775808.0 THEN CAST(");
+				self.write_json_fn(writer, "json_extract", expr, path);
+				writer.push(" AS INTEGER)");
+			}
+			JsonReadType::Bool => {
+				writer.push(" IN ('true', 'false') THEN ");
+				self.write_json_fn(writer, "json_extract", expr, path);
+			}
+			JsonReadType::Timestamp => {
+				writer.push(" = 'text' AND substr(");
+				self.write_json_fn(writer, "json_extract", expr, path);
+				writer.push(", 1, 19) GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9][Tt][0-9][0-9]:[0-9][0-9]:[0-9][0-9]' AND substr(");
+				self.write_json_fn(writer, "json_extract", expr, path);
+				writer.push(", 12, 2) <= '23' AND substr(");
+				self.write_json_fn(writer, "json_extract", expr, path);
+				writer.push(", 15, 2) <= '59' AND substr(");
+				self.write_json_fn(writer, "json_extract", expr, path);
+				writer.push(", 18, 2) <= '59' AND strftime('%Y-%m-%d', substr(");
+				self.write_json_fn(writer, "json_extract", expr, path);
+				writer.push(", 1, 10)) = substr(");
+				self.write_json_fn(writer, "json_extract", expr, path);
+				writer.push(", 1, 10) AND (substr(");
+				self.write_json_fn(writer, "json_extract", expr, path);
+				writer.push(", 20) IN ('Z', 'z') OR (substr(");
+				self.write_json_fn(writer, "json_extract", expr, path);
+				writer.push(", 20) GLOB '[+-][0-9][0-9]:[0-9][0-9]' AND substr(");
+				self.write_json_fn(writer, "json_extract", expr, path);
+				writer.push(", 21, 2) <= '23' AND substr(");
+				self.write_json_fn(writer, "json_extract", expr, path);
+				writer.push(", 24, 2) <= '59') OR (substr(");
+				self.write_json_fn(writer, "json_extract", expr, path);
+				writer.push(", 20, 1) = '.' AND ((substr(");
+				self.write_json_fn(writer, "json_extract", expr, path);
+				writer.push(", -1) IN ('Z', 'z') AND length(");
+				self.write_json_fn(writer, "json_extract", expr, path);
+				writer.push(") >= 22 AND NOT (substr(");
+				self.write_json_fn(writer, "json_extract", expr, path);
+				writer.push(", 21, length(");
+				self.write_json_fn(writer, "json_extract", expr, path);
+				writer.push(") - 21) GLOB '*[^0-9]*')) OR (length(");
+				self.write_json_fn(writer, "json_extract", expr, path);
+				writer.push(") >= 27 AND substr(");
+				self.write_json_fn(writer, "json_extract", expr, path);
+				writer.push(", length(");
+				self.write_json_fn(writer, "json_extract", expr, path);
+				writer.push(") - 5) GLOB '[+-][0-9][0-9]:[0-9][0-9]' AND substr(");
+				self.write_json_fn(writer, "json_extract", expr, path);
+				writer.push(", length(");
+				self.write_json_fn(writer, "json_extract", expr, path);
+				writer.push(") - 4, 2) <= '23' AND substr(");
+				self.write_json_fn(writer, "json_extract", expr, path);
+				writer.push(", length(");
+				self.write_json_fn(writer, "json_extract", expr, path);
+				writer.push(") - 1, 2) <= '59' AND NOT (substr(");
+				self.write_json_fn(writer, "json_extract", expr, path);
+				writer.push(", 21, length(");
+				self.write_json_fn(writer, "json_extract", expr, path);
+				writer.push(") - 26) GLOB '*[^0-9]*'))))) AND julianday(upper(");
+				self.write_json_fn(writer, "json_extract", expr, path);
+				writer.push(")) IS NOT NULL THEN strftime('%Y-%m-%dT%H:%M:%fZ', upper(");
+				self.write_json_fn(writer, "json_extract", expr, path);
+				writer.push("))");
+			}
+		}
+		writer.push(" END");
+	}
+
+	fn write_json_contains(
+		&self,
+		writer: &mut SqlWriter,
+		expr: &SimpleExpr,
+		entries: &[(Vec<JsonPathSegment>, JsonContainsValue)],
+	) {
+		writer.push("CASE WHEN ");
+		self.write_simple_expr(writer, expr);
+		writer.push(" IS NULL THEN NULL WHEN ");
+		if entries.is_empty() {
+			self.write_json_fn(writer, "json_type", expr, &[]);
+			writer.push(" = 'object'");
+		} else {
+			for (idx, (path, leaf)) in entries.iter().enumerate() {
+				if idx > 0 {
+					writer.push(" AND ");
+				}
+				match leaf {
+					JsonContainsValue::Null => {
+						self.write_json_fn(writer, "json_type", expr, path);
+						writer.push(" = 'null'");
+					}
+					JsonContainsValue::Bool(b) => {
+						self.write_json_fn(writer, "json_type", expr, path);
+						writer.push(if *b { " = 'true'" } else { " = 'false'" });
+					}
+					JsonContainsValue::EmptyObject => {
+						self.write_json_fn(writer, "json_type", expr, path);
+						writer.push(" = 'object'");
+					}
+					JsonContainsValue::Int(i) => {
+						writer.push("(");
+						self.write_json_fn(writer, "json_type", expr, path);
+						writer.push(" IN ('integer', 'real') AND ");
+						self.write_json_fn(writer, "json_extract", expr, path);
+						writer.push(" = ");
+						writer.push_value(Value::BigInt(Some(*i)), |_i| self.placeholder(0));
+						writer.push(")");
+					}
+					JsonContainsValue::UInt(u) => {
+						writer.push("(");
+						self.write_json_fn(writer, "json_type", expr, path);
+						writer.push(" IN ('integer', 'real') AND ");
+						self.write_json_fn(writer, "json_extract", expr, path);
+						writer.push(" = ");
+						let val = match i64::try_from(*u) {
+							Ok(i) => Value::BigInt(Some(i)),
+							Err(_) => Value::Double(Some(*u as f64)),
+						};
+						writer.push_value(val, |_i| self.placeholder(0));
+						writer.push(")");
+					}
+					JsonContainsValue::Float(f) => {
+						writer.push("(");
+						self.write_json_fn(writer, "json_type", expr, path);
+						writer.push(" IN ('integer', 'real') AND ");
+						self.write_json_fn(writer, "json_extract", expr, path);
+						writer.push(" = ");
+						writer.push_value(Value::Double(Some(*f)), |_i| self.placeholder(0));
+						writer.push(")");
+					}
+					JsonContainsValue::String(s) => {
+						writer.push("(");
+						self.write_json_fn(writer, "json_type", expr, path);
+						writer.push(" = 'text' AND ");
+						self.write_json_fn(writer, "json_extract", expr, path);
+						writer.push(" = ");
+						writer.push_value(Value::String(Some(Box::new(s.clone()))), |_i| {
+							self.placeholder(0)
+						});
+						writer.push(")");
+					}
+				}
+			}
+		}
+		writer.push(" THEN 1 ELSE 0 END");
 	}
 
 	/// Write an operand of a binary operator, preserving the expression tree's grouping.

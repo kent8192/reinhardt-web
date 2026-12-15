@@ -10,7 +10,7 @@ use crate::orm::query_fields::expression::node::{
 use crate::orm::query_fields::expression::operand::AggregateOperation;
 use crate::orm::query_fields::{
 	AggregateKind, AggregateOutputKind, AnnotationExpressionKind, CaseWhen, CombineKind,
-	TypedExpression, TypedPredicate,
+	ScalarKind, TypedExpression, TypedPredicate,
 };
 use crate::orm::relations::{
 	GeneratedRelatedField, GeneratedRelationPath, RelatedFieldRef, RelationJoinKind, RelationPath,
@@ -139,6 +139,53 @@ where
 
 	fn into_ordered_aggregate_operand(self) -> TypedExpression<M, Self::Value> {
 		self.into()
+	}
+}
+
+impl<M, Value> private::Sealed for TypedExpression<M, Value, ScalarKind> {}
+
+impl<M, Value> CountOperand<M> for TypedExpression<M, Value, ScalarKind>
+where
+	Value: DatabaseField,
+{
+	type Value = Value;
+
+	fn into_count_operand(self) -> TypedExpression<M, Self::Value> {
+		self
+	}
+}
+
+impl<M, Value> NumericAggregateOperand<M> for TypedExpression<M, Value, ScalarKind>
+where
+	Value: NumericAggregateField,
+	Value::Storage: NumericAggregateStorage,
+{
+	type Value = Value;
+	type SumOutput = <Value::Storage as NumericAggregateStorage>::SumOutput;
+	type AverageOutput = <Value::Storage as NumericAggregateStorage>::AverageOutput;
+
+	fn into_numeric_aggregate_operand(self) -> TypedExpression<M, Self::Value> {
+		self
+	}
+
+	fn sum_output_kind() -> AggregateOutputKind {
+		<Value::Storage as NumericAggregateStorage>::SUM_KIND
+	}
+
+	fn average_output_kind() -> AggregateOutputKind {
+		<Value::Storage as NumericAggregateStorage>::AVERAGE_KIND
+	}
+}
+
+impl<M, Value> OrderedAggregateOperand<M> for TypedExpression<M, Value, ScalarKind>
+where
+	Value: DatabaseField,
+	Value::Storage: OrderedAggregateStorage,
+{
+	type Value = Value;
+
+	fn into_ordered_aggregate_operand(self) -> TypedExpression<M, Self::Value> {
+		self
 	}
 }
 

@@ -290,8 +290,9 @@ pub use model::{
 };
 pub use query_fields::{
 	AggregateKind, AggregateOutputKind, Comparable, DateTimeType, Field, GroupByFields,
-	HavingPredicate, Lookup, LookupType, LookupValue, NumericType, OrderedExpression,
-	QueryFieldCompiler, StringType, TypedExpression, TypedPredicate, case_when, coalesce, literal,
+	HavingPredicate, JsonKeyPath, JsonStorage, Lookup, LookupType, LookupValue, NumericType,
+	OrderedExpression, QueryFieldCompiler, StringType, TypedExpression, TypedPredicate, case_when,
+	coalesce, literal,
 };
 #[doc(hidden)]
 pub use serde;

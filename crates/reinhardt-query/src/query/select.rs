@@ -5,8 +5,8 @@
 use crate::{
 	expr::{Condition, ConditionHolder, IntoCondition, SimpleExpr},
 	types::{
-		ColumnRef, DynIden, IntoColumnRef, IntoIden, IntoTableRef, JoinExpr, JoinType, Order,
-		OrderExpr, TableRef, WindowStatement,
+		ColumnRef, DynIden, IntoColumnRef, IntoIden, IntoTableRef, JoinExpr, JoinType,
+		NullOrdering, Order, OrderExpr, TableRef, WindowStatement,
 	},
 	value::{IntoValue, Value, Values},
 };
@@ -541,11 +541,24 @@ impl SelectStatement {
 	where
 		E: Into<SimpleExpr>,
 	{
+		self.order_by_expr_with_nulls(expr, order, None)
+	}
+
+	/// Add an ORDER BY clause with expression and optional NULL ordering
+	pub fn order_by_expr_with_nulls<E>(
+		&mut self,
+		expr: E,
+		order: Order,
+		nulls: Option<NullOrdering>,
+	) -> &mut Self
+	where
+		E: Into<SimpleExpr>,
+	{
 		use crate::types::OrderExprKind;
 		self.orders.push(OrderExpr {
 			expr: OrderExprKind::Expr(Box::new(expr.into())),
 			order,
-			nulls: None,
+			nulls,
 		});
 		self
 	}

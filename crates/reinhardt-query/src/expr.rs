@@ -23,9 +23,10 @@ pub use expr::{CaseExprBuilder, Expr};
 pub use expr_trait::ExprTrait;
 pub use func::Func;
 pub use simple_expr::{
-	CaseStatement, Keyword, SimpleExpr, SubQueryOper, TemporalTimeZone, TemporalTruncKind,
-	TemporalTruncOutput,
+	CaseStatement, JsonContainsValue, JsonPathSegment, JsonReadType, Keyword, SimpleExpr,
+	SubQueryOper, TemporalTimeZone, TemporalTruncKind, TemporalTruncOutput, format_json_path,
 };
+pub(crate) use simple_expr::{has_unsupported_sqlite_json_path, is_unsupported_sqlite_json_key};
 
 #[cfg(test)]
 mod tests;

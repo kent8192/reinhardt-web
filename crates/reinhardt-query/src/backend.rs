@@ -10,7 +10,7 @@ use crate::{
 		RenameUserStatement, ResetRoleStatement, RevokeRoleStatement, RevokeStatement,
 		SetDefaultRoleStatement, SetRoleStatement,
 	},
-	expr::SimpleExpr,
+	expr::{JsonContainsValue, JsonPathSegment, SimpleExpr},
 	query::{
 		AlterDatabaseStatement, AlterFunctionStatement, AlterIndexStatement,
 		AlterMaterializedViewStatement, AlterProcedureStatement, AlterSchemaStatement,
@@ -133,6 +133,9 @@ fn is_compound_operand(expr: &SimpleExpr) -> bool {
 		SimpleExpr::Binary(..)
 		| SimpleExpr::Unary(..)
 		| SimpleExpr::LikeWithEscape(..)
+		| SimpleExpr::JsonExists { .. }
+		| SimpleExpr::JsonIsNull { .. }
+		| SimpleExpr::Regex { .. }
 		| SimpleExpr::Custom(_)
 		| SimpleExpr::CustomWithExpr(..) => true,
 		// MySQL and SQLite render enum casts as their inner expression.
@@ -167,7 +170,9 @@ fn binary_operand_needs_grouping(expr: &SimpleExpr, parent: BinOper, right_opera
 					// change rounding.
 					&& (non_associative || (right_operand && !associative_logical)))
 		}
-		SimpleExpr::LikeWithEscape(..) => parent_precedence >= PORTABLE_PREDICATE_PRECEDENCE,
+		SimpleExpr::LikeWithEscape(..)
+		| SimpleExpr::JsonExists { .. }
+		| SimpleExpr::JsonIsNull { .. } => parent_precedence >= PORTABLE_PREDICATE_PRECEDENCE,
 		SimpleExpr::Unary(..) => parent_precedence > PORTABLE_NOT_PRECEDENCE,
 		// Opaque predicates have unknown precedence. Group them at boolean
 		// composition boundaries without interpreting their SQL text.
@@ -240,6 +245,156 @@ fn write_grouped_operand(
 			writer.push("\n");
 		}
 		writer.push(")");
+	}
+}
+
+/// Shared regex validating RFC 3339 timestamps (`YYYY-MM-DDTHH:MM:SS[.frac](Z|±HH:MM)`),
+/// including calendar month lengths and leap-year Feb 29 validation.
+///
+/// The year is matched once per alternative: ordinary dates take any `YYYY`,
+/// while Feb 29 takes only a leap year.
+pub(crate) const RFC3339_TIMESTAMP_REGEX: &str = "^(([0-9]{4}-(((0[13578]|1[02])-(0[1-9]|[12][0-9]|3[01]))|((0[469]|11)-(0[1-9]|[12][0-9]|30))|(02-(0[1-9]|1[0-9]|2[0-8]))))|((([0-9]{2})(0[48]|[2468][048]|[13579][26]))|(([02468][048]|[13579][26])00))-02-29)[Tt]([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]([.][0-9]+)?([Zz]|[+-]([01][0-9]|2[0-3]):[0-5][0-9])$";
+
+#[derive(Debug)]
+enum JsonDocTree {
+	Object(std::collections::BTreeMap<String, JsonDocTree>),
+	Leaf(JsonContainsValue),
+}
+
+impl JsonDocTree {
+	fn insert(&mut self, path: &[JsonPathSegment], value: &JsonContainsValue) {
+		if path.is_empty() {
+			if matches!(value, JsonContainsValue::EmptyObject) && !matches!(self, Self::Object(_)) {
+				*self = Self::Object(std::collections::BTreeMap::new());
+			}
+			return;
+		}
+		let Self::Object(map) = self else {
+			return;
+		};
+		let key = match &path[0] {
+			JsonPathSegment::Key(key) => key.clone(),
+			JsonPathSegment::Index(index) => index.to_string(),
+		};
+		if path.len() == 1 {
+			match value {
+				JsonContainsValue::EmptyObject => {
+					map.entry(key)
+						.or_insert_with(|| Self::Object(std::collections::BTreeMap::new()));
+				}
+				leaf => {
+					map.insert(key, Self::Leaf(leaf.clone()));
+				}
+			}
+		} else {
+			let child = map
+				.entry(key)
+				.or_insert_with(|| Self::Object(std::collections::BTreeMap::new()));
+			child.insert(&path[1..], value);
+		}
+	}
+
+	#[cfg(feature = "with-json")]
+	fn into_serde_json(self) -> serde_json::Value {
+		match self {
+			Self::Object(map) => serde_json::Value::Object(
+				map.into_iter()
+					.map(|(k, v)| (k, v.into_serde_json()))
+					.collect(),
+			),
+			Self::Leaf(leaf) => match leaf {
+				JsonContainsValue::Null => serde_json::Value::Null,
+				JsonContainsValue::Bool(b) => serde_json::Value::Bool(b),
+				JsonContainsValue::Int(i) => serde_json::Value::Number(i.into()),
+				JsonContainsValue::UInt(u) => serde_json::Value::Number(u.into()),
+				JsonContainsValue::Float(f) => serde_json::Number::from_f64(f)
+					.map(serde_json::Value::Number)
+					.unwrap_or(serde_json::Value::Null),
+				JsonContainsValue::String(s) => serde_json::Value::String(s),
+				JsonContainsValue::EmptyObject => serde_json::Value::Object(Default::default()),
+			},
+		}
+	}
+
+	#[cfg(not(feature = "with-json"))]
+	fn write_json_string(&self, out: &mut String) {
+		use std::fmt::Write;
+		match self {
+			Self::Object(map) => {
+				out.push('{');
+				for (idx, (key, value)) in map.iter().enumerate() {
+					if idx > 0 {
+						out.push(',');
+					}
+					push_json_escaped_string(out, key);
+					out.push(':');
+					value.write_json_string(out);
+				}
+				out.push('}');
+			}
+			Self::Leaf(leaf) => match leaf {
+				JsonContainsValue::Null => out.push_str("null"),
+				JsonContainsValue::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
+				JsonContainsValue::Int(i) => {
+					let _ = write!(out, "{i}");
+				}
+				JsonContainsValue::UInt(u) => {
+					let _ = write!(out, "{u}");
+				}
+				JsonContainsValue::Float(f) => {
+					if f.is_finite() {
+						let _ = write!(out, "{f}");
+					} else {
+						out.push_str("null");
+					}
+				}
+				JsonContainsValue::String(s) => push_json_escaped_string(out, s),
+				JsonContainsValue::EmptyObject => out.push_str("{}"),
+			},
+		}
+	}
+}
+
+#[cfg(not(feature = "with-json"))]
+fn push_json_escaped_string(out: &mut String, s: &str) {
+	use std::fmt::Write;
+	out.push('"');
+	for ch in s.chars() {
+		match ch {
+			'"' => out.push_str("\\\""),
+			'\\' => out.push_str("\\\\"),
+			'\x08' => out.push_str("\\b"),
+			'\x0c' => out.push_str("\\f"),
+			'\n' => out.push_str("\\n"),
+			'\r' => out.push_str("\\r"),
+			'\t' => out.push_str("\\t"),
+			c if (c as u32) < 0x20 => {
+				let _ = write!(out, "\\u{:04x}", c as u32);
+			}
+			c => out.push(c),
+		}
+	}
+	out.push('"');
+}
+
+/// Materialize `JsonContains` entries into a bound JSON `Value` (or JSON string
+/// when `with-json` is disabled).
+pub(crate) fn json_contains_document_value(
+	entries: &[(Vec<JsonPathSegment>, JsonContainsValue)],
+) -> crate::value::Value {
+	let mut root = JsonDocTree::Object(std::collections::BTreeMap::new());
+	for (path, value) in entries {
+		root.insert(path, value);
+	}
+	#[cfg(feature = "with-json")]
+	{
+		crate::value::Value::Json(Some(Box::new(root.into_serde_json())))
+	}
+	#[cfg(not(feature = "with-json"))]
+	{
+		let mut out = String::new();
+		root.write_json_string(&mut out);
+		crate::value::Value::String(Some(Box::new(out)))
 	}
 }
 

@@ -5,9 +5,9 @@ use super::kind::AggregateOutputKind;
 use super::operand::{AggregateOperation, ArithmeticOperation};
 use crate::orm::field_codec::{DatabaseStorageKind, DatabaseValue};
 use crate::orm::relations::RelationStep;
-use reinhardt_query::prelude::SimpleExpr;
 #[cfg(test)]
-use reinhardt_query::prelude::{Alias, BinOper, Expr, ExprTrait, Func};
+use reinhardt_query::prelude::{Alias, BinOper, Expr, ExprTrait, Func, Keyword};
+use reinhardt_query::prelude::{JsonContainsValue, JsonPathSegment, JsonReadType, SimpleExpr};
 
 /// Root-column metadata retained independently from rendered SQL.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -92,6 +92,55 @@ pub(crate) enum ExpressionNode {
 		left: Box<Self>,
 		operator: ComparisonOperator,
 		right: Box<Self>,
+	},
+	/// SQL `IS NULL`.
+	IsNull(Box<Self>),
+	/// SQL `IS NOT NULL`.
+	IsNotNull(Box<Self>),
+	/// SQL `IN (...)` or `NOT IN (...)` with typed bound values.
+	In {
+		expr: Box<Self>,
+		values: Vec<DatabaseValue>,
+		negated: bool,
+	},
+	/// SQL `BETWEEN lower AND upper`.
+	Between {
+		expr: Box<Self>,
+		lower: Box<Self>,
+		upper: Box<Self>,
+	},
+	/// Escaped SQL `LIKE` or case-insensitive `LIKE`/`ILIKE` with bound pattern.
+	Like {
+		expr: Box<Self>,
+		pattern: String,
+		case_insensitive: bool,
+	},
+	/// Regular expression match with bound pattern.
+	Regex {
+		expr: Box<Self>,
+		pattern: String,
+		case_insensitive: bool,
+	},
+	/// Type-guarded scalar extraction from a JSON column.
+	JsonExtract {
+		target: Box<Self>,
+		path: Vec<JsonPathSegment>,
+		read_as: JsonReadType,
+	},
+	/// Whether a JSON path resolves to any value (including JSON `null`).
+	JsonExists {
+		target: Box<Self>,
+		path: Vec<JsonPathSegment>,
+	},
+	/// Whether a JSON path resolves specifically to JSON `null`.
+	JsonIsNull {
+		target: Box<Self>,
+		path: Vec<JsonPathSegment>,
+	},
+	/// JSON object containment predicate with scalar leaves.
+	JsonContains {
+		target: Box<Self>,
+		entries: Vec<(Vec<JsonPathSegment>, JsonContainsValue)>,
 	},
 	/// A pre-existing query-builder expression retained for compatibility.
 	ExistingSimpleExpr(SimpleExpr),
@@ -181,6 +230,77 @@ impl ExpressionNode {
 					ComparisonOperator::Lte => left.lte(right),
 				}
 			}
+			Self::IsNull(inner) => inner.into_simple_expr().is_null(),
+			Self::IsNotNull(inner) => inner.into_simple_expr().is_not_null(),
+			Self::In {
+				expr,
+				values,
+				negated,
+			} => {
+				if values.is_empty() {
+					return SimpleExpr::Constant(if negated {
+						Keyword::True
+					} else {
+						Keyword::False
+					});
+				}
+				let left = expr.into_simple_expr();
+				let vals: Vec<_> = values
+					.into_iter()
+					.map(crate::orm::database_value_to_query_value)
+					.collect();
+				if negated {
+					left.is_not_in(vals)
+				} else {
+					left.is_in(vals)
+				}
+			}
+			Self::Between { expr, lower, upper } => expr
+				.into_simple_expr()
+				.between(lower.into_simple_expr(), upper.into_simple_expr()),
+			Self::Like {
+				expr,
+				pattern,
+				case_insensitive,
+			} => {
+				let left = Box::new(expr.into_simple_expr());
+				let right = Box::new(Expr::val(pattern).into_simple_expr());
+				if case_insensitive {
+					SimpleExpr::InsensitiveLikeWithEscape(left, right)
+				} else {
+					SimpleExpr::LikeWithEscape(left, right)
+				}
+			}
+			Self::Regex {
+				expr,
+				pattern,
+				case_insensitive,
+			} => SimpleExpr::Regex {
+				expr: Box::new(expr.into_simple_expr()),
+				pattern: Box::new(Expr::val(pattern).into_simple_expr()),
+				case_insensitive,
+			},
+			Self::JsonExtract {
+				target,
+				path,
+				read_as,
+			} => SimpleExpr::JsonExtract {
+				expr: Box::new(target.into_simple_expr()),
+				path,
+				read_as,
+			},
+			Self::JsonExists { target, path } => SimpleExpr::JsonExists {
+				expr: Box::new(target.into_simple_expr()),
+				path,
+			},
+			Self::JsonIsNull { target, path } => SimpleExpr::JsonIsNull {
+				expr: Box::new(target.into_simple_expr()),
+				path,
+			},
+			Self::JsonContains { target, entries } => SimpleExpr::JsonContains {
+				expr: Box::new(target.into_simple_expr()),
+				entries,
+			},
 			Self::ExistingSimpleExpr(expression) => expression,
 			Self::Invalid(_) => Expr::cust("FALSE").into_simple_expr(),
 		}
@@ -278,6 +398,114 @@ impl ExpressionNode {
 					&& left_left.structurally_eq(right_left)
 					&& left_right.structurally_eq(right_right)
 			}
+			(Self::IsNull(left), Self::IsNull(right)) => left.structurally_eq(right),
+			(Self::IsNotNull(left), Self::IsNotNull(right)) => left.structurally_eq(right),
+			(
+				Self::In {
+					expr: left_expr,
+					values: left_values,
+					negated: left_negated,
+				},
+				Self::In {
+					expr: right_expr,
+					values: right_values,
+					negated: right_negated,
+				},
+			) => {
+				left_negated == right_negated
+					&& left_values == right_values
+					&& left_expr.structurally_eq(right_expr)
+			}
+			(
+				Self::Between {
+					expr: left_expr,
+					lower: left_lower,
+					upper: left_upper,
+				},
+				Self::Between {
+					expr: right_expr,
+					lower: right_lower,
+					upper: right_upper,
+				},
+			) => {
+				left_expr.structurally_eq(right_expr)
+					&& left_lower.structurally_eq(right_lower)
+					&& left_upper.structurally_eq(right_upper)
+			}
+			(
+				Self::Like {
+					expr: left_expr,
+					pattern: left_pattern,
+					case_insensitive: left_ci,
+				},
+				Self::Like {
+					expr: right_expr,
+					pattern: right_pattern,
+					case_insensitive: right_ci,
+				},
+			)
+			| (
+				Self::Regex {
+					expr: left_expr,
+					pattern: left_pattern,
+					case_insensitive: left_ci,
+				},
+				Self::Regex {
+					expr: right_expr,
+					pattern: right_pattern,
+					case_insensitive: right_ci,
+				},
+			) => {
+				left_ci == right_ci
+					&& left_pattern == right_pattern
+					&& left_expr.structurally_eq(right_expr)
+			}
+			(
+				Self::JsonExtract {
+					target: left_target,
+					path: left_path,
+					read_as: left_read_as,
+				},
+				Self::JsonExtract {
+					target: right_target,
+					path: right_path,
+					read_as: right_read_as,
+				},
+			) => {
+				left_read_as == right_read_as
+					&& left_path == right_path
+					&& left_target.structurally_eq(right_target)
+			}
+			(
+				Self::JsonExists {
+					target: left_target,
+					path: left_path,
+				},
+				Self::JsonExists {
+					target: right_target,
+					path: right_path,
+				},
+			)
+			| (
+				Self::JsonIsNull {
+					target: left_target,
+					path: left_path,
+				},
+				Self::JsonIsNull {
+					target: right_target,
+					path: right_path,
+				},
+			) => left_path == right_path && left_target.structurally_eq(right_target),
+			(
+				Self::JsonContains {
+					target: left_target,
+					entries: left_entries,
+				},
+				Self::JsonContains {
+					target: right_target,
+					entries: right_entries,
+				},
+			) => left_entries == right_entries && left_target.structurally_eq(right_target),
 			(Self::ExistingSimpleExpr(left), Self::ExistingSimpleExpr(right)) => {
 				format!("{left:?}") == format!("{right:?}")
 			}
@@ -366,6 +594,20 @@ impl ExpressionNode {
 			Self::Comparison { left, right, .. } => {
 				left.contains_aggregate() || right.contains_aggregate()
 			}
+			Self::Between { expr, lower, upper } => {
+				expr.contains_aggregate()
+					|| lower.contains_aggregate()
+					|| upper.contains_aggregate()
+			}
+			Self::IsNull(inner)
+			| Self::IsNotNull(inner)
+			| Self::In { expr: inner, .. }
+			| Self::Like { expr: inner, .. }
+			| Self::Regex { expr: inner, .. }
+			| Self::JsonExtract { target: inner, .. }
+			| Self::JsonExists { target: inner, .. }
+			| Self::JsonIsNull { target: inner, .. }
+			| Self::JsonContains { target: inner, .. } => inner.contains_aggregate(),
 			Self::Case {
 				result, otherwise, ..
 			} => {
@@ -388,6 +630,21 @@ impl ExpressionNode {
 				.into_iter()
 				.chain(right.scalar_grouping_nodes())
 				.collect(),
+			Self::Between { expr, lower, upper } => expr
+				.scalar_grouping_nodes()
+				.into_iter()
+				.chain(lower.scalar_grouping_nodes())
+				.chain(upper.scalar_grouping_nodes())
+				.collect(),
+			Self::IsNull(inner)
+			| Self::IsNotNull(inner)
+			| Self::In { expr: inner, .. }
+			| Self::Like { expr: inner, .. }
+			| Self::Regex { expr: inner, .. }
+			| Self::JsonExtract { target: inner, .. }
+			| Self::JsonExists { target: inner, .. }
+			| Self::JsonIsNull { target: inner, .. }
+			| Self::JsonContains { target: inner, .. } => inner.scalar_grouping_nodes(),
 			Self::Case {
 				condition,
 				result,
@@ -425,6 +682,15 @@ impl ExpressionNode {
 			Self::Comparison { left, right, .. } => left
 				.aggregate_output_kind()
 				.or_else(|| right.aggregate_output_kind()),
+			Self::Between { expr, lower, upper } => expr
+				.aggregate_output_kind()
+				.or_else(|| lower.aggregate_output_kind())
+				.or_else(|| upper.aggregate_output_kind()),
+			Self::IsNull(inner)
+			| Self::IsNotNull(inner)
+			| Self::In { expr: inner, .. }
+			| Self::Like { expr: inner, .. }
+			| Self::Regex { expr: inner, .. } => inner.aggregate_output_kind(),
 			_ => None,
 		}
 	}
@@ -452,24 +718,199 @@ impl ExpressionNode {
 			Self::Comparison { left, right, .. } => left
 				.aggregate_function()
 				.or_else(|| right.aggregate_function()),
+			Self::Between { expr, lower, upper } => expr
+				.aggregate_function()
+				.or_else(|| lower.aggregate_function())
+				.or_else(|| upper.aggregate_function()),
+			Self::IsNull(inner)
+			| Self::IsNotNull(inner)
+			| Self::In { expr: inner, .. }
+			| Self::Like { expr: inner, .. }
+			| Self::Regex { expr: inner, .. } => inner.aggregate_function(),
 			_ => None,
 		}
 	}
 
 	fn aggregate_storage_kind(&self) -> Option<DatabaseStorageKind> {
 		match self {
-			Self::Aggregate { operand, .. } => scalar_storage_kind(operand),
-			Self::Arithmetic { left, right, .. } | Self::Coalesce { left, right } => {
-				scalar_storage_kind(left).or_else(|| scalar_storage_kind(right))
-			}
+			Self::Aggregate { operand, .. } => operand.scalar_storage_kind(),
+			Self::Arithmetic { left, right, .. } | Self::Coalesce { left, right } => left
+				.scalar_storage_kind()
+				.or_else(|| right.scalar_storage_kind()),
 			Self::Case {
 				result, otherwise, ..
-			} => scalar_storage_kind(result)
-				.or_else(|| otherwise.as_deref().and_then(scalar_storage_kind)),
-			Self::Comparison { left, right, .. } => {
-				scalar_storage_kind(left).or_else(|| scalar_storage_kind(right))
-			}
+			} => result
+				.scalar_storage_kind()
+				.or_else(|| otherwise.as_deref().and_then(Self::scalar_storage_kind)),
+			Self::Comparison { left, right, .. } => left
+				.scalar_storage_kind()
+				.or_else(|| right.scalar_storage_kind()),
 			_ => None,
+		}
+	}
+
+	pub(crate) fn scalar_storage_kind(&self) -> Option<DatabaseStorageKind> {
+		scalar_storage_kind(self)
+	}
+
+	pub(crate) fn contains_json_operation(&self) -> bool {
+		match self {
+			Self::JsonExtract { .. }
+			| Self::JsonExists { .. }
+			| Self::JsonIsNull { .. }
+			| Self::JsonContains { .. } => true,
+			Self::Aggregate { operand, .. }
+			| Self::IsNull(operand)
+			| Self::IsNotNull(operand)
+			| Self::In { expr: operand, .. }
+			| Self::Like { expr: operand, .. }
+			| Self::Regex { expr: operand, .. } => operand.contains_json_operation(),
+			Self::Arithmetic { left, right, .. }
+			| Self::Coalesce { left, right }
+			| Self::Comparison { left, right, .. } => {
+				left.contains_json_operation() || right.contains_json_operation()
+			}
+			Self::Between { expr, lower, upper } => {
+				expr.contains_json_operation()
+					|| lower.contains_json_operation()
+					|| upper.contains_json_operation()
+			}
+			Self::Case {
+				condition,
+				result,
+				otherwise,
+				..
+			} => {
+				condition.contains_json_operation()
+					|| result.contains_json_operation()
+					|| otherwise
+						.as_deref()
+						.is_some_and(Self::contains_json_operation)
+			}
+			Self::RootColumn(_)
+			| Self::RelatedColumn(_)
+			| Self::Literal(_)
+			| Self::CountAll
+			| Self::ExistingSimpleExpr(_)
+			| Self::Invalid(_) => false,
+		}
+	}
+
+	pub(crate) fn rewrite_subtrees<F>(&self, mapper: &mut F) -> Self
+	where
+		F: FnMut(&Self) -> Option<Self>,
+	{
+		if let Some(replacement) = mapper(self) {
+			return replacement;
+		}
+		match self {
+			Self::RootColumn(_)
+			| Self::RelatedColumn(_)
+			| Self::Literal(_)
+			| Self::CountAll
+			| Self::ExistingSimpleExpr(_)
+			| Self::Invalid(_) => self.clone(),
+			Self::Aggregate {
+				operation,
+				operand,
+				distinct,
+				output_kind,
+			} => Self::Aggregate {
+				operation: *operation,
+				operand: Box::new(operand.rewrite_subtrees(mapper)),
+				distinct: *distinct,
+				output_kind: *output_kind,
+			},
+			Self::Arithmetic {
+				left,
+				operation,
+				right,
+			} => Self::Arithmetic {
+				left: Box::new(left.rewrite_subtrees(mapper)),
+				operation: *operation,
+				right: Box::new(right.rewrite_subtrees(mapper)),
+			},
+			Self::Case {
+				condition,
+				condition_error,
+				result,
+				otherwise,
+			} => Self::Case {
+				condition: Box::new(condition.rewrite_subtrees(mapper)),
+				condition_error: condition_error.clone(),
+				result: Box::new(result.rewrite_subtrees(mapper)),
+				otherwise: otherwise
+					.as_deref()
+					.map(|node| Box::new(node.rewrite_subtrees(mapper))),
+			},
+			Self::Coalesce { left, right } => Self::Coalesce {
+				left: Box::new(left.rewrite_subtrees(mapper)),
+				right: Box::new(right.rewrite_subtrees(mapper)),
+			},
+			Self::Comparison {
+				left,
+				operator,
+				right,
+			} => Self::Comparison {
+				left: Box::new(left.rewrite_subtrees(mapper)),
+				operator: *operator,
+				right: Box::new(right.rewrite_subtrees(mapper)),
+			},
+			Self::IsNull(inner) => Self::IsNull(Box::new(inner.rewrite_subtrees(mapper))),
+			Self::IsNotNull(inner) => Self::IsNotNull(Box::new(inner.rewrite_subtrees(mapper))),
+			Self::In {
+				expr,
+				values,
+				negated,
+			} => Self::In {
+				expr: Box::new(expr.rewrite_subtrees(mapper)),
+				values: values.clone(),
+				negated: *negated,
+			},
+			Self::Between { expr, lower, upper } => Self::Between {
+				expr: Box::new(expr.rewrite_subtrees(mapper)),
+				lower: Box::new(lower.rewrite_subtrees(mapper)),
+				upper: Box::new(upper.rewrite_subtrees(mapper)),
+			},
+			Self::Like {
+				expr,
+				pattern,
+				case_insensitive,
+			} => Self::Like {
+				expr: Box::new(expr.rewrite_subtrees(mapper)),
+				pattern: pattern.clone(),
+				case_insensitive: *case_insensitive,
+			},
+			Self::Regex {
+				expr,
+				pattern,
+				case_insensitive,
+			} => Self::Regex {
+				expr: Box::new(expr.rewrite_subtrees(mapper)),
+				pattern: pattern.clone(),
+				case_insensitive: *case_insensitive,
+			},
+			Self::JsonExtract {
+				target,
+				path,
+				read_as,
+			} => Self::JsonExtract {
+				target: Box::new(target.rewrite_subtrees(mapper)),
+				path: path.clone(),
+				read_as: *read_as,
+			},
+			Self::JsonExists { target, path } => Self::JsonExists {
+				target: Box::new(target.rewrite_subtrees(mapper)),
+				path: path.clone(),
+			},
+			Self::JsonIsNull { target, path } => Self::JsonIsNull {
+				target: Box::new(target.rewrite_subtrees(mapper)),
+				path: path.clone(),
+			},
+			Self::JsonContains { target, entries } => Self::JsonContains {
+				target: Box::new(target.rewrite_subtrees(mapper)),
+				entries: entries.clone(),
+			},
 		}
 	}
 }
@@ -478,6 +919,22 @@ fn scalar_storage_kind(node: &ExpressionNode) -> Option<DatabaseStorageKind> {
 	match node {
 		ExpressionNode::RootColumn(column) => Some(column.storage_kind),
 		ExpressionNode::RelatedColumn(column) => Some(column.storage_kind),
+		ExpressionNode::JsonExtract { read_as, .. } => Some(match read_as {
+			JsonReadType::Text => DatabaseStorageKind::String,
+			JsonReadType::Float64 => DatabaseStorageKind::F64,
+			JsonReadType::Int64 => DatabaseStorageKind::I64,
+			JsonReadType::Bool => DatabaseStorageKind::Bool,
+			JsonReadType::Timestamp => DatabaseStorageKind::DateTime,
+		}),
+		ExpressionNode::JsonExists { .. }
+		| ExpressionNode::JsonIsNull { .. }
+		| ExpressionNode::JsonContains { .. }
+		| ExpressionNode::IsNull(_)
+		| ExpressionNode::IsNotNull(_)
+		| ExpressionNode::In { .. }
+		| ExpressionNode::Between { .. }
+		| ExpressionNode::Like { .. }
+		| ExpressionNode::Regex { .. } => Some(DatabaseStorageKind::Bool),
 		ExpressionNode::Aggregate { operand, .. } => scalar_storage_kind(operand),
 		ExpressionNode::Arithmetic { left, right, .. }
 		| ExpressionNode::Coalesce { left, right }
