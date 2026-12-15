@@ -15,6 +15,8 @@ use tokio::time::timeout;
 
 use crate::shutdown::ShutdownCoordinator;
 
+use super::accept::{AcceptErrorHandler, Acceptor, RetryAcceptErrors};
+
 use super::body::{RequestBodyPlan, collect_request_body, request_body_plan_collecting_unsized};
 use super::{PreBodyAdmitted, RequestAdmission, RequestHead};
 
@@ -28,6 +30,7 @@ pub struct Http2Server {
 	max_body_size: u64,
 	handler: Arc<dyn Handler>,
 	request_admission: Option<Arc<dyn RequestAdmission>>,
+	accept_error_handler: Arc<dyn AcceptErrorHandler>,
 }
 
 impl Http2Server {
@@ -56,6 +59,7 @@ impl Http2Server {
 			max_body_size: DEFAULT_MAX_BODY_SIZE,
 			handler: Arc::new(handler),
 			request_admission: None,
+			accept_error_handler: Arc::new(RetryAcceptErrors::default()),
 		}
 	}
 
@@ -77,10 +81,23 @@ impl Http2Server {
 		self
 	}
 
+	/// Decide what happens when accepting a connection fails.
+	///
+	/// By default the server logs a warning and accepts again after one second
+	/// ([`RetryAcceptErrors`]), because running out of file descriptors is the
+	/// usual cause and ends once connections close. A handler can record the
+	/// failures, change the delay, or return
+	/// [`AcceptErrorAction::Stop`](super::AcceptErrorAction::Stop) to end the
+	/// server with the error.
+	pub fn with_accept_error_handler(mut self, handler: Arc<dyn AcceptErrorHandler>) -> Self {
+		self.accept_error_handler = handler;
+		self
+	}
+
 	/// Start the server and listen on the given address
 	///
 	/// This method starts the HTTP/2 server and begins accepting connections.
-	/// It runs indefinitely until an error occurs.
+	/// It runs until binding fails or the accept error handler stops the server.
 	///
 	/// # Examples
 	///
@@ -107,29 +124,11 @@ impl Http2Server {
 	/// # }
 	/// ```
 	pub async fn listen(self, addr: SocketAddr) -> Result<(), Box<dyn std::error::Error>> {
-		let listener = TcpListener::bind(addr).await?;
-		println!("HTTP/2 server listening on http://{}", addr);
-
-		loop {
-			let (stream, remote_addr) = listener.accept().await?;
-			let handler = self.handler.clone();
-			let request_admission = self.request_admission.clone();
-			let max_body_size = self.max_body_size;
-
-			tokio::task::spawn(async move {
-				if let Err(err) = Self::handle_connection_admitted(
-					stream,
-					remote_addr,
-					handler,
-					request_admission,
-					max_body_size,
-				)
-				.await
-				{
-					eprintln!("Error handling HTTP/2 connection: {:?}", err);
-				}
-			});
-		}
+		self.listen_with_shutdown(
+			addr,
+			ShutdownCoordinator::new(std::time::Duration::from_secs(30)),
+		)
+		.await
 	}
 
 	/// Start the server with graceful shutdown support
@@ -171,14 +170,33 @@ impl Http2Server {
 	) -> Result<(), Box<dyn std::error::Error>> {
 		let listener = TcpListener::bind(addr).await?;
 		println!("HTTP/2 server listening on http://{}", addr);
+		self.listen_on_with_shutdown(listener, coordinator).await
+	}
 
+	/// Serves a pre-bound listener until shutdown or until the accept error
+	/// handler stops the server.
+	#[doc(hidden)]
+	pub async fn listen_on_with_shutdown(
+		self,
+		listener: TcpListener,
+		coordinator: ShutdownCoordinator,
+	) -> Result<(), Box<dyn std::error::Error>> {
 		let mut shutdown_rx = coordinator.subscribe();
+		let mut acceptor = Acceptor::new(Arc::clone(&self.accept_error_handler));
+		let mut accept_error = None;
 
 		loop {
 			tokio::select! {
 				// Accept new connection
-				result = listener.accept() => {
-					let (stream, remote_addr) = result?;
+				result = acceptor.accept(&listener) => {
+					let (stream, remote_addr) = match result {
+						Ok(connection) => connection,
+						Err(error) => {
+							accept_error = Some(error);
+							coordinator.shutdown();
+							break;
+						}
+					};
 					let handler = self.handler.clone();
 					let request_admission = self.request_admission.clone();
 					let max_body_size = self.max_body_size;
@@ -209,7 +227,10 @@ impl Http2Server {
 		// Notify that server has stopped accepting connections
 		coordinator.notify_shutdown_complete();
 
-		Ok(())
+		match accept_error {
+			Some(error) => Err(error.into()),
+			None => Ok(()),
+		}
 	}
 
 	/// Handle a single TCP connection by processing HTTP/2 requests
