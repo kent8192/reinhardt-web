@@ -69,6 +69,17 @@ jobs:
           Write-Host "Using OpenSSL at: $opensslDir"
           echo "OPENSSL_DIR=$opensslDir" >> $env:GITHUB_ENV
 
+      - name: Enable C11 mode for MSVC C builds (Windows)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          # WORKAROUND(#6935): libdeflate-sys 1.27.0 (via oxipng) bundles libdeflate sources
+          # that include <stdatomic.h>. MSVC 14.52+ requires /std:c11 for that header, but
+          # the libdeflate-sys build script does not pass it. The `cc` crate reads
+          # target-scoped CFLAGS, so this only affects MSVC C builds on this job.
+          # Remove when libdeflate-sys builds under default MSVC flags again.
+          echo "CFLAGS_x86_64_pc_windows_msvc=/std:c11" >> "$GITHUB_ENV"
+
       - name: Run cargo check (${{ matrix.os }})
         run: cargo check --workspace --all --all-features
 
