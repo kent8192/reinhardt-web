@@ -42,6 +42,14 @@ pub struct SecuritySettings {
 	/// Automatically append trailing slashes to URLs.
 	#[serde(default = "default_append_slash")]
 	pub append_slash: bool,
+	/// Peers allowed to vouch for forwarded request metadata.
+	///
+	/// Each entry is a CIDR network (`10.0.0.0/8`) or a bare IP address.
+	/// The server adopts an inbound request id, and `X-Forwarded-For` /
+	/// `X-Real-IP` client addresses, only from peers in this list. Empty by
+	/// default, which trusts no peer.
+	#[serde(default)]
+	pub trusted_upstreams: Vec<String>,
 }
 
 fn default_append_slash() -> bool {
@@ -59,6 +67,7 @@ impl Default for SecuritySettings {
 			session_cookie_secure: false,
 			csrf_cookie_secure: false,
 			append_slash: true,
+			trusted_upstreams: Vec::new(),
 		}
 	}
 }
@@ -113,6 +122,19 @@ mod tests {
 		assert!(!settings.csrf_cookie_secure);
 		assert!(settings.append_slash);
 		assert!(settings.secure_proxy_ssl_header.is_none());
+		assert!(settings.trusted_upstreams.is_empty());
+	}
+
+	#[rstest]
+	fn test_security_settings_deserializes_trusted_upstreams() {
+		// Arrange
+		let toml = r#"trusted_upstreams = ["10.0.0.0/8", "192.0.2.7"]"#;
+
+		// Act
+		let settings: SecuritySettings = toml::from_str(toml).unwrap();
+
+		// Assert
+		assert_eq!(settings.trusted_upstreams, vec!["10.0.0.0/8", "192.0.2.7"]);
 	}
 
 	#[rstest]
