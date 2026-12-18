@@ -13210,6 +13210,450 @@
       "evidence": []
     },
     {
+      "id": "crates/reinhardt-db/src/backends/advisory_lock.rs::current_lock_timeout::execution-wrapper#1",
+      "path": "crates/reinhardt-db/src/backends/advisory_lock.rs",
+      "symbol": "current_lock_timeout",
+      "kind": "execution-wrapper",
+      "line": 286,
+      "fingerprint": "d9bcc06b78ecca726ca7c6f343917fc08d0c1d152dd2fe3d5fa112b1fe734e39",
+      "conditions": [],
+      "test_only": false,
+      "category": "review-required",
+      "ownership": "framework",
+      "status": "typed",
+      "operation": "control",
+      "representation": "typed-query",
+      "feature_reachability": [
+        "reinhardt-db/backends",
+        "PostgreSQL transaction executors; CockroachDB, MySQL and SQLite return Unsupported before rendering or execution"
+      ],
+      "rationale": "Typed current_setting call with a bound setting name reads lock_timeout on the caller's transaction executor so a bounded wait can restore it.",
+      "backends": [
+        "postgres"
+      ],
+      "evidence": [
+        "crates/reinhardt-db/src/backends/advisory_lock.rs: 11 recording-executor unit tests cover unsupported-backend rejection with no SQL sent, exact statement and savepoint order for granted, expired and failed bounded waits, the zero-timeout try path and millisecond rounding.",
+        "crates/reinhardt-db/tests/advisory_locks.rs: 6 live PostgreSQL tests observe pg_locks identity and mode for integer, pair and named keys on dyn and ORM executors, the try-lock conflict matrix, nested savepoint release, and lock_timeout restoration after a timed-out wait."
+      ]
+    },
+    {
+      "id": "crates/reinhardt-db/src/backends/advisory_lock.rs::set_lock_timeout::execution-wrapper#1",
+      "path": "crates/reinhardt-db/src/backends/advisory_lock.rs",
+      "symbol": "set_lock_timeout",
+      "kind": "execution-wrapper",
+      "line": 296,
+      "fingerprint": "aafe1c80218ef3d8b7c22267a3b037d7954545dbe8e39f0ad96bce4f7fca9ea9",
+      "conditions": [],
+      "test_only": false,
+      "category": "review-required",
+      "ownership": "framework",
+      "status": "typed",
+      "operation": "control",
+      "representation": "typed-query",
+      "feature_reachability": [
+        "reinhardt-db/backends",
+        "PostgreSQL transaction executors; CockroachDB, MySQL and SQLite return Unsupported before rendering or execution"
+      ],
+      "rationale": "Typed transaction-local set_config call with bound name, value and is_local arguments replaces SET LOCAL, which cannot take bind parameters. The value is a formatted millisecond count or the previously read setting, applied inside the bounded-wait savepoint.",
+      "backends": [
+        "postgres"
+      ],
+      "evidence": [
+        "crates/reinhardt-db/src/backends/advisory_lock.rs: 11 recording-executor unit tests cover unsupported-backend rejection with no SQL sent, exact statement and savepoint order for granted, expired and failed bounded waits, the zero-timeout try path and millisecond rounding.",
+        "crates/reinhardt-db/tests/advisory_locks.rs: 6 live PostgreSQL tests observe pg_locks identity and mode for integer, pair and named keys on dyn and ORM executors, the try-lock conflict matrix, nested savepoint release, and lock_timeout restoration after a timed-out wait."
+      ]
+    },
+    {
+      "id": "crates/reinhardt-db/src/backends/advisory_lock.rs::set_lock_timeout_call::sql-literal#1",
+      "path": "crates/reinhardt-db/src/backends/advisory_lock.rs",
+      "symbol": "set_lock_timeout_call",
+      "kind": "sql-literal",
+      "line": 308,
+      "fingerprint": "bceb3500a38ebf3e01974f819ee81193f93c309165f9d89ef0e26871464cb94b",
+      "conditions": [],
+      "test_only": false,
+      "category": "control",
+      "ownership": "framework",
+      "status": "typed",
+      "operation": "control",
+      "representation": "typed-query",
+      "feature_reachability": [
+        "reinhardt-db/backends",
+        "PostgreSQL transaction executors and session advisory lock waits; CockroachDB, MySQL and SQLite return Unsupported before rendering or execution"
+      ],
+      "rationale": "The literal is the static function identifier of the typed set_config FunctionCall shared by the transaction-scoped bounded wait (set_lock_timeout) and the session-scoped bounded wait (session::wait_within); both execute it with bound name, value and is_local arguments.",
+      "backends": [
+        "postgres"
+      ],
+      "evidence": [
+        "crates/reinhardt-db/src/backends/advisory_lock.rs: 11 recording-executor unit tests cover unsupported-backend rejection with no SQL sent, exact statement and savepoint order for granted, expired and failed bounded waits, the zero-timeout try path and millisecond rounding.",
+        "crates/reinhardt-db/tests/advisory_locks.rs: 6 live PostgreSQL tests observe pg_locks identity and mode for integer, pair and named keys on dyn and ORM executors, the try-lock conflict matrix, nested savepoint release, and lock_timeout restoration after a timed-out wait.",
+        "crates/reinhardt-db/tests/advisory_lock_guard.rs: 15 live PostgreSQL tests observe pg_locks holder pid, identity and mode for integer, pair and named keys; release clearing every session lock on the session and returning it to a one-session pool; drop and cancellation closing the session; LockLost after termination or raw unlock; guard transactions on the locked session at the requested isolation level, where an error, a panic and a rejected COMMIT keep the lock; and refused try and bounded waits returning their session with lock_timeout unchanged."
+      ]
+    },
+    {
+      "id": "crates/reinhardt-db/src/backends/advisory_lock.rs::try_lock::execution-wrapper#1",
+      "path": "crates/reinhardt-db/src/backends/advisory_lock.rs",
+      "symbol": "try_lock",
+      "kind": "execution-wrapper",
+      "line": 259,
+      "fingerprint": "4bf5e49e12fcde312e117d8daa48a907f2530d9481fd96cb43181246b98759fa",
+      "conditions": [],
+      "test_only": false,
+      "category": "review-required",
+      "ownership": "framework",
+      "status": "typed",
+      "operation": "control",
+      "representation": "typed-query",
+      "feature_reachability": [
+        "reinhardt-db/backends",
+        "PostgreSQL transaction executors; CockroachDB, MySQL and SQLite return Unsupported before rendering or execution"
+      ],
+      "rationale": "Non-blocking transaction-level advisory lock rendered from the typed Func::pg_try_advisory_xact_lock[_shared] AST with bound key arguments by the checked PostgreSQL builder; the boolean result is decoded from the same executor's row.",
+      "backends": [
+        "postgres"
+      ],
+      "evidence": [
+        "crates/reinhardt-db/src/backends/advisory_lock.rs: 11 recording-executor unit tests cover unsupported-backend rejection with no SQL sent, exact statement and savepoint order for granted, expired and failed bounded waits, the zero-timeout try path and millisecond rounding.",
+        "crates/reinhardt-db/tests/advisory_locks.rs: 6 live PostgreSQL tests observe pg_locks identity and mode for integer, pair and named keys on dyn and ORM executors, the try-lock conflict matrix, nested savepoint release, and lock_timeout restoration after a timed-out wait."
+      ]
+    },
+    {
+      "id": "crates/reinhardt-db/src/backends/advisory_lock.rs::wait_for_lock::execution-wrapper#1",
+      "path": "crates/reinhardt-db/src/backends/advisory_lock.rs",
+      "symbol": "wait_for_lock",
+      "kind": "execution-wrapper",
+      "line": 244,
+      "fingerprint": "f0ad8267adea3f3fcc2a3d17f615698df74adc05cefa69f9c1b5d8c87739e969",
+      "conditions": [],
+      "test_only": false,
+      "category": "review-required",
+      "ownership": "framework",
+      "status": "typed",
+      "operation": "control",
+      "representation": "typed-query",
+      "feature_reachability": [
+        "reinhardt-db/backends",
+        "PostgreSQL transaction executors; CockroachDB, MySQL and SQLite return Unsupported before rendering or execution"
+      ],
+      "rationale": "Blocking transaction-level advisory lock rendered from the typed Func::pg_advisory_xact_lock[_shared] AST with bound key arguments by the checked PostgreSQL builder and executed on the caller's transaction executor after the backend check.",
+      "backends": [
+        "postgres"
+      ],
+      "evidence": [
+        "crates/reinhardt-db/src/backends/advisory_lock.rs: 11 recording-executor unit tests cover unsupported-backend rejection with no SQL sent, exact statement and savepoint order for granted, expired and failed bounded waits, the zero-timeout try path and millisecond rounding.",
+        "crates/reinhardt-db/tests/advisory_locks.rs: 6 live PostgreSQL tests observe pg_locks identity and mode for integer, pair and named keys on dyn and ORM executors, the try-lock conflict matrix, nested savepoint release, and lock_timeout restoration after a timed-out wait."
+      ]
+    },
+    {
+      "id": "crates/reinhardt-db/src/backends/advisory_lock/session.rs::AdvisoryLockGuard::release::execution-wrapper#1",
+      "path": "crates/reinhardt-db/src/backends/advisory_lock/session.rs",
+      "symbol": "AdvisoryLockGuard::release",
+      "kind": "execution-wrapper",
+      "line": 314,
+      "fingerprint": "a207d3acf04c71d15ec028248406cf701391a04f701be4af0369e130accb0ec3",
+      "conditions": [],
+      "test_only": false,
+      "category": "review-required",
+      "ownership": "framework",
+      "status": "typed",
+      "operation": "control",
+      "representation": "typed-query",
+      "feature_reachability": [
+        "reinhardt-db/backends",
+        "reinhardt-db/postgres",
+        "Session advisory lock methods on a PostgreSQL DatabaseConnection; CockroachDB, MySQL, SQLite and custom backends return Unsupported before a session is acquired"
+      ],
+      "rationale": "Session-level pg_advisory_unlock_all() rendered as a typed zero-argument FunctionCall by the checked PostgreSQL builder and executed on the guard's pinned session after is_held confirms the lock, so no session-level lock goes back to the pool with the session.",
+      "backends": [
+        "postgres"
+      ],
+      "evidence": [
+        "crates/reinhardt-db/src/backends/connection.rs: unit test session_advisory_locks_are_rejected_before_any_statement_runs covers CockroachDB, custom PostgreSQL, MySQL and SQLite rejection with a backend that panics on any statement.",
+        "crates/reinhardt-db/tests/advisory_lock_guard.rs: 15 live PostgreSQL tests observe pg_locks holder pid, identity and mode for integer, pair and named keys; release clearing every session lock on the session and returning it to a one-session pool; drop and cancellation closing the session; LockLost after termination or raw unlock; guard transactions on the locked session at the requested isolation level, where an error, a panic and a rejected COMMIT keep the lock; and refused try and bounded waits returning their session with lock_timeout unchanged."
+      ]
+    },
+    {
+      "id": "crates/reinhardt-db/src/backends/advisory_lock/session.rs::execute::execution-wrapper#1",
+      "path": "crates/reinhardt-db/src/backends/advisory_lock/session.rs",
+      "symbol": "execute",
+      "kind": "execution-wrapper",
+      "line": 657,
+      "fingerprint": "d48d628b68eacac5fb10b530fe67d798f82dc885c6c9931663284ac21cf00490",
+      "conditions": [],
+      "test_only": false,
+      "category": "review-required",
+      "ownership": "framework",
+      "status": "typed",
+      "operation": "control",
+      "representation": "typed-query",
+      "feature_reachability": [
+        "reinhardt-db/backends",
+        "reinhardt-db/postgres",
+        "Session advisory lock methods on a PostgreSQL DatabaseConnection; CockroachDB, MySQL, SQLite and custom backends return Unsupported before a session is acquired"
+      ],
+      "rationale": "Module-private helper that prepares reinhardt-query-rendered SQL with its bound Values through the native PostgreSQL argument codecs and the signature-cache bypass, then executes it on the guard's pinned session or its borrowed transaction. Every caller passes a statement built from a typed AST by the module's checked PostgreSQL builder.",
+      "backends": [
+        "postgres"
+      ],
+      "evidence": [
+        "crates/reinhardt-db/src/backends/connection.rs: unit test session_advisory_locks_are_rejected_before_any_statement_runs covers CockroachDB, custom PostgreSQL, MySQL and SQLite rejection with a backend that panics on any statement.",
+        "crates/reinhardt-db/tests/advisory_lock_guard.rs: 15 live PostgreSQL tests observe pg_locks holder pid, identity and mode for integer, pair and named keys; release clearing every session lock on the session and returning it to a one-session pool; drop and cancellation closing the session; LockLost after termination or raw unlock; guard transactions on the locked session at the requested isolation level, where an error, a panic and a rejected COMMIT keep the lock; and refused try and bounded waits returning their session with lock_timeout unchanged."
+      ]
+    },
+    {
+      "id": "crates/reinhardt-db/src/backends/advisory_lock/session.rs::execute::execution-wrapper#2",
+      "path": "crates/reinhardt-db/src/backends/advisory_lock/session.rs",
+      "symbol": "execute",
+      "kind": "execution-wrapper",
+      "line": 657,
+      "fingerprint": "f7a9028951208cfaf849cd208302f3900a14663fd8e23a454682c32393b1961d",
+      "conditions": [],
+      "test_only": false,
+      "category": "review-required",
+      "ownership": "framework",
+      "status": "typed",
+      "operation": "control",
+      "representation": "typed-query",
+      "feature_reachability": [
+        "reinhardt-db/backends",
+        "reinhardt-db/postgres",
+        "Session advisory lock methods on a PostgreSQL DatabaseConnection; CockroachDB, MySQL, SQLite and custom backends return Unsupported before a session is acquired"
+      ],
+      "rationale": "Module-private helper that prepares reinhardt-query-rendered SQL with its bound Values through the native PostgreSQL argument codecs and the signature-cache bypass, then executes it on the guard's pinned session or its borrowed transaction. Every caller passes a statement built from a typed AST by the module's checked PostgreSQL builder.",
+      "backends": [
+        "postgres"
+      ],
+      "evidence": [
+        "crates/reinhardt-db/src/backends/connection.rs: unit test session_advisory_locks_are_rejected_before_any_statement_runs covers CockroachDB, custom PostgreSQL, MySQL and SQLite rejection with a backend that panics on any statement.",
+        "crates/reinhardt-db/tests/advisory_lock_guard.rs: 15 live PostgreSQL tests observe pg_locks holder pid, identity and mode for integer, pair and named keys; release clearing every session lock on the session and returning it to a one-session pool; drop and cancellation closing the session; LockLost after termination or raw unlock; guard transactions on the locked session at the requested isolation level, where an error, a panic and a rejected COMMIT keep the lock; and refused try and bounded waits returning their session with lock_timeout unchanged."
+      ]
+    },
+    {
+      "id": "crates/reinhardt-db/src/backends/advisory_lock/session.rs::fetch_one::execution-wrapper#1",
+      "path": "crates/reinhardt-db/src/backends/advisory_lock/session.rs",
+      "symbol": "fetch_one",
+      "kind": "execution-wrapper",
+      "line": 671,
+      "fingerprint": "d3c2e4c59471e5ea0466de0846cad7a7e0f5778caf23f69536b63f013b0c833c",
+      "conditions": [],
+      "test_only": false,
+      "category": "review-required",
+      "ownership": "framework",
+      "status": "typed",
+      "operation": "control",
+      "representation": "typed-query",
+      "feature_reachability": [
+        "reinhardt-db/backends",
+        "reinhardt-db/postgres",
+        "Session advisory lock methods on a PostgreSQL DatabaseConnection; CockroachDB, MySQL, SQLite and custom backends return Unsupported before a session is acquired"
+      ],
+      "rationale": "Module-private helper that prepares reinhardt-query-rendered SQL with its bound Values through the native PostgreSQL argument codecs and the signature-cache bypass, then fetches one row on the guard's pinned session or its borrowed transaction. Every caller passes a statement built from a typed AST by the module's checked PostgreSQL builder.",
+      "backends": [
+        "postgres"
+      ],
+      "evidence": [
+        "crates/reinhardt-db/src/backends/connection.rs: unit test session_advisory_locks_are_rejected_before_any_statement_runs covers CockroachDB, custom PostgreSQL, MySQL and SQLite rejection with a backend that panics on any statement.",
+        "crates/reinhardt-db/tests/advisory_lock_guard.rs: 15 live PostgreSQL tests observe pg_locks holder pid, identity and mode for integer, pair and named keys; release clearing every session lock on the session and returning it to a one-session pool; drop and cancellation closing the session; LockLost after termination or raw unlock; guard transactions on the locked session at the requested isolation level, where an error, a panic and a rejected COMMIT keep the lock; and refused try and bounded waits returning their session with lock_timeout unchanged."
+      ]
+    },
+    {
+      "id": "crates/reinhardt-db/src/backends/advisory_lock/session.rs::fetch_one::execution-wrapper#2",
+      "path": "crates/reinhardt-db/src/backends/advisory_lock/session.rs",
+      "symbol": "fetch_one",
+      "kind": "execution-wrapper",
+      "line": 671,
+      "fingerprint": "2ade7b786fee854cc3c08c60d37c4894e471a1cd2d393a975615c21f0cc55c17",
+      "conditions": [],
+      "test_only": false,
+      "category": "review-required",
+      "ownership": "framework",
+      "status": "typed",
+      "operation": "control",
+      "representation": "typed-query",
+      "feature_reachability": [
+        "reinhardt-db/backends",
+        "reinhardt-db/postgres",
+        "Session advisory lock methods on a PostgreSQL DatabaseConnection; CockroachDB, MySQL, SQLite and custom backends return Unsupported before a session is acquired"
+      ],
+      "rationale": "Module-private helper that prepares reinhardt-query-rendered SQL with its bound Values through the native PostgreSQL argument codecs and the signature-cache bypass, then fetches one row on the guard's pinned session or its borrowed transaction. Every caller passes a statement built from a typed AST by the module's checked PostgreSQL builder.",
+      "backends": [
+        "postgres"
+      ],
+      "evidence": [
+        "crates/reinhardt-db/src/backends/connection.rs: unit test session_advisory_locks_are_rejected_before_any_statement_runs covers CockroachDB, custom PostgreSQL, MySQL and SQLite rejection with a backend that panics on any statement.",
+        "crates/reinhardt-db/tests/advisory_lock_guard.rs: 15 live PostgreSQL tests observe pg_locks holder pid, identity and mode for integer, pair and named keys; release clearing every session lock on the session and returning it to a one-session pool; drop and cancellation closing the session; LockLost after termination or raw unlock; guard transactions on the locked session at the requested isolation level, where an error, a panic and a rejected COMMIT keep the lock; and refused try and bounded waits returning their session with lock_timeout unchanged."
+      ]
+    },
+    {
+      "id": "crates/reinhardt-db/src/backends/advisory_lock/session.rs::is_held::execution-wrapper#1",
+      "path": "crates/reinhardt-db/src/backends/advisory_lock/session.rs",
+      "symbol": "is_held",
+      "kind": "execution-wrapper",
+      "line": 651,
+      "fingerprint": "8dde59734540d2f9edf991484b5deacc11de08262adbc861a41b864f94619f5a",
+      "conditions": [],
+      "test_only": false,
+      "category": "review-required",
+      "ownership": "framework",
+      "status": "typed",
+      "operation": "control",
+      "representation": "typed-query",
+      "feature_reachability": [
+        "reinhardt-db/backends",
+        "reinhardt-db/postgres",
+        "Session advisory lock methods on a PostgreSQL DatabaseConnection; CockroachDB, MySQL, SQLite and custom backends return Unsupported before a session is acquired"
+      ],
+      "rationale": "Typed SELECT count(*) FROM pg_locks with bound locktype, granted, objsubid and mode predicates, classid and objid cast to bigint against bound values, and pg_backend_pid() so only the guard's own session matches; rendered by the checked PostgreSQL builder.",
+      "backends": [
+        "postgres"
+      ],
+      "evidence": [
+        "crates/reinhardt-db/src/backends/connection.rs: unit test session_advisory_locks_are_rejected_before_any_statement_runs covers CockroachDB, custom PostgreSQL, MySQL and SQLite rejection with a backend that panics on any statement.",
+        "crates/reinhardt-db/tests/advisory_lock_guard.rs: 15 live PostgreSQL tests observe pg_locks holder pid, identity and mode for integer, pair and named keys; release clearing every session lock on the session and returning it to a one-session pool; drop and cancellation closing the session; LockLost after termination or raw unlock; guard transactions on the locked session at the requested isolation level, where an error, a panic and a rejected COMMIT keep the lock; and refused try and bounded waits returning their session with lock_timeout unchanged."
+      ]
+    },
+    {
+      "id": "crates/reinhardt-db/src/backends/advisory_lock/session.rs::lock_identity::execution-wrapper#1",
+      "path": "crates/reinhardt-db/src/backends/advisory_lock/session.rs",
+      "symbol": "lock_identity",
+      "kind": "execution-wrapper",
+      "line": 600,
+      "fingerprint": "4f087ba062a4e80e067e28feb3075588e6ffda300e90d55a5ab00ca96165e5d4",
+      "conditions": [],
+      "test_only": false,
+      "category": "review-required",
+      "ownership": "framework",
+      "status": "typed",
+      "operation": "control",
+      "representation": "typed-query",
+      "feature_reachability": [
+        "reinhardt-db/backends",
+        "reinhardt-db/postgres",
+        "Session advisory lock methods on a PostgreSQL DatabaseConnection; CockroachDB, MySQL, SQLite and custom backends return Unsupported before a session is acquired"
+      ],
+      "rationale": "Typed SELECT of the key's own lock arguments (bound bigint or int4 values, or hashtextextended over a bound namespaced string) so the guard records the pg_locks classid, objid and objsubid that the server derives for the key.",
+      "backends": [
+        "postgres"
+      ],
+      "evidence": [
+        "crates/reinhardt-db/src/backends/connection.rs: unit test session_advisory_locks_are_rejected_before_any_statement_runs covers CockroachDB, custom PostgreSQL, MySQL and SQLite rejection with a backend that panics on any statement.",
+        "crates/reinhardt-db/tests/advisory_lock_guard.rs: 15 live PostgreSQL tests observe pg_locks holder pid, identity and mode for integer, pair and named keys; release clearing every session lock on the session and returning it to a one-session pool; drop and cancellation closing the session; LockLost after termination or raw unlock; guard transactions on the locked session at the requested isolation level, where an error, a panic and a rejected COMMIT keep the lock; and refused try and bounded waits returning their session with lock_timeout unchanged."
+      ]
+    },
+    {
+      "id": "crates/reinhardt-db/src/backends/advisory_lock/session.rs::lock_session::execution-wrapper#1",
+      "path": "crates/reinhardt-db/src/backends/advisory_lock/session.rs",
+      "symbol": "lock_session",
+      "kind": "execution-wrapper",
+      "line": 477,
+      "fingerprint": "25b3c29b8deb74aa492e4702a366d3f44d1f85888d6af088d3bac5f3ad14cfe9",
+      "conditions": [],
+      "test_only": false,
+      "category": "review-required",
+      "ownership": "framework",
+      "status": "typed",
+      "operation": "control",
+      "representation": "typed-query",
+      "feature_reachability": [
+        "reinhardt-db/backends",
+        "reinhardt-db/postgres",
+        "Session advisory lock methods on a PostgreSQL DatabaseConnection; CockroachDB, MySQL, SQLite and custom backends return Unsupported before a session is acquired"
+      ],
+      "rationale": "Blocking session-level pg_advisory_lock[_shared] rendered as a typed FunctionCall over the key's bound lock arguments by the checked PostgreSQL builder, on a session the guard keeps out of the pool until release or close.",
+      "backends": [
+        "postgres"
+      ],
+      "evidence": [
+        "crates/reinhardt-db/src/backends/connection.rs: unit test session_advisory_locks_are_rejected_before_any_statement_runs covers CockroachDB, custom PostgreSQL, MySQL and SQLite rejection with a backend that panics on any statement.",
+        "crates/reinhardt-db/tests/advisory_lock_guard.rs: 15 live PostgreSQL tests observe pg_locks holder pid, identity and mode for integer, pair and named keys; release clearing every session lock on the session and returning it to a one-session pool; drop and cancellation closing the session; LockLost after termination or raw unlock; guard transactions on the locked session at the requested isolation level, where an error, a panic and a rejected COMMIT keep the lock; and refused try and bounded waits returning their session with lock_timeout unchanged."
+      ]
+    },
+    {
+      "id": "crates/reinhardt-db/src/backends/advisory_lock/session.rs::try_lock_session::execution-wrapper#1",
+      "path": "crates/reinhardt-db/src/backends/advisory_lock/session.rs",
+      "symbol": "try_lock_session",
+      "kind": "execution-wrapper",
+      "line": 493,
+      "fingerprint": "2416067a4141c9b7dbb146f1598fd573fac2b1b2036ba9aff9168325b5bbf9f8",
+      "conditions": [],
+      "test_only": false,
+      "category": "review-required",
+      "ownership": "framework",
+      "status": "typed",
+      "operation": "control",
+      "representation": "typed-query",
+      "feature_reachability": [
+        "reinhardt-db/backends",
+        "reinhardt-db/postgres",
+        "Session advisory lock methods on a PostgreSQL DatabaseConnection; CockroachDB, MySQL, SQLite and custom backends return Unsupported before a session is acquired"
+      ],
+      "rationale": "Non-blocking session-level pg_try_advisory_lock[_shared] rendered as a typed FunctionCall over the key's bound lock arguments; the decoded boolean decides whether the session is pinned by a guard or returned to the pool.",
+      "backends": [
+        "postgres"
+      ],
+      "evidence": [
+        "crates/reinhardt-db/src/backends/connection.rs: unit test session_advisory_locks_are_rejected_before_any_statement_runs covers CockroachDB, custom PostgreSQL, MySQL and SQLite rejection with a backend that panics on any statement.",
+        "crates/reinhardt-db/tests/advisory_lock_guard.rs: 15 live PostgreSQL tests observe pg_locks holder pid, identity and mode for integer, pair and named keys; release clearing every session lock on the session and returning it to a one-session pool; drop and cancellation closing the session; LockLost after termination or raw unlock; guard transactions on the locked session at the requested isolation level, where an error, a panic and a rejected COMMIT keep the lock; and refused try and bounded waits returning their session with lock_timeout unchanged."
+      ]
+    },
+    {
+      "id": "crates/reinhardt-db/src/backends/advisory_lock/session.rs::wait_within::execution-wrapper#1",
+      "path": "crates/reinhardt-db/src/backends/advisory_lock/session.rs",
+      "symbol": "wait_within",
+      "kind": "execution-wrapper",
+      "line": 542,
+      "fingerprint": "b649293734d30aaa3a06c956be0394de4ef8bf63f57a875d049bf98322747c29",
+      "conditions": [],
+      "test_only": false,
+      "category": "review-required",
+      "ownership": "framework",
+      "status": "typed",
+      "operation": "control",
+      "representation": "typed-query",
+      "feature_reachability": [
+        "reinhardt-db/backends",
+        "reinhardt-db/postgres",
+        "Session advisory lock methods on a PostgreSQL DatabaseConnection; CockroachDB, MySQL, SQLite and custom backends return Unsupported before a session is acquired"
+      ],
+      "rationale": "Transaction-local set_config('lock_timeout', value, true) with bound arguments inside a short transaction borrowed from the pinned session, so the bounded wait never changes the pooled session's own lock_timeout.",
+      "backends": [
+        "postgres"
+      ],
+      "evidence": [
+        "crates/reinhardt-db/src/backends/connection.rs: unit test session_advisory_locks_are_rejected_before_any_statement_runs covers CockroachDB, custom PostgreSQL, MySQL and SQLite rejection with a backend that panics on any statement.",
+        "crates/reinhardt-db/tests/advisory_lock_guard.rs: 15 live PostgreSQL tests observe pg_locks holder pid, identity and mode for integer, pair and named keys; release clearing every session lock on the session and returning it to a one-session pool; drop and cancellation closing the session; LockLost after termination or raw unlock; guard transactions on the locked session at the requested isolation level, where an error, a panic and a rejected COMMIT keep the lock; and refused try and bounded waits returning their session with lock_timeout unchanged."
+      ]
+    },
+    {
+      "id": "crates/reinhardt-db/src/backends/advisory_lock/session.rs::wait_within::execution-wrapper#2",
+      "path": "crates/reinhardt-db/src/backends/advisory_lock/session.rs",
+      "symbol": "wait_within",
+      "kind": "execution-wrapper",
+      "line": 550,
+      "fingerprint": "615d4618b3390742320dbf86c73b8af2af9b906d9fb42e47d052b10955ab2d5e",
+      "conditions": [],
+      "test_only": false,
+      "category": "review-required",
+      "ownership": "framework",
+      "status": "typed",
+      "operation": "control",
+      "representation": "typed-query",
+      "feature_reachability": [
+        "reinhardt-db/backends",
+        "reinhardt-db/postgres",
+        "Session advisory lock methods on a PostgreSQL DatabaseConnection; CockroachDB, MySQL, SQLite and custom backends return Unsupported before a session is acquired"
+      ],
+      "rationale": "Session-level pg_advisory_lock[_shared] over the key's bound lock arguments inside that transaction; a granted lock outlives the commit, and a 55P03 lock_not_available timeout rolls the transaction back and reports the lock as not acquired.",
+      "backends": [
+        "postgres"
+      ],
+      "evidence": [
+        "crates/reinhardt-db/src/backends/connection.rs: unit test session_advisory_locks_are_rejected_before_any_statement_runs covers CockroachDB, custom PostgreSQL, MySQL and SQLite rejection with a backend that panics on any statement.",
+        "crates/reinhardt-db/tests/advisory_lock_guard.rs: 15 live PostgreSQL tests observe pg_locks holder pid, identity and mode for integer, pair and named keys; release clearing every session lock on the session and returning it to a one-session pool; drop and cancellation closing the session; LockLost after termination or raw unlock; guard transactions on the locked session at the requested isolation level, where an error, a panic and a rejected COMMIT keep the lock; and refused try and bounded waits returning their session with lock_timeout unchanged."
+      ]
+    },
+    {
       "id": "crates/reinhardt-db/src/backends/backend.rs::DatabaseBackend::__execute_generated::execution-wrapper#1",
       "path": "crates/reinhardt-db/src/backends/backend.rs",
       "symbol": "DatabaseBackend::__execute_generated",

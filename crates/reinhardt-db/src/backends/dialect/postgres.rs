@@ -6,6 +6,8 @@ use sqlx::{Column, PgPool, Postgres, Transaction, TypeInfo, postgres::PgRow};
 use std::sync::Arc;
 use uuid::Uuid;
 
+#[cfg(feature = "orm")]
+use crate::backends::advisory_lock::PinnedTransaction;
 use crate::backends::{
 	backend::DatabaseBackend,
 	error::{
@@ -600,18 +602,60 @@ fn transaction_consumed_error() -> DatabaseError {
 	)
 }
 
+/// Connection that a [`PgTransactionExecutor`] runs its transaction on.
+enum PgTransactionConnection {
+	/// A SQLx transaction that returns its connection to the pool when it ends.
+	Pooled(Transaction<'static, Postgres>),
+	/// A transaction on a session that an advisory lock guard keeps out of the
+	/// pool; the session goes back to the guard when the transaction ends.
+	#[cfg(feature = "orm")]
+	Pinned(PinnedTransaction),
+}
+
+impl std::ops::Deref for PgTransactionConnection {
+	type Target = sqlx::PgConnection;
+
+	fn deref(&self) -> &Self::Target {
+		match self {
+			Self::Pooled(transaction) => transaction,
+			#[cfg(feature = "orm")]
+			Self::Pinned(transaction) => transaction,
+		}
+	}
+}
+
+impl std::ops::DerefMut for PgTransactionConnection {
+	fn deref_mut(&mut self) -> &mut Self::Target {
+		match self {
+			Self::Pooled(transaction) => transaction,
+			#[cfg(feature = "orm")]
+			Self::Pinned(transaction) => transaction,
+		}
+	}
+}
+
 /// PostgreSQL transaction executor
 ///
 /// This struct wraps a SQLx `Transaction` to ensure all queries
 /// within a transaction run on the same physical database connection.
 pub struct PgTransactionExecutor {
-	tx: Option<Transaction<'static, Postgres>>,
+	tx: Option<PgTransactionConnection>,
 }
 
 impl PgTransactionExecutor {
 	/// Creates a new instance.
 	pub fn new(tx: Transaction<'static, Postgres>) -> Self {
-		Self { tx: Some(tx) }
+		Self {
+			tx: Some(PgTransactionConnection::Pooled(tx)),
+		}
+	}
+
+	/// Runs on a session pinned by an advisory lock guard.
+	#[cfg(feature = "orm")]
+	pub(crate) fn pinned(transaction: PinnedTransaction) -> Self {
+		Self {
+			tx: Some(PgTransactionConnection::Pinned(transaction)),
+		}
 	}
 
 	fn bind_value<'q>(
@@ -1247,7 +1291,11 @@ impl TransactionExecutor for PgTransactionExecutor {
 				"Transaction already consumed",
 			)
 		})?;
-		tx.commit().await.map_err(map_sqlx_error)?;
+		match tx {
+			PgTransactionConnection::Pooled(tx) => tx.commit().await.map_err(map_sqlx_error)?,
+			#[cfg(feature = "orm")]
+			PgTransactionConnection::Pinned(tx) => tx.commit().await?,
+		}
 		Ok(())
 	}
 
@@ -1258,7 +1306,11 @@ impl TransactionExecutor for PgTransactionExecutor {
 				"Transaction already consumed",
 			)
 		})?;
-		tx.rollback().await.map_err(map_sqlx_error)?;
+		match tx {
+			PgTransactionConnection::Pooled(tx) => tx.rollback().await.map_err(map_sqlx_error)?,
+			#[cfg(feature = "orm")]
+			PgTransactionConnection::Pinned(tx) => tx.rollback().await?,
+		}
 		Ok(())
 	}
 

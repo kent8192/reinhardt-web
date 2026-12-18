@@ -111,6 +111,20 @@ struct FlavoredTransactionExecutor {
 	row_lock_capabilities: Option<RowLockCapabilities>,
 }
 
+/// Wraps `inner` with the server flavor and row-lock capabilities of its connection.
+#[cfg(all(feature = "postgres", feature = "orm"))]
+pub(crate) fn flavored_executor(
+	inner: Box<dyn TransactionExecutor>,
+	is_cockroachdb: bool,
+	row_lock_capabilities: Option<RowLockCapabilities>,
+) -> Box<dyn TransactionExecutor> {
+	Box::new(FlavoredTransactionExecutor {
+		inner,
+		is_cockroachdb,
+		row_lock_capabilities,
+	})
+}
+
 #[async_trait::async_trait]
 impl TransactionExecutor for FlavoredTransactionExecutor {
 	fn fetch_stream_generated<'a>(
@@ -1168,6 +1182,120 @@ impl DatabaseConnection {
 		}))
 	}
 
+	/// Takes a PostgreSQL session-level advisory lock, waiting until it is granted.
+	///
+	/// The returned guard keeps one pooled session for as long as it holds the
+	/// lock; see [`AdvisoryLockGuard`](super::AdvisoryLockGuard) for releasing
+	/// the lock, detecting a lost lock, and running transactions on that
+	/// session. The wait is bounded only by the session's `lock_timeout` and
+	/// `statement_timeout`.
+	///
+	/// A pool with a single connection has no connection left for other work
+	/// while the guard exists; run that work through the guard's `atomic`
+	/// methods instead.
+	///
+	/// # Errors
+	///
+	/// Returns [`DatabaseErrorKind::Unsupported`] for CockroachDB, MySQL, SQLite,
+	/// and custom backends, before acquiring a session. Returns the database
+	/// error if acquiring the session or the lock fails.
+	///
+	/// # Examples
+	///
+	/// ```rust,no_run
+	/// use reinhardt_db::backends::{
+	///     AdvisoryKey, AdvisoryLockMode, AdvisoryNamespace, DatabaseConnection,
+	/// };
+	///
+	/// const SCHEDULER: AdvisoryNamespace = AdvisoryNamespace::new("jobs.scheduler");
+	///
+	/// # async fn example(connection: &DatabaseConnection) -> reinhardt_db::backends::Result<()> {
+	/// let mut guard = connection
+	///     .session_advisory_lock(&AdvisoryKey::namespace(SCHEDULER), AdvisoryLockMode::Exclusive)
+	///     .await?;
+	/// // This process is the only scheduler until the guard is released.
+	/// guard.ensure_held().await?;
+	/// guard.release().await?;
+	/// # Ok(())
+	/// # }
+	/// ```
+	#[cfg(feature = "postgres")]
+	pub async fn session_advisory_lock(
+		&self,
+		key: &super::AdvisoryKey,
+		mode: super::AdvisoryLockMode,
+	) -> Result<super::AdvisoryLockGuard> {
+		let pool = self.session_advisory_lock_pool()?;
+		super::advisory_lock::lock_session(&pool, self.row_lock_capabilities, key, mode).await
+	}
+
+	/// Takes a PostgreSQL session-level advisory lock only if it is free right now.
+	///
+	/// Returns `Ok(None)` when another session holds a conflicting lock. See
+	/// [`session_advisory_lock`](Self::session_advisory_lock) for the guard.
+	///
+	/// # Errors
+	///
+	/// Same as [`session_advisory_lock`](Self::session_advisory_lock).
+	#[cfg(feature = "postgres")]
+	pub async fn try_session_advisory_lock(
+		&self,
+		key: &super::AdvisoryKey,
+		mode: super::AdvisoryLockMode,
+	) -> Result<Option<super::AdvisoryLockGuard>> {
+		let pool = self.session_advisory_lock_pool()?;
+		super::advisory_lock::try_lock_session(&pool, self.row_lock_capabilities, key, mode).await
+	}
+
+	/// Waits up to `timeout` for a PostgreSQL session-level advisory lock.
+	///
+	/// Returns `Ok(None)` when the wait times out. The wait runs in a short
+	/// transaction with a transaction-local `lock_timeout`, so the pooled
+	/// session keeps its own setting. The timeout is rounded up to whole
+	/// milliseconds, and `Duration::ZERO` does not wait. See
+	/// [`session_advisory_lock`](Self::session_advisory_lock) for the guard.
+	///
+	/// # Errors
+	///
+	/// Same as [`session_advisory_lock`](Self::session_advisory_lock).
+	#[cfg(feature = "postgres")]
+	pub async fn session_advisory_lock_timeout(
+		&self,
+		key: &super::AdvisoryKey,
+		mode: super::AdvisoryLockMode,
+		timeout: std::time::Duration,
+	) -> Result<Option<super::AdvisoryLockGuard>> {
+		let pool = self.session_advisory_lock_pool()?;
+		super::advisory_lock::lock_session_timeout(
+			&pool,
+			self.row_lock_capabilities,
+			key,
+			mode,
+			timeout,
+		)
+		.await
+	}
+
+	#[cfg(feature = "postgres")]
+	fn session_advisory_lock_pool(&self) -> Result<sqlx::PgPool> {
+		let unsupported = |backend: &str| {
+			DatabaseError::new(
+				DatabaseErrorKind::Unsupported,
+				format!("PostgreSQL advisory locks are not supported by {backend}"),
+			)
+		};
+		if self.is_cockroachdb {
+			return Err(unsupported("CockroachDB").into());
+		}
+		match self.backend.database_type() {
+			DatabaseType::Postgres => self
+				.into_postgres()
+				.ok_or_else(|| unsupported("custom PostgreSQL backends").into()),
+			DatabaseType::Mysql => Err(unsupported("MySQL").into()),
+			DatabaseType::Sqlite => Err(unsupported("SQLite").into()),
+		}
+	}
+
 	#[cfg(feature = "postgres")]
 	/// Converts into postgres.
 	pub fn into_postgres(&self) -> Option<sqlx::PgPool> {
@@ -1319,6 +1447,118 @@ mod tests {
 				.expect("context mutex should not be poisoned"),
 			Some(super::super::error::PgvectorOperationKind::ColumnType)
 		);
+	}
+
+	/// A backend that reports a database type and fails if anything runs on it.
+	#[cfg(feature = "postgres")]
+	struct TypedBackend(super::super::types::DatabaseType);
+
+	#[cfg(feature = "postgres")]
+	#[async_trait::async_trait]
+	impl super::super::backend::DatabaseBackend for TypedBackend {
+		fn database_type(&self) -> super::super::types::DatabaseType {
+			self.0
+		}
+
+		fn placeholder(&self, index: usize) -> String {
+			format!("${index}")
+		}
+
+		fn supports_returning(&self) -> bool {
+			true
+		}
+
+		fn supports_on_conflict(&self) -> bool {
+			true
+		}
+
+		async fn execute(
+			&self,
+			_sql: &str,
+			_params: Vec<super::super::types::QueryValue>,
+		) -> super::super::error::Result<super::super::types::QueryResult> {
+			panic!("an unsupported backend must not run statements")
+		}
+
+		async fn fetch_one(
+			&self,
+			_sql: &str,
+			_params: Vec<super::super::types::QueryValue>,
+		) -> super::super::error::Result<super::super::types::Row> {
+			panic!("an unsupported backend must not run statements")
+		}
+
+		async fn fetch_all(
+			&self,
+			_sql: &str,
+			_params: Vec<super::super::types::QueryValue>,
+		) -> super::super::error::Result<Vec<super::super::types::Row>> {
+			panic!("an unsupported backend must not run statements")
+		}
+
+		async fn fetch_optional(
+			&self,
+			_sql: &str,
+			_params: Vec<super::super::types::QueryValue>,
+		) -> super::super::error::Result<Option<super::super::types::Row>> {
+			panic!("an unsupported backend must not run statements")
+		}
+
+		async fn begin(
+			&self,
+		) -> super::super::error::Result<Box<dyn super::super::types::TransactionExecutor>> {
+			panic!("an unsupported backend must not begin transactions")
+		}
+
+		fn as_any(&self) -> &dyn std::any::Any {
+			self
+		}
+	}
+
+	#[cfg(feature = "postgres")]
+	#[rstest]
+	#[case::cockroachdb(crate::backends::types::DatabaseType::Postgres, true, "CockroachDB")]
+	#[case::custom_postgres(
+		crate::backends::types::DatabaseType::Postgres,
+		false,
+		"custom PostgreSQL backends"
+	)]
+	#[case::mysql(crate::backends::types::DatabaseType::Mysql, false, "MySQL")]
+	#[case::sqlite(crate::backends::types::DatabaseType::Sqlite, false, "SQLite")]
+	#[tokio::test]
+	async fn session_advisory_locks_are_rejected_before_any_statement_runs(
+		#[case] database_type: crate::backends::types::DatabaseType,
+		#[case] is_cockroachdb: bool,
+		#[case] backend_name: &str,
+	) {
+		// Arrange
+		let connection = super::DatabaseConnection::new_with_flavor(
+			std::sync::Arc::new(TypedBackend(database_type)),
+			is_cockroachdb,
+		);
+		let key = super::super::AdvisoryKey::from_i64(7);
+		let mode = super::super::AdvisoryLockMode::Exclusive;
+		let expected = format!("PostgreSQL advisory locks are not supported by {backend_name}");
+
+		// Act
+		let errors = [
+			connection.session_advisory_lock(&key, mode).await.err(),
+			connection.try_session_advisory_lock(&key, mode).await.err(),
+			connection
+				.session_advisory_lock_timeout(&key, mode, std::time::Duration::from_secs(1))
+				.await
+				.err(),
+		];
+
+		// Assert
+		for error in errors {
+			let error = error.expect("an unsupported backend should be rejected");
+			let database_error = error
+				.database_error()
+				.expect("the rejection should be a database error");
+			assert_eq!(database_error.kind(), super::DatabaseErrorKind::Unsupported);
+			assert_eq!(database_error.message(), expected);
+		}
 	}
 
 	#[cfg(feature = "postgres")]

@@ -27,6 +27,8 @@
 //! - **[`DatabaseBackend`]**: Main trait for database operations (execute, fetch, etc.)
 //! - **[`DatabaseConnection`]**: Connection management and transaction handling
 //! - **[`BaseDatabaseSchemaEditor`]**: Schema modification operations (DDL)
+//! - **[`AdvisoryLockExt`]**: Transaction-scoped PostgreSQL advisory locks on any
+//!   [`TransactionExecutor`]
 //!
 //! ## Optimization Features
 //!
@@ -138,6 +140,7 @@
 //! - **`sqlite`**: SQLite support for embedded databases
 //! - **`cockroachdb-backend`**: CockroachDB distributed SQL support
 
+pub mod advisory_lock;
 pub mod backend;
 pub mod connection;
 pub mod dialect;
@@ -157,6 +160,9 @@ pub use error::{DatabaseError, DatabaseErrorKind, Result};
 pub use schema::{BaseDatabaseSchemaEditor, SchemaEditorError, SchemaEditorResult};
 
 // Re-export query abstraction types
+#[cfg(feature = "postgres")]
+pub use advisory_lock::AdvisoryLockGuard;
+pub use advisory_lock::{AdvisoryKey, AdvisoryLockExt, AdvisoryLockMode, AdvisoryNamespace};
 pub use backend::DatabaseBackend;
 pub use connection::DatabaseConnection;
 pub use query_builder::{AnalyzeBuilder, InsertBuilder, SelectBuilder, UpdateBuilder};
