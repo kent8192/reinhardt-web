@@ -65045,13 +65045,15 @@
       "evidence": []
     },
     {
-      "id": "crates/reinhardt-urls/src/routers/server_router/introspection.rs::ServerRouter::collect_mounted_route_contracts::sql-literal#1",
+      "id": "crates/reinhardt-urls/src/routers/server_router/introspection.rs::viewset_docs::for_action::sql-literal#1",
       "path": "crates/reinhardt-urls/src/routers/server_router/introspection.rs",
-      "symbol": "ServerRouter::collect_mounted_route_contracts",
+      "symbol": "viewset_docs::for_action",
       "kind": "sql-literal",
-      "line": 419,
-      "fingerprint": "872f521d09922eb91f61d77cbdb374cb9e1354a458861887224295844fb5b96a",
-      "conditions": [],
+      "line": 151,
+      "fingerprint": "fc15e99cae35fb36451013657a132112ee4bbe4cb1d1d61f4bec123e7830a359",
+      "conditions": [
+        "# [cfg (feature = \"viewsets\")]"
+      ],
       "test_only": false,
       "category": "schema",
       "ownership": "framework",
@@ -65068,18 +65070,70 @@
       "evidence": []
     },
     {
-      "id": "crates/reinhardt-urls/src/routers/server_router/introspection.rs::ServerRouter::collect_mounted_route_contracts::sql-literal#2",
+      "id": "crates/reinhardt-urls/src/routers/server_router/introspection.rs::viewset_docs::for_action::sql-literal#2",
       "path": "crates/reinhardt-urls/src/routers/server_router/introspection.rs",
-      "symbol": "ServerRouter::collect_mounted_route_contracts",
+      "symbol": "viewset_docs::for_action",
       "kind": "sql-literal",
-      "line": 421,
-      "fingerprint": "6d056ecdac2571f4b17069a42c8d8cad454b8816691e09f030ccd9223b65aa0c",
-      "conditions": [],
+      "line": 153,
+      "fingerprint": "e971e677f45586631958b4ccdf91701c47f4a385cacafffd23d2444507a15699",
+      "conditions": [
+        "# [cfg (feature = \"viewsets\")]"
+      ],
       "test_only": false,
       "category": "dml",
       "ownership": "framework",
       "status": "pending",
       "operation": "dml",
+      "representation": "review-required",
+      "feature_reachability": [
+        "review-required"
+      ],
+      "rationale": "Conservative runtime candidate; caller ownership, inherited feature reachability and SQL representation require slice review.",
+      "backends": [
+        "review-required"
+      ],
+      "evidence": []
+    },
+    {
+      "id": "crates/reinhardt-urls/src/routers/server_router/introspection.rs::viewset_routes::sql-literal#1",
+      "path": "crates/reinhardt-urls/src/routers/server_router/introspection.rs",
+      "symbol": "viewset_routes",
+      "kind": "sql-literal",
+      "line": 83,
+      "fingerprint": "f37dd35a59e79b1202e909af795042e1aac4d2e9eb8f994663264d1500bf5c46",
+      "conditions": [
+        "# [cfg (feature = \"viewsets\")]"
+      ],
+      "test_only": false,
+      "category": "schema",
+      "ownership": "framework",
+      "status": "pending",
+      "operation": "schema",
+      "representation": "review-required",
+      "feature_reachability": [
+        "review-required"
+      ],
+      "rationale": "Conservative runtime candidate; caller ownership, inherited feature reachability and SQL representation require slice review.",
+      "backends": [
+        "review-required"
+      ],
+      "evidence": []
+    },
+    {
+      "id": "crates/reinhardt-urls/src/routers/server_router/introspection.rs::viewset_routes::sql-literal#2",
+      "path": "crates/reinhardt-urls/src/routers/server_router/introspection.rs",
+      "symbol": "viewset_routes",
+      "kind": "sql-literal",
+      "line": 85,
+      "fingerprint": "83d6fc91bf4ef67883995e2e1091a07e12d3ed2d8342ea6f44afce62997d6c12",
+      "conditions": [
+        "# [cfg (feature = \"viewsets\")]"
+      ],
+      "test_only": false,
+      "category": "dml",
+      "ownership": "framework",
+      "status": "pending",
+      "operation": "schema",
       "representation": "review-required",
       "feature_reachability": [
         "review-required"
