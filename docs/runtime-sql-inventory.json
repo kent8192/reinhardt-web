@@ -5506,8 +5506,8 @@
       "path": "crates/reinhardt-auth/src/oauth2_server/postgres.rs",
       "symbol": "insert_family",
       "kind": "execution-wrapper",
-      "line": 690,
-      "fingerprint": "9ac462ceb41e02e5b6225fe4e016e3984debee7a80a36eff8988bf541df713cd",
+      "line": 708,
+      "fingerprint": "bf5b8e78d63806901419725f99cfec66924b9ed3a3e2fa35dc358c446443a380",
       "conditions": [],
       "test_only": false,
       "category": "review-required",
@@ -5525,7 +5525,8 @@
       ],
       "evidence": [
         "155 oauth2_server library tests passed with the oauth, oidc-op and database features, 29 of them refresh-token scenarios on native PostgreSQL via TestContainers covering family creation, rotation, reuse and concurrent-rotation revocation, idle/absolute expiry, administrative cutoffs, purge, and migration apply/rollback.",
-        "Every new refresh-token statement is built with reinhardt-query and executed through prepare() or update_flag(); the execute() helper only accepts their Prepared output."
+        "Every new refresh-token statement is built with reinhardt-query and executed through prepare() or update_flag(); the execute() helper only accepts their Prepared output.",
+        "#7034 adds the nullable client_name column to the typed insert as a Value::String bind; the statement stays a typed-query insert with no rendered SQL text (reviewed 2026-12-18)."
       ]
     },
     {

@@ -414,7 +414,13 @@ impl OAuthServerConfig {
 }
 
 /// Validated request shown to the host's login and consent UI.
+///
+/// The consent screen must show the client identifier and the host of `redirect_uri`
+/// beside `client_name`, because the name is chosen by the client itself. When
+/// `loopback_redirect` is true, any application on the user's device could be listening
+/// on that address, so the screen should say so.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct PendingAuthorization {
 	/// Opaque, one-time pending-request identifier.
 	pub id: String,
@@ -430,6 +436,17 @@ pub struct PendingAuthorization {
 	pub code_challenge: String,
 	/// Client state, passed through unchanged.
 	pub state: Option<String>,
+	/// Display name of the client, if it has one. Self-asserted by the client.
+	#[serde(default)]
+	pub client_name: Option<String>,
+	/// Whether the client identified itself with a client metadata document instead of
+	/// an administrative registration.
+	#[serde(default)]
+	pub metadata_document_client: bool,
+	/// Whether `redirect_uri` is a loopback redirect URI (`127.0.0.1`, `::1`, or
+	/// `localhost` with any port).
+	#[serde(default)]
+	pub loopback_redirect: bool,
 }
 
 /// Device Authorization shown on the Verification Page for the user to approve or deny.
@@ -520,6 +537,7 @@ pub struct IssuedToken {
 
 /// Active token metadata; never includes the raw token.
 #[derive(Clone, Debug, Serialize)]
+#[non_exhaustive]
 pub struct TokenInfo {
 	/// Owning client.
 	pub client_id: String,
@@ -533,6 +551,9 @@ pub struct TokenInfo {
 	pub issued_at: i64,
 	/// UNIX expiry time.
 	pub expires_at: i64,
+	/// Client name recorded when the grant was approved. Self-asserted by the client,
+	/// so show it beside `client_id`.
+	pub client_name: Option<String>,
 }
 impl TokenInfo {
 	/// Check whether the token includes the requested scope.
@@ -883,14 +904,18 @@ impl OAuthServer {
 		}
 		let audience = choose_audience(&client, request.resource.as_deref())?;
 		self.active_audience(&audience).await?;
+		let loopback_redirect = is_loopback_redirect(&request.redirect_uri);
 		let pending = PendingAuthorization {
 			id: random_secret(),
 			client_id: client.client_id,
 			redirect_uri: request.redirect_uri,
 			scopes,
 			audience,
+			loopback_redirect,
 			code_challenge: request.code_challenge,
 			state: request.state,
+			client_name: client.client_name,
+			metadata_document_client: false,
 		};
 		let record = PendingRecord {
 			request: pending.clone(),
@@ -1009,6 +1034,7 @@ impl OAuthServer {
 						scopes,
 						audience: request.audience.clone(),
 						oidc,
+						client_name: request.client_name.clone(),
 						expires_at: now() + self.config.code_ttl.as_secs() as i64,
 						redeemed: false,
 						replayed: false,
@@ -1143,6 +1169,7 @@ impl OAuthServer {
 			revoked: false,
 			code_digest: Some(code_digest.clone()),
 			family_id: family_id.clone(),
+			client_name: record.client_name.clone(),
 		};
 		let redemption = CodeRedemptionRequest {
 			digest: &code_digest,
@@ -1168,6 +1195,7 @@ impl OAuthServer {
 					created_at: issued_at,
 					absolute_expires_at,
 					revoked: false,
+					client_name: record.client_name.clone(),
 				};
 				let refresh_token = StoredRefreshToken {
 					digest: digest(&raw_refresh),
@@ -1425,6 +1453,7 @@ impl OAuthServer {
 			revoked: false,
 			code_digest: None,
 			family_id: Some(family.family_id.clone()),
+			client_name: family.client_name.clone(),
 		};
 		match self
 			.store
@@ -1712,6 +1741,7 @@ impl OAuthServer {
 			revoked: false,
 			code_digest: None,
 			family_id: None,
+			client_name: client.client_name.clone(),
 		};
 		let redeemed = self
 			.store
@@ -1788,6 +1818,7 @@ impl OAuthServer {
 				revoked: false,
 				code_digest,
 				family_id: None,
+				client_name: client.client_name.clone(),
 			})
 			.await
 			.map_err(|_| OAuthError::ServerError)?;
@@ -1842,6 +1873,7 @@ impl OAuthServer {
 			audience: record.audience,
 			issued_at: record.issued_at,
 			expires_at: record.expires_at,
+			client_name: record.client_name,
 		}))
 	}
 	/// Revoke an access token or a refresh token, limited to its owning client.
@@ -2022,6 +2054,13 @@ fn validate_client_registration(
 	if client.authorization_code && client.redirect_uris.is_empty() {
 		return Err(OAuthError::InvalidRequest);
 	}
+	if client
+		.client_name
+		.as_deref()
+		.is_some_and(|name| !valid_client_name(name))
+	{
+		return Err(OAuthError::InvalidRequest);
+	}
 	for redirect in &client.redirect_uris {
 		validate_redirect(redirect)?;
 	}
@@ -2101,7 +2140,7 @@ fn validate_redirect(value: &str) -> Result<(), OAuthError> {
 	}
 	match url.scheme() {
 		"https" if url.host_str().is_some() => Ok(()),
-		"http" if matches!(url.host_str(), Some("127.0.0.1" | "[::1]" | "::1")) => Ok(()),
+		"http" if is_loopback_host(url.host_str()) => Ok(()),
 		"http" => Err(OAuthError::InvalidRequest),
 		scheme
 			if scheme.contains('.')
@@ -2114,6 +2153,25 @@ fn validate_redirect(value: &str) -> Result<(), OAuthError> {
 		_ => Err(OAuthError::InvalidRequest),
 	}
 }
+/// Longest client name, in characters, that a registration or document may state.
+const MAX_CLIENT_NAME_CHARS: usize = 200;
+
+/// A client name must be non-empty, free of control characters, and short enough that
+/// a consent screen cannot be filled with it.
+pub(crate) fn valid_client_name(name: &str) -> bool {
+	!name.trim().is_empty()
+		&& !name.chars().any(char::is_control)
+		&& name.chars().count() <= MAX_CLIENT_NAME_CHARS
+}
+/// Hosts whose `http` redirects reach the user's own device. RFC 8252 section 8.3
+/// does not recommend `localhost`, but MCP clients publish it, so it shares the rule.
+fn is_loopback_host(host: Option<&str>) -> bool {
+	matches!(host, Some("127.0.0.1" | "[::1]" | "::1" | "localhost"))
+}
+/// Whether a redirect URI is an `http` loopback redirect URI.
+fn is_loopback_redirect(value: &str) -> bool {
+	Url::parse(value).is_ok_and(|url| url.scheme() == "http" && is_loopback_host(url.host_str()))
+}
 fn redirect_matches(registered: &str, supplied: &str) -> bool {
 	if registered == supplied {
 		return true;
@@ -2123,7 +2181,7 @@ fn redirect_matches(registered: &str, supplied: &str) -> bool {
 	};
 	if a.scheme() != "http"
 		|| b.scheme() != "http"
-		|| !matches!(a.host_str(), Some("127.0.0.1" | "[::1]" | "::1"))
+		|| !is_loopback_host(a.host_str())
 		|| a.host_str() != b.host_str()
 		|| b.port().is_none()
 	{

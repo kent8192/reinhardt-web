@@ -604,7 +604,7 @@ async fn postgres_single_use_and_cross_instance_replay() {
 		.apply_migrations(&PostgresOAuthStore::migrations())
 		.await
 		.unwrap();
-	assert_eq!(applied.applied.len(), 3);
+	assert_eq!(applied.applied.len(), 4);
 	// The published migration identities remain applied after the SQL representation changes.
 	let repeated = executor
 		.apply_migrations(&PostgresOAuthStore::migrations())
@@ -646,6 +646,7 @@ async fn postgres_single_use_and_cross_instance_replay() {
 	assert!(!first.client("client-a").await.unwrap().unwrap().enabled);
 	first.put_client(client(ClientKind::Public)).await.unwrap();
 	let code = StoredCode {
+		client_name: None,
 		digest: "code-digest".into(),
 		client_id: "client-a".into(),
 		redirect_uri: "https://client.example/callback".into(),
@@ -668,6 +669,7 @@ async fn postgres_single_use_and_cross_instance_replay() {
 		expect_oidc: false,
 		now: 1,
 		token: StoredToken {
+			client_name: None,
 			digest: token_digest.into(),
 			client_id: "client-a".into(),
 			principal: TokenPrincipal::User("user-a".into()),
@@ -689,6 +691,9 @@ async fn postgres_single_use_and_cross_instance_replay() {
 	));
 	let pending = PendingRecord {
 		request: PendingAuthorization {
+			client_name: None,
+			metadata_document_client: false,
+			loopback_redirect: false,
 			id: "pending".into(),
 			client_id: "client-a".into(),
 			redirect_uri: "https://client.example/callback".into(),
@@ -751,6 +756,7 @@ async fn postgres_single_use_and_cross_instance_replay() {
 	};
 	assert!(first.token(issued_digest).await.unwrap().unwrap().revoked);
 	let atomic_code = StoredCode {
+		client_name: None,
 		digest: "atomic-code".into(),
 		client_id: "client-a".into(),
 		redirect_uri: "https://client.example/callback".into(),
@@ -765,6 +771,7 @@ async fn postgres_single_use_and_cross_instance_replay() {
 	};
 	first.put_code(atomic_code).await.unwrap();
 	let make_token = |digest: &str| StoredToken {
+		client_name: None,
 		digest: digest.into(),
 		client_id: "client-a".into(),
 		principal: TokenPrincipal::User("user-a".into()),
@@ -816,6 +823,7 @@ async fn postgres_single_use_and_cross_instance_replay() {
 	);
 	first
 		.put_token(StoredToken {
+			client_name: None,
 			digest: "user-token".into(),
 			client_id: "client-a".into(),
 			principal: TokenPrincipal::User("user-a".into()),
@@ -833,6 +841,7 @@ async fn postgres_single_use_and_cross_instance_replay() {
 	assert!(first.token("user-token").await.unwrap().unwrap().revoked);
 	first
 		.put_token(StoredToken {
+			client_name: None,
 			digest: "client-token".into(),
 			client_id: "client-a".into(),
 			principal: TokenPrincipal::Client("client-a".into()),
@@ -853,6 +862,9 @@ async fn postgres_single_use_and_cross_instance_replay() {
 			"expired-pending",
 			PendingRecord {
 				request: PendingAuthorization {
+					client_name: None,
+					metadata_document_client: false,
+					loopback_redirect: false,
 					id: "expired-pending".into(),
 					client_id: "client-a".into(),
 					redirect_uri: "https://client.example/callback".into(),
@@ -870,6 +882,7 @@ async fn postgres_single_use_and_cross_instance_replay() {
 		.unwrap();
 	first
 		.put_code(StoredCode {
+			client_name: None,
 			digest: "expired-code".into(),
 			client_id: "client-a".into(),
 			redirect_uri: "https://client.example/callback".into(),
@@ -886,6 +899,7 @@ async fn postgres_single_use_and_cross_instance_replay() {
 		.unwrap();
 	first
 		.put_token(StoredToken {
+			client_name: None,
 			digest: "expired-token".into(),
 			client_id: "client-a".into(),
 			principal: TokenPrincipal::Client("client-a".into()),
@@ -901,6 +915,7 @@ async fn postgres_single_use_and_cross_instance_replay() {
 		.unwrap();
 	first
 		.put_code(StoredCode {
+			client_name: None,
 			digest: "retained-code".into(),
 			client_id: "client-a".into(),
 			redirect_uri: "https://client.example/callback".into(),
@@ -926,6 +941,7 @@ async fn postgres_single_use_and_cross_instance_replay() {
 				expect_oidc: false,
 				now: 1,
 				token: StoredToken {
+					client_name: None,
 					digest: "live-linked-token".into(),
 					client_id: "client-a".into(),
 					principal: TokenPrincipal::User("user-a".into()),
@@ -1562,6 +1578,7 @@ async fn pending_and_code_expiry_prevent_issuance() {
 	);
 }
 
+mod client_display_tests;
 mod device_tests;
 #[cfg(feature = "database")]
 mod refresh_postgres_tests;

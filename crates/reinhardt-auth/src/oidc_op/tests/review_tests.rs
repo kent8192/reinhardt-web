@@ -1241,6 +1241,7 @@ mod postgres {
 			.unwrap()
 			.unwrap();
 		let code = StoredCode {
+			client_name: None,
 			digest: "ordinary-oauth-collision".into(),
 			client_id: "rp-a".into(),
 			redirect_uri: REDIRECT.into(),

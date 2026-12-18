@@ -1400,8 +1400,28 @@ async fn migrations_apply_and_roll_back_every_step() {
 		exists("oauth_server_token_families").await,
 		exists("oauth_server_refresh_tokens").await,
 	);
+	let family_column = |column: &'static str| {
+		let pool = pool.clone();
+		async move {
+			let row: (bool,) = sqlx::query_as(
+				"SELECT EXISTS (SELECT 1 FROM information_schema.columns \
+				 WHERE table_name = 'oauth_server_token_families' AND column_name = $1)",
+			)
+			.bind(column)
+			.fetch_one(&pool)
+			.await
+			.unwrap();
+			row.0
+		}
+	};
+	let client_name_applied = family_column("client_name").await;
+	let rolled_back_fourth = executor
+		.rollback_migrations(&migrations[3..])
+		.await
+		.unwrap();
+	let client_name_after_fourth = family_column("client_name").await;
 	let rolled_back_third = executor
-		.rollback_migrations(&migrations[2..])
+		.rollback_migrations(&migrations[2..3])
 		.await
 		.unwrap();
 	let after_third = (
@@ -1425,7 +1445,7 @@ async fn migrations_apply_and_roll_back_every_step() {
 	let after_first = exists("oauth_server_tokens").await;
 
 	// Assert
-	assert_eq!(migrations.len(), 3);
+	assert_eq!(migrations.len(), 4);
 	assert_eq!(migrations[0].name, "0001_oauth_server");
 	assert!(migrations[0].dependencies.is_empty());
 	assert_eq!(
@@ -1444,9 +1464,20 @@ async fn migrations_apply_and_roll_back_every_step() {
 			"0002_oauth_server_device_authorizations".to_owned()
 		)]
 	);
-	assert_eq!(applied.applied.len(), 3);
+	assert_eq!(migrations[3].name, "0004_oauth_server_family_client_names");
+	assert_eq!(
+		migrations[3].dependencies,
+		vec![(
+			"oauth_server".to_owned(),
+			"0003_oauth_server_refresh_tokens".to_owned()
+		)]
+	);
+	assert_eq!(applied.applied.len(), 4);
 	assert!(repeated.applied.is_empty());
 	assert_eq!(all_tables, (true, true, true, true));
+	assert!(client_name_applied);
+	assert_eq!(rolled_back_fourth.applied.len(), 1);
+	assert!(!client_name_after_fourth);
 	assert_eq!(rolled_back_third.applied.len(), 1);
 	assert_eq!(after_third, (true, true, false, false));
 	assert_eq!(rolled_back_second.applied.len(), 1);

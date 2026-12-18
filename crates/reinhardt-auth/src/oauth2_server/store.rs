@@ -29,6 +29,10 @@ pub struct ClientRegistration {
 	pub client_id: String,
 	/// Public or confidential.
 	pub kind: ClientKind,
+	/// Display name the client is known by, if any. It is shown to users beside the
+	/// client identifier and recorded with every grant it receives.
+	#[serde(default)]
+	pub client_name: Option<String>,
 	/// Password hash for a confidential client's secret.
 	pub secret_hash: Option<String>,
 	/// Previous secret during a bounded administrative rotation overlap.
@@ -86,6 +90,7 @@ impl ClientRegistration {
 		Self {
 			client_id: client_id.into(),
 			kind,
+			client_name: None,
 			secret_hash: None,
 			previous_secret_hash: None,
 			previous_secret_expires_at: None,
@@ -152,6 +157,9 @@ pub struct StoredCode {
 	/// Whether this code belongs to the OpenID Connect token endpoint.
 	#[serde(default)]
 	pub oidc: bool,
+	/// Client name the user approved, carried into the tokens the code issues.
+	#[serde(default)]
+	pub client_name: Option<String>,
 	/// UNIX expiry time.
 	pub expires_at: i64,
 	/// Whether a successful redemption has occurred.
@@ -181,6 +189,7 @@ impl AuthorizationCommit<'_> {
 					&& code.challenge == request.code_challenge
 					&& code.audience == request.audience
 					&& code.oidc == pending.oidc
+					&& code.client_name == request.client_name
 					&& !code.user_id.is_empty()
 					&& !code.digest.is_empty()
 					&& code
@@ -195,6 +204,9 @@ impl AuthorizationCommit<'_> {
 }
 
 /// Result of atomic code redemption.
+// Allowed: the value is returned once per code exchange and destructured immediately, so
+// boxing the redeemed code would only add a heap allocation to every exchange.
+#[allow(clippy::large_enum_variant)]
 #[derive(Clone, Debug)]
 pub enum CodeRedemption {
 	/// First and only valid redemption.
@@ -497,6 +509,9 @@ pub struct StoredToken {
 	/// Token family that issued this access token, if it came from a refresh-enabled grant.
 	#[serde(default)]
 	pub family_id: Option<String>,
+	/// Client name recorded when the grant was approved.
+	#[serde(default)]
+	pub client_name: Option<String>,
 }
 
 /// One token family: the refresh-token chain started by a single code redemption
@@ -522,6 +537,9 @@ pub struct StoredTokenFamily {
 	pub absolute_expires_at: i64,
 	/// Whether the whole family has been revoked.
 	pub revoked: bool,
+	/// Client name the user approved when the family started.
+	#[serde(default)]
+	pub client_name: Option<String>,
 }
 
 /// Persisted refresh token, stored only under a digest.

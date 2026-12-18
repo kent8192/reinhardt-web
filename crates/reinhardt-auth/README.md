@@ -759,6 +759,33 @@ origins. Distribute each new confidential-client secret once. Update clients to
 use the mounted HTTPS endpoints and PKCE `S256`; users must authorize again.
 Retire the legacy helper only after its existing callers have moved.
 
+#### Redirect URIs and Consent Screens
+
+Redirect URIs match exactly, with one exception: a loopback redirect URI
+(`http://127.0.0.1`, `http://[::1]`, or `http://localhost`) may use any port
+at authorization time when it was registered with a port. Its host, path, and
+query must still match the registered value, and `localhost` and the IP
+literals each match only themselves. `localhost` is accepted even though
+RFC 8252 section 8.3 does not recommend it, because MCP clients publish
+`localhost` redirect URIs.
+
+`ClientRegistration::client_name` gives a client a display name. The name is
+stated by whoever registers or publishes the client, so it proves nothing on its
+own. `PendingAuthorization` carries it for the consent screen together with
+`loopback_redirect` and `metadata_document_client`. A consent screen must show:
+
+- the `client_id` next to `client_name`;
+- the host of `redirect_uri`;
+- a warning when `loopback_redirect` is true, because any application on the
+  user's device can listen on a loopback address.
+
+The name the user approved is recorded with the authorization code, the token
+family, and every access token issued from them, so renaming a client later does
+not change existing grants. `TokenInfo::client_name` and the introspection
+response member `client_name` report it; introspection omits the member when the
+client has no name. Client Credentials and Device Authorization tokens record
+the registration's name when they are issued.
+
 #### Refresh Tokens
 
 Refresh tokens are opt-in and apply only to the OAuth Authorization Code grant.
