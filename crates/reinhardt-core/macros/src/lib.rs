@@ -212,6 +212,54 @@ pub fn action(args: TokenStream, input: TokenStream) -> TokenStream {
 /// `auth = "none"`. Use `guard = "..."` to attach a guard description.
 /// Parameter type names are not inspected because they do not prove that
 /// runtime authentication is enforced.
+///
+/// # OpenAPI route options
+///
+/// These options document the operation in the OpenAPI document generated
+/// from the mounted routes. They are *declared values*: they never change how
+/// the handler runs. All five HTTP method macros accept them.
+///
+/// | Route option | OpenAPI field | FastAPI | When absent |
+/// |---|---|---|---|
+/// | `summary = "…"` | `summary` | `summary` | Title Case of the route name or function name |
+/// | `description = "…"` | `description` | `description` / docstring | The handler's doc comment, cut at a line containing only `\f`; none without a doc comment |
+/// | `tags = ["Threads", …]` | `tags` | `tags` | Inferred from the module path |
+/// | `deprecated` / `deprecated = true` | `deprecated` | `deprecated` | `false` |
+/// | `operation_id = "…"` | `operationId` | `operation_id` | The namespace-qualified route name or function name |
+/// | `include_in_schema = false` | operation omitted | `include_in_schema` | `true` |
+/// | `external_docs(url = "…", description = "…")` | `externalDocs` | — | none |
+/// | `extensions("x-idempotent" = true, …)` | `x-*` keys | `openapi_extra` | none |
+///
+/// - `operation_id` collisions are reported when the document is generated.
+/// - `include_in_schema = false` hides the operation but still serves the
+///   route. Combined with any other documentation option it emits a
+///   compile-time warning, because that documentation is never published.
+/// - `external_docs` requires `url`.
+/// - Each `extensions` value accepts any `serde_json::json!` input, either a
+///   literal or a `Serialize` expression, and is evaluated when the document
+///   is generated. Keys must start with `x-`; `x-guard` is reserved for
+///   `guard`.
+///
+/// Unknown options, duplicate options, option names that are not plain
+/// identifiers, and values of the wrong kind are compile errors.
+///
+/// ```rust,ignore
+/// /// List the threads the caller can read.
+/// ///
+/// /// Threads are ordered by their last message.
+/// /// \f
+/// /// Not published: the query is served from the read replica.
+/// #[get(
+///     "/threads/",
+///     name = "thread-list",
+///     tags = ["Threads"],
+///     external_docs(url = "https://docs.example.com/threads"),
+///     extensions("x-idempotent" = true),
+/// )]
+/// async fn thread_list() -> ViewResult<Response> {
+///     Ok(Response::ok())
+/// }
+/// ```
 #[proc_macro_attribute]
 pub fn get(args: TokenStream, input: TokenStream) -> TokenStream {
 	let input = parse_macro_input!(input as ItemFn);
@@ -221,7 +269,10 @@ pub fn get(args: TokenStream, input: TokenStream) -> TokenStream {
 		.into()
 }
 
-/// POST method decorator
+/// POST method decorator.
+///
+/// Accepts the same route name, authentication, and OpenAPI route options as
+/// [`macro@get`].
 #[proc_macro_attribute]
 pub fn post(args: TokenStream, input: TokenStream) -> TokenStream {
 	let input = parse_macro_input!(input as ItemFn);
@@ -231,7 +282,10 @@ pub fn post(args: TokenStream, input: TokenStream) -> TokenStream {
 		.into()
 }
 
-/// PUT method decorator
+/// PUT method decorator.
+///
+/// Accepts the same route name, authentication, and OpenAPI route options as
+/// [`macro@get`].
 #[proc_macro_attribute]
 pub fn put(args: TokenStream, input: TokenStream) -> TokenStream {
 	let input = parse_macro_input!(input as ItemFn);
@@ -241,7 +295,10 @@ pub fn put(args: TokenStream, input: TokenStream) -> TokenStream {
 		.into()
 }
 
-/// PATCH method decorator
+/// PATCH method decorator.
+///
+/// Accepts the same route name, authentication, and OpenAPI route options as
+/// [`macro@get`].
 #[proc_macro_attribute]
 pub fn patch(args: TokenStream, input: TokenStream) -> TokenStream {
 	let input = parse_macro_input!(input as ItemFn);
@@ -251,7 +308,10 @@ pub fn patch(args: TokenStream, input: TokenStream) -> TokenStream {
 		.into()
 }
 
-/// DELETE method decorator
+/// DELETE method decorator.
+///
+/// Accepts the same route name, authentication, and OpenAPI route options as
+/// [`macro@get`].
 #[proc_macro_attribute]
 pub fn delete(args: TokenStream, input: TokenStream) -> TokenStream {
 	let input = parse_macro_input!(input as ItemFn);

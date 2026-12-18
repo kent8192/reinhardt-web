@@ -1,0 +1,5 @@
+error: deprecated must be a boolean (true or false)
+ --> tests/ui/routes/fail/deprecated_wrong_value_kind.rs:5:29
+  |
+5 | #[get("/test", deprecated = "yes")]
+  |                             ^^^^^

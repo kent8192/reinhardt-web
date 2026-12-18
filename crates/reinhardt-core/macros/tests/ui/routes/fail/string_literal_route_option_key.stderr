@@ -1,0 +1,5 @@
+error: the route path must be the first argument; route options are written as `key = value`
+ --> tests/ui/routes/fail/string_literal_route_option_key.rs:5:16
+  |
+5 | #[get("/test", "summary" = "List")]
+  |                ^^^^^^^^^

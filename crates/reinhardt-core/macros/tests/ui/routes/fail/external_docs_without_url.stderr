@@ -1,0 +1,5 @@
+error: external_docs requires `url = "..."`
+ --> tests/ui/routes/fail/external_docs_without_url.rs:5:16
+  |
+5 | #[get("/test", external_docs(description = "Guide"))]
+  |                ^^^^^^^^^^^^^
