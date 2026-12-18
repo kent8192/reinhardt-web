@@ -118,12 +118,9 @@ pub(crate) fn register(
 	owner: BackendsConnection,
 ) -> std::result::Result<RegisteredConnection, DatabaseError> {
 	let backend = owner.database_type().into();
-	// A clone of an already registered connection keeps sharing its registry.
-	let owner = if owner.event_hooks().is_some() {
-		owner
-	} else {
-		owner.with_event_hooks(super::events::OrmEventRegistry::new().as_hooks())
-	};
+	// Clones of one connection share its hooks, including clones made before
+	// this registration and other registrations of the same connection.
+	owner.event_hooks_or_install(|| super::events::OrmEventRegistry::new().as_hooks());
 	let (slot, generation) = registry().insert(Arc::new(owner))?;
 	Ok(RegisteredConnection {
 		state: Arc::new(RegistrationState { slot, generation }),

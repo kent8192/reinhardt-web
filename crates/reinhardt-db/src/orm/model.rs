@@ -798,6 +798,13 @@ pub trait Model: Serialize + for<'de> Deserialize<'de> + Send + Sync + Clone {
 	///
 	/// Inserts when the primary key is `None` and updates otherwise, through
 	/// [`Self::objects`].
+	///
+	/// # Cancellation
+	///
+	/// On a table with write-event listeners the write and its listeners run in
+	/// a savepoint on `executor`. If the returned future is dropped before it
+	/// completes, that savepoint stays open with part of their work; roll the
+	/// transaction back instead of committing it.
 	fn save_with_executor(
 		&mut self,
 		executor: &mut dyn super::connection::TransactionExecutor,
@@ -825,6 +832,13 @@ pub trait Model: Serialize + for<'de> Deserialize<'de> + Send + Sync + Clone {
 	/// Unlike [`Self::save_with_executor`], this always performs an INSERT. This
 	/// is required for resources whose natural or UUID primary key is assigned
 	/// before creation.
+	///
+	/// # Cancellation
+	///
+	/// On a table with write-event listeners the write and its listeners run in
+	/// a savepoint on `executor`. If the returned future is dropped before it
+	/// completes, that savepoint stays open with part of their work; roll the
+	/// transaction back instead of committing it.
 	fn insert_with_executor(
 		&mut self,
 		executor: &mut dyn super::connection::TransactionExecutor,
@@ -927,6 +941,13 @@ pub trait Model: Serialize + for<'de> Deserialize<'de> + Send + Sync + Clone {
 	}
 
 	/// Delete this model through a caller-owned transaction executor.
+	///
+	/// # Cancellation
+	///
+	/// On a table with write-event listeners the write and its listeners run in
+	/// a savepoint on `executor`. If the returned future is dropped before it
+	/// completes, that savepoint stays open with part of their work; roll the
+	/// transaction back instead of committing it.
 	fn delete_with_executor(
 		&self,
 		executor: &mut dyn super::connection::TransactionExecutor,

@@ -104,9 +104,14 @@ pub struct DatabaseConnection {
 	/// probe and is `false` for any non-Postgres backend.
 	is_cockroachdb: bool,
 	row_lock_capabilities: Option<RowLockCapabilities>,
-	/// Hooks that observe the transactions this connection opens.
-	event_hooks: Option<Arc<dyn ConnectionEventHooks>>,
+	/// Hooks that observe the transactions this connection opens. Every clone
+	/// shares the slot, so hooks installed at registration also reach clones
+	/// made before it.
+	event_hooks: EventHooksSlot,
 }
+
+/// A slot that holds a connection's event hooks once they are installed.
+type EventHooksSlot = Arc<std::sync::OnceLock<Arc<dyn ConnectionEventHooks>>>;
 
 struct FlavoredTransactionExecutor {
 	inner: Box<dyn TransactionExecutor>,
@@ -444,7 +449,7 @@ impl DatabaseConnection {
 			backend,
 			is_cockroachdb,
 			row_lock_capabilities,
-			event_hooks: None,
+			event_hooks: EventHooksSlot::default(),
 		}
 	}
 
@@ -462,24 +467,28 @@ impl DatabaseConnection {
 			backend,
 			is_cockroachdb,
 			row_lock_capabilities: Some(row_lock_capabilities),
-			event_hooks: None,
+			event_hooks: EventHooksSlot::default(),
 		}
 	}
 
-	/// Attaches the hooks that observe the transactions this connection opens.
+	/// Returns the hooks that observe the transactions this connection and its
+	/// clones open, installing the ones `init` builds if none are installed.
 	///
-	/// Only the ORM attaches hooks: it installs its event registry when the
-	/// connection is registered, before any clone of the connection exists.
+	/// Only the ORM installs hooks, when the connection is registered. Hooks
+	/// are never replaced, so registering clones of one connection shares one
+	/// set of hooks.
 	#[cfg(feature = "orm")]
-	pub(crate) fn with_event_hooks(mut self, hooks: Arc<dyn ConnectionEventHooks>) -> Self {
-		self.event_hooks = Some(hooks);
-		self
+	pub(crate) fn event_hooks_or_install(
+		&self,
+		init: impl FnOnce() -> Arc<dyn ConnectionEventHooks>,
+	) -> Arc<dyn ConnectionEventHooks> {
+		self.event_hooks.get_or_init(init).clone()
 	}
 
 	/// Returns the hooks that observe the transactions this connection opens.
 	#[cfg(feature = "orm")]
 	pub(crate) fn event_hooks(&self) -> Option<&Arc<dyn ConnectionEventHooks>> {
-		self.event_hooks.as_ref()
+		self.event_hooks.get()
 	}
 
 	#[cfg(feature = "postgres")]
@@ -508,7 +517,7 @@ impl DatabaseConnection {
 			backend: Arc::new(PostgresBackend::new(pool)),
 			is_cockroachdb,
 			row_lock_capabilities: Some(row_lock_capabilities),
-			event_hooks: None,
+			event_hooks: EventHooksSlot::default(),
 		})
 	}
 
@@ -618,7 +627,7 @@ impl DatabaseConnection {
 						version.as_deref(),
 						is_cockroachdb,
 					)),
-					event_hooks: None,
+					event_hooks: EventHooksSlot::default(),
 				});
 			}
 			Err(e) => {
@@ -742,7 +751,7 @@ impl DatabaseConnection {
 				backend: Arc::new(SqliteBackend::new(pool)),
 				is_cockroachdb: false,
 				row_lock_capabilities: Some(RowLockCapabilities::unsupported()),
-				event_hooks: None,
+				event_hooks: EventHooksSlot::default(),
 			});
 		}
 
@@ -851,7 +860,7 @@ impl DatabaseConnection {
 			backend: Arc::new(SqliteBackend::new(pool)),
 			is_cockroachdb: false,
 			row_lock_capabilities: Some(RowLockCapabilities::unsupported()),
-			event_hooks: None,
+			event_hooks: EventHooksSlot::default(),
 		})
 	}
 
@@ -862,7 +871,7 @@ impl DatabaseConnection {
 			backend: Arc::new(SqliteBackend::new(pool)),
 			is_cockroachdb: false,
 			row_lock_capabilities: Some(RowLockCapabilities::unsupported()),
-			event_hooks: None,
+			event_hooks: EventHooksSlot::default(),
 		}
 	}
 
@@ -879,7 +888,7 @@ impl DatabaseConnection {
 			backend: Arc::new(MySqlBackend::new(pool)),
 			is_cockroachdb: false,
 			row_lock_capabilities: Some(mysql_row_lock_capabilities(version.as_deref())),
-			event_hooks: None,
+			event_hooks: EventHooksSlot::default(),
 		})
 	}
 
@@ -1253,7 +1262,7 @@ impl DatabaseConnection {
 			inner,
 			is_cockroachdb: self.is_cockroachdb,
 			row_lock_capabilities: self.row_lock_capabilities,
-			event_hooks: self.event_hooks.clone(),
+			event_hooks: self.event_hooks.get().cloned(),
 			transaction_id: uuid::Uuid::now_v7(),
 			reports_lifecycle,
 		};

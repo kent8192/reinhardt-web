@@ -1790,6 +1790,13 @@ impl<M: Model> Manager<M> {
 
 	/// Insert a model through a caller-owned transaction executor, regardless of
 	/// whether its primary key is already populated.
+	///
+	/// # Cancellation
+	///
+	/// On a table with write-event listeners the write and its listeners run in
+	/// a savepoint on `executor`. If the returned future is dropped before it
+	/// completes, that savepoint stays open with part of their work; roll the
+	/// transaction back instead of committing it.
 	pub async fn insert_with_executor(
 		&self,
 		executor: &mut dyn super::connection::TransactionExecutor,
@@ -1802,6 +1809,13 @@ impl<M: Model> Manager<M> {
 	}
 
 	/// Save a model through a caller-owned transaction executor.
+	///
+	/// # Cancellation
+	///
+	/// On a table with write-event listeners the write and its listeners run in
+	/// a savepoint on `executor`. If the returned future is dropped before it
+	/// completes, that savepoint stays open with part of their work; roll the
+	/// transaction back instead of committing it.
 	pub async fn save_with_executor(
 		&self,
 		executor: &mut dyn super::connection::TransactionExecutor,
@@ -1874,7 +1888,7 @@ impl<M: Model> Manager<M> {
 	{
 		use super::custom_manager::CreateWithConnOutcome;
 		use super::events::{ListenedWrite, WriteEvent, model_values, primary_key_value};
-		use super::write_unit::rollback_after;
+		use super::write_unit::{rollback_after, rollback_reporting};
 
 		let write = match ListenedWrite::begin(&*conn, M::table_name()) {
 			Ok(Some(write)) => write,
@@ -1918,9 +1932,14 @@ impl<M: Model> Manager<M> {
 				);
 			}
 			CreateWithConnOutcome::FailedAfterInsert(error) => {
-				return CreateWithConnOutcome::FailedAfterInsert(
-					rollback_after(unit, write.table(), error).await,
-				);
+				// Undoing the unit also undoes the insert; only a failed undo leaves
+				// the row possibly written.
+				let (error, undone) = rollback_reporting(unit, write.table(), error).await;
+				return if undone {
+					CreateWithConnOutcome::FailedBeforeInsert(error)
+				} else {
+					CreateWithConnOutcome::FailedAfterInsert(error)
+				};
 			}
 		};
 		let stored = model_values(&created).and_then(|stored| {
@@ -2516,6 +2535,13 @@ impl<M: Model> Manager<M> {
 	///
 	/// The physical column comes from model metadata and the bound value comes
 	/// from the primary-key field codec.
+	///
+	/// # Cancellation
+	///
+	/// On a table with write-event listeners the write and its listeners run in
+	/// a savepoint on `executor`. If the returned future is dropped before it
+	/// completes, that savepoint stays open with part of their work; roll the
+	/// transaction back instead of committing it.
 	pub async fn delete_with_executor(
 		&self,
 		executor: &mut dyn super::connection::TransactionExecutor,

@@ -397,9 +397,14 @@ impl SavepointHost for TransactionExecutorOrm<'_> {
 	}
 
 	fn poison(&mut self) {
-		// The caller owns the borrowed transaction and its lifecycle; there is no
-		// scope state here to mark. A dropped unit leaves its savepoint open, so
-		// a caller that cancels a write must roll its transaction back.
+		// The caller owns the borrowed transaction and its lifecycle, so there is
+		// no scope state here to mark. The `*_with_executor` APIs document that a
+		// cancelled write must be followed by a rollback.
+		tracing::error!(
+			"A write on a caller-owned transaction executor was cancelled inside its write \
+			 unit; its savepoint stays open, so roll the transaction back instead of \
+			 committing it"
+		);
 	}
 }
 
@@ -658,13 +663,26 @@ pub(crate) async fn rollback_after(
 	table: &str,
 	error: reinhardt_core::exception::Error,
 ) -> reinhardt_core::exception::Error {
-	if let Err(rollback_error) = unit.rollback().await {
-		tracing::error!(
-			table,
-			%error,
-			%rollback_error,
-			"Rolling back a write unit after a failed write also failed"
-		);
+	rollback_reporting(unit, table, error).await.0
+}
+
+/// Rolls back a unit after `error`, returning `error` and whether the unit's
+/// work was undone.
+pub(crate) async fn rollback_reporting(
+	unit: Box<dyn WriteUnit + '_>,
+	table: &str,
+	error: reinhardt_core::exception::Error,
+) -> (reinhardt_core::exception::Error, bool) {
+	match unit.rollback().await {
+		Ok(()) => (error, true),
+		Err(rollback_error) => {
+			tracing::error!(
+				table,
+				%error,
+				%rollback_error,
+				"Rolling back a write unit after a failed write also failed"
+			);
+			(error, false)
+		}
 	}
-	error
 }

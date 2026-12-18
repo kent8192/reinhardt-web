@@ -702,10 +702,9 @@ impl ConnectionEventHooks for RegistryInner {
 				transaction_id,
 				executor: &mut executor,
 			};
-			listener
-				.after_begin(&mut context)
-				.await
-				.map_err(|error| vetoed_transaction(transaction_id, "begin", error))?;
+			// Only before events veto; the transaction has already begun, so the
+			// listener's error is returned as it is after rolling back.
+			listener.after_begin(&mut context).await?;
 		}
 		Ok(())
 	}
@@ -724,7 +723,7 @@ impl ConnectionEventHooks for RegistryInner {
 			listener
 				.before_commit(&mut context)
 				.await
-				.map_err(|error| vetoed_transaction(transaction_id, "commit", error))?;
+				.map_err(|error| vetoed_commit(transaction_id, error))?;
 		}
 		Ok(())
 	}
@@ -773,12 +772,12 @@ fn vetoed_flush(error: Error) -> Error {
 	.into()
 }
 
-fn vetoed_transaction(transaction_id: TransactionId, operation: &str, error: Error) -> Error {
+fn vetoed_commit(transaction_id: TransactionId, error: Error) -> Error {
 	DatabaseError::new(
 		DatabaseErrorKind::Vetoed,
 		format!(
-			"A transaction event listener vetoed the {operation} of transaction \
-			 {transaction_id}: {error}"
+			"A transaction event listener vetoed the commit of transaction {transaction_id}: \
+			 {error}"
 		),
 	)
 	.with_source(error)

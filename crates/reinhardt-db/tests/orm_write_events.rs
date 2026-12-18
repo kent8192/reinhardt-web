@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 use async_trait::async_trait;
 use reinhardt_core::exception::{DatabaseErrorKind, Error, Result};
 use reinhardt_db::orm::connection::{BackendsConnection, DatabaseConnectionLease};
-use reinhardt_db::orm::custom_manager::CustomManager;
+use reinhardt_db::orm::custom_manager::{CreateWithConnOutcome, CustomManager};
 use reinhardt_db::orm::events::{
 	MAX_CASCADE_DEPTH, TransactionEventContext, TransactionEventListener, TransactionId,
 	WriteEventContext, WriteEventListener,
@@ -904,4 +904,120 @@ async fn set_writes_emit_no_write_events(#[future] database: Database) {
 	assert_eq!(created.len(), 2);
 	assert_eq!(count(&connection, "notes").await, 2);
 	assert!(log.lock().unwrap().is_empty());
+}
+
+#[rstest]
+#[tokio::test]
+async fn clones_made_before_registration_share_the_registry() {
+	// Arrange
+	let owner = BackendsConnection::connect("sqlite::memory:")
+		.await
+		.unwrap();
+	let early_clone = owner.clone();
+	let lease = DatabaseConnectionLease::register(owner).unwrap();
+	let connection = lease.handle();
+	connection
+		.execute(
+			"CREATE TABLE notes (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL)",
+			vec![],
+		)
+		.await
+		.unwrap();
+	let writes = recorder(&connection);
+	let transactions = transaction_recorder(&connection, false);
+
+	// Act
+	let mut transaction = early_clone.begin().await.unwrap();
+	note("clone")
+		.save_with_executor(&mut *transaction)
+		.await
+		.unwrap();
+	transaction.commit().await.unwrap();
+
+	// Assert
+	assert_eq!(writes.lock().unwrap().len(), 2);
+	assert_eq!(
+		*transactions.lock().unwrap(),
+		vec!["after_begin", "before_commit", "after_commit"]
+	);
+	assert_eq!(count(&connection, "notes").await, 1);
+}
+
+/// Stores titles in an integer column, so a numeric title reads back as a
+/// number that does not decode into the model's `String` field.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+struct MistypedNote {
+	id: Option<i64>,
+	title: String,
+}
+
+impl Model for MistypedNote {
+	type PrimaryKey = i64;
+	type Fields = NoteFields;
+	type Objects = Manager<Self>;
+
+	fn table_name() -> &'static str {
+		"mistyped_notes"
+	}
+
+	fn new_fields() -> Self::Fields {
+		NoteFields
+	}
+
+	fn primary_key(&self) -> Option<Self::PrimaryKey> {
+		self.id
+	}
+
+	fn set_primary_key(&mut self, value: Self::PrimaryKey) {
+		self.id = Some(value);
+	}
+}
+
+struct IgnoreWrites;
+
+#[async_trait]
+impl WriteEventListener for IgnoreWrites {}
+
+#[rstest]
+#[case::without_listeners(false, 1)]
+#[case::with_listeners(true, 0)]
+#[tokio::test]
+async fn an_undone_insert_is_reported_as_failed_before_insert(
+	#[future] database: Database,
+	#[case] listened: bool,
+	#[case] rows_after: i64,
+) {
+	// Arrange
+	let database = database.await;
+	let mut connection = database.connection;
+	connection
+		.execute(
+			"CREATE TABLE mistyped_notes (id INTEGER PRIMARY KEY AUTOINCREMENT, title INTEGER NOT NULL)",
+			vec![],
+		)
+		.await
+		.unwrap();
+	if listened {
+		connection
+			.event_registry()
+			.unwrap()
+			.register_write_listener::<MistypedNote>(IgnoreWrites);
+	}
+	let model = MistypedNote {
+		id: None,
+		title: "123".to_owned(),
+	};
+
+	// Act
+	let outcome = Manager::<MistypedNote>::new()
+		.create_with_conn_outcome(&mut connection, &model)
+		.await;
+
+	// Assert
+	match outcome {
+		CreateWithConnOutcome::FailedBeforeInsert(_) => assert!(listened),
+		CreateWithConnOutcome::FailedAfterInsert(_) => assert!(!listened),
+		CreateWithConnOutcome::Created(created) => panic!("unexpected decode success: {created:?}"),
+	}
+	assert_eq!(count(&connection, "mistyped_notes").await, rows_after);
 }
