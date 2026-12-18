@@ -909,3 +909,10 @@ async fn metadata_advertises_support_only_when_enabled(#[case] enabled: bool) {
 	assert_eq!(refresh_advertised, enabled);
 	assert_eq!(body["authorization_response_iss_parameter_supported"], true);
 }
+
+#[rstest]
+fn server_configuration_stays_unwind_safe() {
+	fn assert_unwind_safe<T: std::panic::UnwindSafe + std::panic::RefUnwindSafe>() {}
+	assert_unwind_safe::<OAuthServerConfig>();
+	assert_unwind_safe::<MetadataDocumentClientPolicy>();
+}

@@ -185,6 +185,13 @@ impl MetadataDocumentClientPolicy {
 		registration
 	}
 }
+// The policy holds trait objects without unwind-safety bounds, which would remove
+// `UnwindSafe` and `RefUnwindSafe` from `OAuthServerConfig`. The policy is read-only
+// configuration with no state that a panic could leave half-updated, so asserting both
+// keeps the configuration types usable across `catch_unwind` as before.
+impl std::panic::UnwindSafe for MetadataDocumentClientPolicy {}
+impl std::panic::RefUnwindSafe for MetadataDocumentClientPolicy {}
+
 impl fmt::Debug for MetadataDocumentClientPolicy {
 	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
 		f.debug_struct("MetadataDocumentClientPolicy")
