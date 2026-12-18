@@ -19,6 +19,7 @@ Guide to the OpenAPI document Reinhardt generates from the routes an application
 - [Declaring Responses](#declaring-responses)
 - [Security Schemes](#security-schemes)
 - [ViewSet Operations](#viewset-operations)
+- [Router Defaults](#router-defaults)
 - [Document Configuration](#document-configuration)
 
 ---
@@ -311,6 +312,44 @@ mounted namespaces in front. The summary and `operationId` are inferred from
 that name, and the tag from the app module of the ViewSet or its model. The
 operations follow the ViewSet's authentication in their `security`. Request
 and response bodies have no schema.
+
+## Router Defaults
+
+Documentation shared by every operation beneath a router is declared on that
+router with `openapi_defaults`, like FastAPI's `APIRouter(tags=…,
+responses=…)`. It applies to the operations of nested routers too:
+
+```rust
+use reinhardt::OperationDefaults;
+use reinhardt::prelude::*;
+
+pub fn url_patterns() -> UnifiedRouter {
+    UnifiedRouter::new()
+        .openapi_defaults(
+            OperationDefaults::new()
+                .tags(["Threads"])
+                .response(404, "Thread not found")
+                .response("5XX", "Server error")
+                .security(["bearer_auth"]),
+        )
+        .endpoint(views::list_threads)
+        .endpoint(views::get_thread)
+}
+```
+
+Defaults of nested routers and the operation's route options merge per key:
+
+| Key | Rule |
+|---|---|
+| `tags` | Concatenated from the outer router, to the inner router, to the operation, without duplicates. Tags are inferred from the module path only when no level declares any |
+| `responses` | Merged by status. An inner router overrides an outer one, and the operation overrides both |
+| `deprecated` | `true` at any level deprecates the operation |
+| `security` | The innermost declaration wins: the operation's `security` route option, then the inner router, then the outer router. It applies only to operations whose `auth` is `"protected"` or `"optional"` |
+
+A response status must be a status code from `100` to `599`, a range from
+`"1XX"` to `"5XX"`, or `"default"`, and may appear once in one
+`OperationDefaults`. An invalid or duplicate status, or a security scheme the
+document does not declare, fails document generation.
 
 ## Document Configuration
 
