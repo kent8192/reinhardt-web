@@ -9,9 +9,14 @@ use super::registry::SchemaRegistry;
 use super::{OpenApiSchema, SchemaError};
 use indexmap::IndexMap;
 use reinhardt_core::endpoint::ResolvedEndpoint;
-use reinhardt_core::openapi_document::OpenApiDocument;
+use reinhardt_core::openapi_document::{
+	ApiKeyLocation, OpenApiDocument, SecurityScheme as DeclaredSecurityScheme, SecuritySchemeKind,
+};
 use std::collections::HashMap;
 use utoipa::openapi::path::PathItemBuilder;
+use utoipa::openapi::security::{
+	ApiKey, ApiKeyValue, Http, HttpAuthScheme, OpenIdConnect, SecurityScheme,
+};
 
 /// Schema generator for OpenAPI schemas
 ///
@@ -52,6 +57,8 @@ pub struct SchemaGenerator {
 	inspector: EndpointInspector,
 	operations: Vec<ResolvedEndpoint>,
 	require_schemas: bool,
+	security_schemes: Vec<(String, SecurityScheme)>,
+	security_scheme_names: Vec<String>,
 }
 
 impl SchemaGenerator {
@@ -73,6 +80,8 @@ impl SchemaGenerator {
 			inspector: EndpointInspector::new(),
 			operations: Vec::new(),
 			require_schemas: false,
+			security_schemes: Vec::new(),
+			security_scheme_names: Vec::new(),
 		}
 	}
 
@@ -199,6 +208,16 @@ impl SchemaGenerator {
 	/// ```
 	pub fn document(mut self, document: &OpenApiDocument) -> Self {
 		self.require_schemas = document.requires_schemas();
+		self.security_schemes = document
+			.security_schemes()
+			.iter()
+			.map(|(name, scheme)| (name.clone(), security_scheme(scheme)))
+			.collect();
+		self.security_scheme_names = document
+			.security_schemes()
+			.iter()
+			.map(|(name, _)| name.clone())
+			.collect();
 		self
 	}
 
@@ -284,7 +303,10 @@ impl SchemaGenerator {
 			info_builder = info_builder.description(Some(desc.as_str()));
 		}
 
-		let components = self.registry.to_components();
+		let mut components = self.registry.to_components();
+		for (name, scheme) in &self.security_schemes {
+			components.add_security_scheme(name, scheme.clone());
+		}
 
 		let mut builder = OpenApiBuilder::new()
 			.info(info_builder.build())
@@ -322,7 +344,9 @@ impl SchemaGenerator {
 				});
 			}
 
-			let inspected = self.inspector.inspect(endpoint, operation_id)?;
+			let inspected =
+				self.inspector
+					.inspect(endpoint, operation_id, &self.security_scheme_names)?;
 			if let Some(type_name) = inspected.missing_schema {
 				missing_schemas.push(format!("{}: {type_name}", describe_route(endpoint)));
 			}
@@ -390,7 +414,56 @@ impl Default for SchemaGenerator {
 }
 
 /// Describes a route for generation errors and warnings.
-fn describe_route(endpoint: &ResolvedEndpoint) -> String {
+/// Converts a declared security scheme to its OpenAPI form.
+fn security_scheme(scheme: &DeclaredSecurityScheme) -> SecurityScheme {
+	let mut converted = match scheme.kind() {
+		SecuritySchemeKind::Http {
+			scheme: http_scheme,
+			bearer_format,
+		} => {
+			let mut http = Http::new(match http_scheme.as_str() {
+				"bearer" => HttpAuthScheme::Bearer,
+				"basic" => HttpAuthScheme::Basic,
+				"digest" => HttpAuthScheme::Digest,
+				_ => HttpAuthScheme::Bearer,
+			});
+			http.bearer_format = bearer_format.clone();
+			SecurityScheme::Http(http)
+		}
+		SecuritySchemeKind::ApiKey { location, name } => {
+			let value = ApiKeyValue::new(name);
+			SecurityScheme::ApiKey(match location {
+				ApiKeyLocation::Query => ApiKey::Query(value),
+				ApiKeyLocation::Cookie => ApiKey::Cookie(value),
+				_ => ApiKey::Header(value),
+			})
+		}
+		SecuritySchemeKind::OpenIdConnect { url } => {
+			SecurityScheme::OpenIdConnect(OpenIdConnect::new(url))
+		}
+		_ => SecurityScheme::Http(Http::new(HttpAuthScheme::Bearer)),
+	};
+	if let Some(description) = scheme.description_text() {
+		set_security_scheme_description(&mut converted, description);
+	}
+	converted
+}
+
+fn set_security_scheme_description(scheme: &mut SecurityScheme, description: &str) {
+	let description = Some(description.to_string());
+	match scheme {
+		SecurityScheme::Http(http) => http.description = description,
+		SecurityScheme::OpenIdConnect(open_id) => open_id.description = description,
+		SecurityScheme::ApiKey(
+			ApiKey::Header(value) | ApiKey::Query(value) | ApiKey::Cookie(value),
+		) => {
+			value.description = description;
+		}
+		_ => {}
+	}
+}
+
+pub(crate) fn describe_route(endpoint: &ResolvedEndpoint) -> String {
 	format!(
 		"{} {} ({})",
 		endpoint.method, endpoint.resolved_path, endpoint.handler_identity

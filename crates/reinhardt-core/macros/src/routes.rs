@@ -61,6 +61,8 @@ struct RouteOptions {
 	response_description: Option<String>,
 	/// Declared additional responses.
 	responses: Vec<response_options::ResponseEntry>,
+	/// Declared security scheme names and the span of the value.
+	security: Option<(Vec<String>, Span)>,
 	/// Documentation keys that were declared, in declaration order.
 	documentation_keys: Vec<String>,
 }
@@ -413,6 +415,9 @@ fn endpoint_docs_method(
 		builder.extend(quote! { .with_extensions(__reinhardt_route_extensions) });
 	}
 	extend_with_responses(&mut builder, &mut items, options, &endpoint);
+	if let Some((security, _)) = &options.security {
+		builder.extend(quote! { .with_security(&[#(#security),*]) });
+	}
 
 	quote! {
 		fn docs() -> &'static #endpoint::EndpointDocs {
@@ -2455,6 +2460,36 @@ mod route_option_tests {
 		assert!(
 			generated.contains(". with_responses (& __REINHARDT_RESPONSES)"),
 			"{generated}"
+		);
+	}
+
+	#[rstest]
+	#[case::protected(quote! { "/t", auth = "protected", security = ["bearer_auth", "api_key"] })]
+	#[case::optional(quote! { "/t", auth = "optional", security = ["bearer_auth"] })]
+	fn security_is_accepted_with_required_or_optional_auth(#[case] args: TokenStream) {
+		// Act
+		let options = parse_options(args).expect("security option parses");
+
+		// Assert
+		assert!(options.security.is_some_and(|(names, _)| !names.is_empty()));
+	}
+
+	#[rstest]
+	#[case::public(quote! { "/t", auth = "public", security = ["a"] }, "security cannot be declared with auth = \"public\"")]
+	#[case::none(quote! { "/t", auth = "none", security = ["a"] }, "security requires auth = \"protected\" or auth = \"optional\"")]
+	#[case::absent(quote! { "/t", security = ["a"] }, "security requires auth = \"protected\" or auth = \"optional\"")]
+	#[case::empty(quote! { "/t", auth = "protected", security = [] }, "security must name at least one scheme")]
+	#[case::duplicate(quote! { "/t", auth = "protected", security = ["a", "a"] }, "duplicate entry \"a\" in security")]
+	fn security_rules_follow_auth(#[case] args: TokenStream, #[case] expected: &str) {
+		// Act
+		let error = parse_options(args)
+			.err()
+			.expect("security option is rejected");
+
+		// Assert
+		assert!(
+			error.to_string().contains(expected),
+			"`{error}` does not contain `{expected}`"
 		);
 	}
 }

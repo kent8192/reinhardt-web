@@ -274,6 +274,25 @@ pub fn action(args: TokenStream, input: TokenStream) -> TokenStream {
 /// `Type: reinhardt::rest::openapi::ToSchema`; a type without a schema is a
 /// compile error.
 ///
+/// ## Security
+///
+/// `auth` decides whether authentication is required; `security = ["…"]`
+/// only narrows which security schemes, declared with
+/// `OpenApiDocument::security_scheme` on the root router, apply. Any one of
+/// the listed schemes satisfies the operation.
+///
+/// | `auth` | Without `security` | `security = ["a", "b"]` |
+/// |---|---|---|
+/// | `"protected"` | One requirement per declared scheme | One requirement for `a`, one for `b` |
+/// | `"optional"` | As protected, plus `{}` | As protected, plus `{}` |
+/// | `"public"` | `security: [{}]` | Compile error |
+/// | `"none"` / absent | No `security` field | Compile error |
+///
+/// `security = []` is a compile error; use `auth = "public"` to document an
+/// operation without authentication. A name that is not declared fails
+/// document generation. Without declared schemes, protected and optional
+/// operations have no `security` field.
+///
 /// Unknown options, duplicate options, option names that are not plain
 /// identifiers, and values of the wrong kind are compile errors.
 ///

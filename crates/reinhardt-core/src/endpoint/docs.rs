@@ -74,6 +74,9 @@ pub struct EndpointDocs {
 	/// [`status_code`](Self::status_code) adds its headers and examples to
 	/// the success response.
 	pub responses: &'static [ResponseDocs],
+	/// Names of the security schemes that apply, any one of which
+	/// satisfies the operation. `None` applies every declared scheme.
+	pub security: Option<&'static [&'static str]>,
 }
 
 /// Produces the `x-*` extensions of an operation.
@@ -95,6 +98,7 @@ impl EndpointDocs {
 		response: None,
 		response_description: None,
 		responses: &[],
+		security: None,
 	};
 
 	/// Set the request body.
@@ -172,6 +176,12 @@ impl EndpointDocs {
 	/// Set the additional responses.
 	pub const fn with_responses(mut self, responses: &'static [ResponseDocs]) -> Self {
 		self.responses = responses;
+		self
+	}
+
+	/// Set the names of the security schemes that apply.
+	pub const fn with_security(mut self, security: &'static [&'static str]) -> Self {
+		self.security = Some(security);
 		self
 	}
 }

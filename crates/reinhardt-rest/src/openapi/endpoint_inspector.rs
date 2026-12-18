@@ -38,16 +38,12 @@ static MODULE_PATH: LazyLock<Regex> =
 pub struct InspectorConfig {
 	/// Default tag when module path inference fails
 	pub default_tag: String,
-	/// Names of all configured security schemes (used when generating security requirements
-	/// for endpoints with `AuthProtection::Protected` or `AuthProtection::Optional`).
-	pub security_scheme_names: Vec<String>,
 }
 
 impl Default for InspectorConfig {
 	fn default() -> Self {
 		Self {
 			default_tag: "Default".to_string(),
-			security_scheme_names: Vec::new(),
 		}
 	}
 }
@@ -90,6 +86,7 @@ impl EndpointInspector {
 		&self,
 		endpoint: &ResolvedEndpoint,
 		operation_id: &str,
+		security_schemes: &[String],
 	) -> Result<InspectedOperation, SchemaError> {
 		let method = http_method(&endpoint.method)?;
 		let (request_body, missing_schema) = self.create_request_body(endpoint);
@@ -120,7 +117,7 @@ impl EndpointInspector {
 		for (status, response) in build_responses(docs) {
 			builder = builder.response(status, response);
 		}
-		builder = self.add_security(builder, endpoint.auth_protection);
+		builder = add_security(builder, endpoint, docs, security_schemes)?;
 		let mut extensions = Extensions::default();
 		if let Some(declared) = docs.extensions {
 			for (key, value) in declared() {
@@ -202,37 +199,6 @@ impl EndpointInspector {
 			.content(content_type, content.build())
 			.build();
 		(Some(request_body), missing_schema)
-	}
-
-	/// Add security requirements based on the auth protection level.
-	///
-	/// - Public: explicit empty security list (no auth required)
-	/// - Protected: all configured schemes required
-	/// - Optional: all configured schemes + anonymous option (`{}`)
-	/// - None: no security field (startup validation catches this case)
-	fn add_security(
-		&self,
-		mut builder: OperationBuilder,
-		protection: AuthProtection,
-	) -> OperationBuilder {
-		match protection {
-			AuthProtection::Public => builder.security(SecurityRequirement::default()),
-			AuthProtection::Protected => {
-				for name in &self.config.security_scheme_names {
-					builder = builder
-						.security(SecurityRequirement::new::<&str, [&str; 0], &str>(name, []));
-				}
-				builder
-			}
-			AuthProtection::Optional => {
-				for name in &self.config.security_scheme_names {
-					builder = builder
-						.security(SecurityRequirement::new::<&str, [&str; 0], &str>(name, []));
-				}
-				builder.security(SecurityRequirement::default())
-			}
-			AuthProtection::None => builder,
-		}
 	}
 
 	/// Extract path parameters from a path pattern
@@ -358,6 +324,62 @@ fn http_method(method: &str) -> Result<HttpMethod, SchemaError> {
 			"Unsupported HTTP method: {method}"
 		))),
 	}
+}
+
+/// Adds the security requirements of an operation.
+///
+/// `auth` decides whether authentication is required; the `security` route
+/// option only narrows which declared schemes apply:
+///
+/// - Public: `security: [{}]`.
+/// - Protected: one requirement per applicable scheme (any one satisfies).
+/// - Optional: as protected, plus `{}`.
+/// - None: no `security` field.
+///
+/// Applicable schemes are the operation's `security` names, or every declared
+/// scheme. With no applicable scheme, protected and optional operations emit
+/// no `security` field. A name that is not declared fails generation.
+fn add_security(
+	mut builder: OperationBuilder,
+	endpoint: &ResolvedEndpoint,
+	docs: &EndpointDocs,
+	security_schemes: &[String],
+) -> Result<OperationBuilder, SchemaError> {
+	let applicable: Vec<&str> = match docs.security {
+		Some(names) => {
+			if let Some(undeclared) = names
+				.iter()
+				.find(|name| !security_schemes.iter().any(|declared| declared == *name))
+			{
+				return Err(SchemaError::UndeclaredSecurityScheme {
+					scheme: undeclared.to_string(),
+					route: super::generator::describe_route(endpoint),
+				});
+			}
+			names.to_vec()
+		}
+		None => security_schemes.iter().map(String::as_str).collect(),
+	};
+	let requirements = applicable
+		.iter()
+		.map(|name| SecurityRequirement::new::<&str, [&str; 0], &str>(name, []));
+	Ok(match endpoint.auth_protection {
+		AuthProtection::Public => builder.security(SecurityRequirement::default()),
+		AuthProtection::Protected => {
+			for requirement in requirements {
+				builder = builder.security(requirement);
+			}
+			builder
+		}
+		AuthProtection::Optional if applicable.is_empty() => builder,
+		AuthProtection::Optional => {
+			for requirement in requirements {
+				builder = builder.security(requirement);
+			}
+			builder.security(SecurityRequirement::default())
+		}
+		AuthProtection::None => builder,
+	})
 }
 
 /// Builds the declared responses of an operation.
@@ -644,8 +666,8 @@ mod tests {
 		let second = endpoint("PUT", None, "update_second", &SECOND_DOCS);
 
 		// Act
-		let first = inspector.inspect(&first, "create_first").unwrap();
-		let second = inspector.inspect(&second, "update_second").unwrap();
+		let first = inspector.inspect(&first, "create_first", &[]).unwrap();
+		let second = inspector.inspect(&second, "update_second", &[]).unwrap();
 
 		// Assert
 		assert_eq!(
@@ -667,7 +689,7 @@ mod tests {
 		let endpoint = endpoint("POST", None, "submit", &UNDOCUMENTED_DOCS);
 
 		// Act
-		let operation = inspector.inspect(&endpoint, "submit").unwrap();
+		let operation = inspector.inspect(&endpoint, "submit", &[]).unwrap();
 
 		// Assert
 		assert_eq!(
@@ -692,7 +714,7 @@ mod tests {
 		let endpoint = endpoint("POST", None, "upload", &MULTIPART_DOCS);
 
 		// Act
-		let operation = inspector.inspect(&endpoint, "upload").unwrap();
+		let operation = inspector.inspect(&endpoint, "upload", &[]).unwrap();
 
 		// Assert
 		let request_body = operation.operation.request_body.as_ref().unwrap();
@@ -715,7 +737,7 @@ mod tests {
 		let endpoint = endpoint(method, None, "read", &FIRST_DOCS);
 
 		// Act
-		let operation = inspector.inspect(&endpoint, "read").unwrap();
+		let operation = inspector.inspect(&endpoint, "read", &[]).unwrap();
 
 		// Assert
 		assert!(operation.operation.request_body.is_none());
@@ -730,7 +752,7 @@ mod tests {
 		endpoint.resolved_path = "/api/users/{<uuid:user_id>}/".to_string();
 
 		// Act
-		let operation = inspector.inspect(&endpoint, "detail").unwrap();
+		let operation = inspector.inspect(&endpoint, "detail", &[]).unwrap();
 
 		// Assert
 		assert_eq!(operation.path, "/api/users/{user_id}/");
@@ -769,39 +791,86 @@ mod tests {
 		);
 	}
 
+	static BEARER_ONLY: EndpointDocs = EndpointDocs::EMPTY.with_security(&["bearer"]);
+	static UNDECLARED: EndpointDocs = EndpointDocs::EMPTY.with_security(&["oauth"]);
+
 	#[rstest]
-	#[case::public(AuthProtection::Public, vec!["bearer"], serde_json::json!([{}]))]
-	#[case::protected(
+	#[case::public(AuthProtection::Public, &EndpointDocs::EMPTY, serde_json::json!([{}]))]
+	#[case::protected_all(
 		AuthProtection::Protected,
-		vec!["bearer", "cookie"],
+		&EndpointDocs::EMPTY,
 		serde_json::json!([{"bearer": []}, {"cookie": []}])
 	)]
-	#[case::optional(
+	#[case::protected_named(
+		AuthProtection::Protected,
+		&BEARER_ONLY,
+		serde_json::json!([{"bearer": []}])
+	)]
+	#[case::optional_all(
 		AuthProtection::Optional,
-		vec!["bearer"],
+		&EndpointDocs::EMPTY,
+		serde_json::json!([{"bearer": []}, {"cookie": []}, {}])
+	)]
+	#[case::optional_named(
+		AuthProtection::Optional,
+		&BEARER_ONLY,
 		serde_json::json!([{"bearer": []}, {}])
 	)]
-	#[case::none(AuthProtection::None, vec!["bearer"], serde_json::Value::Null)]
-	fn security_follows_auth_protection(
+	#[case::none(AuthProtection::None, &EndpointDocs::EMPTY, serde_json::Value::Null)]
+	fn security_follows_auth_and_declared_schemes(
 		#[case] protection: AuthProtection,
-		#[case] schemes: Vec<&str>,
+		#[case] docs: &'static EndpointDocs,
 		#[case] expected: serde_json::Value,
 	) {
 		// Arrange
-		let config = InspectorConfig {
-			security_scheme_names: schemes.into_iter().map(str::to_string).collect(),
-			..Default::default()
-		};
-		let inspector = EndpointInspector::with_config(config);
-		let mut endpoint = endpoint("GET", None, "secured", &EndpointDocs::EMPTY);
+		let inspector = EndpointInspector::new();
+		let mut endpoint = endpoint("GET", None, "secured", docs);
 		endpoint.auth_protection = protection;
+		let declared = ["bearer".to_string(), "cookie".to_string()];
 
 		// Act
-		let operation = inspector.inspect(&endpoint, "secured").unwrap();
+		let operation = inspector.inspect(&endpoint, "secured", &declared).unwrap();
 		let json = serde_json::to_value(&operation.operation).unwrap();
 
 		// Assert
 		assert_eq!(json["security"], expected);
+	}
+
+	#[rstest]
+	#[case::protected(AuthProtection::Protected)]
+	#[case::optional(AuthProtection::Optional)]
+	fn without_declared_schemes_security_is_omitted(#[case] protection: AuthProtection) {
+		// Arrange
+		let inspector = EndpointInspector::new();
+		let mut endpoint = endpoint("GET", None, "secured", &EndpointDocs::EMPTY);
+		endpoint.auth_protection = protection;
+
+		// Act
+		let operation = inspector.inspect(&endpoint, "secured", &[]).unwrap();
+		let json = serde_json::to_value(&operation.operation).unwrap();
+
+		// Assert
+		assert_eq!(json["security"], serde_json::Value::Null);
+	}
+
+	#[rstest]
+	fn undeclared_security_scheme_fails() {
+		// Arrange
+		let inspector = EndpointInspector::new();
+		let mut endpoint = endpoint("GET", None, "secured", &UNDECLARED);
+		endpoint.auth_protection = AuthProtection::Protected;
+
+		// Act
+		let error = inspector
+			.inspect(&endpoint, "secured", &["bearer".to_string()])
+			.err();
+
+		// Assert
+		assert!(matches!(
+			error,
+			Some(SchemaError::UndeclaredSecurityScheme { ref scheme, ref route })
+				if scheme == "oauth" && route == "GET /api/items/ (app::views::secured)"
+		));
 	}
 
 	#[rstest]
@@ -817,7 +886,7 @@ mod tests {
 		endpoint.guard_description = guard.map(str::to_string);
 
 		// Act
-		let operation = inspector.inspect(&endpoint, "guarded").unwrap();
+		let operation = inspector.inspect(&endpoint, "guarded", &[]).unwrap();
 		let json = serde_json::to_value(&operation.operation).unwrap();
 
 		// Assert
@@ -849,7 +918,7 @@ mod tests {
 
 		// Act
 		let inspected = inspector
-			.inspect(&endpoint, endpoint_operation_id(&endpoint))
+			.inspect(&endpoint, endpoint_operation_id(&endpoint), &[])
 			.unwrap();
 
 		// Assert

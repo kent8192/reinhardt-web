@@ -226,6 +226,18 @@ pub enum SchemaError {
 	/// The mounted route topology cannot be documented.
 	#[error("route topology cannot be documented: {0}")]
 	RouteTopology(String),
+
+	/// An operation names a security scheme that the document does not
+	/// declare.
+	#[error(
+		"{route} names security scheme `{scheme}`, which is not declared; declare it with OpenApiDocument::security_scheme"
+	)]
+	UndeclaredSecurityScheme {
+		/// The undeclared scheme name.
+		scheme: String,
+		/// The route that names it.
+		route: String,
+	},
 }
 
 /// Result type for OpenAPI schema operations.

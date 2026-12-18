@@ -40,6 +40,7 @@ const ROUTE_OPTION_KEYS: &[&str] = &[
 	"response",
 	"response_description",
 	"responses",
+	"security",
 ];
 
 /// Route option keys that document the operation.
@@ -58,6 +59,7 @@ pub(super) const DOCUMENTATION_KEYS: &[&str] = &[
 	"response",
 	"response_description",
 	"responses",
+	"security",
 ];
 
 /// Parsed arguments of an HTTP method macro.
@@ -127,11 +129,34 @@ impl Parse for RouteArgs {
 				input.parse::<Token![,]>()?;
 			}
 		}
+		validate_security(&args.options)?;
 		super::response_options::validate_responses(
 			args.options.status_code.unwrap_or(200),
 			&args.options.responses,
 		)?;
 		Ok(args)
+	}
+}
+
+/// Check that `security` is declared only where authentication is required
+/// or optional.
+///
+/// `auth` decides whether authentication is required at all; `security` only
+/// narrows which declared schemes apply.
+fn validate_security(options: &RouteOptions) -> Result<()> {
+	let Some((_, span)) = &options.security else {
+		return Ok(());
+	};
+	match options.auth {
+		Some(super::AuthProtectionKind::Protected | super::AuthProtectionKind::Optional) => Ok(()),
+		Some(super::AuthProtectionKind::Public) => Err(Error::new(
+			*span,
+			"security cannot be declared with auth = \"public\"; a public operation requires no scheme",
+		)),
+		Some(super::AuthProtectionKind::None) | None => Err(Error::new(
+			*span,
+			"security requires auth = \"protected\" or auth = \"optional\"",
+		)),
 	}
 }
 
@@ -221,6 +246,15 @@ fn assign_expression_value(options: &mut RouteOptions, key: &str, value: &Expr) 
 		"description" => options.description = Some(string_value(key, value)?.value()),
 		"operation_id" => options.operation_id = Some(non_empty_string_value(key, value)?),
 		"tags" => options.tags = Some(string_array_value(key, value)?),
+		"security" => {
+			if matches!(value, Expr::Array(ExprArray { elems, .. }) if elems.is_empty()) {
+				return Err(Error::new_spanned(
+					value,
+					"security must name at least one scheme; use auth = \"public\" to document an operation without authentication",
+				));
+			}
+			options.security = Some((string_array_value(key, value)?, value.span()));
+		}
 		"status_code" => {
 			options.status_code = Some(super::response_options::parse_status_code(value)?);
 		}
