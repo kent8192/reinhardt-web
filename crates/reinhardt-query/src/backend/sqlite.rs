@@ -4,7 +4,7 @@
 
 use super::{QueryBuilder, SqlWriter, write_binary_operand, write_not_operand};
 use crate::{
-	expr::{Condition, SimpleExpr},
+	expr::{Condition, ConditionHolder, Keyword, SimpleExpr},
 	query::{
 		AlterIndexStatement, AlterTableOperation, AlterTableStatement, CheckTableStatement,
 		CreateIndexStatement, CreateTableStatement, CreateTriggerStatement, CreateViewStatement,
@@ -407,22 +407,26 @@ impl SqliteQueryBuilder {
 	) {
 		use crate::expr::ConditionType;
 
-		if condition.conditions.is_empty() {
+		// A chain without effective sub-conditions is a constant truth value.
+		if let Some(value) = condition.constant_value() {
+			let keyword = if value { Keyword::True } else { Keyword::False };
+			writer.push(keyword.as_str());
 			return;
 		}
+		let conditions: Vec<_> = condition.effective_conditions().collect();
 
 		if condition.negate {
 			writer.push("NOT ");
 		}
 
-		if condition.conditions.len() == 1 {
+		if let [only] = conditions.as_slice() {
 			if condition.negate {
 				writer.push("(");
-				self.write_condition_expr(writer, &condition.conditions[0], Some(BinOper::Or));
+				self.write_condition_expr(writer, only, Some(BinOper::Or));
 				writer.push(")");
 			} else {
 				// A one-child condition contributes no logical operator of its own.
-				self.write_condition_expr(writer, &condition.conditions[0], parent);
+				self.write_condition_expr(writer, only, parent);
 			}
 			return;
 		}
@@ -432,10 +436,31 @@ impl SqliteQueryBuilder {
 			ConditionType::All => (" AND ", BinOper::And),
 			ConditionType::Any => (" OR ", BinOper::Or),
 		};
-		writer.push_list(&condition.conditions, separator, |w, cond_expr| {
+		writer.push_list(conditions, separator, |w, cond_expr| {
 			self.write_condition_expr(w, cond_expr, Some(parent));
 		});
 		writer.push(")");
+	}
+
+	/// Write a WHERE or HAVING clause, omitting it when no condition affects
+	/// the result.
+	fn write_condition_clause(
+		&self,
+		writer: &mut SqlWriter,
+		keyword: &str,
+		holder: &ConditionHolder,
+	) {
+		let conditions: Vec<_> = holder.effective_conditions().collect();
+		if conditions.is_empty() {
+			return;
+		}
+		writer.push_keyword(keyword);
+		writer.push_space();
+		// The clause joins its conditions with AND.
+		let parent = (conditions.len() > 1).then_some(BinOper::And);
+		writer.push_list(conditions, " AND ", |w, cond_expr| {
+			self.write_condition_expr(w, cond_expr, parent);
+		});
 	}
 
 	/// Write a condition expression
@@ -713,15 +738,7 @@ impl QueryBuilder for SqliteQueryBuilder {
 		}
 
 		// WHERE clause
-		if !stmt.r#where.is_empty() {
-			writer.push_keyword("WHERE");
-			writer.push_space();
-			// Write all conditions in the ConditionHolder with AND
-			let parent = (stmt.r#where.conditions.len() > 1).then_some(BinOper::And);
-			writer.push_list(&stmt.r#where.conditions, " AND ", |w, cond_expr| {
-				self.write_condition_expr(w, cond_expr, parent);
-			});
-		}
+		self.write_condition_clause(&mut writer, "WHERE", &stmt.r#where);
 
 		// GROUP BY clause
 		if !stmt.groups.is_empty() {
@@ -733,15 +750,7 @@ impl QueryBuilder for SqliteQueryBuilder {
 		}
 
 		// HAVING clause
-		if !stmt.having.conditions.is_empty() {
-			writer.push_keyword("HAVING");
-			writer.push_space();
-			// Write all conditions in the ConditionHolder with AND
-			let parent = (stmt.having.conditions.len() > 1).then_some(BinOper::And);
-			writer.push_list(&stmt.having.conditions, " AND ", |w, cond_expr| {
-				self.write_condition_expr(w, cond_expr, parent);
-			});
-		}
+		self.write_condition_clause(&mut writer, "HAVING", &stmt.having);
 
 		// ORDER BY clause
 		if !stmt.orders.is_empty() {
@@ -983,14 +992,7 @@ impl QueryBuilder for SqliteQueryBuilder {
 		}
 
 		// WHERE clause
-		if !stmt.r#where.is_empty() {
-			writer.push_keyword("WHERE");
-			writer.push_space();
-			let parent = (stmt.r#where.conditions.len() > 1).then_some(BinOper::And);
-			writer.push_list(&stmt.r#where.conditions, " AND ", |w, cond_expr| {
-				self.write_condition_expr(w, cond_expr, parent);
-			});
-		}
+		self.write_condition_clause(&mut writer, "WHERE", &stmt.r#where);
 
 		// RETURNING clause (SQLite 3.35+)
 		if let Some(returning) = &stmt.returning {
@@ -1027,14 +1029,7 @@ impl QueryBuilder for SqliteQueryBuilder {
 		}
 
 		// WHERE clause
-		if !stmt.r#where.is_empty() {
-			writer.push_keyword("WHERE");
-			writer.push_space();
-			let parent = (stmt.r#where.conditions.len() > 1).then_some(BinOper::And);
-			writer.push_list(&stmt.r#where.conditions, " AND ", |w, cond_expr| {
-				self.write_condition_expr(w, cond_expr, parent);
-			});
-		}
+		self.write_condition_clause(&mut writer, "WHERE", &stmt.r#where);
 
 		// RETURNING clause (SQLite 3.35+)
 		if let Some(returning) = &stmt.returning {
