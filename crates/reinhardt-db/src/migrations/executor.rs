@@ -505,6 +505,18 @@ impl DatabaseMigrationExecutor {
 		let project_state = super::ProjectState::default();
 
 		for operation in migration.operations.iter().rev() {
+			// Detects the deprecated RunRust to skip it as an unexecuted operation.
+			#[allow(deprecated)]
+			let unexecuted = matches!(operation, Operation::RunRust { .. });
+			if unexecuted {
+				tracing::warn!(
+					"Migration '{}' contains RunRust, an unexecuted operation: its code never ran, \
+					 so there is nothing to reverse",
+					migration.id()
+				);
+				continue;
+			}
+
 			// Check if SQLite and reverse operation requires recreation
 			#[cfg(feature = "sqlite")]
 			if matches!(dialect, SqlDialect::Sqlite)
@@ -571,6 +583,8 @@ impl DatabaseMigrationExecutor {
 	/// For databases that don't support transactional DDL (MySQL), operations
 	/// are executed directly without transaction wrapping, and a warning is logged.
 	async fn apply_migration(&self, migration: &Migration) -> Result<()> {
+		migration.ensure_executable()?;
+
 		// Skip database operations if state_only flag is set
 		// (Django's SeparateDatabaseAndState equivalent with state_operations only)
 		if migration.state_only {
@@ -742,6 +756,8 @@ impl DatabaseMigrationExecutor {
 			{
 				continue;
 			}
+
+			migration.ensure_executable()?;
 
 			// Apply migration
 			for operation in &migration.operations {
@@ -2313,5 +2329,135 @@ mod rollback_orchestration_tests {
 				.expect("query recorder after"),
 			"recorder must reflect unapplied state after warn-and-skip rollback"
 		);
+	}
+}
+
+#[cfg(all(test, feature = "sqlite"))]
+mod run_rust_tests {
+	//! `RunRust` never executes: migration files are parsed, not compiled, so its
+	//! `code` stays a string. Forward application must fail before any DDL or
+	//! recorder write, and rollback must treat it as an unexecuted operation.
+
+	// These tests exercise the deprecated `Operation::RunRust` variant on purpose.
+	#![allow(deprecated)]
+
+	use super::*;
+	use crate::backends::DatabaseConnection;
+	use crate::migrations::recorder::DatabaseMigrationRecorder;
+	use crate::migrations::{ColumnDefinition, FieldType, Migration};
+	use rstest::*;
+
+	const REJECTION: &str = "Invalid migration: migration 'rusttest.0001_seed' contains RunRust, \
+		which never executes because migration files are parsed, not compiled; replace it with \
+		RunSQL or remove it, or mark the migration as applied with `migrate --fake` if its change \
+		was applied by other means";
+
+	async fn make_executor() -> DatabaseMigrationExecutor {
+		let connection = DatabaseConnection::connect_sqlite("sqlite::memory:")
+			.await
+			.expect("failed to open sqlite :memory: connection");
+		DatabaseMigrationExecutor::new(connection)
+	}
+
+	/// `CreateTable` followed by `RunRust`, so a rejection that happens too late
+	/// would leave the table behind.
+	fn seed_migration(reverse_code: Option<&str>) -> Migration {
+		let mut migration = Migration::new("0001_seed", "rusttest");
+		migration.operations.push(Operation::CreateTable {
+			name: "rusttest_items".to_string(),
+			columns: vec![ColumnDefinition::new("id", FieldType::Integer)],
+			constraints: vec![],
+			without_rowid: None,
+			interleave_in_parent: None,
+			partition: None,
+		});
+		migration.operations.push(Operation::RunRust {
+			code: "seed_items(&conn).await?;".to_string(),
+			reverse_code: reverse_code.map(str::to_string),
+		});
+		migration
+	}
+
+	async fn is_recorded(executor: &DatabaseMigrationExecutor, migration: &Migration) -> bool {
+		DatabaseMigrationRecorder::new(executor.connection().clone())
+			.is_applied(&migration.app_label, &migration.name)
+			.await
+			.expect("query recorder")
+	}
+
+	#[rstest]
+	#[case::atomic(false)]
+	#[case::state_only(true)]
+	#[tokio::test]
+	async fn apply_migrations_rejects_run_rust_before_any_ddl_or_recorder_write(
+		#[case] state_only: bool,
+	) {
+		// Arrange
+		let migration = seed_migration(None).state_only(state_only);
+		let mut executor = make_executor().await;
+
+		// Act
+		let error = executor
+			.apply_migrations(std::slice::from_ref(&migration))
+			.await
+			.expect_err("RunRust must not be recorded as applied");
+
+		// Assert
+		assert_eq!(error.to_string(), REJECTION);
+		assert!(!executor.table_exists("rusttest_items").await.unwrap());
+		assert!(!is_recorded(&executor, &migration).await);
+	}
+
+	#[rstest]
+	#[tokio::test]
+	async fn apply_plan_rejects_run_rust_before_any_ddl_or_recorder_write() {
+		// Arrange
+		let migration = seed_migration(None);
+		let plan = MigrationPlan::new().with_migration(migration.clone());
+		let mut executor = make_executor().await;
+
+		// Act
+		let error = executor
+			.apply(&plan)
+			.await
+			.expect_err("RunRust must not be recorded as applied");
+
+		// Assert
+		assert_eq!(error.to_string(), REJECTION);
+		assert!(!executor.table_exists("rusttest_items").await.unwrap());
+		assert!(!is_recorded(&executor, &migration).await);
+	}
+
+	#[rstest]
+	#[case::without_reverse_code(None)]
+	#[case::with_reverse_code(Some("unseed_items(&conn).await?;"))]
+	#[tokio::test]
+	async fn rollback_treats_recorded_run_rust_as_unexecuted_operation(
+		#[case] reverse_code: Option<&str>,
+	) {
+		// Arrange: a migration recorded as applied by an earlier release, whose
+		// RunRust never ran.
+		let mut migration = Migration::new("0001_seed", "rusttest");
+		migration.operations.push(Operation::RunRust {
+			code: "seed_items(&conn).await?;".to_string(),
+			reverse_code: reverse_code.map(str::to_string),
+		});
+		let mut executor = make_executor().await;
+		let recorder = DatabaseMigrationRecorder::new(executor.connection().clone());
+		recorder.ensure_schema_table().await.unwrap();
+		recorder
+			.record_applied(&migration.app_label, &migration.name)
+			.await
+			.unwrap();
+
+		// Act
+		let result = executor
+			.rollback_migrations(std::slice::from_ref(&migration))
+			.await
+			.expect("rollback of an unexecuted operation must succeed");
+
+		// Assert
+		assert_eq!(result.applied, vec![migration.id()]);
+		assert!(!is_recorded(&executor, &migration).await);
 	}
 }

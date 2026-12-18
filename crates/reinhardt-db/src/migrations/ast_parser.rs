@@ -502,6 +502,14 @@ fn parse_single_operation(expr: &Expr) -> Option<super::Operation> {
 				let reverse_sql = extract_optional_str_field(&expr_struct.fields, "reverse_sql");
 				return Some(super::Operation::RunSQL { sql, reverse_sql });
 			}
+			"RunRust" => {
+				// Kept rather than dropped so the executor can reject it: its code
+				// is never compiled, so it can never run.
+				let code = extract_string_field(&expr_struct.fields, "code")?;
+				let reverse_code = extract_optional_str_field(&expr_struct.fields, "reverse_code");
+				#[allow(deprecated)] // Parsed so the executor can reject it.
+				return Some(super::Operation::RunRust { code, reverse_code });
+			}
 			_ => {
 				// Log unhandled operation types
 				eprintln!(
@@ -1697,6 +1705,32 @@ mod tests {
 		);
 		assert!(
 			matches!(migration.operations[11], super::super::Operation::RunSQL { ref sql, ref reverse_sql } if sql == "VACUUM" && reverse_sql.as_deref() == Some("ANALYZE"))
+		);
+	}
+
+	#[test]
+	// Parses the deprecated `RunRust` on purpose: it must reach the executor to be rejected.
+	#[allow(deprecated)]
+	fn parses_run_rust_instead_of_dropping_it() {
+		let operations = parse_operations_vec(&parse_expr(
+			r#"[
+				Operation::RunRust { code: "seed()".to_string(), reverse_code: None },
+				Operation::RunRust { code: "seed()", reverse_code: Some("unseed()".to_string()) },
+			]"#,
+		));
+
+		assert_eq!(
+			operations,
+			vec![
+				super::super::Operation::RunRust {
+					code: "seed()".to_string(),
+					reverse_code: None,
+				},
+				super::super::Operation::RunRust {
+					code: "seed()".to_string(),
+					reverse_code: Some("unseed()".to_string()),
+				},
+			]
 		);
 	}
 

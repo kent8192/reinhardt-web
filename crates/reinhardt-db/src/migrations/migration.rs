@@ -221,6 +221,37 @@ impl Migration {
 		format!("{}.{}", self.app_label, self.name)
 	}
 
+	/// Returns `true` when the migration contains `Operation::RunRust`.
+	///
+	/// Migration files are parsed, not compiled, so `RunRust` code never runs.
+	/// Hidden because it exists only until `RunRust` is removed (#6964).
+	#[doc(hidden)]
+	// Detects the deprecated RunRust in order to reject it.
+	#[allow(deprecated)]
+	pub fn contains_run_rust(&self) -> bool {
+		self.operations
+			.iter()
+			.any(|operation| matches!(operation, Operation::RunRust { .. }))
+	}
+
+	/// Fails when applying the migration would record operations that never run.
+	///
+	/// Applying a `RunRust` migration would record it as applied without its
+	/// effect, so forward execution and planning reject it instead. Hidden
+	/// because it exists only until `RunRust` is removed (#6964).
+	#[doc(hidden)]
+	pub fn ensure_executable(&self) -> super::Result<()> {
+		if self.contains_run_rust() {
+			return Err(super::MigrationError::InvalidMigration(format!(
+				"migration '{}' contains RunRust, which never executes because migration files \
+				 are parsed, not compiled; replace it with RunSQL or remove it, or mark the \
+				 migration as applied with `migrate --fake` if its change was applied by other means",
+				self.id()
+			)));
+		}
+		Ok(())
+	}
+
 	/// Set initial attribute explicitly
 	///
 	/// # Examples

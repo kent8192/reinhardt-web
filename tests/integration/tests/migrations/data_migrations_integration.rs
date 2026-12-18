@@ -6,7 +6,7 @@
 //!
 //! **Test Coverage:**
 //! - RunSQL for data operations (INSERT, UPDATE, DELETE)
-//! - RunCode for Rust closure execution (Django's RunPython equivalent)
+//! - RunCode closure wrapper (deprecated; the migration pipeline never runs it)
 //! - Data transformation (type conversions, computed defaults)
 //! - Data cleaning (removing invalid data)
 //! - Bulk data operations
@@ -21,9 +21,11 @@
 //! - **Schema migrations**: Modify database structure (CREATE TABLE, ADD COLUMN, etc.)
 //! - **Data migrations**: Modify database content (INSERT, UPDATE, data transformations)
 //! - **RunSQL**: Execute arbitrary SQL statements during migration
-//! - **RunCode**: Execute Rust code during migration (Django's RunPython equivalent)
+//! - **RunCode**: Deprecated closure wrapper that the migration pipeline never runs
 
 use reinhardt_db::backends::DatabaseConnection;
+// Imports the deprecated RunCode on purpose.
+#[allow(deprecated)]
 use reinhardt_db::migrations::{
 	ColumnDefinition, FieldType, Migration, Operation, executor::DatabaseMigrationExecutor,
 	operations::special::RunCode,
@@ -113,6 +115,7 @@ fn create_auto_pk_column(name: &str, type_def: FieldType) -> ColumnDefinition {
 /// **Django Equivalent**: RunPython operation allowing arbitrary code in migrations
 #[rstest]
 #[tokio::test]
+#[allow(deprecated)] // Exercises the deprecated RunCode on purpose.
 async fn test_run_code_basic_operation(
 	#[future] postgres_container: (ContainerAsync<GenericImage>, Arc<PgPool>, u16, String),
 ) {
@@ -806,6 +809,7 @@ async fn test_trigger_creation(
 /// **Django Equivalent**: RunPython exception handling with transaction rollback
 #[rstest]
 #[tokio::test]
+#[allow(deprecated)] // Exercises the deprecated RunCode on purpose.
 async fn test_run_code_error_handling(
 	#[future] postgres_container: (ContainerAsync<GenericImage>, Arc<PgPool>, u16, String),
 ) {
