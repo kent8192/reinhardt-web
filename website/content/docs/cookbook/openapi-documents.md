@@ -18,6 +18,7 @@ Guide to the OpenAPI document Reinhardt generates from the routes an application
 - [Declaring Operation Details](#declaring-operation-details)
 - [Declaring Responses](#declaring-responses)
 - [Security Schemes](#security-schemes)
+- [ViewSet Operations](#viewset-operations)
 - [Document Configuration](#document-configuration)
 
 ---
@@ -28,10 +29,12 @@ The document describes the routes the application actually serves. Reinhardt
 walks the root router and every router mounted below it, so each operation is
 documented at its mounted path, with mount prefixes and namespaces applied.
 
-Only handlers declared with an HTTP method macro (`#[get]`, `#[post]`, and so
-on) and registered with `endpoint(...)` are documented. Routes registered from
-raw handlers, closures, and views are served but left out of the document. A
-handler that is declared but never mounted does not appear.
+Handlers declared with an HTTP method macro (`#[get]`, `#[post]`, and so on)
+and registered with `endpoint(...)` are documented, and so are the routes of
+mounted ViewSets (see [ViewSet Operations](#viewset-operations)). Routes
+registered from raw handlers, closures, and views are served but left out of
+the document. A handler or ViewSet that is declared but never mounted does not
+appear.
 
 ```rust
 use reinhardt::prelude::*;
@@ -286,6 +289,25 @@ narrows the applicable schemes:
 `security` is a compile error with `auth = "public"`, `auth = "none"`, or no
 `auth`, and naming an undeclared scheme fails document generation in
 `runserver`, `OpenApiRouter::wrap`, and `generateopenapi`.
+
+## ViewSet Operations
+
+A ViewSet mounted with `viewset(prefix, viewset)` documents the built-in
+actions it routes, at their mounted paths:
+
+| Action | Operation | Success | Other responses |
+|---|---|---|---|
+| `list` | `GET {prefix}/` | `200` | none |
+| `create` | `POST {prefix}/` with a JSON body | `201` | `400` |
+| `retrieve` | `GET {prefix}/{lookup}/` | `200` | `404` |
+| `update` | `PUT {prefix}/{lookup}/` with a JSON body | `200` | `400`, `404` |
+| `destroy` | `DELETE {prefix}/{lookup}/` | `204` | `404` |
+
+Each operation is named `<basename>-<action>`, such as `users-create`, with the
+mounted namespaces in front. The summary and `operationId` are inferred from
+that name, and the tag from the app module of the ViewSet or its model. The
+operations follow the ViewSet's authentication in their `security`. Request
+and response bodies have no schema.
 
 ## Document Configuration
 
