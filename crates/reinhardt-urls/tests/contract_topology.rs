@@ -81,11 +81,6 @@ macro_rules! metadata {
 			name: None,
 			function_name: $function,
 			module_path: "contract_topology",
-			request_body_type: None,
-			request_content_type: None,
-			responses: &[],
-			headers: &[],
-			security: &[],
 			auth_protection: AuthProtection::Protected,
 			guard_description: None,
 		}

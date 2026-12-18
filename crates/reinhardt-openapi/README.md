@@ -4,10 +4,13 @@ OpenAPI router wrapper for Reinhardt framework.
 
 ## Overview
 
-This crate provides a router wrapper that automatically adds OpenAPI documentation endpoints to any handler. The wrapper intercepts requests to documentation paths and serves them from memory, delegating all other requests to the wrapped handler.
+This crate provides a router wrapper that automatically adds OpenAPI documentation endpoints to a router. The wrapper intercepts requests to documentation paths and serves them from memory, delegating all other requests to the wrapped router.
+
+The document describes exactly the routes the wrapped router mounts, at their mounted paths. Only handlers declared with an HTTP method macro (`#[get]`, `#[post]`, ...) are documented. Document-level configuration is declared on the root router with `openapi_document(OpenApiDocument::new()...)`. `runserver` wraps the launch router automatically unless `--no-docs` is passed.
 
 ## Features
 
+- **Mounted-route documents**: Paths include mount prefixes, and operation IDs include namespaces
 - **Zero-copy documentation serving**: OpenAPI schema is generated once at wrap time
 - **Swagger UI**: Interactive API documentation at `/api/docs`
 - **Redoc UI**: Alternative documentation view at `/api/redoc`
@@ -49,7 +52,7 @@ By placing `OpenApiRouter` in its own crate that depends on both `reinhardt-urls
 ```
 reinhardt-openapi
     ├── reinhardt-urls (Route, Router trait)
-    └── reinhardt-rest (generate_openapi_schema, SwaggerUI, RedocUI)
+    └── reinhardt-rest (SchemaGenerator, SwaggerUI, RedocUI)
 ```
 
 ## License

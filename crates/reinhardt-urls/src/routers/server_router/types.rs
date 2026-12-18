@@ -8,7 +8,8 @@
 use crate::routers::pattern::validate_path_param;
 use hyper::Method;
 use matchit::Router as MatchitRouter;
-use reinhardt_core::endpoint::AuthProtection;
+use reinhardt_core::endpoint::{AuthProtection, EndpointDocs, ResolvedEndpoint};
+use reinhardt_core::openapi_document::OpenApiDocument;
 use reinhardt_di::InjectionContext;
 use reinhardt_http::{Handler, PathParams, RequestlessSyncHandler, SyncHandler};
 use reinhardt_middleware::Middleware;
@@ -47,7 +48,7 @@ pub struct MiddlewareInfo {
 pub type RouteInfo = Vec<(String, Option<String>, Option<String>, Vec<Method>)>;
 
 /// Application-contract metadata retained by a registered route.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug)]
 pub struct RouteContractMetadata {
 	/// Stable registration identifier for the executable handler.
 	pub handler: String,
@@ -59,7 +60,32 @@ pub struct RouteContractMetadata {
 	pub authentication: AuthProtection,
 	/// Optional human-readable guard description.
 	pub guard: Option<String>,
+	/// Operation documentation of an HTTP method macro handler.
+	///
+	/// Set by the endpoint registration methods. `None` marks a route that is
+	/// served but not documented, such as a raw handler, view, or ViewSet.
+	pub docs: Option<&'static EndpointDocs>,
 }
+
+// `EndpointDocs` holds function pointers, which have no meaningful equality.
+// Documentation is compared by identity: each handler owns one static value.
+impl PartialEq for RouteContractMetadata {
+	fn eq(&self, other: &Self) -> bool {
+		let same_docs = match (self.docs, other.docs) {
+			(Some(left), Some(right)) => std::ptr::eq(left, right),
+			(None, None) => true,
+			_ => false,
+		};
+		self.handler == other.handler
+			&& self.module_path == other.module_path
+			&& self.function_name == other.function_name
+			&& self.authentication == other.authentication
+			&& self.guard == other.guard
+			&& same_docs
+	}
+}
+
+impl Eq for RouteContractMetadata {}
 
 /// A method-specific route resolved through all mounted router prefixes.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -72,6 +98,47 @@ pub struct MountedRouteContract {
 	pub name: Option<String>,
 	/// Application-contract metadata for the executable handler.
 	pub metadata: RouteContractMetadata,
+}
+
+impl MountedRouteContract {
+	/// Converts the contract into the endpoint view shared with document and
+	/// contract generators.
+	pub(crate) fn into_resolved_endpoint(self) -> ResolvedEndpoint {
+		let RouteContractMetadata {
+			handler,
+			module_path,
+			function_name,
+			authentication,
+			guard,
+			docs,
+		} = self.metadata;
+		ResolvedEndpoint {
+			module_path: module_path.unwrap_or_else(|| "<route>".to_string()),
+			function_name: function_name.unwrap_or_else(|| handler.clone()),
+			handler_identity: handler,
+			method: self.method.to_string(),
+			resolved_path: self.path,
+			name: self.name,
+			auth_protection: authentication,
+			guard_description: guard,
+			docs,
+		}
+	}
+}
+
+/// The operations a router documents, with its document configuration.
+///
+/// Returned by [`ServerRouter::documented_topology`](crate::routers::ServerRouter::documented_topology).
+#[derive(Clone, Debug)]
+#[non_exhaustive]
+pub struct DocumentedTopology {
+	/// Document configuration declared on the root router, or the default.
+	pub document: OpenApiDocument,
+	/// Documented operations in registration order.
+	///
+	/// Each operation was registered through an endpoint registration method.
+	/// Paths are mounted paths, and names include the mounted namespaces.
+	pub operations: Vec<ResolvedEndpoint>,
 }
 
 /// Immutable method-indexed route table built from registered routes.

@@ -298,6 +298,32 @@ pub(crate) fn get_reinhardt_rest_crate() -> Option<TokenStream> {
 	}
 }
 
+/// Resolves the crate whose root exports `__reinhardt_endpoint_schema!`.
+///
+/// The facade and `reinhardt-rest` export the probe that reads `ToSchema`
+/// implementations when OpenAPI support is compiled in; `reinhardt-core`
+/// exports the fallback that records the payload type without a schema.
+pub(crate) fn get_endpoint_schema_macro_root() -> TokenStream {
+	use proc_macro_crate::{FoundCrate, crate_name};
+
+	for facade in ["reinhardt", "reinhardt-web"] {
+		match crate_name(facade) {
+			Ok(FoundCrate::Itself) => return quote!(crate),
+			Ok(FoundCrate::Name(name)) => {
+				let ident = syn::Ident::new(&name, proc_macro2::Span::call_site());
+				return quote!(::#ident);
+			}
+			Err(_) => {}
+		}
+	}
+
+	if let Some(rest) = get_reinhardt_rest_crate() {
+		return rest;
+	}
+
+	get_reinhardt_core_crate()
+}
+
 /// Resolves the path to the reinhardt_db crate dynamically.
 pub(crate) fn get_reinhardt_db_crate() -> TokenStream {
 	use proc_macro_crate::{FoundCrate, crate_name};

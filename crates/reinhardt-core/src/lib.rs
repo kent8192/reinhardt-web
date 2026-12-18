@@ -89,6 +89,8 @@ pub mod exception;
 pub mod messages;
 /// Target-neutral schema, policy, and payload contracts for model-backed forms.
 pub mod model_form;
+/// Document-level configuration for the generated OpenAPI document.
+pub mod openapi_document;
 /// Target-neutral metadata traits emitted by model macros.
 pub mod model_info {
 	use std::marker::PhantomData;

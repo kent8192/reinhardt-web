@@ -1,16 +1,22 @@
 //! OpenAPI schema generator with registry integration
 //!
 //! This module provides the main schema generator that integrates with the schema registry,
-//! enum schema builder, and serde attributes support.
+//! enum schema builder, and serde attributes support. Paths come from the
+//! documented operations of a mounted route topology.
 
-use super::endpoint_inspector::EndpointInspector;
+use super::endpoint_inspector::{EndpointInspector, inferred_operation_id};
 use super::registry::SchemaRegistry;
-use super::{OpenApiSchema, PathItem, SchemaError};
+use super::{OpenApiSchema, SchemaError};
 use indexmap::IndexMap;
+use reinhardt_core::endpoint::ResolvedEndpoint;
+use reinhardt_core::openapi_document::OpenApiDocument;
+use std::collections::HashMap;
+use utoipa::openapi::path::PathItemBuilder;
 
 /// Schema generator for OpenAPI schemas
 ///
 /// This is a builder for creating OpenAPI 3.0 schemas with support for:
+/// - Documented operations of a mounted route topology
 /// - Schema registry for component reuse
 /// - Advanced enum handling
 /// - Serde attributes integration
@@ -43,7 +49,9 @@ pub struct SchemaGenerator {
 	version: String,
 	description: Option<String>,
 	registry: SchemaRegistry,
-	paths: IndexMap<String, PathItem>,
+	inspector: EndpointInspector,
+	operations: Vec<ResolvedEndpoint>,
+	require_schemas: bool,
 }
 
 impl SchemaGenerator {
@@ -62,7 +70,9 @@ impl SchemaGenerator {
 			version: "1.0.0".to_string(),
 			description: None,
 			registry: SchemaRegistry::new(),
-			paths: IndexMap::new(),
+			inspector: EndpointInspector::new(),
+			operations: Vec::new(),
+			require_schemas: false,
 		}
 	}
 
@@ -143,41 +153,89 @@ impl SchemaGenerator {
 		&self.registry
 	}
 
-	/// Add function-based endpoints from HTTP method decorators
-	///
-	/// This method uses the `EndpointInspector` to collect endpoint metadata
-	/// from the global inventory and adds them to the OpenAPI schema as paths.
+	/// Register every schema collected by `#[derive(Schema)]` as a component.
 	///
 	/// # Example
 	///
-	/// ```rust,no_run
+	/// ```rust
 	/// use reinhardt_rest::openapi::generator::SchemaGenerator;
 	///
-	/// let generator = SchemaGenerator::new()
-	///     .title("My API")
-	///     .version("1.0.0")
-	///     .add_function_based_endpoints();
-	///
-	/// // All endpoints decorated with #[get], #[post], etc. are now included
-	/// let schema = generator.generate().unwrap();
+	/// let schema = SchemaGenerator::new().with_global_schemas().generate().unwrap();
+	/// assert!(schema.components.is_some());
 	/// ```
-	pub fn add_function_based_endpoints(mut self) -> Self {
-		let inspector = EndpointInspector::new();
-
-		// Extract paths from inventory
-		match inspector.extract_paths() {
-			Ok(paths) => {
-				// Merge with existing paths
-				for (path, path_item) in paths {
-					self.paths.insert(path, path_item);
-				}
-			}
-			Err(e) => {
-				// Log error but don't fail the build
-				eprintln!("Warning: Failed to extract function-based endpoints: {}", e);
-			}
+	pub fn with_global_schemas(self) -> Self {
+		for (name, schema) in super::registry::get_all_schemas().iter() {
+			self.registry.register(*name, schema.clone());
 		}
+		self
+	}
 
+	/// Replace the inspector that builds each operation.
+	///
+	/// # Example
+	///
+	/// ```rust
+	/// use reinhardt_rest::openapi::endpoint_inspector::{EndpointInspector, InspectorConfig};
+	/// use reinhardt_rest::openapi::generator::SchemaGenerator;
+	///
+	/// let mut config = InspectorConfig::default();
+	/// config.default_tag = "General".to_string();
+	/// let generator = SchemaGenerator::new().inspector(EndpointInspector::with_config(config));
+	/// ```
+	pub fn inspector(mut self, inspector: EndpointInspector) -> Self {
+		self.inspector = inspector;
+		self
+	}
+
+	/// Apply the document configuration declared on the root router.
+	///
+	/// # Example
+	///
+	/// ```rust
+	/// use reinhardt_core::openapi_document::OpenApiDocument;
+	/// use reinhardt_rest::openapi::generator::SchemaGenerator;
+	///
+	/// let generator = SchemaGenerator::new().document(&OpenApiDocument::new().require_schemas());
+	/// ```
+	pub fn document(mut self, document: &OpenApiDocument) -> Self {
+		self.require_schemas = document.requires_schemas();
+		self
+	}
+
+	/// Add documented operations of a mounted route topology.
+	///
+	/// Pass the operations collected from the router being documented, such
+	/// as the `operations` of `ServerRouter::documented_topology()` in
+	/// `reinhardt-urls`. Each operation is documented at its mounted path.
+	///
+	/// # Example
+	///
+	/// ```rust
+	/// use reinhardt_core::endpoint::{AuthProtection, EndpointDocs, ResolvedEndpoint};
+	/// use reinhardt_rest::openapi::generator::SchemaGenerator;
+	///
+	/// let health = ResolvedEndpoint {
+	///     handler_identity: "app::views::health".to_string(),
+	///     method: "GET".to_string(),
+	///     resolved_path: "/api/health/".to_string(),
+	///     name: Some("api:health".to_string()),
+	///     auth_protection: AuthProtection::Public,
+	///     guard_description: None,
+	///     module_path: "app::views".to_string(),
+	///     function_name: "health".to_string(),
+	///     docs: Some(&EndpointDocs::EMPTY),
+	/// };
+	///
+	/// let schema = SchemaGenerator::new().add_operations([health]).generate().unwrap();
+	/// let operation = schema.paths.paths["/api/health/"].get.as_ref().unwrap();
+	/// assert_eq!(operation.operation_id.as_deref(), Some("api:health"));
+	/// assert_eq!(operation.summary.as_deref(), Some("Health"));
+	/// ```
+	pub fn add_operations(
+		mut self,
+		operations: impl IntoIterator<Item = ResolvedEndpoint>,
+	) -> Self {
+		self.operations.extend(operations);
 		self
 	}
 
@@ -190,7 +248,17 @@ impl SchemaGenerator {
 
 	/// Generate the OpenAPI schema
 	///
-	/// This generates an OpenAPI 3.0 schema with all registered components.
+	/// This generates an OpenAPI 3.0 schema with all registered components
+	/// and documented operations. Request body types without a `ToSchema`
+	/// implementation are documented with a placeholder schema and logged in
+	/// one warning.
+	///
+	/// # Errors
+	///
+	/// - [`SchemaError::DuplicateOperationId`] when two operations share an
+	///   `operationId`.
+	/// - [`SchemaError::MissingSchemas`] when the document configuration
+	///   requires schemas and a request body type has none.
 	///
 	/// # Example
 	///
@@ -222,16 +290,54 @@ impl SchemaGenerator {
 			.info(info_builder.build())
 			.components(Some(components));
 
-		// Add paths if any exist
-		if !self.paths.is_empty() {
+		let paths = self.build_paths()?;
+		if !paths.is_empty() {
 			let mut paths_builder = utoipa::openapi::PathsBuilder::new();
-			for (path, path_item) in &self.paths {
-				paths_builder = paths_builder.path(path, path_item.clone());
+			for (path, path_item) in paths {
+				paths_builder = paths_builder.path(path, path_item.build());
 			}
 			builder = builder.paths(paths_builder);
 		}
 
 		Ok(builder.build())
+	}
+
+	/// Build the path items of the documented operations.
+	fn build_paths(&self) -> Result<IndexMap<String, PathItemBuilder>, SchemaError> {
+		let mut paths: IndexMap<String, PathItemBuilder> = IndexMap::new();
+		let mut operation_ids: HashMap<&str, &ResolvedEndpoint> = HashMap::new();
+		let mut missing_schemas = Vec::new();
+
+		for endpoint in &self.operations {
+			let operation_id = inferred_operation_id(endpoint);
+			if let Some(first) = operation_ids.insert(operation_id, endpoint) {
+				return Err(SchemaError::DuplicateOperationId {
+					operation_id: operation_id.to_string(),
+					first: describe_route(first),
+					second: describe_route(endpoint),
+				});
+			}
+
+			let inspected = self.inspector.inspect(endpoint, operation_id)?;
+			if let Some(type_name) = inspected.missing_schema {
+				missing_schemas.push(format!("{}: {type_name}", describe_route(endpoint)));
+			}
+			let path_item = paths.entry(inspected.path).or_default();
+			*path_item = std::mem::take(path_item).operation(inspected.method, inspected.operation);
+		}
+
+		if !missing_schemas.is_empty() {
+			if self.require_schemas {
+				return Err(SchemaError::MissingSchemas(missing_schemas));
+			}
+			tracing::warn!(
+				"request bodies documented without a schema because their types do not implement \
+				 ToSchema: {}",
+				missing_schemas.join("; ")
+			);
+		}
+
+		Ok(paths)
 	}
 
 	/// Generate OpenAPI schema as JSON string
@@ -277,6 +383,14 @@ impl Default for SchemaGenerator {
 	fn default() -> Self {
 		Self::new()
 	}
+}
+
+/// Describes a route for generation errors and warnings.
+fn describe_route(endpoint: &ResolvedEndpoint) -> String {
+	format!(
+		"{} {} ({})",
+		endpoint.method, endpoint.resolved_path, endpoint.handler_identity
+	)
 }
 
 #[cfg(test)]
@@ -574,5 +688,145 @@ mod tests {
 		assert!(required.contains(&serde_json::Value::String("name".to_string())));
 		assert!(required.contains(&serde_json::Value::String("price".to_string())));
 		assert!(!required.contains(&serde_json::Value::String("in_stock".to_string())));
+	}
+
+	mod documented_operations {
+		use super::super::SchemaGenerator;
+		use crate::openapi::SchemaError;
+		use reinhardt_core::endpoint::{
+			AuthProtection, EndpointDocs, RequestBodyDocs, ResolvedEndpoint,
+		};
+		use reinhardt_core::openapi_document::OpenApiDocument;
+		use rstest::rstest;
+
+		struct Undocumented;
+
+		static UNDOCUMENTED_BODY: EndpointDocs =
+			EndpointDocs::EMPTY.with_request_body(RequestBodyDocs::new(
+				"application/json",
+				Some(crate::__reinhardt_endpoint_schema!(Undocumented)),
+			));
+
+		fn endpoint(
+			method: &str,
+			path: &str,
+			name: Option<&str>,
+			docs: &'static EndpointDocs,
+		) -> ResolvedEndpoint {
+			ResolvedEndpoint {
+				handler_identity: format!("app::views::handler_{}", method.to_lowercase()),
+				method: method.to_string(),
+				resolved_path: path.to_string(),
+				name: name.map(str::to_string),
+				auth_protection: AuthProtection::Public,
+				guard_description: None,
+				module_path: "app::views".to_string(),
+				function_name: format!("handler_{}", method.to_lowercase()),
+				docs: Some(docs),
+			}
+		}
+
+		#[rstest]
+		fn operations_on_one_path_share_a_path_item() {
+			// Arrange
+			let generator = SchemaGenerator::new().add_operations([
+				endpoint(
+					"GET",
+					"/api/items/",
+					Some("api:item-list"),
+					&EndpointDocs::EMPTY,
+				),
+				endpoint(
+					"POST",
+					"/api/items/",
+					Some("api:item-create"),
+					&EndpointDocs::EMPTY,
+				),
+			]);
+
+			// Act
+			let json = serde_json::to_value(generator.generate().unwrap()).unwrap();
+
+			// Assert
+			let item = &json["paths"]["/api/items/"];
+			assert_eq!(item["get"]["operationId"], "api:item-list");
+			assert_eq!(item["post"]["operationId"], "api:item-create");
+			assert_eq!(item["get"]["summary"], "Item List");
+		}
+
+		#[rstest]
+		fn duplicate_operation_id_names_both_routes() {
+			// Arrange
+			let generator = SchemaGenerator::new().add_operations([
+				endpoint("GET", "/v1/items/", Some("item-list"), &EndpointDocs::EMPTY),
+				endpoint(
+					"POST",
+					"/v2/items/",
+					Some("item-list"),
+					&EndpointDocs::EMPTY,
+				),
+			]);
+
+			// Act
+			let error = generator.generate().err();
+
+			// Assert
+			assert!(matches!(
+				error,
+				Some(SchemaError::DuplicateOperationId { ref operation_id, ref first, ref second })
+					if operation_id == "item-list"
+						&& first == "GET /v1/items/ (app::views::handler_get)"
+						&& second == "POST /v2/items/ (app::views::handler_post)"
+			));
+		}
+
+		#[rstest]
+		fn missing_schema_is_documented_with_placeholder() {
+			// Arrange
+			let generator = SchemaGenerator::new().add_operations([endpoint(
+				"POST",
+				"/api/notes/",
+				None,
+				&UNDOCUMENTED_BODY,
+			)]);
+
+			// Act
+			let json = serde_json::to_value(generator.generate().unwrap()).unwrap();
+
+			// Assert
+			assert_eq!(
+				json["paths"]["/api/notes/"]["post"]["requestBody"]["content"]["application/json"]
+					["schema"],
+				serde_json::json!({
+					"type": "object",
+					"description": "Request body for Undocumented"
+				})
+			);
+		}
+
+		#[rstest]
+		fn required_schemas_fail_with_every_missing_type() {
+			// Arrange
+			let generator = SchemaGenerator::new()
+				.document(&OpenApiDocument::new().require_schemas())
+				.add_operations([
+					endpoint("POST", "/api/notes/", None, &UNDOCUMENTED_BODY),
+					endpoint("PUT", "/api/notes/", None, &UNDOCUMENTED_BODY),
+				]);
+
+			// Act
+			let error = generator.generate().err();
+
+			// Assert
+			let type_name = std::any::type_name::<Undocumented>();
+			let expected = vec![
+				format!("POST /api/notes/ (app::views::handler_post): {type_name}"),
+				format!("PUT /api/notes/ (app::views::handler_put): {type_name}"),
+			];
+			assert!(matches!(
+				error,
+				Some(SchemaError::MissingSchemas(ref missing)) if *missing == expected
+			));
+		}
 	}
 }

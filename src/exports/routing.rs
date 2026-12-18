@@ -1,5 +1,8 @@
 //! Routing, URL, and client-router re-exports.
 
+/// Configuration of the OpenAPI document, declared on the root router.
+pub use reinhardt_core::openapi_document::OpenApiDocument;
+
 #[cfg(native)]
 pub use reinhardt_urls::routers::{
 	DefaultRouter, PathMatcher, PathPattern, Route, Router, RouterFactory, ServerRouter,

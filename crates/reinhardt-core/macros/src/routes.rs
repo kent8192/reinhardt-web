@@ -231,14 +231,22 @@ fn is_parameter_sensitive_attribute_path(path: &syn::Path) -> bool {
 		.is_some_and(|segment| segment.ident == "instrument")
 }
 
+/// Request body derived from a handler signature for the API document.
+struct RequestBodyInfo {
+	/// Payload type, or `None` for an extractor without a typed payload.
+	payload: Option<Type>,
+	/// Media type the extractor consumes.
+	content_type: &'static str,
+}
+
 /// Extract request body information from function parameters
 ///
-/// Detects body-consuming extractors (Json<T>, Form<T>, Body<T>) and extracts:
-/// - Type name T as string (e.g., "CreateUserRequest")
-/// - Content-Type based on extractor type
+/// Detects body-consuming extractors (`Json<T>`, `Form<T>`, `Body<T>`,
+/// `Multipart`) and returns the payload type `T` with the content type the
+/// extractor consumes.
 ///
 /// Returns None if no body-consuming extractor is found.
-fn extract_request_body_info(inputs: &Punctuated<FnArg, Token![,]>) -> Option<(String, String)> {
+fn extract_request_body_info(inputs: &Punctuated<FnArg, Token![,]>) -> Option<RequestBodyInfo> {
 	for input in inputs {
 		if let FnArg::Typed(pat_type) = input {
 			// Skip parameters with #[inject] attribute
@@ -259,13 +267,16 @@ fn extract_request_body_info(inputs: &Punctuated<FnArg, Token![,]>) -> Option<(S
 ///
 /// `Validated<T>` delegates extraction to `T`, so it preserves the body schema
 /// and content type of wrapped `Json<T>`, `Form<T>`, or `Body<T>` extractors.
-fn extract_body_info_from_type(ty: &Type) -> Option<(String, String)> {
+fn extract_body_info_from_type(ty: &Type) -> Option<RequestBodyInfo> {
 	let Type::Path(type_path) = ty else {
 		return None;
 	};
 	let segment = type_path.path.segments.last()?;
 	if segment.ident == "Multipart" && matches!(segment.arguments, syn::PathArguments::None) {
-		return Some(("Multipart".to_string(), "multipart/form-data".to_string()));
+		return Some(RequestBodyInfo {
+			payload: None,
+			content_type: "multipart/form-data",
+		});
 	}
 	let syn::PathArguments::AngleBracketed(args) = &segment.arguments else {
 		return None;
@@ -286,7 +297,51 @@ fn extract_body_info_from_type(ty: &Type) -> Option<(String, String)> {
 		_ => return None,
 	};
 
-	Some((quote!(#inner_type).to_string(), content_type.to_string()))
+	Some(RequestBodyInfo {
+		payload: Some(inner_type.clone()),
+		content_type,
+	})
+}
+
+/// Generate the `EndpointInfo::docs` implementation for a handler.
+///
+/// The documentation lives in a `static` so that route registration can carry
+/// a `&'static EndpointDocs` into the router's route contract. Payload schemas
+/// expand through `__reinhardt_endpoint_schema!`, which is resolved from the
+/// facade or `reinhardt-rest` when available, so the schema lookup follows
+/// the OpenAPI feature of the crate that owns it instead of the caller's.
+fn endpoint_docs_method(
+	inputs: &Punctuated<FnArg, Token![,]>,
+	core_crate: &TokenStream,
+) -> TokenStream {
+	let request_body = match extract_request_body_info(inputs) {
+		Some(RequestBodyInfo {
+			payload,
+			content_type,
+		}) => {
+			let schema = match payload {
+				Some(payload) => {
+					let schema_root = crate::crate_paths::get_endpoint_schema_macro_root();
+					quote! { ::core::option::Option::Some(#schema_root::__reinhardt_endpoint_schema!(#payload)) }
+				}
+				None => quote! { ::core::option::Option::None },
+			};
+			quote! {
+				.with_request_body(#core_crate::endpoint::RequestBodyDocs::new(#content_type, #schema))
+			}
+		}
+		None => quote! {},
+	};
+
+	// `EndpointDocs` is `#[non_exhaustive]`; the `const` builders keep the
+	// generated code compiling when it gains fields.
+	quote! {
+		fn docs() -> &'static #core_crate::endpoint::EndpointDocs {
+			static DOCS: #core_crate::endpoint::EndpointDocs =
+				#core_crate::endpoint::EndpointDocs::EMPTY #request_body;
+			&DOCS
+		}
+	}
 }
 
 fn body_consuming_extractor_name(ty: &Type) -> Option<String> {
@@ -727,10 +782,7 @@ fn generate_view_type(
 		quote! { None }
 	};
 
-	// Extract request body information
-	let (request_body_type, request_content_type) = extract_request_body_info(&input.sig.inputs)
-		.map(|(ty, ct)| (quote!(Some(#ty)), quote!(Some(#ct))))
-		.unwrap_or((quote!(None), quote!(None)));
+	let docs_method = endpoint_docs_method(&input.sig.inputs, &core_crate);
 
 	// Authentication metadata must be declared explicitly; parameter type names
 	// do not prove that runtime authentication is enforced.
@@ -748,11 +800,6 @@ fn generate_view_type(
 				name: #metadata_name,
 				function_name: stringify!(#fn_name),
 				module_path: module_path!(),
-				request_body_type: #request_body_type,
-				request_content_type: #request_content_type,
-				responses: &[],
-				headers: &[],
-				security: &[],
 				auth_protection: #auth_protection_ts,
 				guard_description: #guard_description_ts,
 			}
@@ -796,6 +843,8 @@ fn generate_view_type(
 			fn guard_description() -> Option<&'static str> {
 				#guard_description_ts
 			}
+
+			#docs_method
 		}
 
 		#[#async_trait_crate::async_trait]
@@ -1230,10 +1279,7 @@ fn route_impl(method: &str, args: TokenStream, input: ItemFn) -> Result<TokenStr
 		quote! { None }
 	};
 
-	// Extract request body information
-	let (request_body_type, request_content_type) = extract_request_body_info(&input.sig.inputs)
-		.map(|(ty, ct)| (quote!(Some(#ty)), quote!(Some(#ct))))
-		.unwrap_or((quote!(None), quote!(None)));
+	let docs_method = endpoint_docs_method(&input.sig.inputs, &core_crate);
 
 	// Authentication metadata must be declared explicitly; parameter type names
 	// do not prove that runtime authentication is enforced.
@@ -1251,11 +1297,6 @@ fn route_impl(method: &str, args: TokenStream, input: ItemFn) -> Result<TokenStr
 				name: #metadata_name,
 				function_name: stringify!(#fn_name),
 				module_path: module_path!(),
-				request_body_type: #request_body_type,
-				request_content_type: #request_content_type,
-				responses: &[],
-				headers: &[],
-				security: &[],
 				auth_protection: #auth_protection_ts,
 				guard_description: #guard_description_ts,
 			}
@@ -1303,6 +1344,8 @@ fn route_impl(method: &str, args: TokenStream, input: ItemFn) -> Result<TokenStr
 			fn guard_description() -> Option<&'static str> {
 				#guard_description_ts
 			}
+
+			#docs_method
 		}
 
 		#[#async_trait_crate::async_trait]
@@ -1816,12 +1859,12 @@ mod url_resolver_tests {
 			Validated(payload): Validated<Form<LoginRequest>>
 		};
 
+		let info = extract_request_body_info(&inputs).expect("Validated<Form<_>> carries a body");
+
+		assert_eq!(info.content_type, "application/x-www-form-urlencoded");
 		assert_eq!(
-			extract_request_body_info(&inputs),
-			Some((
-				"LoginRequest".to_string(),
-				"application/x-www-form-urlencoded".to_string(),
-			))
+			info.payload.map(|payload| quote!(#payload).to_string()),
+			Some("LoginRequest".to_string())
 		);
 	}
 
@@ -1831,10 +1874,10 @@ mod url_resolver_tests {
 			multipart: Multipart
 		};
 
-		assert_eq!(
-			extract_request_body_info(&inputs),
-			Some(("Multipart".to_string(), "multipart/form-data".to_string()))
-		);
+		let info = extract_request_body_info(&inputs).expect("Multipart carries a body");
+
+		assert_eq!(info.content_type, "multipart/form-data");
+		assert!(info.payload.is_none());
 	}
 
 	#[rstest]

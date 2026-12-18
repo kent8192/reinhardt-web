@@ -4208,6 +4208,26 @@ fn format_introspection_output(
 // Commands::Introspect variant is also feature-gated, but keeps the match arm
 // exhaustive for non-introspect builds that might add a fallback.
 
+/// Explains why `generateopenapi` cannot document the registered routes.
+#[cfg(feature = "openapi")]
+fn documented_topology_error_message(
+	error: &reinhardt_urls::routers::RouteTopologyError,
+) -> String {
+	use reinhardt_urls::routers::RouteTopologyError;
+
+	let hint = match error {
+		RouteTopologyError::DynamicFactory => {
+			"the routes are built by an async `#[routes]` function and no router is \
+			 registered; register the router before generating the document"
+		}
+		RouteTopologyError::MultipleRegistrations => {
+			"more than one `#[routes]` function is linked; keep exactly one"
+		}
+		_ => "fix the route configuration and run the command again",
+	};
+	format!("Cannot document the registered routes: {error}. Hint: {hint}.")
+}
+
 /// Execute the generateopenapi command
 #[cfg(feature = "openapi")]
 async fn execute_generateopenapi(
@@ -4222,12 +4242,16 @@ async fn execute_generateopenapi(
 		println!("{}", "Generating OpenAPI schema...".cyan().bold());
 	}
 
-	// Create SchemaGenerator
+	// Document the registered routes, as `runserver` serves them.
+	let topology = reinhardt_urls::routers::collect_documented_topology()
+		.map_err(|error| documented_topology_error_message(&error))?;
 	let generator = reinhardt_rest::openapi::SchemaGenerator::new()
 		.title(env::var("OPENAPI_TITLE").unwrap_or_else(|_| "API Documentation".to_string()))
 		.version(env::var("OPENAPI_VERSION").unwrap_or_else(|_| "1.0.0".to_string()))
 		.description(env::var("OPENAPI_DESCRIPTION").unwrap_or_default())
-		.add_function_based_endpoints();
+		.with_global_schemas()
+		.document(&topology.document)
+		.add_operations(topology.operations);
 
 	// Generate content based on format
 	let content = match format.as_str() {
@@ -5840,6 +5864,38 @@ mod tests {
 		assert_eq!(yaml["info"]["title"], "API Documentation");
 		assert!(json.get("openapi").is_some());
 		assert!(yaml.get("openapi").is_some());
+	}
+
+	#[cfg(feature = "openapi")]
+	#[rstest]
+	#[case::dynamic_factory(
+		reinhardt_urls::routers::RouteTopologyError::DynamicFactory,
+		"Cannot document the registered routes: dynamic route topology cannot be resolved \
+		 safely. Hint: the routes are built by an async `#[routes]` function and no router is \
+		 registered; register the router before generating the document."
+	)]
+	#[case::multiple_registrations(
+		reinhardt_urls::routers::RouteTopologyError::MultipleRegistrations,
+		"Cannot document the registered routes: multiple route inventories cannot be resolved \
+		 safely. Hint: more than one `#[routes]` function is linked; keep exactly one."
+	)]
+	#[case::nested_document(
+		reinhardt_urls::routers::RouteTopologyError::NestedOpenApiDocument {
+			prefix: "/v1/".to_string(),
+		},
+		"Cannot document the registered routes: the router mounted at `/v1/` declares an \
+		 OpenAPI document; declare it on the root router. Hint: fix the route configuration \
+		 and run the command again."
+	)]
+	fn generateopenapi_explains_topology_errors(
+		#[case] error: reinhardt_urls::routers::RouteTopologyError,
+		#[case] expected: &str,
+	) {
+		// Act
+		let message = documented_topology_error_message(&error);
+
+		// Assert
+		assert_eq!(message, expected);
 	}
 
 	#[tokio::test]

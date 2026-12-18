@@ -23,6 +23,7 @@ fn typed_contract_metadata(path: &str) -> RouteContractMetadata {
 		function_name: None,
 		authentication: reinhardt_core::endpoint::AuthProtection::None,
 		guard: None,
+		docs: None,
 	}
 }
 
@@ -43,6 +44,7 @@ fn endpoint_contract_metadata<E: EndpointInfo>() -> RouteContractMetadata {
 		function_name,
 		authentication: E::auth_protection(),
 		guard: E::guard_description().map(str::to_string),
+		docs: Some(E::docs()),
 	}
 }
 
@@ -437,6 +439,7 @@ impl ServerRouter {
 			function_name: None,
 			authentication: reinhardt_core::endpoint::AuthProtection::None,
 			guard: None,
+			docs: None,
 		};
 		self.functions.push(FunctionRoute {
 			path: path.to_owned(),
