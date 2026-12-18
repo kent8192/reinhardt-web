@@ -15,7 +15,12 @@
 /// | `deprecated` | `true` at any level deprecates the operation; an operation cannot reverse it | OR |
 /// | `security` | The innermost declaration wins: operation, then inner router, then outer router. It applies only to operations whose `auth` documents security | — |
 ///
-/// The values are checked when the document is generated. A status that is
+/// ViewSet actions beneath the router receive the defaults too; their
+/// built-in responses, such as `404` on `retrieve`, win over a default with
+/// the same status.
+///
+/// The values are checked when the document is generated, for each router
+/// with at least one documented operation beneath it. A status that is
 /// not an integer from 100 to 599, a range from `"1XX"` to `"5XX"`, or
 /// `"default"`, a status declared twice, and a security scheme that the
 /// document does not declare fail generation.

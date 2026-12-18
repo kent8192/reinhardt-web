@@ -346,10 +346,15 @@ Defaults of nested routers and the operation's route options merge per key:
 | `deprecated` | `true` at any level deprecates the operation |
 | `security` | The innermost declaration wins: the operation's `security` route option, then the inner router, then the outer router. It applies only to operations whose `auth` is `"protected"` or `"optional"` |
 
+ViewSet actions mounted beneath the router receive the defaults too. Their
+built-in responses, such as `404` on `retrieve`, win over a default with the
+same status.
+
 A response status must be a status code from `100` to `599`, a range from
 `"1XX"` to `"5XX"`, or `"default"`, and may appear once in one
 `OperationDefaults`. An invalid or duplicate status, or a security scheme the
-document does not declare, fails document generation.
+document does not declare, fails document generation when at least one
+documented operation is mounted beneath the router.
 
 ## Document Configuration
 

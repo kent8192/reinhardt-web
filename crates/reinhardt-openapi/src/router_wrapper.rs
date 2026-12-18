@@ -120,8 +120,9 @@ impl<H: DocumentedRouter> OpenApiRouter<H> {
 	///
 	/// Returns [`SchemaError`] when the document cannot be generated: a
 	/// mounted router declares an OpenAPI document, two operations share an
-	/// `operationId`, or schemas are required and a request body type has
-	/// none.
+	/// `operationId`, schemas are required and a request body or parameter
+	/// type has none, a security scheme is named but not declared, or router
+	/// operation defaults declare an invalid or duplicate response status.
 	///
 	/// # Example
 	///
