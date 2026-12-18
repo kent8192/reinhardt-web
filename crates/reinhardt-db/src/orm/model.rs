@@ -274,17 +274,22 @@ pub trait Model: Serialize + for<'de> Deserialize<'de> + Send + Sync + Clone {
 	/// Encodes a primary key into the physical columns and values that
 	/// identify one row.
 	///
-	/// The default returns [`Self::primary_key_column`] with
-	/// [`Self::primary_key_database_value`]. The model macro overrides this for
-	/// composite primary keys and returns one pair per key column, encoded by
-	/// that column's field codec.
+	/// The default pairs [`Self::primary_key_database_value`] with the column of
+	/// the primary-key field in [`Self::field_metadata`], or with
+	/// [`Self::primary_key_column`] when the metadata does not list that field.
+	/// The model macro overrides this for composite primary keys and returns one
+	/// pair per key column, encoded by that column's field codec.
 	fn primary_key_database_values(
 		pk: &Self::PrimaryKey,
-	) -> Result<Vec<(&'static str, DatabaseValue)>, FieldCodecError> {
-		Ok(vec![(
-			Self::primary_key_column(),
-			Self::primary_key_database_value(pk)?,
-		)])
+	) -> Result<Vec<(String, DatabaseValue)>, FieldCodecError> {
+		let column = Self::field_metadata()
+			.into_iter()
+			.find(|field| field.name == Self::primary_key_field())
+			.map_or_else(
+				|| Self::primary_key_column().to_owned(),
+				|field| field.db_column_name().to_owned(),
+			);
+		Ok(vec![(column, Self::primary_key_database_value(pk)?)])
 	}
 
 	/// Converts a primary key into a query filter value.

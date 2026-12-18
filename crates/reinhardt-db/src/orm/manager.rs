@@ -1349,7 +1349,7 @@ impl<M: Model> Manager<M> {
 						.into_iter()
 						.fold(QuerySet::new(), |queryset, (column, value)| {
 							queryset.filter(super::query::Filter::new(
-								column.to_owned(),
+								column,
 								super::query::FilterOperator::Eq,
 								super::query::FilterValue::Typed(Ok(value)),
 							))

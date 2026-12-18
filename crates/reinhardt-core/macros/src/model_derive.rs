@@ -8546,7 +8546,7 @@ pub(crate) fn model_derive_impl(mut input: DeriveInput) -> Result<TokenStream> {
 				.unwrap_or_else(|| ident_to_wire_name(name));
 			quote! {
 				(
-					#column,
+					::std::string::String::from(#column),
 					<<#inner_ty as #orm_crate::DatabaseField>::Storage as #orm_crate::DatabaseScalar>::into_database_value(
 						<#inner_ty as #orm_crate::DatabaseField>::encode_database(&pk.#name)?
 					),
@@ -8557,7 +8557,7 @@ pub(crate) fn model_derive_impl(mut input: DeriveInput) -> Result<TokenStream> {
 			fn primary_key_database_values(
 				pk: &Self::PrimaryKey,
 			) -> ::core::result::Result<
-				::std::vec::Vec<(&'static str, #orm_crate::DatabaseValue)>,
+				::std::vec::Vec<(::std::string::String, #orm_crate::DatabaseValue)>,
 				#orm_crate::FieldCodecError,
 			> {
 				::core::result::Result::Ok(::std::vec![#(#key_values),*])

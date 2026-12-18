@@ -1078,7 +1078,7 @@ pub(crate) fn primary_key_value<M: Model>(primary_key: &M::PrimaryKey) -> Result
 		}
 		values
 			.into_iter()
-			.map(|(column, value)| Ok((column.to_owned(), value.into_json_value()?)))
+			.map(|(column, value)| Ok((column, value.into_json_value()?)))
 			.collect::<std::result::Result<serde_json::Map<_, _>, _>>()
 			.map(JsonValue::Object)
 	};
