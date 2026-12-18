@@ -343,6 +343,10 @@ pub trait TransactionEventListener: Send + Sync + 'static {
 
 	/// Called after a transaction rolled back. An error is logged and does not
 	/// change the outcome.
+	///
+	/// A transaction whose executor is dropped without being committed or
+	/// rolled back, for example because its future was cancelled, is rolled
+	/// back without calling this method, since the rollback cannot be awaited.
 	async fn after_rollback(&self, _transaction_id: TransactionId) -> Result<()> {
 		Ok(())
 	}
