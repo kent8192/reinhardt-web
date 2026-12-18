@@ -9,7 +9,7 @@
 //! and its listeners' work form one write unit, and an after event is sent only
 //! when the statement changed a link.
 
-use crate::orm::events::{LinkChange, execute_link_change};
+use crate::orm::events::{DuplicateLink, LinkChange, execute_link_change};
 use crate::orm::execution::query_value_to_json;
 use crate::orm::{DatabaseBackend, OrmExecutor, QueryRow};
 use reinhardt_core::exception::{DatabaseError, DatabaseErrorKind, Error, Result};
@@ -89,8 +89,15 @@ where
 				Alias::new(&self.source_field),
 				Alias::new(&self.target_field),
 			])
-			.values_panic([Expr::val(self.source_pk.clone()), Expr::val(target.clone())])
-			.on_conflict(
+			.values_panic([Expr::val(self.source_pk.clone()), Expr::val(target.clone())]);
+		// SQLx connects to MySQL with CLIENT_FOUND_ROWS, so a no-op
+		// `ON DUPLICATE KEY UPDATE` reports one matched row, the same as an
+		// insert. A plain INSERT whose duplicate-key error means "already
+		// linked" keeps the reported change, and so the after event, exact.
+		let duplicate = if conn.backend() == DatabaseBackend::MySql {
+			DuplicateLink::Unchanged
+		} else {
+			statement.on_conflict(
 				OnConflict::columns([
 					Alias::new(&self.source_field),
 					Alias::new(&self.target_field),
@@ -98,9 +105,11 @@ where
 				.do_nothing()
 				.to_owned(),
 			);
+			DuplicateLink::Rejected
+		};
 
 		let statement = build_insert_sql(&statement, conn.backend());
-		self.execute_link_change(conn, LinkChange::Add, Some(&target), statement)
+		self.execute_link_change(conn, LinkChange::Add, Some(&target), statement, duplicate)
 			.await
 	}
 
@@ -128,8 +137,14 @@ where
 			DatabaseBackend::MySql => MySqlQueryBuilder.build_delete(&statement),
 			DatabaseBackend::Sqlite => SqliteQueryBuilder.build_delete(&statement),
 		};
-		self.execute_link_change(conn, LinkChange::Remove, Some(&target), statement)
-			.await
+		self.execute_link_change(
+			conn,
+			LinkChange::Remove,
+			Some(&target),
+			statement,
+			DuplicateLink::Rejected,
+		)
+		.await
 	}
 
 	/// Returns whether a target primary key is related through the supplied executor.
@@ -215,8 +230,14 @@ where
 			DatabaseBackend::MySql => MySqlQueryBuilder.build_delete(&statement),
 			DatabaseBackend::Sqlite => SqliteQueryBuilder.build_delete(&statement),
 		};
-		self.execute_link_change(conn, LinkChange::Clear, None, statement)
-			.await
+		self.execute_link_change(
+			conn,
+			LinkChange::Clear,
+			None,
+			statement,
+			DuplicateLink::Rejected,
+		)
+		.await
 	}
 
 	/// Runs one link change statement with the relation's change events.
@@ -226,6 +247,7 @@ where
 		change: LinkChange,
 		target: Option<&Value>,
 		statement: (String, Values),
+		duplicate: DuplicateLink,
 	) -> Result<()>
 	where
 		E: OrmExecutor,
@@ -236,7 +258,15 @@ where
 				target.map(query_value_to_json),
 			))
 		};
-		execute_link_change(conn, &self.through_table, change, keys, statement).await
+		execute_link_change(
+			conn,
+			&self.through_table,
+			change,
+			keys,
+			statement,
+			duplicate,
+		)
+		.await
 	}
 
 	/// Counts relationships for the source instance through the supplied executor.

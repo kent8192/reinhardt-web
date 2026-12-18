@@ -22,7 +22,7 @@
 
 use super::Manager;
 use super::connection::{DatabaseBackend, OrmExecutor, QueryRow};
-use super::events::{LinkChange, execute_link_change};
+use super::events::{DuplicateLink, LinkChange, execute_link_change};
 use super::relationship::RelationshipType;
 use crate::m2m_naming::{default_m2m_columns, default_through_table};
 use crate::orm::Model;
@@ -598,7 +598,15 @@ where
 					.transpose()?,
 			))
 		};
-		execute_link_change(conn, &self.through_table, change, keys, statement).await
+		execute_link_change(
+			conn,
+			&self.through_table,
+			change,
+			keys,
+			statement,
+			DuplicateLink::Rejected,
+		)
+		.await
 	}
 
 	/// Replace all relationships with a new set.

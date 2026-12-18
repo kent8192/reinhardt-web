@@ -914,6 +914,15 @@ pub(crate) enum LinkChange {
 	Clear,
 }
 
+/// What a unique violation from a link change statement means.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum DuplicateLink {
+	/// The violation is an error and is returned.
+	Rejected,
+	/// The link already exists, so the statement changed nothing.
+	Unchanged,
+}
+
 /// Runs one many-to-many link change statement through `executor`.
 ///
 /// When the relation stored in `through_table` has listeners, the change's
@@ -927,21 +936,46 @@ pub(crate) async fn execute_link_change<E, K>(
 	change: LinkChange,
 	keys: K,
 	statement: (String, reinhardt_query::Values),
+	duplicate: DuplicateLink,
 ) -> Result<()>
 where
 	E: OrmExecutor + ?Sized,
 	K: FnOnce() -> Result<(JsonValue, Option<JsonValue>)>,
 {
 	let Some(listened) = ListenedLinkChange::begin(&*executor, through_table, change)? else {
-		executor.execute_generated(statement, None).await?;
+		run_link_statement(executor, statement, duplicate).await?;
 		return Ok(());
 	};
 	let (source_key, target_key) = keys()?;
 	let mut unit = executor.begin_write_unit().await?;
 	let result = listened
-		.run(&source_key, target_key.as_ref(), statement, &mut *unit)
+		.run(
+			&source_key,
+			target_key.as_ref(),
+			statement,
+			duplicate,
+			&mut *unit,
+		)
 		.await;
 	finish_write_unit(unit, through_table, result).await
+}
+
+/// Runs a link change statement and returns how many links it changed.
+async fn run_link_statement<E: OrmExecutor + ?Sized>(
+	executor: &mut E,
+	statement: (String, reinhardt_query::Values),
+	duplicate: DuplicateLink,
+) -> Result<u64> {
+	match executor.execute_generated(statement, None).await {
+		Ok(result) => Ok(result.rows_affected),
+		Err(error)
+			if duplicate == DuplicateLink::Unchanged
+				&& error.database_kind() == Some(DatabaseErrorKind::UniqueViolation) =>
+		{
+			Ok(0)
+		}
+		Err(error) => Err(error),
+	}
 }
 
 /// The event state of one link change on a relation with listeners.
@@ -983,6 +1017,7 @@ impl<'t> ListenedLinkChange<'t> {
 		source_key: &JsonValue,
 		target_key: Option<&JsonValue>,
 		statement: (String, reinhardt_query::Values),
+		duplicate: DuplicateLink,
 		unit: &mut dyn OrmExecutor,
 	) -> Result<()> {
 		let (before, after) = match self.change {
@@ -991,8 +1026,7 @@ impl<'t> ListenedLinkChange<'t> {
 			LinkChange::Clear => (RelationEvent::BeforeClear, RelationEvent::AfterClear),
 		};
 		self.dispatch(before, source_key, target_key, unit).await?;
-		let result = unit.execute_generated(statement, None).await?;
-		if result.rows_affected > 0 {
+		if run_link_statement(unit, statement, duplicate).await? > 0 {
 			self.dispatch(after, source_key, target_key, unit).await?;
 		}
 		Ok(())
