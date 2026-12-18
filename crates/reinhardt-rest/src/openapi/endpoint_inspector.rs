@@ -20,7 +20,7 @@ use utoipa::openapi::{
 	header::HeaderBuilder,
 	path::{Operation, OperationBuilder, Parameter, ParameterBuilder, ParameterIn},
 	request_body::{RequestBody, RequestBodyBuilder},
-	schema::{ObjectBuilder, Schema, SchemaFormat, Type},
+	schema::{ObjectBuilder, Schema, SchemaFormat, SchemaType, Type},
 	security::SecurityRequirement,
 };
 
@@ -703,11 +703,15 @@ fn build_response(declared: &ResponseDocs) -> Response {
 	response.build()
 }
 
-/// Schema documented for a request body type without `ToSchema`.
+/// Schema documented for a body type without `ToSchema`.
+///
+/// It names the type and constrains nothing, since the shape of the type is
+/// unknown: a `type: object` would wrongly reject an array or string body.
 fn placeholder_schema(label: &str, type_name: &str) -> Schema {
 	let short_name = MODULE_PATH.replace_all(type_name, "");
 	Schema::Object(
 		ObjectBuilder::new()
+			.schema_type(SchemaType::AnyValue)
 			.description(Some(format!("{label} for {short_name}")))
 			.build(),
 	)
@@ -940,7 +944,6 @@ mod tests {
 		assert_eq!(
 			request_body_schema(&operation, "application/x-www-form-urlencoded"),
 			Some(serde_json::json!({
-				"type": "object",
 				"description": "Request body for Vec<Undocumented>"
 			}))
 		);
