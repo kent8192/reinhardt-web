@@ -1,31 +1,36 @@
-//! Endpoint Inspector for Function-Based Routes
+//! Operation builder for documented endpoints.
 //!
-//! Extracts endpoint metadata from HTTP method decorator macros
-//! (`#[get]`, `#[post]`, etc.) using the inventory crate.
+//! Builds the OpenAPI operation of each documented endpoint of a mounted
+//! route topology. [`SchemaGenerator`](super::SchemaGenerator) passes the
+//! endpoints in; see [`SchemaGenerator::add_operations`](super::SchemaGenerator::add_operations).
 
 use super::SchemaError;
-use indexmap::IndexMap;
 use regex::Regex;
-use reinhardt_core::endpoint::{AuthProtection, EndpointMetadata};
+use reinhardt_core::endpoint::{AuthProtection, RequestBodyDocs, ResolvedEndpoint};
+use std::sync::LazyLock;
 use utoipa::openapi::{
-	HttpMethod, PathItem, ResponseBuilder,
+	HttpMethod, ResponseBuilder,
 	content::ContentBuilder,
 	extensions::Extensions,
-	header::HeaderBuilder,
-	path::{
-		Operation, OperationBuilder, Parameter, ParameterBuilder, ParameterIn, PathItemBuilder,
-	},
+	path::{Operation, OperationBuilder, Parameter, ParameterBuilder, ParameterIn},
 	request_body::{RequestBody, RequestBodyBuilder},
 	schema::{ObjectBuilder, Schema, SchemaFormat, Type},
 	security::SecurityRequirement,
 };
 
+/// Matches Django-style path parameters such as `{<int:id>}`.
+static DJANGO_PATH_PARAMETER: LazyLock<Regex> = LazyLock::new(|| {
+	Regex::new(r"\{<([^:]+):([^>]+)>\}").expect("path parameter pattern is valid")
+});
+
+/// Matches the module path in front of each type in a type name.
+static MODULE_PATH: LazyLock<Regex> =
+	LazyLock::new(|| Regex::new(r"(?:\w+::)+").expect("module path pattern is valid"));
+
 /// Configuration for endpoint inspection
 #[non_exhaustive]
 #[derive(Debug, Clone)]
 pub struct InspectorConfig {
-	/// Whether to include function names in summaries
-	pub include_function_names: bool,
 	/// Default tag when module path inference fails
 	pub default_tag: String,
 	/// Names of all configured security schemes (used when generating security requirements
@@ -36,31 +41,30 @@ pub struct InspectorConfig {
 impl Default for InspectorConfig {
 	fn default() -> Self {
 		Self {
-			include_function_names: true,
 			default_tag: "Default".to_string(),
 			security_scheme_names: Vec::new(),
 		}
 	}
 }
 
-/// Normalize a type name by extracting the last path segment.
+/// Builds OpenAPI operations for documented endpoints.
 ///
-/// Handles fully-qualified paths like `"crate :: models :: CreateUserRequest"`
-/// (produced by `quote!().to_string()`) by returning just `"CreateUserRequest"`.
-/// Simple names without `::` are returned as-is but still trimmed of whitespace.
-fn normalize_type_name(type_str: &str) -> &str {
-	match type_str.rsplit_once("::") {
-		Some((_, last)) => last.trim(),
-		None => type_str.trim(),
-	}
-}
-
-/// Endpoint inspector for function-based routes
-///
-/// Extracts endpoint information from HTTP method decorator macros
-/// using the inventory crate to collect metadata at compile time.
+/// Pass a configured inspector to
+/// [`SchemaGenerator::inspector`](super::SchemaGenerator::inspector).
 pub struct EndpointInspector {
 	config: InspectorConfig,
+}
+
+/// The operation built for one documented endpoint.
+pub(crate) struct InspectedOperation {
+	/// Mounted path in OpenAPI template syntax.
+	pub(crate) path: String,
+	/// HTTP method of the operation.
+	pub(crate) method: HttpMethod,
+	/// The OpenAPI operation.
+	pub(crate) operation: Operation,
+	/// Request body type documented with a placeholder schema.
+	pub(crate) missing_schema: Option<&'static str>,
 }
 
 impl EndpointInspector {
@@ -76,40 +80,44 @@ impl EndpointInspector {
 		Self { config }
 	}
 
-	/// Extract all registered endpoints as OpenAPI paths
-	///
-	/// Collects endpoint metadata from the global inventory and
-	/// generates OpenAPI path items for each endpoint.
-	pub fn extract_paths(&self) -> Result<IndexMap<String, PathItem>, SchemaError> {
-		// Step 1: Group endpoints by normalized path
-		let mut path_groups: IndexMap<String, Vec<&EndpointMetadata>> = IndexMap::new();
+	/// Builds the operation of a documented endpoint.
+	pub(crate) fn inspect(
+		&self,
+		endpoint: &ResolvedEndpoint,
+		operation_id: &str,
+	) -> Result<InspectedOperation, SchemaError> {
+		let method = http_method(&endpoint.method)?;
+		let (request_body, missing_schema) = self.create_request_body(endpoint);
 
-		for metadata in inventory::iter::<EndpointMetadata>() {
-			let normalized_path = self.normalize_path(metadata.path);
-			path_groups
-				.entry(normalized_path)
-				.or_default()
-				.push(metadata);
+		let mut builder = OperationBuilder::new()
+			.operation_id(Some(operation_id))
+			.summary(Some(inferred_summary(endpoint)))
+			.tags(Some(self.infer_tags(&endpoint.module_path)));
+		for parameter in self.extract_path_parameters(&endpoint.resolved_path) {
+			builder = builder.parameter(parameter);
+		}
+		if let Some(request_body) = request_body {
+			builder = builder.request_body(Some(request_body));
+		}
+		builder = builder.response(
+			"200",
+			ResponseBuilder::new()
+				.description("Successful response")
+				.build(),
+		);
+		builder = self.add_security(builder, endpoint.auth_protection);
+		if let Some(guard) = &endpoint.guard_description {
+			let mut extensions = Extensions::default();
+			extensions.insert("x-guard".to_string(), serde_json::json!(guard));
+			builder = builder.extensions(Some(extensions));
 		}
 
-		// Step 2: Build PathItem for each path with all its operations
-		let mut paths = IndexMap::new();
-
-		for (path, endpoints) in path_groups {
-			let mut builder = PathItemBuilder::new();
-
-			for metadata in endpoints {
-				let parameters = self.extract_path_parameters(metadata.path)?;
-				let operation = self.create_operation(metadata, parameters);
-				let http_method = self.metadata_method_to_http_method(metadata.method)?;
-
-				builder = builder.operation(http_method, operation);
-			}
-
-			paths.insert(path, builder.build());
-		}
-
-		Ok(paths)
+		Ok(InspectedOperation {
+			path: self.normalize_path(&endpoint.resolved_path),
+			method,
+			operation: builder.build(),
+			missing_schema,
+		})
 	}
 
 	/// Normalize Django-style path to OpenAPI format
@@ -119,179 +127,81 @@ impl EndpointInspector {
 	/// - `{<int:id>}` → `{id}`
 	/// - `{<str:slug>}` → `{slug}`
 	fn normalize_path(&self, path: &str) -> String {
-		// Regex to match Django-style path parameters: {<type:name>}
-		let re = Regex::new(r"\{<[^:]+:([^>]+)>\}").unwrap();
-		re.replace_all(path, "{$1}").to_string()
+		DJANGO_PATH_PARAMETER.replace_all(path, "{$2}").into_owned()
 	}
 
-	/// Convert metadata method string to utoipa HttpMethod enum
-	fn metadata_method_to_http_method(&self, method: &str) -> Result<HttpMethod, SchemaError> {
-		match method {
-			"GET" => Ok(HttpMethod::Get),
-			"POST" => Ok(HttpMethod::Post),
-			"PUT" => Ok(HttpMethod::Put),
-			"PATCH" => Ok(HttpMethod::Patch),
-			"DELETE" => Ok(HttpMethod::Delete),
-			_ => Err(SchemaError::InspectorError(format!(
-				"Unsupported HTTP method: {}",
-				method
-			))),
-		}
-	}
-
-	/// Create a RequestBody from endpoint metadata
+	/// Create the request body of a `POST`, `PUT`, or `PATCH` endpoint.
 	///
-	/// Only POST/PUT/PATCH methods have request bodies.
-	/// Attempts to retrieve schema from global registry; falls back to placeholder if not found.
-	fn create_request_body(&self, metadata: &EndpointMetadata) -> Option<RequestBody> {
-		// Only POST/PUT/PATCH methods have request bodies
-		if !matches!(metadata.method, "POST" | "PUT" | "PATCH") {
-			return None;
+	/// The schema comes from the payload type's `ToSchema` implementation.
+	/// A payload without one is documented with a placeholder schema, and its
+	/// type name is returned as missing.
+	fn create_request_body(
+		&self,
+		endpoint: &ResolvedEndpoint,
+	) -> (Option<RequestBody>, Option<&'static str>) {
+		if !matches!(endpoint.method.as_str(), "POST" | "PUT" | "PATCH") {
+			return (None, None);
 		}
-
-		let body_type = metadata.request_body_type?;
-		let content_type = metadata.request_content_type?;
-
-		// Normalize the type name to handle fully-qualified paths from quote!()
-		// e.g., "crate :: models :: CreateUserRequest" → "CreateUserRequest"
-		let normalized_type = normalize_type_name(body_type);
-
-		// Try to get schema from global registry first
-		let schema = if let Some(registered_schema) =
-			super::registry::get_all_schemas().get(normalized_type)
-		{
-			// Use registered schema
-			registered_schema.clone()
-		} else {
-			// Fallback: Create placeholder schema (empty object)
-			Schema::Object(
-				ObjectBuilder::new()
-					.description(Some(format!("Request body for {}", normalized_type)))
-					.build(),
-			)
+		let Some(RequestBodyDocs {
+			content_type,
+			schema,
+		}) = endpoint.docs.and_then(|docs| docs.request_body)
+		else {
+			return (None, None);
 		};
 
-		// Create Content with schema
-		let content = ContentBuilder::new().schema(Some(schema)).build();
+		let mut missing_schema = None;
+		let mut content = ContentBuilder::new();
+		if let Some(type_schema) = schema {
+			let resolved = type_schema
+				.schema()
+				.and_then(|schema| schema.downcast::<Schema>().ok());
+			let schema = match resolved {
+				Some(schema) => *schema,
+				None => {
+					missing_schema = Some(type_schema.type_name());
+					placeholder_schema(type_schema.type_name())
+				}
+			};
+			content = content.schema(Some(schema));
+		}
 
-		// Create RequestBody
-		Some(
-			RequestBodyBuilder::new()
-				.description(Some(format!("Request body containing {}", normalized_type)))
-				.required(Some(utoipa::openapi::Required::True))
-				.content(content_type, content)
-				.build(),
-		)
+		let request_body = RequestBodyBuilder::new()
+			.required(Some(utoipa::openapi::Required::True))
+			.content(content_type, content.build())
+			.build();
+		(Some(request_body), missing_schema)
 	}
 
-	/// Create an Operation object for an endpoint
-	fn create_operation(
+	/// Add security requirements based on the auth protection level.
+	///
+	/// - Public: explicit empty security list (no auth required)
+	/// - Protected: all configured schemes required
+	/// - Optional: all configured schemes + anonymous option (`{}`)
+	/// - None: no security field (startup validation catches this case)
+	fn add_security(
 		&self,
-		metadata: &EndpointMetadata,
-		parameters: Vec<Parameter>,
-	) -> Operation {
-		let operation_id = metadata.name.unwrap_or(metadata.function_name).to_string();
-		let summary = self.generate_summary(metadata);
-		let tags = self.infer_tags(metadata.module_path);
-
-		let mut builder = OperationBuilder::new()
-			.operation_id(Some(operation_id))
-			.summary(Some(summary))
-			.tags(Some(tags));
-
-		// Add parameters
-		for param in parameters {
-			builder = builder.parameter(param);
-		}
-
-		// Add request body (if applicable)
-		if let Some(request_body) = self.create_request_body(metadata) {
-			builder = builder.request_body(Some(request_body));
-		}
-
-		// Add default response (with headers if present)
-		let mut default_resp_builder = ResponseBuilder::new().description("Successful response");
-		for header in metadata.headers {
-			default_resp_builder = default_resp_builder.header(
-				header.name,
-				HeaderBuilder::new()
-					.description(Some(header.description.to_string()))
-					.build(),
-			);
-		}
-		builder = builder.response("200", default_resp_builder.build());
-
-		// Add custom responses from metadata
-		for response in metadata.responses {
-			let mut resp_builder =
-				ResponseBuilder::new().description(response.description.to_string());
-
-			// Add any response headers from metadata to custom responses
-			for header in metadata.headers {
-				resp_builder = resp_builder.header(
-					header.name,
-					HeaderBuilder::new()
-						.description(Some(header.description.to_string()))
-						.build(),
-				);
-			}
-
-			builder = builder.response(response.status.to_string(), resp_builder.build());
-		}
-
-		// Add security requirements based on auth protection level.
-		// - Public: explicit empty security list (no auth required)
-		// - Protected: all configured schemes required
-		// - Optional: all configured schemes + anonymous option ({})
-		// - None: no security field added (startup validation catches this case)
-		match metadata.auth_protection {
-			AuthProtection::Public => {
-				// Explicitly mark as no security (empty security array entry)
-				builder = builder.security(SecurityRequirement::default());
-			}
+		mut builder: OperationBuilder,
+		protection: AuthProtection,
+	) -> OperationBuilder {
+		match protection {
+			AuthProtection::Public => builder.security(SecurityRequirement::default()),
 			AuthProtection::Protected => {
 				for name in &self.config.security_scheme_names {
-					let requirement = SecurityRequirement::new::<&str, [&str; 0], &str>(name, []);
-					builder = builder.security(requirement);
+					builder = builder
+						.security(SecurityRequirement::new::<&str, [&str; 0], &str>(name, []));
 				}
-				// Fall back to legacy metadata.security when no schemes are configured
-				if self.config.security_scheme_names.is_empty() {
-					for security_name in metadata.security {
-						let requirement =
-							SecurityRequirement::new::<&str, [&str; 0], &str>(security_name, []);
-						builder = builder.security(requirement);
-					}
-				}
+				builder
 			}
 			AuthProtection::Optional => {
 				for name in &self.config.security_scheme_names {
-					let requirement = SecurityRequirement::new::<&str, [&str; 0], &str>(name, []);
-					builder = builder.security(requirement);
+					builder = builder
+						.security(SecurityRequirement::new::<&str, [&str; 0], &str>(name, []));
 				}
-				// Fall back to legacy metadata.security when no schemes are configured
-				if self.config.security_scheme_names.is_empty() {
-					for security_name in metadata.security {
-						let requirement =
-							SecurityRequirement::new::<&str, [&str; 0], &str>(security_name, []);
-						builder = builder.security(requirement);
-					}
-				}
-				// Add anonymous option (empty requirement = unauthenticated allowed)
-				builder = builder.security(SecurityRequirement::default());
+				builder.security(SecurityRequirement::default())
 			}
-			AuthProtection::None => {
-				// No security field: startup validation catches this case
-			}
+			AuthProtection::None => builder,
 		}
-
-		// Add x-guard extension when a guard description is available
-		if let Some(desc) = &metadata.guard_description {
-			let mut exts = Extensions::default();
-			exts.insert("x-guard".to_string(), serde_json::json!(desc));
-			builder = builder.extensions(Some(exts));
-		}
-
-		builder.build()
 	}
 
 	/// Extract path parameters from a path pattern
@@ -302,36 +212,23 @@ impl EndpointInspector {
 	/// - `{<uuid:user_id>}` → name="user_id", type="string", format="uuid"
 	/// - `{<int:id>}` → name="id", type="integer"
 	/// - `{<str:slug>}` → name="slug", type="string"
-	fn extract_path_parameters(&self, path: &str) -> Result<Vec<Parameter>, SchemaError> {
-		let mut parameters = Vec::new();
-
-		// Regex to match Django-style path parameters: {<type:name>}
-		let re = Regex::new(r"\{<([^:]+):([^>]+)>\}").unwrap();
-
-		for caps in re.captures_iter(path) {
-			let type_str = caps.get(1).unwrap().as_str();
-			let name = caps.get(2).unwrap().as_str();
-
-			let (schema_type, format) = self.django_type_to_openapi(type_str);
-
-			// Build schema based on type
-			let mut schema_builder = ObjectBuilder::new().schema_type(schema_type);
-			if let Some(fmt) = format {
-				schema_builder = schema_builder.format(Some(fmt));
-			}
-			let schema = Schema::Object(schema_builder.build());
-
-			let parameter = ParameterBuilder::new()
-				.name(name)
-				.parameter_in(ParameterIn::Path)
-				.required(utoipa::openapi::Required::True)
-				.schema(Some(schema))
-				.build();
-
-			parameters.push(parameter);
-		}
-
-		Ok(parameters)
+	fn extract_path_parameters(&self, path: &str) -> Vec<Parameter> {
+		DJANGO_PATH_PARAMETER
+			.captures_iter(path)
+			.map(|captures| {
+				let (schema_type, format) = self.django_type_to_openapi(&captures[1]);
+				let mut schema = ObjectBuilder::new().schema_type(schema_type);
+				if let Some(format) = format {
+					schema = schema.format(Some(format));
+				}
+				ParameterBuilder::new()
+					.name(&captures[2])
+					.parameter_in(ParameterIn::Path)
+					.required(utoipa::openapi::Required::True)
+					.schema(Some(Schema::Object(schema.build())))
+					.build()
+			})
+			.collect()
 	}
 
 	/// Convert Django type specifier to OpenAPI type and format
@@ -346,23 +243,7 @@ impl EndpointInspector {
 		match django_type {
 			"uuid" => (Type::String, Some(SchemaFormat::Custom("uuid".to_string()))),
 			"int" => (Type::Integer, None),
-			"str" | "slug" | "path" => (Type::String, None),
-			_ => (Type::String, None), // Default to string
-		}
-	}
-
-	/// Generate a summary from endpoint metadata
-	fn generate_summary(&self, metadata: &EndpointMetadata) -> String {
-		if let Some(name) = metadata.name {
-			if self.config.include_function_names {
-				format!("{} ({})", name, metadata.function_name)
-			} else {
-				name.to_string()
-			}
-		} else if self.config.include_function_names {
-			metadata.function_name.to_string()
-		} else {
-			format!("{} endpoint", metadata.method)
+			_ => (Type::String, None),
 		}
 	}
 
@@ -373,30 +254,14 @@ impl EndpointInspector {
 	/// - `my_project::apps::profile::views::fetch_profile` → ["Profile"]
 	/// - `my_project::apps::dm::views::messages` → ["Dm"]
 	fn infer_tags(&self, module_path: &str) -> Vec<String> {
-		// Split module path by ::
 		let parts: Vec<&str> = module_path.split("::").collect();
-
-		// Look for pattern: *::apps::<app_name>::*
-		for (i, part) in parts.iter().enumerate() {
-			if *part == "apps" && i + 1 < parts.len() {
-				let app_name = parts[i + 1];
-				// Capitalize first letter
-				let tag = app_name
-					.chars()
-					.enumerate()
-					.map(|(idx, c)| {
-						if idx == 0 {
-							c.to_uppercase().collect::<String>()
-						} else {
-							c.to_string()
-						}
-					})
-					.collect::<String>();
-				return vec![tag];
+		for (index, part) in parts.iter().enumerate() {
+			if *part == "apps"
+				&& let Some(app_name) = parts.get(index + 1)
+			{
+				return vec![capitalize_first(app_name)];
 			}
 		}
-
-		// Fallback to default tag
 		vec![self.config.default_tag.clone()]
 	}
 }
@@ -407,603 +272,445 @@ impl Default for EndpointInspector {
 	}
 }
 
+/// Returns the inferred `operationId` of an endpoint.
+///
+/// This is the fully resolved route name, including mounted namespaces, or
+/// the handler function name for an unnamed route.
+pub(crate) fn inferred_operation_id(endpoint: &ResolvedEndpoint) -> &str {
+	endpoint.name.as_deref().unwrap_or(&endpoint.function_name)
+}
+
+/// Returns the inferred summary of an endpoint.
+///
+/// Takes the route name without its namespaces, or the function name, splits
+/// it on `_` and `-`, and uppercases the first letter of each word. The rest
+/// of each word is kept, so acronyms survive: `get_HTTP_status` becomes
+/// `Get HTTP Status`.
+fn inferred_summary(endpoint: &ResolvedEndpoint) -> String {
+	let source = endpoint
+		.name
+		.as_deref()
+		.and_then(|name| name.rsplit(':').next())
+		.unwrap_or(&endpoint.function_name);
+	source
+		.split(['_', '-'])
+		.filter(|word| !word.is_empty())
+		.map(capitalize_first)
+		.collect::<Vec<_>>()
+		.join(" ")
+}
+
+fn capitalize_first(word: &str) -> String {
+	let mut chars = word.chars();
+	match chars.next() {
+		Some(first) => first.to_uppercase().chain(chars).collect(),
+		None => String::new(),
+	}
+}
+
+fn http_method(method: &str) -> Result<HttpMethod, SchemaError> {
+	match method {
+		"GET" => Ok(HttpMethod::Get),
+		"POST" => Ok(HttpMethod::Post),
+		"PUT" => Ok(HttpMethod::Put),
+		"PATCH" => Ok(HttpMethod::Patch),
+		"DELETE" => Ok(HttpMethod::Delete),
+		"HEAD" => Ok(HttpMethod::Head),
+		"OPTIONS" => Ok(HttpMethod::Options),
+		"TRACE" => Ok(HttpMethod::Trace),
+		_ => Err(SchemaError::InspectorError(format!(
+			"Unsupported HTTP method: {method}"
+		))),
+	}
+}
+
+/// Schema documented for a request body type without `ToSchema`.
+fn placeholder_schema(type_name: &str) -> Schema {
+	let short_name = MODULE_PATH.replace_all(type_name, "");
+	Schema::Object(
+		ObjectBuilder::new()
+			.description(Some(format!("Request body for {short_name}")))
+			.build(),
+	)
+}
+
 #[cfg(test)]
 mod tests {
 	use super::*;
-	use crate::openapi::schema_registration::SchemaRegistration;
-	use reinhardt_core::endpoint::AuthProtection;
-	use utoipa::openapi::schema::ObjectBuilder;
+	use crate::openapi::ToSchema;
+	use reinhardt_core::endpoint::EndpointDocs;
+	use rstest::rstest;
 
-	// Register a test schema for qualified-path lookup verification.
-	// This will be present in the global registry under "QualifiedPathTestSchema".
-	inventory::submit! {
-		SchemaRegistration {
-			name: "QualifiedPathTestSchema",
-			generator: || {
-				Schema::Object(
-					ObjectBuilder::new()
-						.schema_type(utoipa::openapi::schema::Type::Object)
-						.title(Some("QualifiedPathTestSchema"))
-						.description(Some("Test schema for qualified path lookup"))
-						.property(
-							"test_field",
-							Schema::Object(
-								ObjectBuilder::new()
-									.schema_type(utoipa::openapi::schema::Type::String)
-									.build(),
-							),
-						)
-						.required("test_field")
-						.build(),
-				)
-			},
-		}
-	}
+	mod first {
+		use utoipa::openapi::schema::{ObjectBuilder, Schema};
 
-	#[test]
-	fn test_normalize_path() {
-		let inspector = EndpointInspector::new();
+		pub(super) struct Payload;
 
-		assert_eq!(
-			inspector.normalize_path("/users/{<uuid:user_id>}/"),
-			"/users/{user_id}/"
-		);
-		assert_eq!(
-			inspector.normalize_path("/posts/{<int:id>}/"),
-			"/posts/{id}/"
-		);
-		assert_eq!(
-			inspector.normalize_path("/articles/{<str:slug>}/"),
-			"/articles/{slug}/"
-		);
-	}
-
-	#[test]
-	fn test_django_type_to_openapi() {
-		let inspector = EndpointInspector::new();
-
-		let (uuid_type, uuid_format) = inspector.django_type_to_openapi("uuid");
-		assert!(matches!(uuid_type, Type::String));
-		assert!(matches!(uuid_format, Some(SchemaFormat::Custom(_))));
-
-		let (int_type, int_format) = inspector.django_type_to_openapi("int");
-		assert!(matches!(int_type, Type::Integer));
-		assert!(int_format.is_none());
-
-		let (str_type, str_format) = inspector.django_type_to_openapi("str");
-		assert!(matches!(str_type, Type::String));
-		assert!(str_format.is_none());
-	}
-
-	#[test]
-	fn test_infer_tags() {
-		let inspector = EndpointInspector::new();
-
-		assert_eq!(
-			inspector.infer_tags("my_project::apps::auth::views::register"),
-			vec!["Auth".to_string()]
-		);
-		assert_eq!(
-			inspector.infer_tags("my_project::apps::profile::views::fetch_profile"),
-			vec!["Profile".to_string()]
-		);
-		assert_eq!(
-			inspector.infer_tags("my_project::some_module::function"),
-			vec!["Default".to_string()]
-		);
-	}
-
-	#[test]
-	fn test_create_request_body_for_post() {
-		let inspector = EndpointInspector::new();
-
-		let metadata = EndpointMetadata {
-			path: "/api/users",
-			method: "POST",
-			name: Some("create_user"),
-			function_name: "create_user",
-			module_path: "users::views",
-			request_body_type: Some("CreateUserRequest"),
-			request_content_type: Some("application/json"),
-			responses: &[],
-			headers: &[],
-			security: &[],
-			auth_protection: AuthProtection::None,
-			guard_description: None,
-		};
-
-		let request_body = inspector.create_request_body(&metadata);
-		assert!(request_body.is_some());
-
-		let rb = request_body.unwrap();
-		assert!(rb.required.is_some());
-		assert!(matches!(
-			rb.required.unwrap(),
-			utoipa::openapi::Required::True
-		));
-		assert!(rb.content.contains_key("application/json"));
-	}
-
-	#[test]
-	fn test_create_request_body_for_get() {
-		let inspector = EndpointInspector::new();
-
-		let metadata = EndpointMetadata {
-			path: "/api/users",
-			method: "GET",
-			name: Some("list_users"),
-			function_name: "list_users",
-			module_path: "users::views",
-			request_body_type: None,
-			request_content_type: None,
-			responses: &[],
-			headers: &[],
-			security: &[],
-			auth_protection: AuthProtection::None,
-			guard_description: None,
-		};
-
-		let request_body = inspector.create_request_body(&metadata);
-		assert!(request_body.is_none());
-	}
-
-	#[test]
-	fn test_create_request_body_for_form() {
-		let inspector = EndpointInspector::new();
-
-		let metadata = EndpointMetadata {
-			path: "/api/login",
-			method: "POST",
-			name: Some("login"),
-			function_name: "login",
-			module_path: "auth::views",
-			request_body_type: Some("LoginForm"),
-			request_content_type: Some("application/x-www-form-urlencoded"),
-			responses: &[],
-			headers: &[],
-			security: &[],
-			auth_protection: AuthProtection::None,
-			guard_description: None,
-		};
-
-		let request_body = inspector.create_request_body(&metadata);
-		assert!(request_body.is_some());
-
-		let rb = request_body.unwrap();
-		assert!(rb.content.contains_key("application/x-www-form-urlencoded"));
-	}
-
-	#[test]
-	fn test_create_request_body_fallback_when_type_not_in_registry() {
-		// Arrange
-		let inspector = EndpointInspector::new();
-
-		// Use a type name that is guaranteed to not exist in the global schema registry
-		let metadata = EndpointMetadata {
-			path: "/api/nonexistent",
-			method: "POST",
-			name: Some("create_nonexistent"),
-			function_name: "create_nonexistent",
-			module_path: "nonexistent::views",
-			request_body_type: Some("NonExistentType"),
-			request_content_type: Some("application/json"),
-			responses: &[],
-			headers: &[],
-			security: &[],
-			auth_protection: AuthProtection::None,
-			guard_description: None,
-		};
-
-		// Act
-		let request_body = inspector.create_request_body(&metadata);
-
-		// Assert: fallback schema is returned (not None)
-		assert!(
-			request_body.is_some(),
-			"Should return a request body even for unregistered types"
-		);
-
-		let rb = request_body.unwrap();
-		assert!(
-			rb.content.contains_key("application/json"),
-			"Fallback request body should have application/json content"
-		);
-
-		// Verify fallback schema has a description mentioning the type name
-		let content = rb.content.get("application/json").unwrap();
-		assert!(
-			content.schema.is_some(),
-			"Fallback content should have a schema"
-		);
-
-		if let Some(utoipa::openapi::RefOr::T(schema)) = &content.schema {
-			if let utoipa::openapi::schema::Schema::Object(obj) = schema {
-				let description = obj.description.as_deref().unwrap_or("");
-				assert!(
-					description.contains("NonExistentType"),
-					"Fallback schema description should mention the type name, got: {}",
-					description
-				);
-			} else {
-				panic!("Fallback schema should be an Object schema");
+		impl crate::openapi::ToSchema for Payload {
+			fn schema() -> Schema {
+				Schema::Object(ObjectBuilder::new().title(Some("first")).build())
 			}
-		} else {
-			panic!("Fallback schema should be a concrete schema (not a $ref)");
 		}
 	}
 
-	#[test]
-	fn test_metadata_method_to_http_method() {
-		let inspector = EndpointInspector::new();
+	mod second {
+		use utoipa::openapi::schema::{ObjectBuilder, Schema};
 
-		// Test valid methods
-		assert!(matches!(
-			inspector.metadata_method_to_http_method("GET"),
-			Ok(HttpMethod::Get)
-		));
-		assert!(matches!(
-			inspector.metadata_method_to_http_method("POST"),
-			Ok(HttpMethod::Post)
-		));
-		assert!(matches!(
-			inspector.metadata_method_to_http_method("PUT"),
-			Ok(HttpMethod::Put)
-		));
-		assert!(matches!(
-			inspector.metadata_method_to_http_method("PATCH"),
-			Ok(HttpMethod::Patch)
-		));
-		assert!(matches!(
-			inspector.metadata_method_to_http_method("DELETE"),
-			Ok(HttpMethod::Delete)
-		));
+		pub(super) struct Payload;
 
-		// Test invalid method
-		assert!(inspector.metadata_method_to_http_method("INVALID").is_err());
-	}
-
-	#[test]
-	fn test_normalize_type_name_simple() {
-		// Arrange / Act / Assert
-		assert_eq!(
-			normalize_type_name("CreateUserRequest"),
-			"CreateUserRequest"
-		);
-	}
-
-	#[test]
-	fn test_normalize_type_name_fully_qualified() {
-		// Arrange: fully-qualified path as produced by quote!().to_string()
-		// Act / Assert
-		assert_eq!(
-			normalize_type_name("crate :: models :: CreateUserRequest"),
-			"CreateUserRequest"
-		);
-	}
-
-	#[test]
-	fn test_normalize_type_name_compact_path() {
-		// Arrange: compact path without spaces around ::
-		// Act / Assert
-		assert_eq!(
-			normalize_type_name("crate::models::CreateUserRequest"),
-			"CreateUserRequest"
-		);
-	}
-
-	#[test]
-	fn test_normalize_type_name_single_segment_with_colons() {
-		// Arrange: path with only one :: separator
-		// Act / Assert
-		assert_eq!(normalize_type_name("models::LoginForm"), "LoginForm");
-	}
-
-	#[test]
-	fn test_normalize_type_name_empty_string() {
-		// Arrange / Act / Assert
-		assert_eq!(normalize_type_name(""), "");
-	}
-
-	#[test]
-	fn test_create_request_body_with_qualified_path_uses_registered_schema() {
-		// Arrange: verify the test schema is present in the global registry
-		let all_schemas = super::super::registry::get_all_schemas();
-		assert!(
-			all_schemas.contains_key("QualifiedPathTestSchema"),
-			"Test schema 'QualifiedPathTestSchema' should be registered in the global registry"
-		);
-
-		let inspector = EndpointInspector::new();
-
-		// Simulate a fully-qualified type path as produced by quote!()
-		let metadata = EndpointMetadata {
-			path: "/api/test",
-			method: "POST",
-			name: Some("test_endpoint"),
-			function_name: "test_endpoint",
-			module_path: "test::views",
-			request_body_type: Some("crate :: models :: QualifiedPathTestSchema"),
-			request_content_type: Some("application/json"),
-			responses: &[],
-			headers: &[],
-			security: &[],
-			auth_protection: AuthProtection::None,
-			guard_description: None,
-		};
-
-		// Act
-		let request_body = inspector.create_request_body(&metadata);
-
-		// Assert: should return a request body using the registered schema
-		assert!(
-			request_body.is_some(),
-			"Should return a request body even with fully-qualified type path"
-		);
-
-		let rb = request_body.unwrap();
-		assert!(rb.content.contains_key("application/json"));
-
-		// Verify the schema came from the registry (has title and properties),
-		// not the fallback (which only has a description)
-		let content = rb.content.get("application/json").unwrap();
-		match &content.schema {
-			Some(utoipa::openapi::RefOr::T(schema)) => match schema {
-				Schema::Object(obj) => {
-					// The registered schema has a title set
-					assert_eq!(
-						obj.title.as_deref(),
-						Some("QualifiedPathTestSchema"),
-						"Schema should come from the registry (has title), not the fallback"
-					);
-					// The registered schema has a 'test_field' property
-					assert!(
-						obj.properties.contains_key("test_field"),
-						"Schema should contain 'test_field' property from the registered schema"
-					);
-					// The registered schema has a specific description
-					assert_eq!(
-						obj.description.as_deref(),
-						Some("Test schema for qualified path lookup"),
-						"Schema description should match the registered schema"
-					);
-				}
-				_ => panic!("Expected Object schema from registry, got non-Object variant"),
-			},
-			Some(utoipa::openapi::RefOr::Ref(_)) => {
-				panic!("Expected concrete schema, got a $ref")
+		impl crate::openapi::ToSchema for Payload {
+			fn schema() -> Schema {
+				Schema::Object(ObjectBuilder::new().title(Some("second")).build())
 			}
-			None => panic!("Expected schema in content, got None"),
 		}
 	}
 
-	#[rstest::rstest]
-	#[case::public(AuthProtection::Public)]
-	fn test_create_operation_public_has_empty_security(#[case] protection: AuthProtection) {
-		// Arrange
-		let config = InspectorConfig {
-			security_scheme_names: vec!["bearer".to_string()],
-			..Default::default()
-		};
-		let inspector = EndpointInspector::with_config(config);
-		let metadata = EndpointMetadata {
-			path: "/api/public",
-			method: "GET",
-			name: Some("public_endpoint"),
-			function_name: "public_endpoint",
-			module_path: "app::views",
-			request_body_type: None,
-			request_content_type: None,
-			responses: &[],
-			headers: &[],
-			security: &[],
-			auth_protection: protection,
-			guard_description: None,
-		};
+	struct Undocumented;
 
-		// Act
-		let operation = inspector.create_operation(&metadata, vec![]);
-		let json = serde_json::to_value(&operation).unwrap();
+	static FIRST_DOCS: EndpointDocs = EndpointDocs {
+		request_body: Some(RequestBodyDocs {
+			content_type: "application/json",
+			schema: Some(crate::__reinhardt_endpoint_schema!(first::Payload)),
+		}),
+	};
 
-		// Assert: Public endpoints have an empty security entry (no auth required)
-		let security = json["security"].as_array();
-		assert!(
-			security.is_some(),
-			"Public endpoint should have a security field"
-		);
-		assert_eq!(
-			security.unwrap().len(),
-			1,
-			"Public endpoint should have exactly one security entry"
-		);
-		assert!(
-			security.unwrap()[0].as_object().unwrap().is_empty(),
-			"Public endpoint security entry should be empty object"
-		);
-	}
+	static SECOND_DOCS: EndpointDocs = EndpointDocs {
+		request_body: Some(RequestBodyDocs {
+			content_type: "application/json",
+			schema: Some(crate::__reinhardt_endpoint_schema!(second::Payload)),
+		}),
+	};
 
-	#[rstest::rstest]
-	#[case::protected(AuthProtection::Protected)]
-	fn test_create_operation_protected_lists_all_schemes(#[case] protection: AuthProtection) {
-		// Arrange
-		let config = InspectorConfig {
-			security_scheme_names: vec!["bearer".to_string(), "cookie".to_string()],
-			..Default::default()
-		};
-		let inspector = EndpointInspector::with_config(config);
-		let metadata = EndpointMetadata {
-			path: "/api/protected",
-			method: "GET",
-			name: Some("protected_endpoint"),
-			function_name: "protected_endpoint",
-			module_path: "app::views",
-			request_body_type: None,
-			request_content_type: None,
-			responses: &[],
-			headers: &[],
-			security: &[],
-			auth_protection: protection,
-			guard_description: None,
-		};
+	static UNDOCUMENTED_DOCS: EndpointDocs = EndpointDocs {
+		request_body: Some(RequestBodyDocs {
+			content_type: "application/x-www-form-urlencoded",
+			schema: Some(crate::__reinhardt_endpoint_schema!(Vec<Undocumented>)),
+		}),
+	};
 
-		// Act
-		let operation = inspector.create_operation(&metadata, vec![]);
-		let json = serde_json::to_value(&operation).unwrap();
+	static MULTIPART_DOCS: EndpointDocs = EndpointDocs {
+		request_body: Some(RequestBodyDocs {
+			content_type: "multipart/form-data",
+			schema: None,
+		}),
+	};
 
-		// Assert: Protected endpoints list all configured security schemes
-		let security = json["security"]
-			.as_array()
-			.expect("security field should be present");
-		assert_eq!(
-			security.len(),
-			2,
-			"Protected endpoint should list both schemes"
-		);
-		assert!(
-			security[0].as_object().unwrap().contains_key("bearer"),
-			"First security entry should be bearer"
-		);
-		assert!(
-			security[1].as_object().unwrap().contains_key("cookie"),
-			"Second security entry should be cookie"
-		);
-	}
-
-	#[rstest::rstest]
-	#[case::optional(AuthProtection::Optional)]
-	fn test_create_operation_optional_includes_anonymous(#[case] protection: AuthProtection) {
-		// Arrange
-		let config = InspectorConfig {
-			security_scheme_names: vec!["bearer".to_string()],
-			..Default::default()
-		};
-		let inspector = EndpointInspector::with_config(config);
-		let metadata = EndpointMetadata {
-			path: "/api/optional",
-			method: "GET",
-			name: Some("optional_endpoint"),
-			function_name: "optional_endpoint",
-			module_path: "app::views",
-			request_body_type: None,
-			request_content_type: None,
-			responses: &[],
-			headers: &[],
-			security: &[],
-			auth_protection: protection,
-			guard_description: None,
-		};
-
-		// Act
-		let operation = inspector.create_operation(&metadata, vec![]);
-		let json = serde_json::to_value(&operation).unwrap();
-
-		// Assert: Optional endpoints list schemes + empty object (anonymous allowed)
-		let security = json["security"]
-			.as_array()
-			.expect("security field should be present");
-		assert_eq!(
-			security.len(),
-			2,
-			"Optional endpoint should have scheme + anonymous entry"
-		);
-		assert!(
-			security[0].as_object().unwrap().contains_key("bearer"),
-			"First entry should be the bearer scheme"
-		);
-		assert!(
-			security[1].as_object().unwrap().is_empty(),
-			"Second entry should be empty (anonymous option)"
-		);
-	}
-
-	#[rstest::rstest]
-	#[case::none(AuthProtection::None)]
-	fn test_create_operation_none_has_no_security_field(#[case] protection: AuthProtection) {
-		// Arrange
-		let inspector = EndpointInspector::new();
-		let metadata = EndpointMetadata {
-			path: "/api/unguarded",
-			method: "GET",
-			name: Some("unguarded"),
-			function_name: "unguarded",
-			module_path: "app::views",
-			request_body_type: None,
-			request_content_type: None,
-			responses: &[],
-			headers: &[],
-			security: &[],
-			auth_protection: protection,
-			guard_description: None,
-		};
-
-		// Act
-		let operation = inspector.create_operation(&metadata, vec![]);
-		let json = serde_json::to_value(&operation).unwrap();
-
-		// Assert: None protection produces no security field
-		assert!(
-			json["security"].is_null(),
-			"None protection should not add a security field"
-		);
-	}
-
-	#[rstest::rstest]
-	fn test_create_operation_guard_description_adds_x_guard_extension() {
-		// Arrange
-		let inspector = EndpointInspector::new();
-		let metadata = EndpointMetadata {
-			path: "/api/guarded",
-			method: "GET",
-			name: Some("guarded"),
-			function_name: "guarded",
-			module_path: "app::views",
-			request_body_type: None,
-			request_content_type: None,
-			responses: &[],
-			headers: &[],
-			security: &[],
-			auth_protection: AuthProtection::Protected,
-			guard_description: Some("HasPerm(read:items)"),
-		};
-
-		// Act
-		let operation = inspector.create_operation(&metadata, vec![]);
-		let json = serde_json::to_value(&operation).unwrap();
-
-		// Assert: x-guard extension is set to the guard description
-		assert_eq!(
-			json["x-guard"].as_str(),
-			Some("HasPerm(read:items)"),
-			"x-guard extension should contain the guard description"
-		);
-	}
-
-	#[rstest::rstest]
-	fn test_create_operation_no_guard_description_no_x_guard_extension() {
-		// Arrange
-		let inspector = EndpointInspector::new();
-		let metadata = EndpointMetadata {
-			path: "/api/no-guard",
-			method: "GET",
-			name: Some("no_guard"),
-			function_name: "no_guard",
-			module_path: "app::views",
-			request_body_type: None,
-			request_content_type: None,
-			responses: &[],
-			headers: &[],
-			security: &[],
+	fn endpoint(
+		method: &str,
+		name: Option<&str>,
+		function_name: &str,
+		docs: &'static EndpointDocs,
+	) -> ResolvedEndpoint {
+		ResolvedEndpoint {
+			handler_identity: format!("app::views::{function_name}"),
+			method: method.to_string(),
+			resolved_path: "/api/items/".to_string(),
+			name: name.map(str::to_string),
 			auth_protection: AuthProtection::Public,
 			guard_description: None,
-		};
+			module_path: "app::views".to_string(),
+			function_name: function_name.to_string(),
+			docs: Some(docs),
+		}
+	}
+
+	fn request_body_schema(
+		operation: &InspectedOperation,
+		content_type: &str,
+	) -> Option<serde_json::Value> {
+		let request_body = operation.operation.request_body.as_ref()?;
+		let schema = request_body.content.get(content_type)?.schema.as_ref()?;
+		Some(serde_json::to_value(schema).unwrap())
+	}
+
+	fn json(value: impl serde::Serialize) -> serde_json::Value {
+		serde_json::to_value(value).unwrap()
+	}
+
+	#[rstest]
+	#[case::uuid("/users/{<uuid:user_id>}/", "/users/{user_id}/")]
+	#[case::int("/posts/{<int:id>}/", "/posts/{id}/")]
+	#[case::str("/articles/{<str:slug>}/", "/articles/{slug}/")]
+	#[case::plain("/articles/{slug}/", "/articles/{slug}/")]
+	fn normalize_path_converts_django_parameters(#[case] path: &str, #[case] expected: &str) {
+		// Arrange
+		let inspector = EndpointInspector::new();
 
 		// Act
-		let operation = inspector.create_operation(&metadata, vec![]);
-		let json = serde_json::to_value(&operation).unwrap();
+		let normalized = inspector.normalize_path(path);
 
-		// Assert: no x-guard extension when guard_description is None
-		assert!(
-			json["x-guard"].is_null(),
-			"No guard_description should produce no x-guard extension"
+		// Assert
+		assert_eq!(normalized, expected);
+	}
+
+	#[rstest]
+	#[case::uuid("uuid", Type::String, Some(SchemaFormat::Custom("uuid".to_string())))]
+	#[case::int("int", Type::Integer, None)]
+	#[case::str("str", Type::String, None)]
+	#[case::unknown("other", Type::String, None)]
+	fn django_type_maps_to_openapi_type(
+		#[case] django_type: &str,
+		#[case] expected_type: Type,
+		#[case] expected_format: Option<SchemaFormat>,
+	) {
+		// Arrange
+		let inspector = EndpointInspector::new();
+
+		// Act
+		let (schema_type, format) = inspector.django_type_to_openapi(django_type);
+
+		// Assert
+		assert_eq!(json(schema_type), json(expected_type));
+		assert_eq!(json(format), json(expected_format));
+	}
+
+	#[rstest]
+	#[case::auth("my_project::apps::auth::views::register", "Auth")]
+	#[case::profile("my_project::apps::profile::views::fetch_profile", "Profile")]
+	#[case::fallback("my_project::some_module::function", "Default")]
+	fn infer_tags_uses_app_module(#[case] module_path: &str, #[case] expected: &str) {
+		// Arrange
+		let inspector = EndpointInspector::new();
+
+		// Act
+		let tags = inspector.infer_tags(module_path);
+
+		// Assert
+		assert_eq!(tags, vec![expected.to_string()]);
+	}
+
+	#[rstest]
+	#[case::function_name(None, "channel_message_create", "Channel Message Create")]
+	#[case::keeps_acronyms(None, "get_HTTP_status", "Get HTTP Status")]
+	#[case::unqualified_name(
+		Some("api:threads:channel-message-create"),
+		"create",
+		"Channel Message Create"
+	)]
+	#[case::unnamespaced_name(Some("list_items"), "handler", "List Items")]
+	#[case::skips_empty_words(None, "_private__handler", "Private Handler")]
+	fn summary_is_title_case_of_name(
+		#[case] name: Option<&str>,
+		#[case] function_name: &str,
+		#[case] expected: &str,
+	) {
+		// Arrange
+		let endpoint = endpoint("GET", name, function_name, &EndpointDocs::EMPTY);
+
+		// Act
+		let summary = inferred_summary(&endpoint);
+
+		// Assert
+		assert_eq!(summary, expected);
+	}
+
+	#[rstest]
+	#[case::qualified_name(
+		Some("api:threads:channel-message-create"),
+		"create",
+		"api:threads:channel-message-create"
+	)]
+	#[case::function_name(None, "list_items", "list_items")]
+	fn operation_id_is_resolved_name_or_function_name(
+		#[case] name: Option<&str>,
+		#[case] function_name: &str,
+		#[case] expected: &str,
+	) {
+		// Arrange
+		let endpoint = endpoint("GET", name, function_name, &EndpointDocs::EMPTY);
+
+		// Act
+		let operation_id = inferred_operation_id(&endpoint);
+
+		// Assert
+		assert_eq!(operation_id, expected);
+	}
+
+	#[rstest]
+	fn request_body_schemas_resolve_by_type() {
+		// Arrange
+		let inspector = EndpointInspector::new();
+		let first = endpoint("POST", None, "create_first", &FIRST_DOCS);
+		let second = endpoint("PUT", None, "update_second", &SECOND_DOCS);
+
+		// Act
+		let first = inspector.inspect(&first, "create_first").unwrap();
+		let second = inspector.inspect(&second, "update_second").unwrap();
+
+		// Assert
+		assert_eq!(
+			request_body_schema(&first, "application/json"),
+			Some(json(first::Payload::schema()))
 		);
+		assert_eq!(
+			request_body_schema(&second, "application/json"),
+			Some(json(second::Payload::schema()))
+		);
+		assert_eq!(first.missing_schema, None);
+		assert_eq!(second.missing_schema, None);
+	}
+
+	#[rstest]
+	fn request_body_without_to_schema_uses_placeholder() {
+		// Arrange
+		let inspector = EndpointInspector::new();
+		let endpoint = endpoint("POST", None, "submit", &UNDOCUMENTED_DOCS);
+
+		// Act
+		let operation = inspector.inspect(&endpoint, "submit").unwrap();
+
+		// Assert
+		assert_eq!(
+			operation.missing_schema,
+			Some(
+				"alloc::vec::Vec<reinhardt_rest::openapi::endpoint_inspector::tests::Undocumented>"
+			)
+		);
+		assert_eq!(
+			request_body_schema(&operation, "application/x-www-form-urlencoded"),
+			Some(serde_json::json!({
+				"type": "object",
+				"description": "Request body for Vec<Undocumented>"
+			}))
+		);
+	}
+
+	#[rstest]
+	fn multipart_request_body_has_no_schema() {
+		// Arrange
+		let inspector = EndpointInspector::new();
+		let endpoint = endpoint("POST", None, "upload", &MULTIPART_DOCS);
+
+		// Act
+		let operation = inspector.inspect(&endpoint, "upload").unwrap();
+
+		// Assert
+		let request_body = operation.operation.request_body.as_ref().unwrap();
+		assert_eq!(
+			request_body
+				.content
+				.get("multipart/form-data")
+				.map(|content| content.schema.is_none()),
+			Some(true)
+		);
+		assert_eq!(operation.missing_schema, None);
+	}
+
+	#[rstest]
+	#[case::get("GET")]
+	#[case::delete("DELETE")]
+	fn bodyless_methods_have_no_request_body(#[case] method: &str) {
+		// Arrange
+		let inspector = EndpointInspector::new();
+		let endpoint = endpoint(method, None, "read", &FIRST_DOCS);
+
+		// Act
+		let operation = inspector.inspect(&endpoint, "read").unwrap();
+
+		// Assert
+		assert!(operation.operation.request_body.is_none());
+		assert_eq!(operation.missing_schema, None);
+	}
+
+	#[rstest]
+	fn django_path_parameters_are_documented() {
+		// Arrange
+		let inspector = EndpointInspector::new();
+		let mut endpoint = endpoint("GET", None, "detail", &EndpointDocs::EMPTY);
+		endpoint.resolved_path = "/api/users/{<uuid:user_id>}/".to_string();
+
+		// Act
+		let operation = inspector.inspect(&endpoint, "detail").unwrap();
+
+		// Assert
+		assert_eq!(operation.path, "/api/users/{user_id}/");
+		let parameters = operation.operation.parameters.unwrap();
+		assert_eq!(parameters.len(), 1);
+		assert_eq!(parameters[0].name, "user_id");
+		assert_eq!(json(&parameters[0].parameter_in), serde_json::json!("path"));
+	}
+
+	#[rstest]
+	#[case::get("GET", HttpMethod::Get)]
+	#[case::post("POST", HttpMethod::Post)]
+	#[case::put("PUT", HttpMethod::Put)]
+	#[case::patch("PATCH", HttpMethod::Patch)]
+	#[case::delete("DELETE", HttpMethod::Delete)]
+	#[case::head("HEAD", HttpMethod::Head)]
+	#[case::options("OPTIONS", HttpMethod::Options)]
+	#[case::trace("TRACE", HttpMethod::Trace)]
+	fn http_method_maps_known_methods(#[case] method: &str, #[case] expected: HttpMethod) {
+		// Act
+		let mapped = http_method(method).unwrap();
+
+		// Assert
+		assert_eq!(json(mapped), json(expected));
+	}
+
+	#[rstest]
+	fn http_method_rejects_unknown_method() {
+		// Act
+		let error = http_method("CONNECT").err().map(|error| error.to_string());
+
+		// Assert
+		assert_eq!(
+			error.as_deref(),
+			Some("Inspector error: Unsupported HTTP method: CONNECT")
+		);
+	}
+
+	#[rstest]
+	#[case::public(AuthProtection::Public, vec!["bearer"], serde_json::json!([{}]))]
+	#[case::protected(
+		AuthProtection::Protected,
+		vec!["bearer", "cookie"],
+		serde_json::json!([{"bearer": []}, {"cookie": []}])
+	)]
+	#[case::optional(
+		AuthProtection::Optional,
+		vec!["bearer"],
+		serde_json::json!([{"bearer": []}, {}])
+	)]
+	#[case::none(AuthProtection::None, vec!["bearer"], serde_json::Value::Null)]
+	fn security_follows_auth_protection(
+		#[case] protection: AuthProtection,
+		#[case] schemes: Vec<&str>,
+		#[case] expected: serde_json::Value,
+	) {
+		// Arrange
+		let config = InspectorConfig {
+			security_scheme_names: schemes.into_iter().map(str::to_string).collect(),
+			..Default::default()
+		};
+		let inspector = EndpointInspector::with_config(config);
+		let mut endpoint = endpoint("GET", None, "secured", &EndpointDocs::EMPTY);
+		endpoint.auth_protection = protection;
+
+		// Act
+		let operation = inspector.inspect(&endpoint, "secured").unwrap();
+		let json = serde_json::to_value(&operation.operation).unwrap();
+
+		// Assert
+		assert_eq!(json["security"], expected);
+	}
+
+	#[rstest]
+	#[case::guarded(Some("HasPerm(read:items)"), serde_json::json!("HasPerm(read:items)"))]
+	#[case::unguarded(None, serde_json::Value::Null)]
+	fn guard_description_sets_x_guard_extension(
+		#[case] guard: Option<&str>,
+		#[case] expected: serde_json::Value,
+	) {
+		// Arrange
+		let inspector = EndpointInspector::new();
+		let mut endpoint = endpoint("GET", None, "guarded", &EndpointDocs::EMPTY);
+		endpoint.guard_description = guard.map(str::to_string);
+
+		// Act
+		let operation = inspector.inspect(&endpoint, "guarded").unwrap();
+		let json = serde_json::to_value(&operation.operation).unwrap();
+
+		// Assert
+		assert_eq!(json["x-guard"], expected);
 	}
 }

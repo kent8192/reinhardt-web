@@ -6,6 +6,9 @@
 //! (`#[get]`, `#[post]`, etc.) implement to provide route metadata.
 
 pub mod auth_protection;
+pub mod docs;
+
+pub use docs::{EndpointDocs, RequestBodyDocs, TypeSchema};
 
 pub use auth_protection::{
 	AuthProtection, EndpointSecurityViolation, collect_endpoint_security_violations,
@@ -14,11 +17,15 @@ pub use auth_protection::{
 
 use hyper::Method;
 
-/// Endpoint metadata for OpenAPI generation
+/// Endpoint metadata declared by an HTTP method macro.
 ///
 /// This struct is automatically submitted to the global inventory
 /// by HTTP method decorator macros (`#[get]`, `#[post]`, etc.) at compile time.
 /// It can be collected at runtime using `inventory::iter::<EndpointMetadata>()`.
+///
+/// The inventory lists every compiled handler, whether or not it is mounted.
+/// The API document is generated from mounted routes instead, through
+/// [`EndpointInfo::docs`] and the router's route contracts.
 ///
 /// # Example
 ///
@@ -48,24 +55,6 @@ pub struct EndpointMetadata {
 	/// Module path where the handler is defined.
 	pub module_path: &'static str,
 
-	/// Type name of the request body (e.g., "CreateUserRequest")
-	/// Extracted from parameter extractors like `Json<T>`, `Form<T>`, `Body<T>`
-	pub request_body_type: Option<&'static str>,
-
-	/// Content-Type of the request body (e.g., "application/json", "application/x-www-form-urlencoded")
-	pub request_content_type: Option<&'static str>,
-
-	/// Additional response definitions beyond the default 200
-	/// Each entry: (status_code, description)
-	pub responses: &'static [EndpointResponse],
-
-	/// Response headers
-	/// Each entry: (header_name, description)
-	pub headers: &'static [EndpointHeader],
-
-	/// Security requirements (e.g., "bearer", "api_key")
-	pub security: &'static [&'static str],
-
 	/// Authentication protection level declared by route metadata.
 	pub auth_protection: AuthProtection,
 
@@ -92,24 +81,11 @@ pub struct ResolvedEndpoint {
 	pub module_path: String,
 	/// Handler function name, or a stable route fallback for erased handlers.
 	pub function_name: String,
-}
-
-/// A response definition for an endpoint
-#[derive(Debug, Clone, Copy)]
-pub struct EndpointResponse {
-	/// HTTP status code (e.g., 201, 404)
-	pub status: u16,
-	/// Description of the response
-	pub description: &'static str,
-}
-
-/// A response header definition for an endpoint
-#[derive(Debug, Clone, Copy)]
-pub struct EndpointHeader {
-	/// Header name (e.g., "X-Request-Id")
-	pub name: &'static str,
-	/// Description of the header
-	pub description: &'static str,
+	/// Operation documentation of an HTTP method macro handler.
+	///
+	/// `None` for routes registered from raw handlers, closures, views, and
+	/// ViewSets, which are served but not documented.
+	pub docs: Option<&'static EndpointDocs>,
 }
 
 // Register EndpointMetadata as a collectible type with inventory
@@ -173,5 +149,14 @@ pub trait EndpointInfo: Send + Sync {
 	/// Returns the endpoint guard description when one is declared.
 	fn guard_description() -> Option<&'static str> {
 		None
+	}
+
+	/// Returns the operation documentation for the API document.
+	///
+	/// HTTP method macros generate this from the handler signature. Route
+	/// registration copies it into the route contract, so only mounted
+	/// handlers are documented.
+	fn docs() -> &'static EndpointDocs {
+		&EndpointDocs::EMPTY
 	}
 }

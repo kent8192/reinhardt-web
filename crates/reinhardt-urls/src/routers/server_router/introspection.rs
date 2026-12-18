@@ -6,8 +6,12 @@
 use super::ServerRouter;
 #[cfg(feature = "viewsets")]
 use super::types::RouteContractMetadata;
-use super::types::{MiddlewareInfo, MountedRouteContract, RouteInfo, join_path};
+use super::types::{
+	DocumentedTopology, MiddlewareInfo, MountedRouteContract, RouteInfo, join_path,
+};
+use crate::routers::RouteTopologyError;
 use hyper::Method;
+use reinhardt_core::endpoint::ResolvedEndpoint;
 use std::borrow::Cow;
 
 fn introspection_route_name(name: &Option<String>) -> Option<String> {
@@ -225,6 +229,80 @@ impl ServerRouter {
 		self.collect_mounted_route_contracts(None, "", false)
 	}
 
+	/// Collect the operations this router documents and its OpenAPI document
+	/// configuration.
+	///
+	/// Only routes registered through [`Self::endpoint`] and its synchronous
+	/// variants are documented: their handlers were declared with an HTTP
+	/// method macro. Raw handlers, closures, views, and ViewSets are served
+	/// but left out. Operations keep registration order, paths are the
+	/// mounted paths, and names include the mounted namespaces.
+	///
+	/// # Errors
+	///
+	/// Returns [`RouteTopologyError::NestedOpenApiDocument`] when a router
+	/// mounted below this one declares an OpenAPI document with
+	/// [`Self::openapi_document`].
+	///
+	/// [`RouteTopologyError::NestedOpenApiDocument`]: crate::routers::RouteTopologyError::NestedOpenApiDocument
+	pub fn documented_topology(&self) -> Result<DocumentedTopology, RouteTopologyError> {
+		let mut operations = Vec::new();
+		self.collect_documented_operations(None, "", &mut operations)?;
+		Ok(DocumentedTopology {
+			document: self.openapi_document.clone().unwrap_or_default(),
+			operations,
+		})
+	}
+
+	fn collect_documented_operations(
+		&self,
+		parent_namespace: Option<&str>,
+		parent_prefix: &str,
+		operations: &mut Vec<ResolvedEndpoint>,
+	) -> Result<(), RouteTopologyError> {
+		let full_namespace = self.get_full_namespace(parent_namespace);
+		let current_prefix =
+			crate::routers::path_utils::join_prefix_path(parent_prefix, &self.prefix);
+
+		for route in &self.functions {
+			if route.metadata.docs.is_none() {
+				continue;
+			}
+			let contract = MountedRouteContract {
+				path: self.mounted_route_path(&current_prefix, &route.path),
+				method: route.method.clone(),
+				name: mounted_contract_name(&route.name, full_namespace.as_deref()),
+				metadata: route.metadata.clone(),
+			};
+			operations.push(contract.into_resolved_endpoint());
+		}
+
+		for child in &self.children {
+			if child.openapi_document.is_some() {
+				return Err(RouteTopologyError::NestedOpenApiDocument {
+					prefix: crate::routers::path_utils::join_prefix_path(
+						&current_prefix,
+						&child.prefix,
+					),
+				});
+			}
+			child.collect_documented_operations(
+				full_namespace.as_deref(),
+				&current_prefix,
+				operations,
+			)?;
+		}
+
+		Ok(())
+	}
+
+	/// Resolves a route path registered on this router to its mounted path.
+	fn mounted_route_path(&self, current_prefix: &str, route_path: &str) -> String {
+		let route_path = Self::strip_prefix_normalized(&self.prefix, route_path)
+			.unwrap_or(Cow::Borrowed(route_path));
+		crate::routers::path_utils::join_prefix_path(current_prefix, route_path.as_ref())
+	}
+
 	fn collect_mounted_route_contracts(
 		&self,
 		parent_namespace: Option<&str>,
@@ -243,11 +321,7 @@ impl ServerRouter {
 		let full_namespace = self.get_full_namespace(parent_namespace);
 		let current_prefix =
 			crate::routers::path_utils::join_prefix_path(parent_prefix, &self.prefix);
-		let mounted_path = |route_path: &str| {
-			let route_path = Self::strip_prefix_normalized(&self.prefix, route_path)
-				.unwrap_or(Cow::Borrowed(route_path));
-			crate::routers::path_utils::join_prefix_path(&current_prefix, route_path.as_ref())
-		};
+		let mounted_path = |route_path: &str| self.mounted_route_path(&current_prefix, route_path);
 		let mut contracts = Vec::new();
 
 		for route in &self.routes {
@@ -338,6 +412,7 @@ impl ServerRouter {
 				function_name: None,
 				authentication,
 				guard: None,
+				docs: None,
 			};
 			for (path, method, action, name) in [
 				(collection_path.clone(), Method::GET, "list", &list_name),

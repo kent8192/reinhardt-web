@@ -2536,6 +2536,7 @@ fn mounted_contract_uses_explicit_erased_handler_metadata() {
 			function_name: Some("OpaqueEndpoint".to_string()),
 			authentication: reinhardt_core::endpoint::AuthProtection::Public,
 			guard: None,
+			docs: None,
 		},
 	);
 
@@ -3188,6 +3189,7 @@ fn handler_for_method_preserves_unnamed_raw_contract() {
 				function_name: None,
 				authentication: reinhardt_core::endpoint::AuthProtection::None,
 				guard: None,
+				docs: None,
 			},
 		}]
 	);
@@ -3213,4 +3215,140 @@ async fn handler_for_method_invalidates_compiled_routes() {
 	// Assert
 	assert_eq!(response.status, hyper::StatusCode::OK);
 	assert_eq!(response.body, bytes::Bytes::from_static(b"added"));
+}
+
+/// Summarizes a documented operation for comparison; `ResolvedEndpoint`
+/// carries function pointers and has no `PartialEq`.
+fn documented_operation_summary(
+	operation: &reinhardt_core::endpoint::ResolvedEndpoint,
+) -> (String, String, Option<String>, String, String, String, bool) {
+	(
+		operation.method.clone(),
+		operation.resolved_path.clone(),
+		operation.name.clone(),
+		operation.handler_identity.clone(),
+		operation.module_path.clone(),
+		operation.function_name.clone(),
+		operation
+			.docs
+			.is_some_and(|docs| std::ptr::eq(docs, ProtectedEndpoint::docs())),
+	)
+}
+
+#[rstest]
+fn documented_topology_lists_only_mounted_endpoint_operations() {
+	// Arrange
+	let api = ServerRouter::new()
+		.with_namespace("api")
+		.endpoint(|| ProtectedEndpoint)
+		.handler_for_method("/raw", Method::GET, MethodRouteHandler("raw"))
+		.view("/class", ContractClassView);
+	#[cfg(feature = "viewsets")]
+	let api = api.viewset("contracts", ContractViewSet);
+	let router = ServerRouter::new().mount("/api/", api);
+
+	// Act
+	let topology = router.documented_topology().unwrap();
+
+	// Assert
+	assert_eq!(
+		topology
+			.operations
+			.iter()
+			.map(documented_operation_summary)
+			.collect::<Vec<_>>(),
+		vec![(
+			"GET".to_string(),
+			"/api/items".to_string(),
+			Some("api:protected-items".to_string()),
+			"tests::ProtectedEndpoint".to_string(),
+			"tests".to_string(),
+			"ProtectedEndpoint".to_string(),
+			true,
+		)]
+	);
+	assert_eq!(
+		topology.operations[0].auth_protection,
+		reinhardt_core::endpoint::AuthProtection::Protected
+	);
+	assert_eq!(
+		topology.operations[0].guard_description.as_deref(),
+		Some("role=admin")
+	);
+}
+
+#[rstest]
+#[case::declared(
+	Some(reinhardt_core::openapi_document::OpenApiDocument::new().require_schemas()),
+	true
+)]
+#[case::default(None, false)]
+fn documented_topology_reads_root_document(
+	#[case] document: Option<reinhardt_core::openapi_document::OpenApiDocument>,
+	#[case] requires_schemas: bool,
+) {
+	// Arrange
+	let mut router = ServerRouter::new().endpoint(|| ProtectedEndpoint);
+	if let Some(document) = document {
+		router = router.openapi_document(document);
+	}
+
+	// Act
+	let topology = router.documented_topology().unwrap();
+
+	// Assert
+	assert_eq!(topology.document.requires_schemas(), requires_schemas);
+}
+
+#[rstest]
+#[case::mounted_child(
+	ServerRouter::new().mount(
+		"/v1/",
+		ServerRouter::new().openapi_document(reinhardt_core::openapi_document::OpenApiDocument::new()),
+	),
+	"/v1/"
+)]
+#[case::grandchild(
+	ServerRouter::new().mount(
+		"/api/",
+		ServerRouter::new().mount(
+			"/v1/",
+			ServerRouter::new()
+				.openapi_document(reinhardt_core::openapi_document::OpenApiDocument::new()),
+		),
+	),
+	"/api/v1/"
+)]
+fn documented_topology_rejects_document_on_mounted_router(
+	#[case] router: ServerRouter,
+	#[case] prefix: &str,
+) {
+	// Act
+	let error = router.documented_topology().err();
+
+	// Assert
+	assert_eq!(
+		error,
+		Some(crate::routers::RouteTopologyError::NestedOpenApiDocument {
+			prefix: prefix.to_string(),
+		})
+	);
+}
+
+#[rstest]
+fn endpoint_registration_records_endpoint_docs() {
+	// Arrange
+	let router = ServerRouter::new().endpoint(|| ProtectedEndpoint);
+
+	// Act
+	let contracts = router.get_mounted_route_contracts().unwrap();
+
+	// Assert
+	assert_eq!(contracts.len(), 1);
+	assert!(
+		contracts[0]
+			.metadata
+			.docs
+			.is_some_and(|docs| std::ptr::eq(docs, ProtectedEndpoint::docs()))
+	);
 }

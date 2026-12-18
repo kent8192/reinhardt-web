@@ -44,6 +44,8 @@ core-only derives do not emit its implementation or named cleaned payload type.
 | `use_websocket_subscription` | Retains an inert guard for local scope cleanup without external registration or I/O. | Owns typed event delivery until scope disposal. |
 | `use_websocket_json_subscription` | Retains an inert guard for local scope cleanup without external registration or I/O. | Owns JSON event delivery until scope disposal. |
 | `UnifiedRouter::client` | Type-checks and drops the closure without invoking it. | Invokes the closure and stores client routes. |
+| `UnifiedRouter::openapi_document` / `ServerRouter::openapi_document` | Stores the OpenAPI document configuration on the server router. | Drops the configuration; WASM builds register no server routes. |
+| `OpenApiDocument` | Configures the document generated from the mounted routes. | Constructs the same value so shared router builders type-check. |
 | `FormPageSource` | Builds the page structure and remains inert with respect to browser submission. | Builds the page structure with the existing control-binding and mutation lifecycle. |
 | `#[url_patterns]` | When `cfg(server)` is enabled, retains the complete `.server(...)` configuration and its native handler references; otherwise uses the inert/erased arm. | Erases the complete `.server(...)` argument before browser-WASM name resolution while preserving the shared builder chain. |
 | `RouterHandle::current_path` / `RouterHandle::current_route_name` | No launcher installs an SPA router, so both return `Err(NavigateError::RouterNotInstalled)` without side effects. | Return the installed router's reactive path and route-name signals, which update on every committed navigation. |

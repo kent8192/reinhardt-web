@@ -77,7 +77,9 @@ pub use self::global::{
 	register_di_registrations, register_router, register_router_arc, take_di_registrations,
 };
 pub use self::matching::{extract_params, path_matches};
-pub use self::types::{MiddlewareInfo, MountedRouteContract, RouteContractMetadata, RouteInfo};
+pub use self::types::{
+	DocumentedTopology, MiddlewareInfo, MountedRouteContract, RouteContractMetadata, RouteInfo,
+};
 
 /// Unified router with hierarchical routing support
 ///
@@ -202,4 +204,10 @@ pub struct ServerRouter {
 	/// the `Handler` impl. The setter is not propagated to child routers mounted
 	/// with `mount`; set the handler on the router that serves the request.
 	pub(crate) exception_handler: Option<Arc<dyn ExceptionHandler>>,
+
+	/// Configuration of the generated OpenAPI document.
+	///
+	/// Set through [`ServerRouter::openapi_document`] on the root router.
+	/// A mounted child that declares one makes document generation fail.
+	pub(crate) openapi_document: Option<reinhardt_core::openapi_document::OpenApiDocument>,
 }

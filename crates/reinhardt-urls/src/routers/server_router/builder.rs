@@ -96,7 +96,33 @@ impl ServerRouter {
 			reverser: UrlReverser::new(),
 			compiled_routes: OnceLock::new(),
 			exception_handler: None,
+			openapi_document: None,
 		}
+	}
+
+	/// Declares the configuration of the generated OpenAPI document.
+	///
+	/// Declare it on the root router: the document generators read it from
+	/// the router they document. A router mounted below the root that
+	/// declares one makes [`ServerRouter::documented_topology`] fail.
+	///
+	/// # Examples
+	///
+	/// ```
+	/// use reinhardt_core::openapi_document::OpenApiDocument;
+	/// use reinhardt_urls::routers::ServerRouter;
+	///
+	/// let router = ServerRouter::new().openapi_document(OpenApiDocument::new().require_schemas());
+	///
+	/// let topology = router.documented_topology().unwrap();
+	/// assert!(topology.document.requires_schemas());
+	/// ```
+	pub fn openapi_document(
+		mut self,
+		document: reinhardt_core::openapi_document::OpenApiDocument,
+	) -> Self {
+		self.openapi_document = Some(document);
+		self
 	}
 
 	/// Installs an exception handler for every failure this router produces.

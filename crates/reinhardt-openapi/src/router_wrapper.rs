@@ -1,37 +1,71 @@
 //! Router wrapper that adds OpenAPI documentation endpoints
 //!
-//! This module provides a wrapper around any `Handler` implementation that
-//! automatically serves OpenAPI documentation endpoints without modifying
-//! user code.
+//! This module wraps a router and serves the OpenAPI document of exactly
+//! the routes that router mounts, without modifying user code.
 //!
 //! # Example
 //!
-//! ```rust,ignore
+//! ```rust
 //! use reinhardt_openapi::OpenApiRouter;
-//! use reinhardt_urls::routers::BasicRouter;
+//! use reinhardt_urls::routers::ServerRouter;
 //!
-//! fn main() {
-//!     // Create your existing router
-//!     let router = BasicRouter::new();
+//! # fn main() -> Result<(), reinhardt_rest::openapi::SchemaError> {
+//! // Create your existing router
+//! let router = ServerRouter::new();
 //!
-//!     // Wrap with OpenAPI endpoints
-//!     let wrapped = OpenApiRouter::wrap(router)?;
+//! // Wrap with OpenAPI endpoints
+//! let wrapped = OpenApiRouter::wrap(router)?;
 //!
-//!     // The wrapped router now serves:
-//!     // - /api/openapi.json (OpenAPI spec)
-//!     // - /api/docs (Swagger UI)
-//!     // - /api/redoc (Redoc UI)
-//! }
+//! // The wrapped router now serves:
+//! // - /api/openapi.json (OpenAPI spec)
+//! // - /api/docs (Swagger UI)
+//! // - /api/redoc (Redoc UI)
+//! # Ok(())
+//! # }
 //! ```
 
 use async_trait::async_trait;
 use reinhardt_http::Handler;
 use reinhardt_http::{Request, Response, Result};
-use reinhardt_rest::openapi::endpoints::generate_openapi_schema;
-use reinhardt_rest::openapi::{RedocUI, SwaggerUI};
+use reinhardt_rest::openapi::{RedocUI, SchemaError, SchemaGenerator, SwaggerUI};
 use reinhardt_urls::prelude::Route;
-use reinhardt_urls::routers::Router;
+use reinhardt_urls::routers::{
+	DocumentedTopology, RouteTopologyError, Router, ServerRouter, UnifiedRouter,
+};
 use std::sync::Arc;
+
+/// A router whose mounted routes can be documented.
+///
+/// [`OpenApiRouter::wrap`] reads the documented operations and the document
+/// configuration through this trait. It is implemented for [`ServerRouter`],
+/// [`UnifiedRouter`], and routers shared behind an [`Arc`].
+pub trait DocumentedRouter {
+	/// Collects the documented operations and the document configuration.
+	///
+	/// # Errors
+	///
+	/// Returns an error when the routes cannot be documented, for example
+	/// when a mounted router declares an OpenAPI document.
+	fn documented_topology(&self) -> std::result::Result<DocumentedTopology, RouteTopologyError>;
+}
+
+impl DocumentedRouter for ServerRouter {
+	fn documented_topology(&self) -> std::result::Result<DocumentedTopology, RouteTopologyError> {
+		ServerRouter::documented_topology(self)
+	}
+}
+
+impl DocumentedRouter for UnifiedRouter {
+	fn documented_topology(&self) -> std::result::Result<DocumentedTopology, RouteTopologyError> {
+		UnifiedRouter::documented_topology(self)
+	}
+}
+
+impl<T: DocumentedRouter + ?Sized> DocumentedRouter for Arc<T> {
+	fn documented_topology(&self) -> std::result::Result<DocumentedTopology, RouteTopologyError> {
+		(**self).documented_topology()
+	}
+}
 
 /// Type alias for the authentication guard callback.
 ///
@@ -47,8 +81,8 @@ pub type AuthGuard = Arc<dyn Fn(&Request) -> bool + Send + Sync>;
 /// serves them from memory, delegating all other requests to the wrapped
 /// handler.
 ///
-/// The OpenAPI schema is generated once at wrap time from the global
-/// schema registry, ensuring minimal runtime overhead.
+/// The OpenAPI document is generated once at wrap time from the routes the
+/// wrapped router mounts, ensuring minimal runtime overhead.
 ///
 /// Access control is supported via the `enabled` flag and an optional
 /// authentication guard callback. When `enabled` is `false`, all
@@ -71,25 +105,45 @@ pub struct OpenApiRouter<H> {
 	auth_guard: Option<AuthGuard>,
 }
 
-impl<H> OpenApiRouter<H> {
-	/// Wrap an existing handler with OpenAPI endpoints
+impl<H: DocumentedRouter> OpenApiRouter<H> {
+	/// Wrap a router with OpenAPI endpoints
 	///
-	/// This generates the OpenAPI schema from the global registry and
-	/// pre-renders the Swagger and Redoc UIs.
+	/// This generates the OpenAPI document of the routes the wrapped router
+	/// mounts, and pre-renders the Swagger and Redoc UIs. Operations are
+	/// documented at their mounted paths. Only handlers declared with an
+	/// HTTP method macro are documented; raw handlers, views, and ViewSets
+	/// are served but left out. Document-level configuration is read from
+	/// the router's `openapi_document`.
+	///
+	/// # Errors
+	///
+	/// Returns [`SchemaError`] when the document cannot be generated: a
+	/// mounted router declares an OpenAPI document, two operations share an
+	/// `operationId`, or schemas are required and a request body type has
+	/// none.
 	///
 	/// # Example
 	///
-	/// ```rust,ignore
+	/// ```rust
 	/// use reinhardt_openapi::OpenApiRouter;
-	/// use reinhardt_urls::routers::BasicRouter;
+	/// use reinhardt_urls::routers::ServerRouter;
 	///
-	/// let router = BasicRouter::new();
+	/// let router = ServerRouter::new();
 	/// let wrapped = OpenApiRouter::wrap(router)?;
 	/// # Ok::<(), reinhardt_rest::openapi::SchemaError>(())
 	/// ```
-	pub fn wrap(handler: H) -> std::result::Result<Self, reinhardt_rest::openapi::SchemaError> {
-		// Generate OpenAPI schema from global registry
-		let schema = generate_openapi_schema();
+	pub fn wrap(handler: H) -> std::result::Result<Self, SchemaError> {
+		let topology = handler
+			.documented_topology()
+			.map_err(|error| SchemaError::RouteTopology(error.to_string()))?;
+		let schema = SchemaGenerator::new()
+			.title("API Documentation")
+			.version("1.0.0")
+			.description("Auto-generated API documentation")
+			.with_global_schemas()
+			.document(&topology.document)
+			.add_operations(topology.operations)
+			.generate()?;
 		let openapi_json = serde_json::to_string_pretty(&schema)?;
 
 		// Generate Swagger UI HTML
@@ -109,7 +163,9 @@ impl<H> OpenApiRouter<H> {
 			auth_guard: None,
 		})
 	}
+}
 
+impl<H> OpenApiRouter<H> {
 	/// Set whether documentation endpoints are enabled
 	///
 	/// When set to `false`, all documentation endpoints (`/api/openapi.json`,
@@ -121,9 +177,9 @@ impl<H> OpenApiRouter<H> {
 	///
 	/// ```rust,ignore
 	/// use reinhardt_openapi::OpenApiRouter;
-	/// use reinhardt_urls::routers::BasicRouter;
+	/// use reinhardt_urls::routers::ServerRouter;
 	///
-	/// let router = BasicRouter::new();
+	/// let router = ServerRouter::new();
 	/// let wrapped = OpenApiRouter::wrap(router)?.enabled(false);
 	/// ```
 	// Fixes #828
@@ -145,9 +201,9 @@ impl<H> OpenApiRouter<H> {
 	///
 	/// ```rust,ignore
 	/// use reinhardt_openapi::OpenApiRouter;
-	/// use reinhardt_urls::routers::BasicRouter;
+	/// use reinhardt_urls::routers::ServerRouter;
 	///
-	/// let router = BasicRouter::new();
+	/// let router = ServerRouter::new();
 	/// let wrapped = OpenApiRouter::wrap(router)?.auth_guard(|request| {
 	///     // Check for API key in header
 	///     request.headers().get("X-Api-Key")
@@ -328,6 +384,9 @@ mod tests {
 	use hyper::StatusCode;
 	use rstest::rstest;
 
+	use reinhardt_core::endpoint::{AuthProtection, EndpointInfo};
+	use reinhardt_core::openapi_document::OpenApiDocument;
+
 	struct DummyHandler;
 
 	#[async_trait]
@@ -335,6 +394,166 @@ mod tests {
 		async fn handle(&self, _request: Request) -> Result<Response> {
 			Ok(Response::new(StatusCode::OK).with_body("Hello from inner handler"))
 		}
+	}
+
+	impl DocumentedRouter for DummyHandler {
+		fn documented_topology(
+			&self,
+		) -> std::result::Result<DocumentedTopology, RouteTopologyError> {
+			ServerRouter::new().documented_topology()
+		}
+	}
+
+	/// Endpoint registered the way an HTTP method macro handler is.
+	struct ListItems;
+
+	impl EndpointInfo for ListItems {
+		fn path() -> &'static str {
+			"/items/"
+		}
+
+		fn method() -> hyper::Method {
+			hyper::Method::GET
+		}
+
+		fn name() -> &'static str {
+			"list-items"
+		}
+
+		fn handler_identity() -> &'static str {
+			"app::views::list_items"
+		}
+
+		fn auth_protection() -> AuthProtection {
+			AuthProtection::Public
+		}
+	}
+
+	#[async_trait]
+	impl Handler for ListItems {
+		async fn handle(&self, _request: Request) -> Result<Response> {
+			Ok(Response::ok())
+		}
+	}
+
+	/// Endpoint that belongs to a router that is never wrapped.
+	struct Unmounted;
+
+	impl EndpointInfo for Unmounted {
+		fn path() -> &'static str {
+			"/unmounted/"
+		}
+
+		fn method() -> hyper::Method {
+			hyper::Method::GET
+		}
+
+		fn name() -> &'static str {
+			"unmounted"
+		}
+
+		fn handler_identity() -> &'static str {
+			"app::views::unmounted"
+		}
+
+		fn auth_protection() -> AuthProtection {
+			AuthProtection::Public
+		}
+	}
+
+	#[async_trait]
+	impl Handler for Unmounted {
+		async fn handle(&self, _request: Request) -> Result<Response> {
+			Ok(Response::ok())
+		}
+	}
+
+	fn served_document<H: DocumentedRouter>(router: H) -> serde_json::Value {
+		let wrapped = OpenApiRouter::wrap(router).unwrap();
+		let request = Request::builder().uri("/api/openapi.json").build().unwrap();
+		let response = wrapped.try_serve_openapi(&request).unwrap().unwrap();
+		serde_json::from_slice(&response.body).unwrap()
+	}
+
+	#[rstest]
+	fn wrap_documents_mounted_endpoints_of_the_wrapped_router() {
+		// Arrange
+		let api = ServerRouter::new()
+			.with_namespace("api")
+			.endpoint(|| ListItems)
+			.handler_for_method("/raw/", hyper::Method::GET, DummyHandler);
+		let router = ServerRouter::new().mount("/api/", api);
+		let _unwrapped = ServerRouter::new().endpoint(|| Unmounted);
+
+		// Act
+		let document = served_document(Arc::new(router));
+
+		// Assert
+		let paths = document["paths"].as_object().unwrap();
+		assert_eq!(paths.keys().collect::<Vec<_>>(), vec!["/api/items/"]);
+		let operation = &paths["/api/items/"]["get"];
+		assert_eq!(operation["operationId"], "api:list-items");
+		assert_eq!(operation["summary"], "List Items");
+	}
+
+	#[rstest]
+	fn wrap_documents_unified_router() {
+		// Arrange
+		let router = UnifiedRouter::new().server(|server| server.endpoint(|| ListItems));
+
+		// Act
+		let document = served_document(router);
+
+		// Assert
+		assert_eq!(
+			document["paths"]["/items/"]["get"]["operationId"],
+			"list-items"
+		);
+	}
+
+	#[rstest]
+	fn wrap_rejects_document_declared_on_mounted_router() {
+		// Arrange
+		let child = ServerRouter::new()
+			.endpoint(|| ListItems)
+			.openapi_document(OpenApiDocument::new());
+		let router = ServerRouter::new().mount("/v1/", child);
+
+		// Act
+		let error = OpenApiRouter::wrap(router)
+			.err()
+			.map(|error| error.to_string());
+
+		// Assert
+		assert_eq!(
+			error.as_deref(),
+			Some(
+				"route topology cannot be documented: the router mounted at `/v1/` declares an \
+				 OpenAPI document; declare it on the root router"
+			)
+		);
+	}
+
+	#[rstest]
+	fn wrap_rejects_duplicate_operation_ids() {
+		// Arrange
+		let router = ServerRouter::new()
+			.mount("/v1/", ServerRouter::new().endpoint(|| ListItems))
+			.mount("/v2/", ServerRouter::new().endpoint(|| ListItems));
+
+		// Act
+		let error = OpenApiRouter::wrap(router)
+			.err()
+			.map(|error| error.to_string());
+
+		// Assert
+		assert_eq!(
+			error.as_deref(),
+			Some(
+				"operationId `list-items` is used by both GET /v1/items/ (app::views::list_items) \
+				 and GET /v2/items/ (app::views::list_items)"
+			)
+		);
 	}
 
 	#[rstest]

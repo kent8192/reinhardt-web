@@ -6,21 +6,17 @@
 //!
 //! - **openapi-macros**: `#[derive(Schema)]` procedural macro
 //! - **openapi**: Global schema registry and `ToSchema` trait
-//! - **endpoint_inspector**: Request body schema retrieval
 //!
 //! ## Purpose
 //!
 //! Verify that:
 //! - `#[derive(Schema)]` correctly generates OpenAPI schemas
 //! - Schemas are automatically registered in `GLOBAL_SCHEMA_REGISTRY`
-//! - `EndpointInspector` retrieves schemas from the registry
-//! - Request bodies appear correctly in generated OpenAPI JSON
 
 use rstest::rstest;
 use serde::{Deserialize, Serialize};
 
-use reinhardt_core::endpoint::{AuthProtection, EndpointMetadata};
-use reinhardt_rest::openapi::{EndpointInspector, Schema as OpenApiSchema, ToSchema};
+use reinhardt_rest::openapi::{Schema as OpenApiSchema, ToSchema};
 
 /// Test model with Schema derivation
 #[derive(Debug, Clone, Serialize, Deserialize, reinhardt_rest::openapi::Schema)]
@@ -145,140 +141,7 @@ fn test_schema_global_registry_registration() {
 	);
 }
 
-/// Test 3: EndpointInspector uses registered schema
-///
-/// Verification:
-/// - EndpointInspector retrieves schema from global registry
-/// - Request body is created with correct schema
-/// - extract_paths() produces valid OpenAPI path items
-#[rstest]
-fn test_endpoint_inspector_uses_registered_schema() {
-	let inspector = EndpointInspector::new();
-
-	// Extract paths from registered endpoints
-	let paths = inspector.extract_paths();
-
-	// If paths extraction succeeds, verify structure
-	if let Ok(paths) = paths {
-		// Verify POST operations have request bodies with schemas
-		for (path, path_item) in &paths {
-			if let Some(operation) = &path_item.post {
-				if let Some(request_body) = &operation.request_body {
-					assert!(
-						!request_body.content.is_empty(),
-						"POST {} should have request body content",
-						path
-					);
-
-					if let Some(json_content) = request_body.content.get("application/json") {
-						assert!(
-							json_content.schema.is_some(),
-							"JSON content for POST {} should have schema",
-							path
-						);
-					}
-				}
-			}
-
-			// Check PUT operations
-			if let Some(operation) = &path_item.put {
-				if let Some(request_body) = &operation.request_body {
-					assert!(
-						!request_body.content.is_empty(),
-						"PUT {} should have request body content",
-						path
-					);
-				}
-			}
-
-			// Check PATCH operations
-			if let Some(operation) = &path_item.patch {
-				if let Some(request_body) = &operation.request_body {
-					assert!(
-						!request_body.content.is_empty(),
-						"PATCH {} should have request body content",
-						path
-					);
-				}
-			}
-		}
-	}
-
-	// Original metadata verification (still valid)
-	let metadata = EndpointMetadata {
-		path: "/api/users",
-		method: "POST",
-		name: Some("create_user"),
-		function_name: "create_user",
-		module_path: "users::views",
-		request_body_type: Some("CreateUserRequest"),
-		request_content_type: Some("application/json"),
-		responses: &[],
-		headers: &[],
-		security: &[],
-		auth_protection: AuthProtection::None,
-		guard_description: None,
-	};
-
-	assert_eq!(metadata.request_body_type, Some("CreateUserRequest"));
-	assert_eq!(metadata.request_content_type, Some("application/json"));
-	assert_eq!(metadata.method, "POST");
-}
-
-/// Test 4: Request body generation with registered schema
-///
-/// Verification:
-/// - POST/PUT/PATCH methods generate request bodies
-/// - GET methods do not generate request bodies
-/// - Content-Type is correctly set
-#[rstest]
-fn test_request_body_with_registered_schema() {
-	// Test POST metadata
-	let post_metadata = EndpointMetadata {
-		path: "/api/users",
-		method: "POST",
-		name: Some("create_user"),
-		function_name: "create_user",
-		module_path: "users::views",
-		request_body_type: Some("CreateUserRequest"),
-		request_content_type: Some("application/json"),
-		responses: &[],
-		headers: &[],
-		security: &[],
-		auth_protection: AuthProtection::None,
-		guard_description: None,
-	};
-
-	// Verify POST should have request body
-	assert!(
-		matches!(post_metadata.method, "POST" | "PUT" | "PATCH"),
-		"POST should be eligible for request body"
-	);
-
-	// Test GET metadata (should not have request body)
-	let get_metadata = EndpointMetadata {
-		path: "/api/users",
-		method: "GET",
-		name: Some("list_users"),
-		function_name: "list_users",
-		module_path: "users::views",
-		request_body_type: None,
-		request_content_type: None,
-		responses: &[],
-		headers: &[],
-		security: &[],
-		auth_protection: AuthProtection::None,
-		guard_description: None,
-	};
-
-	// Verify GET should not have request body
-	assert!(
-		!matches!(get_metadata.method, "POST" | "PUT" | "PATCH"),
-		"GET should not be eligible for request body"
-	);
-}
-
-/// Test 5: Schema with field attributes
+/// Test 3: Schema with field attributes
 ///
 /// Verification:
 /// - Field-level attributes are processed
@@ -312,7 +175,7 @@ fn test_schema_with_field_attributes() {
 	}
 }
 
-/// Test 6: Schema with optional fields
+/// Test 4: Schema with optional fields
 ///
 /// Verification:
 /// - Optional fields are correctly represented
@@ -346,7 +209,7 @@ fn test_schema_with_optional_fields() {
 	}
 }
 
-/// Test 7: Multiple schema registration
+/// Test 5: Multiple schema registration
 ///
 /// Verification:
 /// - Multiple structs can derive Schema
@@ -380,7 +243,7 @@ fn test_multiple_schema_registration() {
 	assert_ne!(create_json, update_json, "Schemas should be different");
 }
 
-/// Test 8: Global registry contains expected minimum number of schemas
+/// Test 6: Global registry contains expected minimum number of schemas
 ///
 /// Verification:
 /// - The global registry is populated at startup via inventory/ctor

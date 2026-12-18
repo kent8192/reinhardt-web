@@ -244,6 +244,15 @@ pub mod reinhardt_commands {
 	pub use reinhardt_commands::*;
 }
 
+// Request-body schema probe expanded by the HTTP method macros. The REST
+// variant reads `ToSchema` implementations when OpenAPI support is compiled in.
+#[cfg(all(native, not(feature = "reinhardt-rest")))]
+#[doc(hidden)]
+pub use reinhardt_core::__reinhardt_endpoint_schema;
+#[cfg(all(native, feature = "reinhardt-rest"))]
+#[doc(hidden)]
+pub use reinhardt_rest::__reinhardt_endpoint_schema;
+
 #[cfg(native)]
 #[doc(hidden)]
 pub mod reinhardt_core {

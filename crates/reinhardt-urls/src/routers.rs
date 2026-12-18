@@ -219,8 +219,8 @@ pub use pattern::{MatchingMode, PathMatcher, PathPattern, RadixRouter, RadixRout
 #[cfg(native)]
 pub use registration::{
 	AsyncNativeRouterFactoryFn, NativeRouterFactoryFn, RouteTopologyError, RouterFactory,
-	UrlPatternsRegistration, collect_resolved_endpoints, collect_resolved_endpoints_for_export,
-	collect_resolved_endpoints_from_registration,
+	UrlPatternsRegistration, collect_documented_topology, collect_resolved_endpoints,
+	collect_resolved_endpoints_for_export, collect_resolved_endpoints_from_registration,
 };
 #[cfg(all(
 	target_family = "wasm",
@@ -248,9 +248,9 @@ pub use simple::SimpleRouter;
 // Server router (full HTTP routing implementation)
 #[cfg(native)]
 pub use server_router::{
-	MiddlewareInfo, ServerRouter, clear_router, get_router, get_router_di_context,
-	is_router_registered, register_di_registrations, register_router, register_router_arc,
-	take_di_registrations,
+	DocumentedTopology, MiddlewareInfo, ServerRouter, clear_router, get_router,
+	get_router_di_context, is_router_registered, register_di_registrations, register_router,
+	register_router_arc, take_di_registrations,
 };
 
 // On WASM with `client-router`, `ServerRouter` is the no-op builder defined in

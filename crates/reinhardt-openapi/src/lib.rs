@@ -8,7 +8,16 @@
 //!
 //! This crate provides a router wrapper that intercepts requests to OpenAPI
 //! documentation paths and serves them from memory, delegating all other
-//! requests to the wrapped handler.
+//! requests to the wrapped router.
+//!
+//! The document describes exactly the routes the wrapped router mounts, at
+//! their mounted paths. Only handlers declared with an HTTP method macro
+//! (`#[get]`, `#[post]`, ...) are documented. Document-level configuration
+//! is declared on the root router with `openapi_document`.
+//!
+//! `runserver` wraps the launch router automatically unless `--no-docs` is
+//! passed, and the `generateopenapi` command writes the same document to a
+//! file.
 //!
 //! ## Example
 //!
@@ -48,12 +57,13 @@
 //!
 //! ```text
 //! reinhardt-openapi
-//!     ├── reinhardt-urls (Route, Router trait)
-//!     └── reinhardt-rest (generate_openapi_schema, SwaggerUI, RedocUI)
+//!     ├── reinhardt-urls (Route, Router trait, documented route topology)
+//!     └── reinhardt-rest (SchemaGenerator, SwaggerUI, RedocUI)
 //! ```
 
 mod router_wrapper;
 
 pub use reinhardt_rest::openapi::SchemaError;
 pub use router_wrapper::AuthGuard;
+pub use router_wrapper::DocumentedRouter;
 pub use router_wrapper::OpenApiRouter;

@@ -81,6 +81,7 @@ pub fn validate_endpoint_security() {
 			guard_description: metadata.guard_description.map(str::to_string),
 			module_path: metadata.module_path.to_string(),
 			function_name: metadata.function_name.to_string(),
+			docs: None,
 		})
 		.collect();
 
@@ -132,6 +133,7 @@ mod tests {
 			guard_description: None,
 			module_path: "fixture::admin".to_string(),
 			function_name: "export".to_string(),
+			docs: None,
 		}
 	}
 
