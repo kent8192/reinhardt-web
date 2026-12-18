@@ -802,11 +802,16 @@ async fn row_security_policy_expressions_load_from_sql_assets(asset_tree: TempDi
 		.all_migrations()
 		.await
 		.expect("load included policy expression");
+	let read = FilesystemRepository::new(asset_tree.path())
+		.get("example", "0002_policy")
+		.await
+		.expect("repository read of included policy expression");
 	let upgraded = context.upgrade_source(&text, &path).unwrap();
 
 	// Assert
 	assert_eq!(loaded.len(), 1);
-	assert_eq!(loaded[0].operations, vec![expected]);
+	assert_eq!(loaded[0].operations, vec![expected.clone()]);
+	assert_eq!(read.operations, vec![expected]);
 	assert_eq!(upgraded.source, text);
 	assert!(!upgraded.changed);
 }

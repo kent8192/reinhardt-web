@@ -900,3 +900,68 @@ fn migration() -> Migration {{
 		.to_string()
 	);
 }
+
+// =============================================================================
+// Autodetector and squash neutrality
+// =============================================================================
+
+#[rstest]
+fn autodetector_neither_emits_nor_diffs_row_security(documents_state: ProjectState) {
+	// Arrange
+	let mut secured = with_policy(documents_state.clone(), tenant_policy());
+	RowSecurityOperation::SetTableRowSecurity {
+		table: "documents".into(),
+		enabled: Some(true),
+		forced: Some(true),
+	}
+	.state_forwards(&mut secured);
+	let recorded = (
+		secured.row_security_policies.len(),
+		secured.table_row_security.len(),
+	);
+
+	// Act
+	let dropped =
+		crate::migrations::MigrationAutodetector::new(secured.clone(), documents_state.clone())
+			.generate_operations();
+	let added = crate::migrations::MigrationAutodetector::new(documents_state, secured)
+		.generate_operations();
+
+	// Assert
+	assert_eq!(recorded, (1, 1));
+	assert_eq!(dropped, Vec::new());
+	assert_eq!(added, Vec::new());
+}
+
+#[rstest]
+fn squash_keeps_a_policy_between_a_created_and_dropped_table() {
+	// Arrange
+	let operations = vec![
+		Operation::CreateTable {
+			name: "documents".into(),
+			columns: vec![crate::migrations::ColumnDefinition::new(
+				"tenant_id",
+				FieldType::Integer,
+			)],
+			constraints: Vec::new(),
+			without_rowid: None,
+			interleave_in_parent: None,
+			partition: None,
+		},
+		Operation::RowSecurity {
+			operation: RowSecurityOperation::CreatePolicy {
+				definition: tenant_policy(),
+			},
+		},
+		Operation::DropTable {
+			name: "documents".into(),
+		},
+	];
+
+	// Act
+	let optimized =
+		crate::migrations::squash::MigrationSquasher::new().optimize_operations(operations.clone());
+
+	// Assert
+	assert_eq!(optimized, operations);
+}
