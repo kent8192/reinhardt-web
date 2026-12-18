@@ -8,7 +8,9 @@
 use crate::routers::pattern::validate_path_param;
 use hyper::Method;
 use matchit::Router as MatchitRouter;
-use reinhardt_core::endpoint::{AuthProtection, EndpointDocs, ResolvedEndpoint};
+use reinhardt_core::endpoint::{
+	AuthProtection, DocumentedOperation, EndpointDocs, ResolvedEndpoint,
+};
 use reinhardt_core::openapi_document::OpenApiDocument;
 use reinhardt_di::InjectionContext;
 use reinhardt_http::{Handler, PathParams, RequestlessSyncHandler, SyncHandler};
@@ -134,11 +136,11 @@ impl MountedRouteContract {
 pub struct DocumentedTopology {
 	/// Document configuration declared on the root router, or the default.
 	pub document: OpenApiDocument,
-	/// Documented operations in registration order.
+	/// Documented operations in registration order, each with the defaults
+	/// of the routers it is mounted beneath.
 	///
-	/// Each operation was registered through an endpoint registration method.
 	/// Paths are mounted paths, and names include the mounted namespaces.
-	pub operations: Vec<ResolvedEndpoint>,
+	pub operations: Vec<DocumentedOperation>,
 }
 
 /// Immutable method-indexed route table built from registered routes.

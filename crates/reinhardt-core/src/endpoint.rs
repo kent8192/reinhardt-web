@@ -94,6 +94,48 @@ pub struct ResolvedEndpoint {
 	pub docs: Option<&'static EndpointDocs>,
 }
 
+/// A documented operation of a mounted route topology.
+///
+/// Pairs an endpoint with the [`OperationDefaults`] of the routers it is
+/// mounted beneath, which document generation merges into the operation.
+///
+/// [`OperationDefaults`]: crate::openapi_document::OperationDefaults
+#[non_exhaustive]
+#[derive(Clone, Debug)]
+pub struct DocumentedOperation {
+	/// The endpoint at its mounted path.
+	pub endpoint: ResolvedEndpoint,
+	/// Defaults of the routers the endpoint is mounted beneath, outermost
+	/// first.
+	pub defaults: Vec<std::sync::Arc<crate::openapi_document::OperationDefaults>>,
+}
+
+impl DocumentedOperation {
+	/// An operation mounted beneath no router defaults.
+	pub fn new(endpoint: ResolvedEndpoint) -> Self {
+		Self {
+			endpoint,
+			defaults: Vec::new(),
+		}
+	}
+
+	/// Set the defaults of the routers the endpoint is mounted beneath,
+	/// outermost first.
+	pub fn with_defaults(
+		mut self,
+		defaults: Vec<std::sync::Arc<crate::openapi_document::OperationDefaults>>,
+	) -> Self {
+		self.defaults = defaults;
+		self
+	}
+}
+
+impl From<ResolvedEndpoint> for DocumentedOperation {
+	fn from(endpoint: ResolvedEndpoint) -> Self {
+		Self::new(endpoint)
+	}
+}
+
 // Register EndpointMetadata as a collectible type with inventory
 inventory::collect!(EndpointMetadata);
 
