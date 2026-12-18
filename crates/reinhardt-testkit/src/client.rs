@@ -937,6 +937,9 @@ impl APIClient {
 
 	/// Dispatch a fully assembled request through the configured handler or transport.
 	async fn dispatch(&self, request: Request<Full<Bytes>>) -> ClientResult<TestResponse> {
+		#[cfg(feature = "openapi")]
+		let recorded_request = (request.method().clone(), request.uri().to_string());
+
 		// Execute request
 		let response = if let Some(async_handler) = &self.async_handler {
 			// In-process dispatch via framework Handler trait
@@ -1063,12 +1066,15 @@ impl APIClient {
 			.map(|collected| collected.to_bytes())
 			.unwrap_or_else(|_| Bytes::new());
 
-		Ok(TestResponse::with_body_and_version(
+		let response = TestResponse::with_body_and_version(
 			parts.status,
 			parts.headers,
 			body_data,
 			parts.version,
-		))
+		);
+		#[cfg(feature = "openapi")]
+		let response = response.with_request(recorded_request.0, recorded_request.1);
+		Ok(response)
 	}
 
 	/// Serialize data based on format

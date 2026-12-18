@@ -12,6 +12,9 @@ pub struct TestResponse {
 	headers: HeaderMap,
 	body: Bytes,
 	version: Version,
+	/// Method and path of the request, recorded by `APIClient`.
+	#[cfg(feature = "openapi")]
+	request: Option<(http::Method, String)>,
 }
 
 impl TestResponse {
@@ -49,6 +52,8 @@ impl TestResponse {
 			headers: parts.headers,
 			body: body_bytes,
 			version: parts.version,
+			#[cfg(feature = "openapi")]
+			request: None,
 		}
 	}
 
@@ -59,6 +64,8 @@ impl TestResponse {
 			headers,
 			body,
 			version: Version::HTTP_11,
+			#[cfg(feature = "openapi")]
+			request: None,
 		}
 	}
 
@@ -74,7 +81,24 @@ impl TestResponse {
 			headers,
 			body,
 			version,
+			#[cfg(feature = "openapi")]
+			request: None,
 		}
+	}
+
+	/// Record the request that produced the response.
+	#[cfg(feature = "openapi")]
+	pub(crate) fn with_request(mut self, method: http::Method, path: String) -> Self {
+		self.request = Some((method, path));
+		self
+	}
+
+	/// The recorded request method and path.
+	#[cfg(feature = "openapi")]
+	pub(crate) fn request(&self) -> Option<(&http::Method, &str)> {
+		self.request
+			.as_ref()
+			.map(|(method, path)| (method, path.as_str()))
 	}
 	/// Get response status
 	pub fn status(&self) -> StatusCode {

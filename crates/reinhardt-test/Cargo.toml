@@ -17,6 +17,7 @@ graphql = ["reinhardt-testkit/graphql"]
 property-based = ["reinhardt-testkit/property-based"]
 viewsets = ["reinhardt-testkit/viewsets"]
 messages = ["reinhardt-testkit/messages"]
+openapi = ["reinhardt-testkit/openapi"]
 pgvector = ["reinhardt-testkit/pgvector"]
 tasks = ["dep:reinhardt-tasks"]
 admin = [
@@ -58,7 +59,7 @@ server-fn-test = ["reinhardt-pages/testing"]
 e2e = ["dep:fantoccini", "dep:url"]
 # E2E browser testing via Chrome DevTools Protocol (chromiumoxide) + containerized Chrome
 e2e-cdp = ["dep:chromiumoxide", "dep:futures", "dep:testcontainers", "dep:url"]
-full = ["testcontainers", "static", "websockets", "graphql", "property-based", "viewsets", "messages", "tasks", "admin"]
+full = ["testcontainers", "static", "websockets", "graphql", "property-based", "viewsets", "messages", "openapi", "tasks", "admin"]
 
 [dependencies]
 # Cross-platform dependencies
