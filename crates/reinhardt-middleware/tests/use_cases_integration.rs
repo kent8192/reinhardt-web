@@ -10,7 +10,7 @@
 //! - CDN integration with caching (ETag + Cache + GZip)
 //! - API Gateway protection (RateLimit + CircuitBreaker + Metrics)
 //! - Security headers stack (CSP + XFrame + CORS)
-//! - Login throttling (RateLimit + Logging)
+//! - Login throttling (RateLimit)
 //! - Content delivery with compression (GZip + Brotli + ETag)
 //! - Request tracing workflow (Tracing + Metrics)
 
@@ -405,11 +405,9 @@ async fn use_case_cors_api_access() {
 ///
 /// Flow:
 /// 1. Rate limit applies stricter limits to /login
-/// 2. Logging captures login attempts
 #[cfg(feature = "rate-limit")]
 #[tokio::test]
 async fn use_case_login_throttling() {
-	use reinhardt_middleware::logging::LoggingMiddleware;
 	use reinhardt_middleware::rate_limit::{
 		RateLimitConfig, RateLimitMiddleware, RateLimitStrategy,
 	};
@@ -442,12 +440,6 @@ async fn use_case_login_throttling() {
 		429,
 		"6th attempt should be rate limited"
 	);
-
-	// Logging middleware captures the attempt
-	let logging = Arc::new(LoggingMiddleware::new());
-	let log_request = create_test_request("POST", "/login");
-	let log_response = logging.process(log_request, handler.clone()).await.unwrap();
-	assert_eq!(log_response.status.as_u16(), 200);
 }
 
 // =============================================================================

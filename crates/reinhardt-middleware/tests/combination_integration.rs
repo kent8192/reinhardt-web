@@ -9,7 +9,7 @@
 //! - Security stacks (CSRF + Session, Auth + Session + CSRF)
 //! - Performance stacks (Compression + ETag)
 //! - Protection stacks (RateLimit + CircuitBreaker)
-//! - Observability stacks (Logging + Tracing + Metrics)
+//! - Observability stacks (Tracing + Metrics)
 
 // The deprecated `CorsConfig` is exercised here during the compatibility window.
 #![allow(deprecated)]

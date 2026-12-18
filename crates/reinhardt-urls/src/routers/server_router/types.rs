@@ -29,17 +29,17 @@ use std::sync::Arc;
 /// use reinhardt_urls::routers::server_router::MiddlewareInfo;
 ///
 /// let info = MiddlewareInfo {
-///     name: "LoggingMiddleware".to_string(),
-///     type_name: "reinhardt_middleware::LoggingMiddleware".to_string(),
+///     name: "CommonMiddleware".to_string(),
+///     type_name: "reinhardt_middleware::CommonMiddleware".to_string(),
 /// };
-/// assert_eq!(info.name, "LoggingMiddleware");
+/// assert_eq!(info.name, "CommonMiddleware");
 /// ```
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct MiddlewareInfo {
 	/// Short name of the middleware (last segment of the type path)
 	pub name: String,
 
-	/// Full type path (e.g., `"reinhardt_middleware::logging::LoggingMiddleware"`)
+	/// Full type path (e.g., `"reinhardt_middleware::common::CommonMiddleware"`)
 	pub type_name: String,
 }
 

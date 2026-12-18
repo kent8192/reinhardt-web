@@ -1,8 +1,8 @@
 //! Shared helpers for middleware-integrated E2E tests (Category 5).
 //!
 //! Provides a `MiddlewareTestServer` fixture that starts a real HTTP server
-//! with the full middleware pipeline (LoggingMiddleware + router-level
-//! AdminCookieAuthMiddleware + AdminOriginGuardMiddleware), and helper
+//! with the full middleware pipeline (router-level AdminCookieAuthMiddleware
+//! + AdminOriginGuardMiddleware), and helper
 //! functions for sending authenticated requests via `reqwest`.
 
 use reinhardt_admin::core::{AdminDatabase, AdminSite, admin_routes_with_di};
@@ -13,7 +13,6 @@ use reinhardt_db::backends::connection::DatabaseConnection as BackendsConnection
 use reinhardt_db::backends::dialect::PostgresBackend;
 use reinhardt_db::orm::connection::DatabaseConnectionLease;
 use reinhardt_di::{InjectionContext, SingletonScope};
-use reinhardt_middleware::LoggingMiddleware;
 use reinhardt_query::prelude::{Alias, PostgresQueryBuilder, Query, QueryStatementBuilder};
 use reinhardt_server::HttpServer;
 use reinhardt_test::fixtures::shared_postgres::shared_db_pool;
@@ -36,7 +35,7 @@ const JWT_SECRET: &[u8] = b"e2e-middleware-test-jwt-secret-32b!!";
 /// Test server wrapping a real `HttpServer` bound to a random port.
 ///
 /// Requests sent to `base_url` traverse the full middleware pipeline:
-/// `HttpServer` (body limits) → `LoggingMiddleware` → router-level
+/// `HttpServer` (request id, access log, body limits) → router-level
 /// `AdminOriginGuardMiddleware` → `AdminCookieAuthMiddleware` → handler.
 pub struct MiddlewareTestServer {
 	pub base_url: String,
@@ -217,11 +216,10 @@ pub async fn post_cross_origin(
 /// fixture starts a real `HttpServer` bound to a random port. Requests sent to
 /// `MiddlewareTestServer::base_url` traverse:
 ///
-/// 1. `HttpServer` — body size limit enforcement (10 MB default)
-/// 2. `LoggingMiddleware` — request/response logging
-/// 3. `AdminOriginGuardMiddleware` — same-origin validation (router-level)
-/// 4. `AdminCookieAuthMiddleware` — JWT extraction from cookie/header (router-level)
-/// 5. Route handler with `InjectionContext::fork_for_request()`
+/// 1. `HttpServer` — request id, access log and body size limit (10 MB default)
+/// 2. `AdminOriginGuardMiddleware` — same-origin validation (router-level)
+/// 3. `AdminCookieAuthMiddleware` — JWT extraction from cookie/header (router-level)
+/// 4. Route handler with `InjectionContext::fork_for_request()`
 ///
 /// The critical difference from `e2e_router_context`: `AdminSite::set_jwt_secret()`
 /// is called, which enables `AdminCookieAuthMiddleware` in `build_admin_router()`.
@@ -313,7 +311,7 @@ pub async fn middleware_e2e_context(
 			.into_server()
 	});
 
-	let server = HttpServer::new(router).with_middleware(LoggingMiddleware::new());
+	let server = HttpServer::new(router);
 
 	let listener = TcpListener::bind("127.0.0.1:0")
 		.await
