@@ -45,12 +45,12 @@ pub use protocol::{
 	SharedOAuthRateLimiter, TokenInfo, TokenPrincipal,
 };
 pub use store::{
-	AuthorizationCommit, ClientKind, ClientRegistration, CodeInspection, CodeRedemption,
-	CodeRedemptionRequest, CodeRedemptionWithRefresh, DeviceApproval, DeviceAuthorizationStatus,
-	DeviceDecisionCommit, DevicePoll, DeviceRedemption, DeviceRedemptionRequest, MemoryOAuthStore,
-	OAuthServerStore, PendingRecord, RefreshInspection, RefreshRotation, RefreshRotationRequest,
-	ResourceRegistration, StoredCode, StoredDeviceAuthorization, StoredRefreshToken, StoredToken,
-	StoredTokenFamily,
+	AuthorizationCommit, AuthorizedClient, ClientKind, ClientRegistration, CodeInspection,
+	CodeRedemption, CodeRedemptionRequest, CodeRedemptionWithRefresh, DeviceApproval,
+	DeviceAuthorizationStatus, DeviceDecisionCommit, DevicePoll, DeviceRedemption,
+	DeviceRedemptionRequest, MemoryOAuthStore, OAuthServerStore, PendingRecord, RefreshInspection,
+	RefreshRotation, RefreshRotationRequest, ResourceRegistration, StoredCode,
+	StoredDeviceAuthorization, StoredRefreshToken, StoredToken, StoredTokenFamily,
 };
 
 #[cfg(test)]

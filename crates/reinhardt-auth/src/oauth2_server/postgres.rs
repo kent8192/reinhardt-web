@@ -2,12 +2,12 @@
 
 use super::protocol::TokenPrincipal;
 use super::store::{
-	AuthorizationCommit, ClientRegistration, CodeInspection, CodeRedemption, CodeRedemptionRequest,
-	CodeRedemptionWithRefresh, DeviceAuthorizationStatus, DeviceDecisionCommit, DevicePoll,
-	DeviceRedemption, DeviceRedemptionRequest, OAuthServerStore, PendingRecord, RefreshInspection,
-	RefreshRotation, RefreshRotationRequest, ResourceRegistration, StoredCode,
-	StoredDeviceAuthorization, StoredRefreshToken, StoredToken, StoredTokenFamily,
-	token_matches_code,
+	AuthorizationCommit, AuthorizedClient, ClientRegistration, CodeInspection, CodeRedemption,
+	CodeRedemptionRequest, CodeRedemptionWithRefresh, DeviceAuthorizationStatus,
+	DeviceDecisionCommit, DevicePoll, DeviceRedemption, DeviceRedemptionRequest, OAuthServerStore,
+	PendingRecord, RefreshInspection, RefreshRotation, RefreshRotationRequest,
+	ResourceRegistration, StoredCode, StoredDeviceAuthorization, StoredRefreshToken, StoredToken,
+	StoredTokenFamily, summarize_authorized_clients, token_matches_code,
 };
 use crate::database_query::{json_text_path, prepare, schema_operation};
 use async_trait::async_trait;
@@ -885,6 +885,23 @@ async fn revoke_code_families(
 	execute(tx, prepared).await.map(drop)
 }
 
+/// Mark the codes matching `filter` redeemed and replayed, so a later exchange is
+/// refused and revokes anything it would have issued.
+async fn invalidate_codes(
+	tx: &mut Transaction<'_, Postgres>,
+	filter: reinhardt_query::SimpleExpr,
+) -> Result<(), String> {
+	let prepared = prepare(
+		Query::update()
+			.table(Alias::new("oauth_server_codes"))
+			.value(Alias::new("redeemed"), true)
+			.value(Alias::new("replayed"), true)
+			.and_where(filter)
+			.take(),
+	)?;
+	execute(tx, prepared).await.map(drop)
+}
+
 /// Revoke the token families of one owner (`client_id` or `user_id`).
 async fn revoke_owner_families(
 	tx: &mut Transaction<'_, Postgres>,
@@ -1604,7 +1621,17 @@ impl OAuthServerStore for PostgresOAuthStore {
 	}
 	async fn revoke_client(&self, client_id: &str) -> Result<u64, String> {
 		let mut tx = self.pool.begin().await.map_err(|e| e.to_string())?;
+		let client = || Expr::col(Alias::new("client_id").into_iden()).eq(client_id);
+		let prepared = prepare(
+			Query::delete()
+				.from_table(Alias::new("oauth_server_pending"))
+				.and_where(json_text_path(&["request", "client_id"]).eq(client_id))
+				.take(),
+		)?;
+		execute(&mut tx, prepared).await?;
+		invalidate_codes(&mut tx, client()).await?;
 		revoke_owner_families(&mut tx, "client_id", client_id).await?;
+		invalidate_device_authorizations(&mut tx, client(), false).await?;
 		let (sql, arguments) = prepare(
 			Query::update()
 				.table(Alias::new("oauth_server_tokens"))
@@ -1614,6 +1641,100 @@ impl OAuthServerStore for PostgresOAuthStore {
 				.take(),
 		)?;
 		let revoked = execute(&mut tx, (sql, arguments)).await?;
+		tx.commit().await.map_err(|e| e.to_string())?;
+		Ok(revoked)
+	}
+	async fn authorized_clients(
+		&self,
+		user_id: &str,
+		now: i64,
+	) -> Result<Vec<AuthorizedClient>, String> {
+		let live_families = || {
+			Expr::col(Alias::new("user_id").into_iden())
+				.eq(user_id)
+				.and(Expr::col(Alias::new("revoked").into_iden()).eq(false))
+				.and(Expr::col(Alias::new("absolute_expires_at").into_iden()).gt(now))
+		};
+		let (sql, arguments) = prepare(
+			Query::select()
+				.columns(FAMILY_COLUMNS)
+				.from(Alias::new(FAMILIES))
+				.and_where(live_families())
+				.take(),
+		)?;
+		let families: Vec<FamilyRow> = sqlx::query_as_with(&sql, arguments)
+			.fetch_all(&self.pool)
+			.await
+			.map_err(|e| e.to_string())?;
+		let families: Vec<StoredTokenFamily> = families.into_iter().map(family_from_row).collect();
+		let (sql, arguments) = prepare(
+			Query::select()
+				.column(Alias::new("payload"))
+				.from(Alias::new("oauth_server_tokens"))
+				.and_where(Expr::col(Alias::new("user_id").into_iden()).eq(user_id))
+				.and_where(Expr::col(Alias::new("revoked").into_iden()).eq(false))
+				.and_where(Expr::col(Alias::new("expires_at").into_iden()).gt(now))
+				.take(),
+		)?;
+		let tokens: Vec<(Json<StoredToken>,)> = sqlx::query_as_with(&sql, arguments)
+			.fetch_all(&self.pool)
+			.await
+			.map_err(|e| e.to_string())?;
+		let tokens: Vec<StoredToken> = tokens.into_iter().map(|(Json(token),)| token).collect();
+		let mut family_ids = Query::select();
+		family_ids
+			.column(Alias::new("family_id"))
+			.from(Alias::new(FAMILIES))
+			.and_where(live_families());
+		let (sql, arguments) = prepare(
+			Query::select()
+				.columns(REFRESH_TOKEN_COLUMNS)
+				.from(Alias::new(REFRESH_TOKENS))
+				.and_where(Expr::col(Alias::new("family_id").into_iden()).in_subquery(family_ids))
+				.and_where(Expr::col(Alias::new("parent_digest").into_iden()).is_not_null())
+				.take(),
+		)?;
+		let refreshes: Vec<RefreshTokenRow> = sqlx::query_as_with(&sql, arguments)
+			.fetch_all(&self.pool)
+			.await
+			.map_err(|e| e.to_string())?;
+		let refreshes: Vec<StoredRefreshToken> =
+			refreshes.into_iter().map(refresh_token_from_row).collect();
+		Ok(summarize_authorized_clients(&families, &tokens, &refreshes))
+	}
+	async fn revoke_authorization(&self, user_id: &str, client_id: &str) -> Result<u64, String> {
+		let mut tx = self.pool.begin().await.map_err(|e| e.to_string())?;
+		let client = || Expr::col(Alias::new("client_id").into_iden()).eq(client_id);
+		invalidate_codes(
+			&mut tx,
+			client().and(json_text_path(&["user_id"]).eq(user_id)),
+		)
+		.await?;
+		let prepared = prepare(
+			Query::update()
+				.table(Alias::new(FAMILIES))
+				.value(Alias::new("revoked"), true)
+				.and_where(client())
+				.and_where(Expr::col(Alias::new("user_id").into_iden()).eq(user_id))
+				.take(),
+		)?;
+		execute(&mut tx, prepared).await?;
+		invalidate_device_authorizations(
+			&mut tx,
+			client().and(json_text_path(&["user_id"]).eq(user_id)),
+			true,
+		)
+		.await?;
+		let prepared = prepare(
+			Query::update()
+				.table(Alias::new("oauth_server_tokens"))
+				.value(Alias::new("revoked"), true)
+				.and_where(client())
+				.and_where(Expr::col(Alias::new("user_id").into_iden()).eq(user_id))
+				.and_where(Expr::col(Alias::new("revoked").into_iden()).eq(false))
+				.take(),
+		)?;
+		let revoked = execute(&mut tx, prepared).await?;
 		tx.commit().await.map_err(|e| e.to_string())?;
 		Ok(revoked)
 	}

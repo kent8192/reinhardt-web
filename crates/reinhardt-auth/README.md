@@ -841,6 +841,39 @@ and redirect URI are validated, such as an invalid scope, redirect to the client
 as usual. The metadata document advertises
 `client_id_metadata_document_supported` when the policy is set.
 
+To cut off a metadata-document client that was already admitted, refuse it in the
+trust policy and call `revoke_client(client_id)`. The trust policy blocks new
+authorizations. `revoke_client` ends the existing grants and in-flight work:
+token families, access tokens, pending authorizations, unredeemed codes, and
+unredeemed Device Authorizations.
+
+#### Authorized Clients
+
+`OAuthServer::authorized_clients(user_id)` lists the clients a user has
+authorized, for an account page. Each `AuthorizedClient` reports:
+
+- `client_id` and the `client_name` recorded on the user's most recent grant
+  that has one. This is the name the user approved, which may differ from the
+  client's current name.
+- `first_authorized_at`: when the oldest live grant started.
+- `last_refreshed_at`: when a refresh token was last rotated. It approximates
+  the last use, because the server records nothing when an access token is used.
+
+Only live grants count: unrevoked, unexpired token families and access tokens
+issued to the user. A client drops out of the list when all of them end.
+
+`OAuthServer::revoke_authorization(user_id, client_id)` revokes one user's
+authorization of one client in one transaction. It revokes the pair's token
+families and access tokens, invalidates its unredeemed codes and approved
+Device Authorizations, and returns the number of access tokens it revoked.
+Other users and the client's registration are untouched, so the user can
+authorize the client again later. A refresh that races with the revocation is
+either refused or has its new access token revoked.
+
+Both methods depend on store support. The `OAuthServerStore` default
+implementations return an error, so a custom store fails closed until it
+implements them. `MemoryOAuthStore` and `PostgresOAuthStore` implement both.
+
 #### Refresh Tokens
 
 Refresh tokens are opt-in and apply only to the OAuth Authorization Code grant.
