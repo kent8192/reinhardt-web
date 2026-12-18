@@ -2,12 +2,20 @@
 //!
 //! This module provides [`ManyToManyManager`] for managing rows in an
 //! intermediate table through a caller-owned ORM executor.
+//!
+//! Adding, removing, and clearing links send the relation change events of the
+//! listeners registered for the intermediate table, with the same contract as
+//! [`ManyToManyAccessor`](crate::orm::ManyToManyAccessor): each link change
+//! and its listeners' work form one write unit, and an after event is sent only
+//! when the statement changed a link.
 
+use crate::orm::events::{LinkChange, execute_link_change};
+use crate::orm::execution::query_value_to_json;
 use crate::orm::{DatabaseBackend, OrmExecutor, QueryRow};
 use reinhardt_core::exception::{DatabaseError, DatabaseErrorKind, Error, Result};
 use reinhardt_query::prelude::{
 	Alias, BinOper, Expr, Func, InsertStatement, IntoValue, MySqlQueryBuilder, OnConflict,
-	PostgresQueryBuilder, Query, QueryBuilder, SelectStatement, SqliteQueryBuilder, Values,
+	PostgresQueryBuilder, Query, QueryBuilder, SelectStatement, SqliteQueryBuilder, Value, Values,
 };
 use std::marker::PhantomData;
 
@@ -65,11 +73,15 @@ where
 	}
 
 	/// Adds a target primary key through the caller-owned executor.
+	///
+	/// Adding a link that already exists changes nothing and sends only
+	/// `before_add`.
 	pub async fn add_with_db<E, TPK>(&self, conn: &mut E, target_pk: TPK) -> Result<()>
 	where
 		E: OrmExecutor,
 		TPK: IntoValue,
 	{
+		let target = target_pk.into_value();
 		let mut statement = Query::insert();
 		statement
 			.into_table(Alias::new(&self.through_table))
@@ -77,7 +89,7 @@ where
 				Alias::new(&self.source_field),
 				Alias::new(&self.target_field),
 			])
-			.values_panic([Expr::val(self.source_pk.clone()), Expr::val(target_pk)])
+			.values_panic([Expr::val(self.source_pk.clone()), Expr::val(target.clone())])
 			.on_conflict(
 				OnConflict::columns([
 					Alias::new(&self.source_field),
@@ -87,10 +99,9 @@ where
 				.to_owned(),
 			);
 
-		let (sql, values) = build_insert_sql(&statement, conn.backend());
-		conn.execute_generated_with_context(&sql, values, None)
-			.await?;
-		Ok(())
+		let statement = build_insert_sql(&statement, conn.backend());
+		self.execute_link_change(conn, LinkChange::Add, Some(&target), statement)
+			.await
 	}
 
 	/// Removes a target primary key through the caller-owned executor.
@@ -99,6 +110,7 @@ where
 		E: OrmExecutor,
 		TPK: IntoValue,
 	{
+		let target = target_pk.into_value();
 		let mut statement = Query::delete();
 		statement
 			.from_table(Alias::new(&self.through_table))
@@ -108,17 +120,16 @@ where
 			)
 			.and_where(
 				Expr::col(Alias::new(&self.target_field))
-					.binary(BinOper::Equal, Expr::val(target_pk)),
+					.binary(BinOper::Equal, Expr::val(target.clone())),
 			);
 
-		let (sql, values) = match conn.backend() {
+		let statement = match conn.backend() {
 			DatabaseBackend::Postgres => PostgresQueryBuilder.build_delete(&statement),
 			DatabaseBackend::MySql => MySqlQueryBuilder.build_delete(&statement),
 			DatabaseBackend::Sqlite => SqliteQueryBuilder.build_delete(&statement),
 		};
-		conn.execute_generated_with_context(&sql, values, None)
-			.await?;
-		Ok(())
+		self.execute_link_change(conn, LinkChange::Remove, Some(&target), statement)
+			.await
 	}
 
 	/// Returns whether a target primary key is related through the supplied executor.
@@ -199,14 +210,33 @@ where
 					.binary(BinOper::Equal, Expr::val(self.source_pk.clone())),
 			);
 
-		let (sql, values) = match conn.backend() {
+		let statement = match conn.backend() {
 			DatabaseBackend::Postgres => PostgresQueryBuilder.build_delete(&statement),
 			DatabaseBackend::MySql => MySqlQueryBuilder.build_delete(&statement),
 			DatabaseBackend::Sqlite => SqliteQueryBuilder.build_delete(&statement),
 		};
-		conn.execute_generated_with_context(&sql, values, None)
-			.await?;
-		Ok(())
+		self.execute_link_change(conn, LinkChange::Clear, None, statement)
+			.await
+	}
+
+	/// Runs one link change statement with the relation's change events.
+	async fn execute_link_change<E>(
+		&self,
+		conn: &mut E,
+		change: LinkChange,
+		target: Option<&Value>,
+		statement: (String, Values),
+	) -> Result<()>
+	where
+		E: OrmExecutor,
+	{
+		let keys = || {
+			Ok::<_, Error>((
+				query_value_to_json(&self.source_pk.clone().into_value()),
+				target.map(query_value_to_json),
+			))
+		};
+		execute_link_change(conn, &self.through_table, change, keys, statement).await
 	}
 
 	/// Counts relationships for the source instance through the supplied executor.

@@ -10,15 +10,16 @@ use reinhardt_core::exception::{DatabaseErrorKind, Error, Result};
 use reinhardt_db::orm::connection::{BackendsConnection, DatabaseConnectionLease};
 use reinhardt_db::orm::custom_manager::{CreateWithConnOutcome, CustomManager};
 use reinhardt_db::orm::events::{
-	MAX_CASCADE_DEPTH, TransactionEventContext, TransactionEventListener, TransactionId,
-	WriteEventContext, WriteEventListener,
+	MAX_CASCADE_DEPTH, RelationChangeContext, RelationChangeListener, TransactionEventContext,
+	TransactionEventListener, TransactionId, WriteEventContext, WriteEventListener,
 };
 use reinhardt_db::orm::expressions::{FieldRef, GeneratedModelField};
-use reinhardt_db::orm::inspection::FieldInfo;
+use reinhardt_db::orm::inspection::{FieldInfo, RelationInfo};
 use reinhardt_db::orm::manager::Manager;
 use reinhardt_db::orm::model::{FieldSelector, Model};
+use reinhardt_db::orm::relationship::RelationshipType;
 use reinhardt_db::orm::upsert::UpsertWrite;
-use reinhardt_db::orm::{DatabaseConnection, QuerySet};
+use reinhardt_db::orm::{DatabaseConnection, ManyToManyAccessor, QuerySet};
 use rstest::{fixture, rstest};
 use serde::{Deserialize, Serialize};
 use serde_json::Value as JsonValue;
@@ -57,6 +58,15 @@ impl Model for Note {
 
 	fn set_primary_key(&mut self, value: Self::PrimaryKey) {
 		self.id = Some(value);
+	}
+
+	fn relationship_metadata() -> Vec<RelationInfo> {
+		vec![
+			RelationInfo::new("tags", RelationshipType::ManyToMany, "Tag")
+				.with_through_table("note_tags")
+				.with_source_field("note_id")
+				.with_target_field("tag_id"),
+		]
 	}
 }
 
@@ -267,6 +277,13 @@ async fn database() -> Database {
 	connection
 		.execute(
 			"CREATE TABLE tags (id INTEGER PRIMARY KEY AUTOINCREMENT, label TEXT NOT NULL UNIQUE, rank INTEGER NOT NULL)",
+			vec![],
+		)
+		.await
+		.unwrap();
+	connection
+		.execute(
+			"CREATE TABLE note_tags (note_id INTEGER NOT NULL, tag_id INTEGER NOT NULL, PRIMARY KEY (note_id, tag_id))",
 			vec![],
 		)
 		.await
@@ -1385,4 +1402,293 @@ async fn vetoed_upsert_insert_writes_nothing(#[future] database: Database) {
 	// Assert
 	assert_eq!(error.database_kind(), Some(DatabaseErrorKind::Vetoed));
 	assert_eq!(count(&connection, "tags").await, 0);
+}
+
+/// Records every relation change event it receives as
+/// `through_table:event:source_key:target_key`.
+struct RelationRecorder {
+	log: EventLog,
+}
+
+impl RelationRecorder {
+	fn push(&self, event: &str, context: &RelationChangeContext<'_>) {
+		let target = context
+			.target_key()
+			.map_or_else(|| "-".to_owned(), JsonValue::to_string);
+		self.log.lock().unwrap().push(format!(
+			"{}:{event}:{}:{target}",
+			context.through_table(),
+			context.source_key()
+		));
+	}
+}
+
+#[async_trait]
+impl RelationChangeListener for RelationRecorder {
+	async fn before_add(&self, context: &mut RelationChangeContext<'_>) -> Result<()> {
+		self.push("before_add", context);
+		Ok(())
+	}
+
+	async fn after_add(&self, context: &mut RelationChangeContext<'_>) -> Result<()> {
+		self.push("after_add", context);
+		Ok(())
+	}
+
+	async fn before_remove(&self, context: &mut RelationChangeContext<'_>) -> Result<()> {
+		self.push("before_remove", context);
+		Ok(())
+	}
+
+	async fn after_remove(&self, context: &mut RelationChangeContext<'_>) -> Result<()> {
+		self.push("after_remove", context);
+		Ok(())
+	}
+
+	async fn before_clear(&self, context: &mut RelationChangeContext<'_>) -> Result<()> {
+		self.push("before_clear", context);
+		Ok(())
+	}
+
+	async fn after_clear(&self, context: &mut RelationChangeContext<'_>) -> Result<()> {
+		self.push("after_clear", context);
+		Ok(())
+	}
+}
+
+fn relation_recorder(connection: &DatabaseConnection) -> EventLog {
+	let log = EventLog::default();
+	connection
+		.event_registry()
+		.unwrap()
+		.register_relation_listener::<Note>("tags", RelationRecorder { log: log.clone() })
+		.unwrap();
+	log
+}
+
+/// Refuses every link addition.
+struct RefuseLinks;
+
+#[async_trait]
+impl RelationChangeListener for RefuseLinks {
+	async fn before_add(&self, _context: &mut RelationChangeContext<'_>) -> Result<()> {
+		Err(Error::Validation("tags are locked".into()))
+	}
+}
+
+/// Writes one audit row per added link, then fails.
+struct AuditThenFailAdd;
+
+#[async_trait]
+impl RelationChangeListener for AuditThenFailAdd {
+	async fn after_add(&self, context: &mut RelationChangeContext<'_>) -> Result<()> {
+		let entry = AuditEntry {
+			id: None,
+			message: format!("linked {}", context.source_key()),
+		};
+		Manager::<AuditEntry>::new()
+			.create_with_conn(context.executor(), &entry)
+			.await?;
+		Err(Error::Internal("link audit sink unavailable".into()))
+	}
+}
+
+fn tagged_note() -> Note {
+	Note {
+		id: Some(1),
+		title: "tagged".to_owned(),
+	}
+}
+
+fn tag(id: i64) -> Tag {
+	Tag {
+		id: Some(id),
+		label: format!("tag-{id}"),
+		rank: 0,
+	}
+}
+
+#[rstest]
+#[tokio::test]
+async fn link_changes_send_relation_events_for_the_links_they_change(#[future] database: Database) {
+	// Arrange
+	let database = database.await;
+	let log = relation_recorder(&database.connection);
+	let mut connection = database.connection;
+	let tags = ManyToManyAccessor::<Note, Tag>::new(&tagged_note(), "tags");
+
+	// Act
+	tags.add_with_conn(&mut connection, &tag(1)).await.unwrap();
+	tags.add_with_conn(&mut connection, &tag(2)).await.unwrap();
+	tags.remove_with_conn(&mut connection, &tag(1))
+		.await
+		.unwrap();
+	tags.remove_with_conn(&mut connection, &tag(1))
+		.await
+		.unwrap();
+	tags.clear_with_conn(&mut connection).await.unwrap();
+	tags.clear_with_conn(&mut connection).await.unwrap();
+
+	// Assert
+	assert_eq!(
+		*log.lock().unwrap(),
+		vec![
+			"note_tags:before_add:1:1",
+			"note_tags:after_add:1:1",
+			"note_tags:before_add:1:2",
+			"note_tags:after_add:1:2",
+			"note_tags:before_remove:1:1",
+			"note_tags:after_remove:1:1",
+			"note_tags:before_remove:1:1",
+			"note_tags:before_clear:1:-",
+			"note_tags:after_clear:1:-",
+			"note_tags:before_clear:1:-",
+		]
+	);
+	assert_eq!(count(&connection, "note_tags").await, 0);
+}
+
+#[rstest]
+#[tokio::test]
+async fn set_sends_a_clear_then_one_add_per_target(#[future] database: Database) {
+	// Arrange
+	let database = database.await;
+	let mut connection = database.connection;
+	let tags = ManyToManyAccessor::<Note, Tag>::new(&tagged_note(), "tags");
+	tags.add_with_conn(&mut connection, &tag(1)).await.unwrap();
+	let log = relation_recorder(&connection);
+
+	// Act
+	tags.set_with_conn(&mut connection, &[tag(2), tag(3)])
+		.await
+		.unwrap();
+
+	// Assert
+	assert_eq!(
+		*log.lock().unwrap(),
+		vec![
+			"note_tags:before_clear:1:-",
+			"note_tags:after_clear:1:-",
+			"note_tags:before_add:1:2",
+			"note_tags:after_add:1:2",
+			"note_tags:before_add:1:3",
+			"note_tags:after_add:1:3",
+		]
+	);
+	assert_eq!(count(&connection, "note_tags").await, 2);
+}
+
+#[rstest]
+#[tokio::test]
+async fn vetoed_link_addition_adds_nothing(#[future] database: Database) {
+	// Arrange
+	let database = database.await;
+	database
+		.connection
+		.event_registry()
+		.unwrap()
+		.register_relation_listener::<Note>("tags", RefuseLinks)
+		.unwrap();
+	let mut connection = database.connection;
+	let tags = ManyToManyAccessor::<Note, Tag>::new(&tagged_note(), "tags");
+
+	// Act
+	let error = tags
+		.add_with_conn(&mut connection, &tag(1))
+		.await
+		.unwrap_err();
+
+	// Assert
+	assert_eq!(error.database_kind(), Some(DatabaseErrorKind::Vetoed));
+	assert_eq!(count(&connection, "note_tags").await, 0);
+}
+
+#[rstest]
+#[tokio::test]
+async fn relation_listener_failure_undoes_the_link_and_its_work(#[future] database: Database) {
+	// Arrange
+	let database = database.await;
+	database
+		.connection
+		.event_registry()
+		.unwrap()
+		.register_relation_listener::<Note>("tags", AuditThenFailAdd)
+		.unwrap();
+	let mut connection = database.connection;
+	let tags = ManyToManyAccessor::<Note, Tag>::new(&tagged_note(), "tags");
+
+	// Act
+	let error = tags
+		.add_with_conn(&mut connection, &tag(1))
+		.await
+		.unwrap_err();
+
+	// Assert
+	assert!(
+		matches!(error, Error::Internal(ref message) if message == "link audit sink unavailable")
+	);
+	assert_eq!(count(&connection, "note_tags").await, 0);
+	assert_eq!(count(&connection, "audit_entries").await, 0);
+}
+
+#[rstest]
+#[tokio::test]
+async fn registering_a_listener_for_an_undeclared_relation_fails(#[future] database: Database) {
+	// Arrange
+	let database = database.await;
+	let registry = database.connection.event_registry().unwrap();
+
+	// Act
+	let error = registry
+		.register_relation_listener::<Note>("authors", RefuseLinks)
+		.unwrap_err();
+
+	// Assert
+	assert_eq!(error.database_kind(), Some(DatabaseErrorKind::Query));
+	assert!(
+		error
+			.to_string()
+			.contains("notes declares no many-to-many relation named `authors`")
+	);
+}
+
+#[cfg(feature = "associations")]
+#[rstest]
+#[tokio::test]
+async fn association_manager_link_changes_send_relation_events(#[future] database: Database) {
+	use reinhardt_db::associations::ManyToManyManager;
+
+	// Arrange
+	let database = database.await;
+	let log = relation_recorder(&database.connection);
+	let mut connection = database.connection;
+	let links = ManyToManyManager::<Note, Tag, i64>::new(
+		1,
+		"note_tags".to_owned(),
+		"note_id".to_owned(),
+		"tag_id".to_owned(),
+	);
+
+	// Act
+	links.add_with_db(&mut connection, 2_i64).await.unwrap();
+	links.add_with_db(&mut connection, 2_i64).await.unwrap();
+	links.remove_with_db(&mut connection, 2_i64).await.unwrap();
+	links.add_with_db(&mut connection, 3_i64).await.unwrap();
+	links.clear_with_db(&mut connection).await.unwrap();
+
+	// Assert
+	assert_eq!(
+		*log.lock().unwrap(),
+		vec![
+			"note_tags:before_add:1:2",
+			"note_tags:after_add:1:2",
+			"note_tags:before_add:1:2",
+			"note_tags:before_remove:1:2",
+			"note_tags:after_remove:1:2",
+			"note_tags:before_add:1:3",
+			"note_tags:after_add:1:3",
+			"note_tags:before_clear:1:-",
+			"note_tags:after_clear:1:-",
+		]
+	);
 }

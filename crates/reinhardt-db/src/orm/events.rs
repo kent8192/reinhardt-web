@@ -86,7 +86,7 @@ use serde_json::Value as JsonValue;
 use super::Model;
 use super::connection::{OrmExecutor, TransactionExecutor};
 use super::relationship::RelationshipType;
-use super::write_unit::TransactionExecutorOrm;
+use super::write_unit::{TransactionExecutorOrm, finish_write_unit};
 use crate::backends::events::ConnectionEventHooks;
 pub use crate::backends::events::TransactionId;
 
@@ -899,6 +899,122 @@ impl ListenedWrite {
 		self.scope
 			.registry()
 			.dispatch_write(event, self.table, primary_key, self.write_id, executor)
+			.await
+	}
+}
+
+/// A kind of many-to-many link change.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum LinkChange {
+	/// Adds one link.
+	Add,
+	/// Removes one link.
+	Remove,
+	/// Removes every link of the source.
+	Clear,
+}
+
+/// Runs one many-to-many link change statement through `executor`.
+///
+/// When the relation stored in `through_table` has listeners, the change's
+/// before event, the statement, and its after event run as one write unit,
+/// and `keys` supplies the source and target keys the events carry. The after
+/// event is sent only when the statement changed a link, so removing or
+/// clearing links that do not exist sends just the before event.
+pub(crate) async fn execute_link_change<E, K>(
+	executor: &mut E,
+	through_table: &str,
+	change: LinkChange,
+	keys: K,
+	statement: (String, reinhardt_query::Values),
+) -> Result<()>
+where
+	E: OrmExecutor + ?Sized,
+	K: FnOnce() -> Result<(JsonValue, Option<JsonValue>)>,
+{
+	let Some(listened) = ListenedLinkChange::begin(&*executor, through_table, change)? else {
+		executor.execute_generated(statement, None).await?;
+		return Ok(());
+	};
+	let (source_key, target_key) = keys()?;
+	let mut unit = executor.begin_write_unit().await?;
+	let result = listened
+		.run(&source_key, target_key.as_ref(), statement, &mut *unit)
+		.await;
+	finish_write_unit(unit, through_table, result).await
+}
+
+/// The event state of one link change on a relation with listeners.
+struct ListenedLinkChange<'t> {
+	scope: EventScope,
+	through_table: &'t str,
+	change: LinkChange,
+	write_id: WriteId,
+}
+
+impl<'t> ListenedLinkChange<'t> {
+	/// Starts a link change on the relation stored in `through_table`.
+	///
+	/// Returns `None` when the relation has no listeners.
+	fn begin<E: OrmExecutor + ?Sized>(
+		executor: &E,
+		through_table: &'t str,
+		change: LinkChange,
+	) -> Result<Option<Self>> {
+		let Some(scope) = executor.event_scope() else {
+			return Ok(None);
+		};
+		if !scope.registry().has_relation_listeners(through_table) {
+			return Ok(None);
+		}
+		scope.ensure_can_nest(through_table)?;
+		Ok(Some(Self {
+			scope,
+			through_table,
+			change,
+			write_id: WriteId::now_v7(),
+		}))
+	}
+
+	/// Sends the before event, runs the statement, and sends the after event
+	/// when the statement changed a link.
+	async fn run(
+		&self,
+		source_key: &JsonValue,
+		target_key: Option<&JsonValue>,
+		statement: (String, reinhardt_query::Values),
+		unit: &mut dyn OrmExecutor,
+	) -> Result<()> {
+		let (before, after) = match self.change {
+			LinkChange::Add => (RelationEvent::BeforeAdd, RelationEvent::AfterAdd),
+			LinkChange::Remove => (RelationEvent::BeforeRemove, RelationEvent::AfterRemove),
+			LinkChange::Clear => (RelationEvent::BeforeClear, RelationEvent::AfterClear),
+		};
+		self.dispatch(before, source_key, target_key, unit).await?;
+		let result = unit.execute_generated(statement, None).await?;
+		if result.rows_affected > 0 {
+			self.dispatch(after, source_key, target_key, unit).await?;
+		}
+		Ok(())
+	}
+
+	async fn dispatch(
+		&self,
+		event: RelationEvent,
+		source_key: &JsonValue,
+		target_key: Option<&JsonValue>,
+		executor: &mut dyn OrmExecutor,
+	) -> Result<()> {
+		self.scope
+			.registry()
+			.dispatch_relation(
+				event,
+				self.through_table,
+				source_key,
+				target_key,
+				self.write_id,
+				executor,
+			)
 			.await
 	}
 }

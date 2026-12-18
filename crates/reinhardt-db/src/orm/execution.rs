@@ -395,7 +395,8 @@ pub(crate) fn array_values_to_json(values: &[SV]) -> serde_json::Value {
 	serde_json::Value::Array(values.iter().map(query_value_to_json).collect())
 }
 
-fn query_value_to_json(value: &SV) -> serde_json::Value {
+/// Converts one query value to JSON.
+pub(crate) fn query_value_to_json(value: &SV) -> serde_json::Value {
 	match value {
 		SV::Bool(value) => serde_json::json!(value),
 		SV::TinyInt(value) => serde_json::json!(value),
