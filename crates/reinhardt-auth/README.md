@@ -950,8 +950,8 @@ on the next refresh. Absolute expiry is fixed at creation and keeps the
 `max_lifetime` from that time. Setting `refresh_tokens` to `None` makes refresh
 return `unsupported_grant_type`. Clearing a client's `refresh_token` flag makes
 refresh return `unauthorized_client`. To cut off existing families immediately,
-use `revoke_client` or `revoke_user`. `disable_client` and `retire_user` also
-revoke families.
+use `revoke_client`, `revoke_user`, or `revoke_authorization`. `disable_client`
+and `retire_user` also revoke families.
 
 Revocation accepts an optional RFC 7009 `token_type_hint` on
 `OAuthServer::revoke_with_hint` and the `/revoke` endpoint; `OAuthServer::revoke`
@@ -962,8 +962,8 @@ presented refresh token was already rotated. Revoking an access token revokes
 only that token, and the family survives. Replaying an authorization code also
 revokes the family that the code produced. Revoking a token owned by another
 client has no effect and still returns success. `revoke_user`, `retire_user`,
-`revoke_client`, and `disable_client` revoke families as well, but their
-returned counts still include only access tokens.
+`revoke_client`, `revoke_authorization`, and `disable_client` revoke families as
+well, but their returned counts still include only access tokens.
 
 Introspection and `token_info` see only access tokens. A refresh token presented
 to either is reported as inactive.
@@ -1127,9 +1127,10 @@ the `device_code` parameter and normal client authentication. Errors use HTTP 40
 
 `revoke_user` and user retirement invalidate requests that the user approved
 but the client has not redeemed yet. Undecided requests stay usable.
-`disable_client` invalidates every request of that client. Tokens issued
-through the grant are ordinary tokens, so `revoke_user` and `revoke_client`
-revoke them. Custom `OAuthServerStore`
+`revoke_authorization` does the same for one user and one client.
+`disable_client` and `revoke_client` invalidate every unredeemed request of
+that client. Tokens issued through the grant are ordinary tokens, so
+`revoke_user`, `revoke_authorization`, and `revoke_client` revoke them. Custom `OAuthServerStore`
 implementations must implement the device authorization methods atomically; the
 defaults return an error.
 

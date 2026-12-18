@@ -613,12 +613,20 @@ pub(crate) fn summarize_authorized_clients(
 	impl Summary {
 		fn grant(&mut self, started_at: i64, name: Option<&String>) {
 			self.first = Some(self.first.map_or(started_at, |first| first.min(started_at)));
+			// Later grants win; equal start times fall back to the name itself so the
+			// result does not depend on iteration order.
 			if let Some(name) = name
-				&& self.named_at.is_none_or(|at| at <= started_at)
+				&& self
+					.named_at
+					.zip(self.name.as_ref())
+					.is_none_or(|current| (started_at, name) > (current.0, current.1))
 			{
 				self.named_at = Some(started_at);
 				self.name = Some(name.clone());
 			}
+		}
+		fn started(&mut self, started_at: i64) {
+			self.first = Some(self.first.map_or(started_at, |first| first.min(started_at)));
 		}
 	}
 	let mut summaries: std::collections::BTreeMap<&str, Summary> = Default::default();
@@ -631,10 +639,14 @@ pub(crate) fn summarize_authorized_clients(
 			.grant(family.created_at, family.client_name.as_ref());
 	}
 	for token in tokens {
-		summaries
-			.entry(&token.client_id)
-			.or_default()
-			.grant(token.issued_at, token.client_name.as_ref());
+		let summary = summaries.entry(&token.client_id).or_default();
+		// A family token repeats its family's name but carries the time of the refresh
+		// that issued it, so only the family itself names the grant.
+		if token.family_id.is_some() {
+			summary.started(token.issued_at);
+		} else {
+			summary.grant(token.issued_at, token.client_name.as_ref());
+		}
 	}
 	for refresh in refreshes.iter().filter(|r| r.parent_digest.is_some()) {
 		if let Some(summary) = family_clients

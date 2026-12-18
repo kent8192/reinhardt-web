@@ -202,6 +202,11 @@ async fn listing_summarizes_live_grants(store: &dyn OAuthServerStore) {
 	}
 	.start_family(store)
 	.await;
+	// A refresh of the older family after the newer one started keeps the newer name.
+	assert!(matches!(
+		first.rotate(store, 3, 50).await,
+		RefreshRotation::Rotated
+	));
 	Grant {
 		started_at: 15,
 		..Grant::new("b1", OTHER_CLIENT, USER)
@@ -240,7 +245,7 @@ async fn listing_summarizes_live_grants(store: &dyn OAuthServerStore) {
 	assert_eq!(
 		clients,
 		vec![
-			listed(CLIENT, Some("Client A, renamed"), 10, Some(30)),
+			listed(CLIENT, Some("Client A, renamed"), 10, Some(50)),
 			listed(OTHER_CLIENT, None, 15, None),
 		]
 	);
