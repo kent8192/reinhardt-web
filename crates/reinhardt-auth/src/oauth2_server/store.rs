@@ -575,6 +575,104 @@ pub struct CodeRedemptionWithRefresh<'a> {
 	pub refresh_token: StoredRefreshToken,
 }
 
+/// A client the user has authorized, summarized from the user's live grants.
+///
+/// Live grants are unrevoked, unexpired token families and access tokens issued to the
+/// user. A client drops out of the list once all of them have ended.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct AuthorizedClient {
+	/// Authorized client.
+	pub client_id: String,
+	/// Client name recorded on the most recent live grant that has one. It is the name
+	/// the user approved, so it may differ from the client's current name.
+	pub client_name: Option<String>,
+	/// UNIX time the oldest live grant started.
+	pub first_authorized_at: i64,
+	/// UNIX time of the latest refresh-token rotation, if any. It approximates the last
+	/// use, because using an access token records nothing.
+	pub last_refreshed_at: Option<i64>,
+}
+
+/// Summarize live grants of one user per client, ordered by `client_id`.
+///
+/// Callers pass only the user's unrevoked, unexpired families and access tokens, and
+/// the rotated-in refresh tokens (those with a parent) of those families.
+pub(crate) fn summarize_authorized_clients(
+	families: &[StoredTokenFamily],
+	tokens: &[StoredToken],
+	refreshes: &[StoredRefreshToken],
+) -> Vec<AuthorizedClient> {
+	#[derive(Default)]
+	struct Summary {
+		first: Option<i64>,
+		named_at: Option<i64>,
+		name: Option<String>,
+		refreshed: Option<i64>,
+	}
+	impl Summary {
+		fn grant(&mut self, started_at: i64, name: Option<&String>) {
+			self.first = Some(self.first.map_or(started_at, |first| first.min(started_at)));
+			// Later grants win; equal start times fall back to the name itself so the
+			// result does not depend on iteration order.
+			if let Some(name) = name
+				&& self
+					.named_at
+					.zip(self.name.as_ref())
+					.is_none_or(|current| (started_at, name) > (current.0, current.1))
+			{
+				self.named_at = Some(started_at);
+				self.name = Some(name.clone());
+			}
+		}
+		fn started(&mut self, started_at: i64) {
+			self.first = Some(self.first.map_or(started_at, |first| first.min(started_at)));
+		}
+	}
+	let mut summaries: std::collections::BTreeMap<&str, Summary> = Default::default();
+	let mut family_clients: HashMap<&str, &str> = HashMap::new();
+	for family in families {
+		family_clients.insert(&family.family_id, &family.client_id);
+		summaries
+			.entry(&family.client_id)
+			.or_default()
+			.grant(family.created_at, family.client_name.as_ref());
+	}
+	for token in tokens {
+		let summary = summaries.entry(&token.client_id).or_default();
+		// A family token repeats its family's name but carries the time of the refresh
+		// that issued it, so only the family itself names the grant.
+		if token.family_id.is_some() {
+			summary.started(token.issued_at);
+		} else {
+			summary.grant(token.issued_at, token.client_name.as_ref());
+		}
+	}
+	for refresh in refreshes.iter().filter(|r| r.parent_digest.is_some()) {
+		if let Some(summary) = family_clients
+			.get(refresh.family_id.as_str())
+			.and_then(|client_id| summaries.get_mut(client_id))
+		{
+			summary.refreshed = Some(
+				summary
+					.refreshed
+					.map_or(refresh.issued_at, |at| at.max(refresh.issued_at)),
+			);
+		}
+	}
+	summaries
+		.into_iter()
+		.filter_map(|(client_id, summary)| {
+			Some(AuthorizedClient {
+				client_id: client_id.to_owned(),
+				client_name: summary.name,
+				first_authorized_at: summary.first?,
+				last_refreshed_at: summary.refreshed,
+			})
+		})
+		.collect()
+}
+
 /// Result of inspecting a presented refresh token.
 // Allowed: the value is returned once per refresh and destructured immediately, so
 // boxing the active records would only add a heap allocation to every refresh.
@@ -745,9 +843,27 @@ pub trait OAuthServerStore: Send + Sync {
 	/// Invalidate a retired user's codes, approved Device Authorizations, tokens, and token
 	/// families together.
 	async fn retire_user(&self, user_id: &str) -> Result<(), String>;
-	/// Revoke all client tokens and token families (administrative operation).
-	/// Returns the newly revoked access-token count.
+	/// Revoke all client tokens and token families, and invalidate the client's pending
+	/// authorizations, unredeemed codes, and unredeemed Device Authorizations, in one
+	/// atomic step (administrative operation). Returns the newly revoked access-token
+	/// count.
 	async fn revoke_client(&self, client_id: &str) -> Result<u64, String>;
+	/// Summarize the user's live grants per client. Stores without support must keep
+	/// this default error, so hosts never show an incomplete list.
+	async fn authorized_clients(
+		&self,
+		_user_id: &str,
+		_now: i64,
+	) -> Result<Vec<AuthorizedClient>, String> {
+		Err("store does not support authorized-client listing".to_owned())
+	}
+	/// Revoke one user's authorization of one client in one atomic step: its token
+	/// families, access tokens, unredeemed codes, and approved Device Authorizations.
+	/// Returns the newly revoked access-token count. Stores without support must keep
+	/// this default error, so a revocation never silently does nothing.
+	async fn revoke_authorization(&self, _user_id: &str, _client_id: &str) -> Result<u64, String> {
+		Err("store does not support per-client authorization revocation".to_owned())
+	}
 	/// Atomically redeem a bound code, store its access token, and start a token family.
 	/// Replay and invalid outcomes match `redeem_code_and_store_token` and write nothing new.
 	/// Stores without refresh-token support must keep this default error.
@@ -886,6 +1002,14 @@ impl MemoryState {
 			.collect();
 		for id in ids {
 			self.revoke_family(&id);
+		}
+	}
+	/// Mark matching codes redeemed and replayed, so a later exchange is refused and
+	/// revokes anything it would have issued.
+	fn invalidate_codes(&mut self, matches: impl Fn(&StoredCode) -> bool) {
+		for code in self.codes.values_mut().filter(|code| matches(code)) {
+			code.redeemed = true;
+			code.replayed = true;
 		}
 	}
 	/// Mark matching families revoked without touching access tokens, which the caller
@@ -1317,6 +1441,17 @@ impl OAuthServerStore for MemoryOAuthStore {
 	}
 	async fn revoke_client(&self, client_id: &str) -> Result<u64, String> {
 		let mut state = self.state.lock().await;
+		state
+			.pending
+			.retain(|_, pending| pending.request.client_id != client_id);
+		for record in state
+			.device_authorizations
+			.values_mut()
+			.filter(|record| record.client_id == client_id)
+		{
+			record.invalidate();
+		}
+		state.invalidate_codes(|code| code.client_id == client_id);
 		let mut count = 0;
 		for token in state.tokens.values_mut() {
 			if token.client_id == client_id && !token.revoked {
@@ -1325,6 +1460,56 @@ impl OAuthServerStore for MemoryOAuthStore {
 			}
 		}
 		state.mark_families_revoked(|family| family.client_id == client_id);
+		Ok(count)
+	}
+	async fn authorized_clients(
+		&self,
+		user_id: &str,
+		now: i64,
+	) -> Result<Vec<AuthorizedClient>, String> {
+		let state = self.state.lock().await;
+		let families: Vec<StoredTokenFamily> = state
+			.families
+			.values()
+			.filter(|f| f.user_id == user_id && !f.revoked && f.absolute_expires_at > now)
+			.cloned()
+			.collect();
+		let principal = TokenPrincipal::User(user_id.to_owned());
+		let tokens: Vec<StoredToken> = state
+			.tokens
+			.values()
+			.filter(|t| t.principal == principal && !t.revoked && t.expires_at > now)
+			.cloned()
+			.collect();
+		let refreshes: Vec<StoredRefreshToken> = state
+			.refresh_tokens
+			.values()
+			.filter(|r| families.iter().any(|f| f.family_id == r.family_id))
+			.cloned()
+			.collect();
+		Ok(summarize_authorized_clients(&families, &tokens, &refreshes))
+	}
+	async fn revoke_authorization(&self, user_id: &str, client_id: &str) -> Result<u64, String> {
+		let mut state = self.state.lock().await;
+		for record in state.device_authorizations.values_mut().filter(|record| {
+			record.client_id == client_id
+				&& record.user_id.as_deref() == Some(user_id)
+				&& record.status == DeviceAuthorizationStatus::Approved
+		}) {
+			record.invalidate();
+		}
+		state.invalidate_codes(|code| code.client_id == client_id && code.user_id == user_id);
+		let principal = TokenPrincipal::User(user_id.to_owned());
+		let mut count = 0;
+		for token in state.tokens.values_mut() {
+			if token.client_id == client_id && token.principal == principal && !token.revoked {
+				token.revoked = true;
+				count += 1;
+			}
+		}
+		state.mark_families_revoked(|family| {
+			family.client_id == client_id && family.user_id == user_id
+		});
 		Ok(count)
 	}
 	async fn inspect_refresh_token(

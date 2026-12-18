@@ -5,11 +5,12 @@ use super::metadata_document::{
 	client_id_url, is_metadata_document_id, parse_document,
 };
 use super::store::{
-	AuthorizationCommit, ClientKind, ClientRegistration, CodeInspection, CodeRedemption,
-	CodeRedemptionRequest, CodeRedemptionWithRefresh, DeviceApproval, DeviceDecisionCommit,
-	DevicePoll, DeviceRedemption, DeviceRedemptionRequest, OAuthServerStore, PendingRecord,
-	RefreshInspection, RefreshRotation, RefreshRotationRequest, ResourceRegistration, StoredCode,
-	StoredDeviceAuthorization, StoredRefreshToken, StoredToken, StoredTokenFamily,
+	AuthorizationCommit, AuthorizedClient, ClientKind, ClientRegistration, CodeInspection,
+	CodeRedemption, CodeRedemptionRequest, CodeRedemptionWithRefresh, DeviceApproval,
+	DeviceDecisionCommit, DevicePoll, DeviceRedemption, DeviceRedemptionRequest, OAuthServerStore,
+	PendingRecord, RefreshInspection, RefreshRotation, RefreshRotationRequest,
+	ResourceRegistration, StoredCode, StoredDeviceAuthorization, StoredRefreshToken, StoredToken,
+	StoredTokenFamily,
 };
 use crate::repository::UserRepository;
 use argon2::Argon2;
@@ -2148,11 +2149,45 @@ impl OAuthServer {
 			.await
 			.map_err(|_| OAuthError::ServerError)
 	}
-	/// Revoke all tokens and token families issued to a client. Returns the number of
+	/// Revoke all tokens and token families issued to a client, and invalidate its
+	/// pending authorizations, unredeemed codes, and unredeemed Device Authorizations, so
+	/// no grant started before the call can still issue a token. Returns the number of
 	/// newly revoked access tokens.
+	///
+	/// To cut off a metadata-document client for good, also refuse it in the
+	/// [`ClientTrustPolicy`](super::ClientTrustPolicy); otherwise it can authorize again.
 	pub async fn revoke_client(&self, client_id: &str) -> Result<u64, OAuthError> {
 		self.store
 			.revoke_client(client_id)
+			.await
+			.map_err(|_| OAuthError::ServerError)
+	}
+	/// List the clients `user_id` has authorized and that still hold live grants, for an
+	/// account page where the user reviews and revokes them.
+	///
+	/// Fails with `ServerError` when the store does not support listing.
+	pub async fn authorized_clients(
+		&self,
+		user_id: &str,
+	) -> Result<Vec<AuthorizedClient>, OAuthError> {
+		self.store
+			.authorized_clients(user_id, now())
+			.await
+			.map_err(|_| OAuthError::ServerError)
+	}
+	/// Revoke one user's authorization of one client: its token families, access tokens,
+	/// unredeemed codes, and approved Device Authorizations, in one atomic step. Other
+	/// users and the client's registration are untouched, and the user may authorize the
+	/// client again. Returns the number of newly revoked access tokens.
+	///
+	/// Fails with `ServerError` when the store does not support it.
+	pub async fn revoke_authorization(
+		&self,
+		user_id: &str,
+		client_id: &str,
+	) -> Result<u64, OAuthError> {
+		self.store
+			.revoke_authorization(user_id, client_id)
 			.await
 			.map_err(|_| OAuthError::ServerError)
 	}

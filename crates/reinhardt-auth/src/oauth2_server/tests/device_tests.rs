@@ -1130,6 +1130,83 @@ async fn revoke_client_revokes_device_issued_tokens(store: Arc<dyn OAuthServerSt
 }
 on_each_store!(revoke_client_revokes_device_issued_tokens);
 
+async fn revoke_client_invalidates_unredeemed_authorizations(store: Arc<dyn OAuthServerStore>) {
+	// Arrange
+	let server = device_server(store.clone()).await;
+	let approved = issue(&server).await;
+	approve(&server, &approved, "session-a", "user-a", &["read"]).await;
+	let undecided = issue(&server).await;
+	let unrelated = server
+		.begin_device_authorization("other-tv", None, None, None)
+		.await
+		.unwrap();
+
+	// Act
+	server.revoke_client("tv-app").await.unwrap();
+
+	// Assert
+	for issued in [&approved, &undecided] {
+		assert_eq!(
+			record_of(&store, issued).await.status,
+			DeviceAuthorizationStatus::Invalidated
+		);
+	}
+	assert_eq!(
+		poll(&server, &approved).await.unwrap_err(),
+		OAuthError::InvalidGrant
+	);
+	assert_eq!(
+		record_of(&store, &unrelated).await.status,
+		DeviceAuthorizationStatus::Pending
+	);
+}
+on_each_store!(revoke_client_invalidates_unredeemed_authorizations);
+
+async fn revoke_authorization_invalidates_only_the_pairs_approvals(
+	store: Arc<dyn OAuthServerStore>,
+) {
+	// Arrange
+	let server = device_server(store.clone()).await;
+	let pair = issue(&server).await;
+	approve(&server, &pair, "session-a", "user-a", &["read"]).await;
+	let other_user = issue(&server).await;
+	approve(&server, &other_user, "session-b", "user-b", &["read"]).await;
+	let other_client = server
+		.begin_device_authorization("other-tv", None, None, None)
+		.await
+		.unwrap();
+	approve(&server, &other_client, "session-c", "user-a", &["read"]).await;
+	let undecided = issue(&server).await;
+
+	// Act
+	server
+		.revoke_authorization("user-a", "tv-app")
+		.await
+		.unwrap();
+
+	// Assert
+	assert_eq!(
+		record_of(&store, &pair).await.status,
+		DeviceAuthorizationStatus::Invalidated
+	);
+	assert_eq!(
+		poll(&server, &pair).await.unwrap_err(),
+		OAuthError::InvalidGrant
+	);
+	for issued in [&other_user, &other_client] {
+		assert_eq!(
+			record_of(&store, issued).await.status,
+			DeviceAuthorizationStatus::Approved
+		);
+	}
+	assert_eq!(
+		record_of(&store, &undecided).await.status,
+		DeviceAuthorizationStatus::Pending
+	);
+	assert!(poll(&server, &other_user).await.is_ok());
+}
+on_each_store!(revoke_authorization_invalidates_only_the_pairs_approvals);
+
 async fn user_code_collisions_are_rejected_until_expiry(store: Arc<dyn OAuthServerStore>) {
 	// Arrange
 	let now = unix_now();
