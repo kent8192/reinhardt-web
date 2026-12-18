@@ -1889,6 +1889,12 @@ pub enum Operation {
 		/// Structured operation.
 		operation: super::IdentityOperation,
 	},
+	/// PostgreSQL GRANT, REVOKE, or default-privilege change guarded by an
+	/// ownership check. It has no `ProjectState` effect.
+	Privilege {
+		/// Structured operation.
+		operation: super::PrivilegeOperation,
+	},
 	/// Drop a PostgreSQL extension without implicitly deleting dependent objects.
 	///
 	/// This native-only operation has P0 target parity. It is irreversible because
@@ -2245,6 +2251,7 @@ impl Operation {
 		match self {
 			Operation::Sequence { operation } => operation.state_forwards(state),
 			Operation::Identity { operation } => operation.state_forwards(state),
+			Operation::Privilege { .. } => {}
 			Operation::CreateTable {
 				name,
 				columns,
@@ -3215,6 +3222,7 @@ impl Operation {
 		match self {
 			Operation::Sequence { operation } => operation.to_sql(),
 			Operation::Identity { operation } => operation.to_sql(),
+			Operation::Privilege { operation } => operation.to_sql(),
 			Operation::CreateTable {
 				name,
 				columns,
@@ -4165,6 +4173,10 @@ impl Operation {
 				super::sequences::validate_backend(dialect)?;
 				operation.validate()?;
 			}
+			Self::Privilege { operation } => {
+				super::privileges::validate_backend(dialect)?;
+				operation.validate()?;
+			}
 			_ => {}
 		}
 
@@ -4701,6 +4713,12 @@ impl Operation {
 				inverse.validate()?;
 				Ok(Some(vec![inverse.to_sql()]))
 			}
+			Operation::Privilege { operation } => {
+				super::privileges::validate_backend(dialect)?;
+				let inverse = operation.reverse()?;
+				inverse.validate()?;
+				Ok(Some(vec![inverse.to_sql()]))
+			}
 			Operation::CreateTable { name, .. } => Ok(Some(vec![format!(
 				"DROP TABLE {};",
 				Self::quote_schema_identifier(name, dialect)
@@ -5234,6 +5252,7 @@ impl Operation {
 				}
 			}
 			Operation::Identity { operation } => operation.reverse().state_forwards(state),
+			Operation::Privilege { .. } => {}
 			Operation::CreateTable { name, .. } => {
 				// Reverse: Remove the model from state
 				state
@@ -6858,6 +6877,9 @@ impl Operation {
 			Operation::Identity { operation } => Ok(Some(Operation::Identity {
 				operation: operation.reverse(),
 			})),
+			Operation::Privilege { operation } => Ok(Some(Operation::Privilege {
+				operation: operation.reverse()?,
+			})),
 			Operation::CreateTable { name, .. } => {
 				Ok(Some(Operation::DropTable { name: name.clone() }))
 			}
@@ -7285,9 +7307,9 @@ impl Operation {
 		}
 
 		match self {
-			Operation::Sequence { .. } | Operation::Identity { .. } => {
-				OperationStatement::DialectOperation(Box::new(self.clone()))
-			}
+			Operation::Sequence { .. }
+			| Operation::Identity { .. }
+			| Operation::Privilege { .. } => OperationStatement::DialectOperation(Box::new(self.clone())),
 			Operation::CreateTable {
 				name,
 				columns,
@@ -8073,6 +8095,14 @@ impl MigrationOperation for Operation {
 		match self {
 			Operation::Sequence { .. } => Some("sequence".into()),
 			Operation::Identity { .. } => Some("identity".into()),
+			Operation::Privilege { operation } => Some(
+				match operation {
+					super::PrivilegeOperation::GrantDefault { .. }
+					| super::PrivilegeOperation::RevokeDefault { .. } => "default_privileges",
+					_ => "privileges",
+				}
+				.into(),
+			),
 			Operation::CreateTable { name, .. } => Some(name.to_lowercase()),
 			Operation::DropTable { name } => Some(format!("delete_{}", name.to_lowercase())),
 			Operation::AddColumn { table, column, .. } => Some(format!(
@@ -8201,6 +8231,7 @@ impl MigrationOperation for Operation {
 		match self {
 			Operation::Sequence { operation } => format!("Sequence {operation:?}"),
 			Operation::Identity { operation } => format!("Identity {operation:?}"),
+			Operation::Privilege { operation } => format!("Privilege {operation:?}"),
 			Operation::CreateTable { name, .. } => format!("Create table {}", name),
 			Operation::DropTable { name } => format!("Drop table {}", name),
 			Operation::AddColumn { table, column, .. } => {

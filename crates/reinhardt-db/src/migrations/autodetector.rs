@@ -1976,6 +1976,7 @@ impl ProjectState {
 			match op {
 				Operation::Sequence { operation } => operation.state_forwards(self),
 				Operation::Identity { operation } => operation.state_forwards(self),
+				Operation::Privilege { .. } => {}
 				Operation::RunSQL { .. } => {
 					self.has_opaque_schema_operations = true;
 				}
