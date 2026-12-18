@@ -271,6 +271,22 @@ pub trait Model: Serialize + for<'de> Deserialize<'de> + Send + Sync + Clone {
 		Ok(value)
 	}
 
+	/// Encodes a primary key into the physical columns and values that
+	/// identify one row.
+	///
+	/// The default returns [`Self::primary_key_column`] with
+	/// [`Self::primary_key_database_value`]. The model macro overrides this for
+	/// composite primary keys and returns one pair per key column, encoded by
+	/// that column's field codec.
+	fn primary_key_database_values(
+		pk: &Self::PrimaryKey,
+	) -> Result<Vec<(&'static str, DatabaseValue)>, FieldCodecError> {
+		Ok(vec![(
+			Self::primary_key_column(),
+			Self::primary_key_database_value(pk)?,
+		)])
+	}
+
 	/// Converts a primary key into a query filter value.
 	///
 	/// Primitive integer primary keys retain numeric bindings, while standard

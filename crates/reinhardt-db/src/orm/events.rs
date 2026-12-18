@@ -118,6 +118,9 @@ impl<'a> WriteEventContext<'a> {
 
 	/// Returns the primary key of the instance, encoded as JSON.
 	///
+	/// A composite primary key is an object that maps each key column to its
+	/// value.
+	///
 	/// It is `None` before an insert whose primary key the database generates.
 	pub fn primary_key(&self) -> Option<&JsonValue> {
 		self.primary_key
@@ -1063,16 +1066,28 @@ pub(crate) fn model_values<M: Model>(model: &M) -> Result<JsonValue> {
 	})
 }
 
-/// Encodes a primary key the way write events carry it.
+/// Encodes a primary key the way write events carry it: a single key as its
+/// value, a composite key as an object of key columns.
 pub(crate) fn primary_key_value<M: Model>(primary_key: &M::PrimaryKey) -> Result<JsonValue> {
-	M::primary_key_database_value(primary_key)
-		.and_then(super::DatabaseValue::into_json_value)
-		.map_err(|error| {
-			Error::from(
-				DatabaseError::new(DatabaseErrorKind::Serialization, error.to_string())
-					.with_table(M::table_name()),
-			)
-		})
+	let encode = || -> std::result::Result<JsonValue, super::FieldCodecError> {
+		let mut values = M::primary_key_database_values(primary_key)?;
+		if values.len() == 1
+			&& let Some((_, value)) = values.pop()
+		{
+			return value.into_json_value();
+		}
+		values
+			.into_iter()
+			.map(|(column, value)| Ok((column.to_owned(), value.into_json_value()?)))
+			.collect::<std::result::Result<serde_json::Map<_, _>, _>>()
+			.map(JsonValue::Object)
+	};
+	encode().map_err(|error| {
+		Error::from(
+			DatabaseError::new(DatabaseErrorKind::Serialization, error.to_string())
+				.with_table(M::table_name()),
+		)
+	})
 }
 
 /// Dependency injection support for [`OrmEventRegistry`].

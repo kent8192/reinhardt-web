@@ -972,20 +972,22 @@ impl<M: Model> Manager<M> {
 	}
 
 	/// Preserve the model-declared primary-key storage type when binding executor queries.
-	fn primary_key_query_value(
-		pk: &M::PrimaryKey,
-	) -> Result<reinhardt_query::value::Value, FieldCodecError> {
-		M::primary_key_database_value(pk).map(database_value_to_query_value)
+	/// Matches the row whose key columns hold every component of `pk`.
+	fn primary_key_condition(pk: &M::PrimaryKey) -> Result<Condition, FieldCodecError> {
+		let condition = M::primary_key_database_values(pk)?.into_iter().fold(
+			Condition::all(),
+			|condition, (column, value)| {
+				condition
+					.add(Expr::col(Alias::new(column)).eq(database_value_to_query_value(value)))
+			},
+		);
+		Ok(condition)
 	}
 
 	fn build_delete_statement(pk: &M::PrimaryKey) -> Result<DeleteStatement, FieldCodecError> {
-		let primary_key_value = Self::primary_key_query_value(pk)?;
-		let field_metadata = M::field_metadata();
-		let primary_key_column = Self::field_column(&field_metadata, M::primary_key_field());
-
 		let mut stmt = Query::delete();
 		stmt.from_table(Alias::new(M::table_name()))
-			.and_where(Expr::col(Alias::new(primary_key_column)).eq(primary_key_value));
+			.cond_where(Self::primary_key_condition(pk)?);
 		Ok(stmt)
 	}
 
@@ -1335,8 +1337,33 @@ impl<M: Model> Manager<M> {
 	}
 
 	/// Get a single record by primary key
-	/// Returns a QuerySet filtered by the primary key field
+	///
+	/// Returns a QuerySet filtered by the primary key column. A composite key
+	/// filters every key column with the value from
+	/// [`Model::primary_key_database_values`].
 	pub fn get(&self, pk: M::PrimaryKey) -> QuerySet<M> {
+		if M::composite_primary_key().is_some() {
+			return match M::primary_key_database_values(&pk) {
+				Ok(values) => {
+					values
+						.into_iter()
+						.fold(QuerySet::new(), |queryset, (column, value)| {
+							queryset.filter(super::query::Filter::new(
+								column.to_owned(),
+								super::query::FilterOperator::Eq,
+								super::query::FilterValue::Typed(Ok(value)),
+							))
+						})
+				}
+				// Keep the codec error in the filter so the query fails before
+				// it reaches the database.
+				Err(error) => QuerySet::new().filter(super::query::Filter::new(
+					M::primary_key_column().to_owned(),
+					super::query::FilterOperator::Eq,
+					super::query::FilterValue::Typed(Err(error)),
+				)),
+			};
+		}
 		let pk_field = M::primary_key_column();
 		let pk_value = M::primary_key_filter_value(pk);
 
@@ -2534,8 +2561,8 @@ impl<M: Model> Manager<M> {
 
 	/// Delete a model by primary key through a caller-owned transaction executor.
 	///
-	/// The physical column comes from model metadata and the bound value comes
-	/// from the primary-key field codec.
+	/// The key columns and bound values come from
+	/// [`Model::primary_key_database_values`].
 	///
 	/// # Cancellation
 	///
@@ -2557,9 +2584,8 @@ impl<M: Model> Manager<M> {
 	/// Delete a record through a caller-owned ORM executor.
 	///
 	/// Pass the transaction supplied by [`DatabaseConnection::atomic`] when the
-	/// deletion must participate in a closure-scoped transaction. The physical
-	/// column comes from model metadata and the bound value comes from the
-	/// primary-key field codec.
+	/// deletion must participate in a closure-scoped transaction. The key
+	/// columns and bound values come from [`Model::primary_key_database_values`].
 	///
 	/// # Arguments
 	///
