@@ -13,8 +13,10 @@ use tracing_subscriber::layer::{Context, Layer};
 /// Each event with target [`ACCESS_LOG_TARGET`] becomes one line such as
 /// `[18/Dec/2026 14:38:05] "GET /users HTTP/1.1" 200 512 3ms`, coloured by
 /// status class. 2xx and 3xx lines go to stdout; 4xx, 5xx and aborted
-/// responses go to stderr. Other events are ignored, so combine this layer
-/// with a formatter for the rest.
+/// responses go to stderr. gRPC calls print their method and status name,
+/// as in `[18/Dec/2026 14:38:05] "gRPC pkg.Users/Get" OK 128 3ms`; calls
+/// that did not end with `OK` go to stderr. Other events are ignored, so
+/// combine this layer with a formatter for the rest.
 ///
 /// `runserver` installs it automatically. Applications that install their
 /// own subscriber can add it to keep the development output:
@@ -62,24 +64,48 @@ struct AccessRecord {
 	path: String,
 	protocol_version: String,
 	status: Option<u64>,
+	rpc: Option<RpcCall>,
 	body_size: u64,
 	duration_ms: f64,
 	aborted: bool,
 }
 
+/// The RPC fields of a gRPC call's access log event.
+#[derive(Debug, Default)]
+struct RpcCall {
+	service: String,
+	method: String,
+	status: Option<i64>,
+}
+
 impl AccessRecord {
 	fn is_failure(&self) -> bool {
-		self.aborted || self.status.is_none_or(|status| status >= 400)
+		match &self.rpc {
+			Some(rpc) => self.aborted || rpc.status != Some(0),
+			None => self.aborted || self.status.is_none_or(|status| status >= 400),
+		}
+	}
+
+	fn rpc_mut(&mut self) -> &mut RpcCall {
+		self.rpc.get_or_insert_with(RpcCall::default)
 	}
 
 	fn render(&self, timestamp: &str) -> String {
-		let request_line = format!(
-			"\"{} {} {}\"",
-			self.method,
-			self.path,
-			http_version(&self.protocol_version)
-		);
-		let status = self.status.map_or_else(|| "-".white(), colorize_status);
+		let (request_line, status) = match &self.rpc {
+			Some(rpc) => (
+				format!("\"gRPC {}/{}\"", rpc.service, rpc.method),
+				rpc.status.map_or_else(|| "-".white(), colorize_grpc_status),
+			),
+			None => (
+				format!(
+					"\"{} {} {}\"",
+					self.method,
+					self.path,
+					http_version(&self.protocol_version)
+				),
+				self.status.map_or_else(|| "-".white(), colorize_status),
+			),
+		};
 		let mut line = format!(
 			"{} {} {} {} {}",
 			format!("[{timestamp}]").dimmed(),
@@ -101,7 +127,15 @@ impl Visit for AccessRecord {
 			"url.path" => self.path = value.to_owned(),
 			"network.protocol.version" => self.protocol_version = value.to_owned(),
 			"http.request.method" => self.method = value.to_owned(),
+			"rpc.service" => self.rpc_mut().service = value.to_owned(),
+			"rpc.method" => self.rpc_mut().method = value.to_owned(),
 			_ => {}
+		}
+	}
+
+	fn record_i64(&mut self, field: &Field, value: i64) {
+		if field.name() == "rpc.grpc.status_code" {
+			self.rpc_mut().status = Some(value);
 		}
 	}
 
@@ -153,6 +187,40 @@ fn colorize_status(status: u64) -> colored::ColoredString {
 	}
 }
 
+/// The canonical name of a gRPC status code, coloured by outcome: green
+/// for `OK`, red for codes that report a server-side failure, yellow
+/// otherwise.
+fn colorize_grpc_status(code: i64) -> colored::ColoredString {
+	const NAMES: [&str; 17] = [
+		"OK",
+		"CANCELLED",
+		"UNKNOWN",
+		"INVALID_ARGUMENT",
+		"DEADLINE_EXCEEDED",
+		"NOT_FOUND",
+		"ALREADY_EXISTS",
+		"PERMISSION_DENIED",
+		"RESOURCE_EXHAUSTED",
+		"FAILED_PRECONDITION",
+		"ABORTED",
+		"OUT_OF_RANGE",
+		"UNIMPLEMENTED",
+		"INTERNAL",
+		"UNAVAILABLE",
+		"DATA_LOSS",
+		"UNAUTHENTICATED",
+	];
+	let text = usize::try_from(code)
+		.ok()
+		.and_then(|index| NAMES.get(index))
+		.map_or_else(|| code.to_string(), |name| (*name).to_owned());
+	match code {
+		0 => text.green().bold(),
+		2 | 4 | 12 | 13 | 14 | 15 => text.red().bold(),
+		_ => text.yellow().bold(),
+	}
+}
+
 fn format_duration(duration_ms: f64) -> String {
 	let duration = Duration::from_secs_f64((duration_ms / 1000.0).max(0.0));
 	if duration.is_zero() {
@@ -178,10 +246,48 @@ mod tests {
 			path: "/users".to_owned(),
 			protocol_version: "1.1".to_owned(),
 			status,
+			rpc: None,
 			body_size: 512,
 			duration_ms: 3.4,
 			aborted,
 		}
+	}
+
+	fn grpc_record(status: Option<i64>, aborted: bool) -> AccessRecord {
+		AccessRecord {
+			rpc: Some(RpcCall {
+				service: "pkg.Users".to_owned(),
+				method: "Get".to_owned(),
+				status,
+			}),
+			body_size: 128,
+			duration_ms: 3.4,
+			aborted,
+			..AccessRecord::default()
+		}
+	}
+
+	#[rstest]
+	#[case::ok(Some(0), false, "\"gRPC pkg.Users/Get\" OK 128 3ms", false)]
+	#[case::not_found(Some(5), false, "\"gRPC pkg.Users/Get\" NOT_FOUND 128 3ms", true)]
+	#[case::unknown_code(Some(42), false, "\"gRPC pkg.Users/Get\" 42 128 3ms", true)]
+	#[case::aborted(None, true, "\"gRPC pkg.Users/Get\" - 128 3ms (aborted)", true)]
+	fn renders_grpc_calls(
+		#[case] status: Option<i64>,
+		#[case] aborted: bool,
+		#[case] expected: &str,
+		#[case] failure: bool,
+	) {
+		// Arrange
+		colored::control::set_override(false);
+		let record = grpc_record(status, aborted);
+
+		// Act
+		let line = record.render("18/Dec/2026 14:38:05");
+
+		// Assert
+		assert_eq!(line, format!("[18/Dec/2026 14:38:05] {expected}"));
+		assert_eq!(record.is_failure(), failure);
 	}
 
 	#[rstest]
