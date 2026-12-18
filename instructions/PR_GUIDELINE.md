@@ -31,9 +31,9 @@ This file defines the pull request (PR) policy for the Reinhardt project. These 
 - **Fallback**: Use GitHub CLI (`gh pr create`) when GitHub MCP is not available
 - **NEVER** use web browser UI for PR creation when MCP or CLI is available
 - MCP and CLI both ensure consistency and can be automated
-- **Autonomy (Reinhardt family)**: Creating a **Draft** PR is authorized without further user confirmation in `reinhardt-web` / `reinhardt-cloud` / `awesome-delions` / `reinhardt-cc` (see Autonomous Operation Policy in `CLAUDE.md` / `AGENTS.md`); the Draft PR body MUST still follow `.github/PULL_REQUEST_TEMPLATE.md` and `--draft` MUST be passed. Marking a PR as Ready for Review is **REQUIRED** (MUST) immediately once the implementation is complete; CI completion is **not** a prerequisite. See § PC-4a.
+- **Autonomy (Reinhardt family)**: Creating a **Draft** PR is authorized without further user confirmation in `reinhardt-web` / `reinhardt-cloud` / `awesome-delions` / `reinhardt-cc` (see Autonomous Operation Policy in `CLAUDE.md` / `AGENTS.md`); the Draft PR body MUST still follow `.github/PULL_REQUEST_TEMPLATE.md` and `--draft` MUST be passed. Marking a PR as Ready for Review is **REQUIRED** (MUST) immediately once the implementation is complete, regardless of CI results or status. See § PC-4a.
 
-The following diagram summarizes the PR creation flow. Ready-for-Review conversion is governed separately by § PC-4a (MUST immediately upon implementation completion — CI completion is NOT a prerequisite):
+The following diagram summarizes the PR creation flow. Ready-for-Review conversion is governed separately by § PC-4a (MUST immediately upon implementation completion, regardless of CI results or status):
 
 ```mermaid
 flowchart TD
@@ -155,27 +155,27 @@ gitGraph
 
 ### PC-4 (SHOULD): Draft PRs for Work in Progress
 
-Use Draft PRs for incomplete work. Permission to create one follows
-COMMIT_GUIDELINE.md CE-1. Keep an explicit task request for Draft state; otherwise
-apply PC-4a when the work is ready.
+Draft marks work in progress. Permission to create a Draft PR follows
+COMMIT_GUIDELINE.md CE-1; PC-4a decides when the PR leaves Draft.
 
-### PC-4a (MUST): Draft to Ready Criteria
+### PC-4a (MUST): Mark Ready When the Implementation Is Complete
 
-Ready for Review means the implementation is complete, relevant documentation
-and the PR description are current, and applicable local format/lint checks
-pass. Absence of placeholder markers alone does not establish completion.
+A complete implementation is the single Ready criterion: the PR delivers the
+change it describes, and no `todo!()` or `// TODO:` introduced by the PR
+remains. Once it holds, mark the PR Ready immediately, regardless of CI results
+or status; queued, running, failed, and passed checks all lead to the same
+decision. Local verification, documentation, and the PR description follow
+their own commit, push, and PR-creation rules and are not additional Ready
+criteria.
 
-- Verify the acceptance criteria and remove new unfinished placeholders.
-- Complete applicable local verification under AGENT_WORKFLOW.md.
-- Follow the PR template and update relevant docs.
-- When these criteria are met, the Reinhardt-family policy authorizes conversion
-  without another confirmation. CI completion is not a prerequisite.
-- Preserve an explicit instruction to keep the PR in Draft.
-- An explicit instruction to mark Ready overrides these readiness criteria;
-  report any unverified checks or known failures accurately.
+- Every PR is created as Draft (PC-1), so a request to open a Draft PR names
+  the normal creation path rather than a request to hold it in Draft.
+- Keep the PR in Draft only when the user explicitly asks to hold it there.
+- Mark the PR Ready whenever the user asks, at any stage.
 
 Use `gh pr ready <number>` or the equivalent GitHub tool, then read back
-`isDraft`. Readiness is separate from merge permission and RP-1 merge gates.
+`isDraft`. Ready is separate from merging: the RP-1 merge gates, including CI,
+apply before merge.
 
 ### PC-5 (MUST): PR Labels
 
@@ -836,7 +836,7 @@ docs(readme): add installation instructions
 - Address all review comments
 - Ensure all CI checks pass before merge
 - Use three-dot diff (`main...branch`) for PR verification to exclude merge history noise
-- Apply PC-4a for Ready conversion; preserve explicit Draft state and do not wait for CI
+- Mark Draft PRs Ready immediately once the implementation is complete, regardless of CI results or status (PC-4a)
 - Apply the `breaking-change` label to ALL breaking change PRs
 - Complete the "Breaking Change Assessment" section (Yes/No) on every PR
 - Fill the "Breaking Changes" section with migration guide when the assessment is "Yes"
@@ -853,8 +853,8 @@ docs(readme): add installation instructions
 - Force push after review has started (unless explicitly requested)
 - Use rebase or force-push to resolve PR conflicts (use worktree merge instead)
 - Use two-dot diff (`main..branch`) for PR verification (includes merge history noise)
-- Mark Ready with unmet PC-4a criteria unless the user explicitly overrides them
-- Override an explicit request to keep a PR in Draft
+- Mark Ready while the implementation is incomplete, unless the user asks for it
+- Leave a PR in Draft after the implementation is complete, unless the user explicitly asked to hold it there
 
 ---
 
