@@ -8,6 +8,7 @@
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use futures::StreamExt;
 use reinhardt_core::exception::Error;
 use reinhardt_db::backends::{
 	DatabaseErrorKind, TRANSACTION_ESCAPE_TARGET, TransactionEscapePolicy, in_atomic_scope,
@@ -348,6 +349,104 @@ async fn in_atomic_scope_follows_the_closure(#[future] sqlite_fixture: SqliteFix
 	assert!(inside);
 	assert!(!inside_independent);
 	assert!(!after);
+}
+
+const SELECT_LABELS: &str = "SELECT label FROM escape_entries";
+
+/// A SQLite database reached through an ORM handle and through a `backends`
+/// connection that shares its pool.
+struct SharedSqliteFixture {
+	orm: DatabaseConnection,
+	raw: BackendsConnection,
+	_lease: DatabaseConnectionLease,
+	_directory: TempDir,
+}
+
+#[fixture]
+async fn shared_sqlite_fixture() -> SharedSqliteFixture {
+	let directory = tempfile::Builder::new()
+		.prefix("reinhardt-transaction-escape-shared-")
+		.tempdir_in("/tmp")
+		.expect("SQLite temporary directory should be created under /tmp");
+	let url = sqlite_database(&directory, "shared.sqlite");
+	let raw = BackendsConnection::connect_sqlite(&url)
+		.await
+		.expect("SQLite database should open");
+	raw.execute(CREATE_ENTRIES, vec![])
+		.await
+		.expect("schema should be created");
+	raw.execute(INSERT_EXISTING, vec![])
+		.await
+		.expect("seed row should be written");
+	let lease =
+		DatabaseConnectionLease::register(raw.clone()).expect("SQLite database should register");
+	SharedSqliteFixture {
+		orm: lease.handle(),
+		raw,
+		_lease: lease,
+		_directory: directory,
+	}
+}
+
+#[rstest]
+#[tokio::test]
+#[serial(transaction_escape_policy)]
+async fn stream_created_before_the_scope_is_refused_when_polled_inside_it(
+	#[future] shared_sqlite_fixture: SharedSqliteFixture,
+) {
+	// Arrange
+	let fixture = shared_sqlite_fixture.await;
+	let _policy = PolicyGuard::set(TransactionEscapePolicy::Error);
+	let mut rows = fixture
+		.raw
+		.fetch_stream(SELECT_LABELS.to_owned(), vec![], 16)
+		.expect("creating the stream takes no pooled connection");
+
+	// Act
+	let first_item = fixture
+		.orm
+		.atomic(async |_transaction| Ok::<_, Error>(rows.next().await))
+		.await
+		.expect("the transaction should commit");
+
+	// Assert
+	assert_eq!(
+		first_item
+			.expect("the stream should yield an item")
+			.expect_err("polling inside the scope must be refused")
+			.database_kind(),
+		Some(DatabaseErrorKind::TransactionEscape)
+	);
+}
+
+#[rstest]
+#[tokio::test]
+#[serial(transaction_escape_policy)]
+async fn stream_created_inside_the_scope_and_drained_after_it_is_not_an_escape(
+	#[future] shared_sqlite_fixture: SharedSqliteFixture,
+) {
+	// Arrange
+	let fixture = shared_sqlite_fixture.await;
+	let _policy = PolicyGuard::set(TransactionEscapePolicy::Error);
+	let raw = &fixture.raw;
+
+	// Act
+	let rows = fixture
+		.orm
+		.atomic(async |_transaction| raw.fetch_stream(SELECT_LABELS.to_owned(), vec![], 16))
+		.await
+		.expect("creating a stream inside the scope takes no pooled connection");
+	let drained: Vec<String> = rows
+		.map(|row| {
+			row.expect("draining after the scope is not an escape")
+				.get::<String>("label")
+				.expect("label should be text")
+		})
+		.collect()
+		.await;
+
+	// Assert
+	assert_eq!(drained, vec!["existing".to_owned()]);
 }
 
 #[derive(Debug, Default, Clone, PartialEq, Eq)]

@@ -17,9 +17,10 @@
 //! Every [`DatabaseConnection`](super::DatabaseConnection) operation that takes a
 //! connection from the pool (`execute*`, `fetch_*`, `fetch_stream*`, `begin*`, and
 //! the query builders it creates) checks whether the calling task is inside an
-//! atomic scope on the same database. What happens then is decided by the
-//! process-wide [`TransactionEscapePolicy`]. Work on another database is not an
-//! escape.
+//! atomic scope on the same database. A row stream takes its connection when it
+//! is first polled, so `fetch_stream*` checks at that poll rather than when the
+//! stream is created. What happens then is decided by the process-wide
+//! [`TransactionEscapePolicy`]. Work on another database is not an escape.
 //!
 //! Work that has to run outside the transaction on purpose, such as an audit
 //! record that must survive a rollback, is *independent work*: wrap it in

@@ -2,6 +2,8 @@
 
 use std::sync::Arc;
 
+use futures::TryStreamExt;
+
 #[cfg(feature = "orm")]
 use super::transaction_escape::AtomicScopeDatabase;
 use super::{
@@ -825,6 +827,22 @@ impl DatabaseConnection {
 		transaction_escape::check(&self.backend, operation)
 	}
 
+	/// Defers the transaction escape check for `rows` to the stream's first poll.
+	///
+	/// Native backends take a pooled connection when a row stream is first
+	/// polled, not when it is created. Checking at that point catches a stream
+	/// created before an atomic scope and polled inside it, and lets a stream
+	/// created inside a scope be drained after the scope ends.
+	fn check_transaction_escape_on_poll<'a>(&'a self, rows: RowStream<'a>) -> RowStream<'a> {
+		Box::pin(
+			futures::stream::once(async move {
+				self.check_transaction_escape(EscapeOperation::Fetch)
+					.map(|()| rows)
+			})
+			.try_flatten(),
+		)
+	}
+
 	/// Identifies this connection's database for an atomic scope.
 	#[cfg(feature = "orm")]
 	pub(crate) fn atomic_scope_database(&self) -> AtomicScopeDatabase {
@@ -945,9 +963,10 @@ impl DatabaseConnection {
 		chunk_size: usize,
 		context: Option<super::error::PgvectorOperationKind>,
 	) -> Result<RowStream<'a>> {
-		self.check_transaction_escape(EscapeOperation::Fetch)?;
-		self.backend
-			.fetch_stream_generated(built, chunk_size, context)
+		let rows = self
+			.backend
+			.fetch_stream_generated(built, chunk_size, context)?;
+		Ok(self.check_transaction_escape_on_poll(rows))
 	}
 
 	/// Execute a generated statement using its exact owned SQL/Values pair (native-only, P0).
@@ -1065,8 +1084,8 @@ impl DatabaseConnection {
 		params: Vec<super::types::QueryValue>,
 		chunk_size: usize,
 	) -> Result<RowStream<'_>> {
-		self.check_transaction_escape(EscapeOperation::Fetch)?;
-		self.backend.fetch_stream(sql, params, chunk_size)
+		let rows = self.backend.fetch_stream(sql, params, chunk_size)?;
+		Ok(self.check_transaction_escape_on_poll(rows))
 	}
 
 	#[cfg(feature = "orm")]
@@ -1077,9 +1096,10 @@ impl DatabaseConnection {
 		chunk_size: usize,
 		context: Option<super::error::PgvectorOperationKind>,
 	) -> Result<RowStream<'_>> {
-		self.check_transaction_escape(EscapeOperation::Fetch)?;
-		self.backend
-			.fetch_stream_with_context(sql, params, chunk_size, context)
+		let rows = self
+			.backend
+			.fetch_stream_with_context(sql, params, chunk_size, context)?;
+		Ok(self.check_transaction_escape_on_poll(rows))
 	}
 
 	#[cfg(feature = "orm")]
