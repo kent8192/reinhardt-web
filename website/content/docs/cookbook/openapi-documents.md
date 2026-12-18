@@ -1,0 +1,153 @@
++++
+title = "API Documentation (OpenAPI)"
+weight = 80
++++
+
+# API Documentation (OpenAPI)
+
+Guide to the OpenAPI document Reinhardt generates from the routes an application mounts.
+
+## Table of Contents
+
+- [Where the Document Comes From](#where-the-document-comes-from)
+- [Serving the Document](#serving-the-document)
+- [Writing the Document to a File](#writing-the-document-to-a-file)
+- [Request Body Schemas](#request-body-schemas)
+- [Inferred Summaries and Operation IDs](#inferred-summaries-and-operation-ids)
+- [Document Configuration](#document-configuration)
+
+---
+
+## Where the Document Comes From
+
+The document describes the routes the application actually serves. Reinhardt
+walks the root router and every router mounted below it, so each operation is
+documented at its mounted path, with mount prefixes and namespaces applied.
+
+Only handlers declared with an HTTP method macro (`#[get]`, `#[post]`, and so
+on) and registered with `endpoint(...)` are documented. Routes registered from
+raw handlers, closures, and views are served but left out of the document. A
+handler that is declared but never mounted does not appear.
+
+```rust
+use reinhardt::prelude::*;
+use reinhardt::{get, routes};
+
+#[get("/messages/", name = "channel-message-list")]
+pub async fn channel_message_list() -> ViewResult<Response> {
+    Ok(Response::ok())
+}
+
+#[routes]
+pub fn routes() -> UnifiedRouter {
+    UnifiedRouter::new().mount(
+        "/api/",
+        UnifiedRouter::new()
+            .with_namespace("api")
+            .endpoint(channel_message_list),
+    )
+}
+```
+
+The document lists `GET /api/messages/` with the operation ID
+`api:channel-message-list`.
+
+## Serving the Document
+
+`runserver` wraps the launch router automatically and serves:
+
+- `/api/openapi.json`: the OpenAPI document
+- `/api/docs`: Swagger UI
+- `/api/redoc`: Redoc
+
+Pass `--no-docs` to turn this off. A server built by hand can wrap its router
+with `OpenApiRouter::wrap`, which documents exactly the router it wraps:
+
+```rust
+use reinhardt::OpenApiRouter;
+use reinhardt::urls::routers::ServerRouter;
+
+let router = ServerRouter::new().endpoint(channel_message_list);
+let wrapped = OpenApiRouter::wrap(router)?;
+```
+
+The document is generated once, when the router is wrapped. Generation errors
+are returned from `wrap`, so they surface at startup instead of on the first
+request.
+
+## Writing the Document to a File
+
+The `generateopenapi` command writes the document of the registered routes:
+
+```bash
+cargo run --bin manage -- generateopenapi --output openapi.json
+cargo run --bin manage -- generateopenapi --format yaml --output openapi.yaml
+```
+
+`OPENAPI_TITLE`, `OPENAPI_VERSION`, and `OPENAPI_DESCRIPTION` set the document
+information.
+
+## Request Body Schemas
+
+The request body of a `POST`, `PUT`, or `PATCH` handler is documented from its
+extractor, such as `Json<T>` or `Form<T>`. The schema comes from the payload
+type's `ToSchema` implementation, which `#[derive(Schema)]` provides:
+
+```rust
+use reinhardt::post;
+use reinhardt::rest::openapi::Schema;
+use reinhardt_di::params::Json;
+use serde::Deserialize;
+
+#[derive(Deserialize, Schema)]
+struct CreateMessage {
+    body: String,
+}
+
+#[post("/messages/", name = "channel-message-create")]
+pub async fn channel_message_create(Json(message): Json<CreateMessage>) -> ViewResult<Response> {
+    Ok(Response::ok())
+}
+```
+
+Schemas are resolved by type, so two payload types with the same name in
+different modules keep their own schemas.
+
+A payload type without `ToSchema` is still documented, with a placeholder
+schema. Document generation logs one warning that lists every such route and
+type. To turn the warning into an error, require schemas in the
+[document configuration](#document-configuration).
+
+## Inferred Summaries and Operation IDs
+
+- **Operation ID**: the route name including its mounted namespaces, such as
+  `api:channel-message-create`. A handler without a `name` uses its function
+  name. If two operations end up with the same operation ID, generation fails
+  with an error that names both routes.
+- **Summary**: the route name without namespaces, or the function name, split
+  on `_` and `-` with the first letter of each word uppercased.
+  `channel-message-create` becomes `Channel Message Create`, and
+  `get_HTTP_status` becomes `Get HTTP Status`.
+- **Tags**: inferred from the handler's module path (`apps::<app>`).
+
+## Document Configuration
+
+Document-level configuration is declared on the root router:
+
+```rust
+use reinhardt::OpenApiDocument;
+use reinhardt::prelude::*;
+use reinhardt::routes;
+
+#[routes]
+pub fn routes() -> UnifiedRouter {
+    UnifiedRouter::new()
+        .openapi_document(OpenApiDocument::new().require_schemas())
+        .mount("/api/", crate::apps::messages::urls::url_patterns())
+}
+```
+
+`require_schemas()` makes generation fail when a request body type has no
+schema. The configuration travels with the router, so `runserver`, a manual
+`OpenApiRouter::wrap`, and `generateopenapi` all apply it. Declaring it on a
+router mounted below the root is a generation error.

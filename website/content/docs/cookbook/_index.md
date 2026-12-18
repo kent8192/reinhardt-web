@@ -22,6 +22,7 @@ Practical tutorials and recipes for the Reinhardt framework.
 - [Request Body Parsing](request-body-parsing/)
 - [Response Serialization](response-serialization/)
 - [Request Admission](request-admission/)
+- [API Documentation (OpenAPI)](openapi-documents/)
 
 ## Overview
 
@@ -36,6 +37,7 @@ The Cookbook provides practical guides for solving common tasks.
 - **Request Body Parsing**: JSON, form data, multipart, and raw body extraction
 - **Response Serialization**: JSON responses, custom serialization, streaming
 - **Request Admission**: Body budgets, receive timeouts, and overload rejection before the body is read, in deployment and under `runserver`
+- **API Documentation (OpenAPI)**: The document generated from mounted routes, request body schemas, and document configuration
 
 ## See Also
 
