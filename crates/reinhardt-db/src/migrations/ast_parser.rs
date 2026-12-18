@@ -716,6 +716,14 @@ fn parse_single_operation_strict(
 
 	if let Expr::Struct(operation) = expr {
 		match operation_name.as_str() {
+			"Privilege" => {
+				validate_exact_named_fields(&operation.fields, &["operation"], &context)?;
+				let expression = strict_field_expression(&operation.fields, "operation")
+					.ok_or_else(|| strict_payload_error(&context, "operation"))?;
+				let operation = privileges::parse(expression, &context)?;
+				operation.validate()?;
+				return Ok(super::Operation::Privilege { operation });
+			}
 			"Sequence" | "Identity" => {
 				validate_exact_named_fields(&operation.fields, &["operation"], &context)?;
 				let expression = strict_field_expression(&operation.fields, "operation")
@@ -7728,6 +7736,7 @@ mod tests {
 	}
 }
 
+mod privileges;
 mod sequences;
 
 fn extract_dependency_metadata<T>(

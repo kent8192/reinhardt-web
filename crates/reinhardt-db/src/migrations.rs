@@ -162,6 +162,7 @@ pub mod model_registry;
 pub mod operation_trait;
 pub mod operations;
 pub mod plan;
+pub mod privileges;
 pub mod recorder;
 pub mod registry;
 pub mod repository;
@@ -600,6 +601,10 @@ mod tests {
 /// Prelude module.
 pub mod prelude {
 	pub use super::fields::prelude::*;
+	pub use super::privileges::{
+		DefaultPrivilegeTarget, DefaultPrivileges, ObjectPrivileges, PrivilegeEntry,
+		PrivilegeGrantee, PrivilegeKind, PrivilegeOperation, PrivilegeTarget,
+	};
 	pub use super::sequences::{
 		IdentityDefinition, IdentityGeneration, IdentityOperation, QualifiedName, SequenceBound,
 		SequenceDataType, SequenceDefault, SequenceDefinition, SequenceKey, SequenceOperation,
@@ -614,6 +619,10 @@ pub mod prelude {
 	pub use crate::field_domain::{FieldDomain, ModelEnumRepr, ModelEnumValue};
 }
 
+pub use privileges::{
+	DefaultPrivilegeTarget, DefaultPrivileges, ObjectPrivileges, PrivilegeEntry, PrivilegeGrantee,
+	PrivilegeKind, PrivilegeOperation, PrivilegeTarget,
+};
 pub use sequences::{
 	IdentityDefinition, IdentityGeneration, IdentityOperation, QualifiedName, SequenceBound,
 	SequenceDataType, SequenceDefault, SequenceDefinition, SequenceKey, SequenceMetadata,

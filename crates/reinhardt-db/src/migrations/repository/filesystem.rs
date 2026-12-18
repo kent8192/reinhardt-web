@@ -124,6 +124,7 @@ impl FilesystemRepository {
 		match operation {
 			Operation::Sequence { .. } => "Sequence",
 			Operation::Identity { .. } => "Identity",
+			Operation::Privilege { .. } => "Privilege",
 			Operation::CreateTable { .. } => "CreateTable",
 			Operation::DropTable { .. } => "DropTable",
 			Operation::AddColumn { .. } => "AddColumn",
