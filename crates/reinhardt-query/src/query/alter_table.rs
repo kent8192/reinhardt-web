@@ -86,6 +86,27 @@ pub enum AlterTableOperation {
 	},
 	/// RENAME TABLE
 	RenameTable(DynIden),
+	/// `ENABLE ROW LEVEL SECURITY` (PostgreSQL)
+	EnableRowLevelSecurity,
+	/// `DISABLE ROW LEVEL SECURITY` (PostgreSQL)
+	DisableRowLevelSecurity,
+	/// `FORCE ROW LEVEL SECURITY` (PostgreSQL): row security also applies to the table owner.
+	ForceRowLevelSecurity,
+	/// `NO FORCE ROW LEVEL SECURITY` (PostgreSQL): the table owner is exempt again.
+	NoForceRowLevelSecurity,
+}
+
+impl AlterTableOperation {
+	/// Whether this operation changes PostgreSQL row security settings.
+	pub(crate) fn is_row_level_security(&self) -> bool {
+		matches!(
+			self,
+			Self::EnableRowLevelSecurity
+				| Self::DisableRowLevelSecurity
+				| Self::ForceRowLevelSecurity
+				| Self::NoForceRowLevelSecurity
+		)
+	}
 }
 
 impl AlterTableStatement {
@@ -349,6 +370,52 @@ impl AlterTableStatement {
 	{
 		self.operations
 			.push(AlterTableOperation::RenameTable(new_name.into_iden()));
+		self
+	}
+
+	/// Enable PostgreSQL row security, so the table's policies apply.
+	///
+	/// # Examples
+	///
+	/// ```rust
+	/// use reinhardt_query::prelude::*;
+	///
+	/// let mut stmt = Query::alter_table();
+	/// stmt.table("documents")
+	///     .enable_row_level_security()
+	///     .force_row_level_security();
+	/// let (sql, _) = PostgresQueryBuilder::new()
+	///     .build_alter_table_checked(&stmt)
+	///     .unwrap();
+	/// assert_eq!(
+	///     sql,
+	///     r#"ALTER TABLE "documents" ENABLE ROW LEVEL SECURITY, FORCE ROW LEVEL SECURITY"#
+	/// );
+	/// ```
+	pub fn enable_row_level_security(&mut self) -> &mut Self {
+		self.operations
+			.push(AlterTableOperation::EnableRowLevelSecurity);
+		self
+	}
+
+	/// Disable PostgreSQL row security; the table's policies are kept but no longer apply.
+	pub fn disable_row_level_security(&mut self) -> &mut Self {
+		self.operations
+			.push(AlterTableOperation::DisableRowLevelSecurity);
+		self
+	}
+
+	/// Apply PostgreSQL row security to the table owner as well.
+	pub fn force_row_level_security(&mut self) -> &mut Self {
+		self.operations
+			.push(AlterTableOperation::ForceRowLevelSecurity);
+		self
+	}
+
+	/// Exempt the table owner from PostgreSQL row security again.
+	pub fn no_force_row_level_security(&mut self) -> &mut Self {
+		self.operations
+			.push(AlterTableOperation::NoForceRowLevelSecurity);
 		self
 	}
 

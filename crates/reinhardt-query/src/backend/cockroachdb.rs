@@ -138,6 +138,36 @@ impl CockroachDBQueryBuilder {
 		Ok(self.build_alter_table(stmt))
 	}
 
+	/// Return [`crate::QueryBuildError::UnsupportedBackendFeature`]: row security
+	/// policies need CockroachDB 25.2, newer than the supported baseline.
+	pub fn build_create_policy_checked(
+		&self,
+		stmt: &crate::query::CreatePolicyStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		crate::error::validate_create_policy_for_backend(stmt, "CockroachDB")?;
+		Ok(self.build_create_policy(stmt))
+	}
+
+	/// Return [`crate::QueryBuildError::UnsupportedBackendFeature`]: row security
+	/// policies need CockroachDB 25.2, newer than the supported baseline.
+	pub fn build_alter_policy_checked(
+		&self,
+		stmt: &crate::query::AlterPolicyStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		crate::error::validate_alter_policy_for_backend(stmt, "CockroachDB")?;
+		Ok(self.build_alter_policy(stmt))
+	}
+
+	/// Return [`crate::QueryBuildError::UnsupportedBackendFeature`]: row security
+	/// policies need CockroachDB 25.2, newer than the supported baseline.
+	pub fn build_drop_policy_checked(
+		&self,
+		stmt: &crate::query::DropPolicyStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		crate::error::validate_drop_policy_for_backend(stmt, "CockroachDB")?;
+		Ok(self.build_drop_policy(stmt))
+	}
+
 	/// Build individually executable ALTER TABLE statements.
 	///
 	/// Execute each pair in order as a separate prepared statement. Unlike
@@ -303,6 +333,20 @@ impl QueryBuilder for CockroachDBQueryBuilder {
 
 	fn build_create_trigger(&self, stmt: &CreateTriggerStatement) -> (String, Values) {
 		self.postgres.build_create_trigger(stmt)
+	}
+
+	// CockroachDB 25.2 accepts the PostgreSQL row security syntax; the checked
+	// builders reject it because older supported servers do not.
+	fn build_create_policy(&self, stmt: &crate::query::CreatePolicyStatement) -> (String, Values) {
+		self.postgres.build_create_policy(stmt)
+	}
+
+	fn build_alter_policy(&self, stmt: &crate::query::AlterPolicyStatement) -> (String, Values) {
+		self.postgres.build_alter_policy(stmt)
+	}
+
+	fn build_drop_policy(&self, stmt: &crate::query::DropPolicyStatement) -> (String, Values) {
+		self.postgres.build_drop_policy(stmt)
 	}
 
 	fn build_drop_trigger(&self, stmt: &DropTriggerStatement) -> (String, Values) {

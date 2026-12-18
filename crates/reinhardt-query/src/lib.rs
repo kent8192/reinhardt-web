@@ -46,6 +46,9 @@
 //! - **Materialized views** - CREATE/ALTER/DROP/REFRESH MATERIALIZED VIEW (PostgreSQL, CockroachDB)
 //! - **Events** - CREATE/ALTER/DROP EVENT (MySQL)
 //! - **Comments** - COMMENT ON for all database objects (PostgreSQL, CockroachDB)
+//! - **Row security** - CREATE/ALTER/DROP POLICY and ENABLE/DISABLE/FORCE/NO FORCE
+//!   ROW LEVEL SECURITY with inline using and check expressions (PostgreSQL); checked
+//!   builds return `UnsupportedBackendFeature` for CockroachDB, MySQL, and SQLite
 //! - **Maintenance** - VACUUM, ANALYZE, OPTIMIZE/REPAIR/CHECK TABLE
 //! - **SQLite connection settings** - Checked [`SqliteForeignKeysStatement`]
 //!   generation for caller-owned connections, with native/WASM SQL parity
@@ -127,6 +130,7 @@
 //! | CREATE/ALTER/DROP EVENT | ❌ | ✅ | ❌ | ❌ |
 //! | MATERIALIZED VIEW | ✅ | ❌ | ❌ | ✅ |
 //! | COMMENT ON | ✅ | ❌ | ❌ | ✅ |
+//! | CREATE/ALTER/DROP POLICY, row security | ✅ | ❌ | ❌ | ❌ |
 //! | VACUUM | ✅ | ❌ | ❌ | ✅ |
 //! | ANALYZE | ✅ | ❌ | ❌ | ✅ |
 //! | OPTIMIZE/REPAIR/CHECK | ❌ | ✅ | ❌ | ❌ |
@@ -464,6 +468,11 @@ pub mod prelude {
 		AlterIndexStatement, AlterTableStatement, CreateIndexStatement, CreateTableStatement,
 		CreateViewStatement, DropIndexStatement, DropTableStatement, DropViewStatement,
 		TruncateTableStatement,
+	};
+	// Row security DDL
+	pub use crate::query::{
+		AlterPolicyStatement, CreatePolicyStatement, DropPolicyStatement, PolicyCommand,
+		PolicyKind, PolicyRole,
 	};
 	// Function/Procedure/Type DDL
 	pub use crate::query::{
