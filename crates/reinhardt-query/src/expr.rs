@@ -7,7 +7,9 @@
 //! - [`ExprTrait`]: Trait providing expression operations
 //! - [`Condition`] and [`Cond`]: Condition building for WHERE/HAVING clauses
 //! - [`CaseStatement`]: CASE WHEN expressions
+//! - [`AdvisoryKey`] and [`AdvisoryNamespace`]: PostgreSQL advisory lock keys
 
+mod advisory_lock;
 mod condition;
 // Module named `expr` inside the `expr` parent module follows reinhardt-query convention
 #[allow(clippy::module_inception)]
@@ -16,6 +18,7 @@ mod expr_trait;
 mod func;
 mod simple_expr;
 
+pub use advisory_lock::{AdvisoryKey, AdvisoryNamespace, PgAdvisoryXactLock};
 pub use condition::{
 	Cond, Condition, ConditionExpression, ConditionHolder, ConditionType, IntoCondition,
 };
