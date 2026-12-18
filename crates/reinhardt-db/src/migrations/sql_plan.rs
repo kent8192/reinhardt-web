@@ -1805,7 +1805,6 @@ fn irreversible_planning_error(migration: &Migration, operation: &Operation) -> 
 	} else {
 		let operation_name = match operation {
 			Operation::RunSQL { .. } => "RunSQL",
-			Operation::RunRust { .. } => "RunRust",
 			_ => "operation",
 		};
 		MigrationError::IrreversibleError(format!(
@@ -1955,6 +1954,9 @@ async fn plan_migration_sql_with_irreversible_policy(
 	#[cfg(feature = "sqlite")]
 	let mut sqlite_editor = options.sqlite_editor;
 
+	if direction == MigrationDirection::Forward {
+		migration.ensure_executable()?;
+	}
 	if migration.state_only {
 		return Ok(MigrationSqlPlan {
 			atomic: migration.atomic,
@@ -2132,7 +2134,6 @@ async fn plan_migration_sql_with_irreversible_policy(
 					}
 					let operation_name = match operation {
 						Operation::RunSQL { .. } => "RunSQL",
-						Operation::RunRust { .. } => "RunRust",
 						_ => "operation",
 					};
 					statements.push(PlannedStatement::Comment(format!(
