@@ -672,6 +672,8 @@ let child = context.child_context()?;
 - **`ManyToManyManager`**: Junction table operations
 - **Bulk Operations**: Efficient batch insert/delete
 - **Set Operations**: Replace all relationships through a caller-owned executor
+- **No relation change events**: each call is one set write against the junction
+  table; use the ORM's `ManyToManyAccessor` when listeners must see each link
 
 ```rust
 use reinhardt::db::orm::DatabaseConnection;

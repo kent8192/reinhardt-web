@@ -204,6 +204,13 @@ where
 ///
 /// Handles creation and updates of many-to-many relationships
 /// through junction tables.
+///
+/// # Relation change events
+///
+/// Each call writes all of its links with one statement against the junction
+/// table, so it is a set write and sends no relation change events. Use
+/// `reinhardt_db::orm::ManyToManyAccessor` when relation change listeners must
+/// see each added or removed link.
 #[derive(Debug, Clone)]
 pub struct ManyToManyManager<T, R>
 where
