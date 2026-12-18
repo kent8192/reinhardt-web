@@ -28,6 +28,22 @@ fn mounted_contract_name(name: &Option<String>, namespace: Option<&str>) -> Opti
 	})
 }
 
+/// The mounted ViewSets of a router, ordered by prefix.
+///
+/// ViewSets are stored in a `HashMap`, whose iteration order changes between
+/// runs; documented operations and contracts must not.
+#[cfg(feature = "viewsets")]
+fn viewsets_by_prefix(
+	router: &ServerRouter,
+) -> Vec<(
+	&String,
+	&std::sync::Arc<dyn reinhardt_views::viewsets::ViewSet>,
+)> {
+	let mut viewsets: Vec<_> = router.viewsets.iter().collect();
+	viewsets.sort_by_key(|(prefix, _)| *prefix);
+	viewsets
+}
+
 /// One route that a mounted ViewSet serves.
 #[cfg(feature = "viewsets")]
 struct ViewSetRoute {
@@ -403,7 +419,7 @@ impl ServerRouter {
 		}
 
 		#[cfg(feature = "viewsets")]
-		for (prefix, viewset) in &self.viewsets {
+		for (prefix, viewset) in viewsets_by_prefix(self) {
 			let basename = viewset.get_basename();
 			let authentication = viewset_authentication(viewset.as_ref());
 			for route in viewset_routes(&current_prefix, prefix, viewset.as_ref()) {
@@ -530,7 +546,7 @@ impl ServerRouter {
 		}
 
 		#[cfg(feature = "viewsets")]
-		for (prefix, viewset) in &self.viewsets {
+		for (prefix, viewset) in viewsets_by_prefix(self) {
 			let handler = format!("viewset:{}", viewset.get_basename());
 			let authentication = viewset_authentication(viewset.as_ref());
 			for route in viewset_routes(&current_prefix, prefix, viewset.as_ref()) {
