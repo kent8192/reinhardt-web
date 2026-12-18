@@ -4,9 +4,10 @@
 
 use bytes::Bytes;
 use hyper::{HeaderMap, Method, StatusCode, Version};
+use reinhardt_db::orm::connection::{BackendsConnection, DatabaseConnectionLease};
 use reinhardt_db::orm::{
 	CustomManager, FieldSelector, Filter, FilterOperator, FilterValue, Model, QuerySet,
-	inspection::FieldInfo, query_types::DbBackend,
+	inspection::FieldInfo,
 };
 use reinhardt_http::Request;
 use reinhardt_rest::serializers::JsonSerializer;
@@ -21,7 +22,6 @@ use rstest::rstest;
 use serde::{Deserialize, Serialize};
 use serial_test::serial;
 use std::collections::HashMap;
-use std::sync::Arc;
 
 // ---------------------------------------------------------------------------
 // Helper types
@@ -949,40 +949,33 @@ fn action_metadata_custom_url_path() {
 #[tokio::test]
 async fn model_viewset_dispatch_applies_manager_and_request_provider_scope() {
 	// Arrange
-	sqlx::any::install_default_drivers();
-	let pool = sqlx::pool::PoolOptions::<sqlx::Any>::new()
-		.max_connections(1)
-		.connect("sqlite::memory:")
+	let owner = BackendsConnection::connect("sqlite::memory:")
 		.await
-		.expect("SQLite pool should be available");
-	sqlx::query(
-		"CREATE TABLE scoped_items (
-			id INTEGER PRIMARY KEY,
-			tenant_id INTEGER NOT NULL,
-			active BOOLEAN NOT NULL,
-			name TEXT NOT NULL
-		)",
-	)
-	.execute(&pool)
-	.await
-	.expect("scoped_items table should be created");
-	for (id, tenant_id, active, name) in [
-		(1_i64, 1_i64, true, "other-tenant"),
-		(2_i64, 2_i64, false, "inactive"),
-		(3_i64, 2_i64, true, "visible"),
-	] {
-		sqlx::query("INSERT INTO scoped_items (id, tenant_id, active, name) VALUES (?, ?, ?, ?)")
-			.bind(id)
-			.bind(tenant_id)
-			.bind(active)
-			.bind(name)
-			.execute(&pool)
-			.await
-			.expect("scoped item should be inserted");
-	}
+		.expect("SQLite connection should be available");
+	let lease = DatabaseConnectionLease::register(owner).expect("connection should register");
+	let connection = lease.handle();
+	connection
+		.execute(
+			"CREATE TABLE scoped_items (
+				id INTEGER PRIMARY KEY,
+				tenant_id INTEGER NOT NULL,
+				active BOOLEAN NOT NULL,
+				name TEXT NOT NULL
+			)",
+			Vec::new(),
+		)
+		.await
+		.expect("scoped_items table should be created");
+	connection
+		.execute(
+			"INSERT INTO scoped_items (id, tenant_id, active, name) VALUES \
+			 (1, 1, 1, 'other-tenant'), (2, 2, 0, 'inactive'), (3, 2, 1, 'visible')",
+			Vec::new(),
+		)
+		.await
+		.expect("scoped items should be inserted");
 	let viewset = ModelViewSet::<ScopedItem, JsonSerializer<ScopedItem>>::new("items")
-		.with_pool(Arc::new(pool))
-		.with_db_backend(DbBackend::Sqlite)
+		.with_connection(connection)
 		.without_pagination()
 		.with_queryset_provider(TenantProvider);
 	let list_request = make_request(Method::GET, "/items/");

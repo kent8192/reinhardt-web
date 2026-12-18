@@ -32,13 +32,6 @@ reinhardt-rest = {workspace = true, default-features = false, features = ["filte
 reinhardt-auth = { workspace = true, default-features = false, features = ["params"] }
 reinhardt-utils = { workspace = true, features = ["cache"] }
 uuid = { workspace = true }
-sqlx = { workspace = true, features = [
-  "any",
-  "postgres",
-  "sqlite",
-  "runtime-tokio",
-  "tls-rustls",
-] }
 tokio = { workspace = true, features = ["sync"] }
 inventory = "0.3"
 urlencoding = "2.1"
@@ -57,6 +50,8 @@ argon2-hasher = ["reinhardt-auth/argon2-hasher"]
 full = ["argon2-hasher", "browsable-api", "openapi"]
 
 [dev-dependencies]
+# Native SQLite backs the ModelViewSet dispatch tests.
+reinhardt-db = { workspace = true, default-features = false, features = ["orm", "di", "sqlite"] }
 ctor = { workspace = true }
 insta = { workspace = true }
 tokio = { workspace = true }

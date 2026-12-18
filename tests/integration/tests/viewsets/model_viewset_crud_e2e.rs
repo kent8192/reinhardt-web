@@ -13,8 +13,9 @@
 use bytes::Bytes;
 use hyper::{HeaderMap, Method, StatusCode, Version};
 use reinhardt_apps::Request;
+use reinhardt_db::orm::connection::{BackendsConnection, DatabaseConnectionLease};
 use reinhardt_db::orm::{
-	CustomManager, Filter, FilterOperator, FilterValue, Manager, QuerySet, query_types::DbBackend,
+	CustomManager, DatabaseConnection, Filter, FilterOperator, FilterValue, Manager, QuerySet,
 };
 use reinhardt_macros::model;
 use reinhardt_rest::serializers::JsonSerializer;
@@ -23,10 +24,9 @@ use reinhardt_urls::routers::{DefaultRouter, Router};
 use reinhardt_views::viewsets::{ModelViewSet, QuerySetProvider, ReadOnlyModelViewSet, ViewError};
 use rstest::*;
 use serde::{Deserialize, Serialize};
-use sqlx::AnyPool;
-use sqlx::any::install_default_drivers;
+use sqlx::PgPool;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Once};
 
 #[allow(dead_code)]
 #[model(app_label = "default", table_name = "items")]
@@ -163,36 +163,39 @@ fn organization_queryset(
 	)))
 }
 
-async fn any_pool(pg_url: &str) -> Arc<AnyPool> {
-	static INSTALL_DRIVERS: Once = Once::new();
-	INSTALL_DRIVERS.call_once(install_default_drivers);
-	Arc::new(
-		AnyPool::connect(pg_url)
-			.await
-			.expect("failed to connect AnyPool to test postgres"),
-	)
+/// ORM connection the viewsets under test read and write through.
+struct TestDatabase {
+	connection: DatabaseConnection,
+	_lease: DatabaseConnectionLease,
 }
 
-/// Convert the typed `PgPool` from the shared fixture into the type-erased
-/// `AnyPool` that `ModelViewSetHandler::with_pool` expects, then create the
-/// `items` table.
-async fn pool_with_items_table(pg_url: &str) -> Arc<AnyPool> {
-	let pool = any_pool(pg_url).await;
+async fn test_database(pg_url: &str) -> TestDatabase {
+	let owner = BackendsConnection::connect_postgres(pg_url)
+		.await
+		.expect("failed to connect the ORM to test postgres");
+	let lease = DatabaseConnectionLease::register(owner).expect("failed to register connection");
+	TestDatabase {
+		connection: lease.handle(),
+		_lease: lease,
+	}
+}
+
+/// Creates the `items` table and returns the ORM connection to the same database.
+async fn database_with_items_table(pool: &PgPool, pg_url: &str) -> TestDatabase {
 	sqlx::query("DROP TABLE IF EXISTS items")
-		.execute(pool.as_ref())
+		.execute(pool)
 		.await
 		.expect("failed to drop items table");
 	sqlx::query("CREATE TABLE items (id BIGSERIAL PRIMARY KEY, name TEXT NOT NULL)")
-		.execute(pool.as_ref())
+		.execute(pool)
 		.await
 		.expect("failed to create items table");
-	pool
+	test_database(pg_url).await
 }
 
-async fn pool_with_scoped_items_table(pg_url: &str) -> Arc<AnyPool> {
-	let pool = any_pool(pg_url).await;
+async fn database_with_scoped_items_table(pool: &PgPool, pg_url: &str) -> TestDatabase {
 	sqlx::query("DROP TABLE IF EXISTS scoped_items")
-		.execute(pool.as_ref())
+		.execute(pool)
 		.await
 		.expect("failed to drop scoped_items table");
 	sqlx::query(
@@ -203,7 +206,7 @@ async fn pool_with_scoped_items_table(pg_url: &str) -> Arc<AnyPool> {
 			name TEXT NULL\
 		)",
 	)
-	.execute(pool.as_ref())
+	.execute(pool)
 	.await
 	.expect("failed to create scoped_items table");
 	sqlx::query(
@@ -212,14 +215,14 @@ async fn pool_with_scoped_items_table(pg_url: &str) -> Arc<AnyPool> {
 			(2, 1, TRUE, NULL), \
 			(3, 2, FALSE, NULL)",
 	)
-	.execute(pool.as_ref())
+	.execute(pool)
 	.await
 	.expect("failed to seed scoped_items table");
 	sqlx::query("SELECT setval('scoped_items_id_seq', 3)")
-		.execute(pool.as_ref())
+		.execute(pool)
 		.await
 		.expect("failed to advance scoped_items sequence");
-	pool
+	test_database(pg_url).await
 }
 
 async fn assert_scoped_list_and_detail(router: &DefaultRouter) {
@@ -286,15 +289,12 @@ async fn modelviewset_create_returns_real_data_not_placeholder(
 	#[future] postgres_container: (ContainerAsync<GenericImage>, Arc<sqlx::PgPool>, u16, String),
 ) {
 	// Arrange
-	let (_container, _pg_pool, _port, pg_url) = postgres_container.await;
-	let pool = pool_with_items_table(&pg_url).await;
+	let (_container, pool, _port, pg_url) = postgres_container.await;
+	let database = database_with_items_table(&pool, &pg_url).await;
 
 	let mut router = DefaultRouter::new();
-	let viewset: Arc<ModelViewSet<Item, ItemSerializer>> = Arc::new(
-		ModelViewSet::new("items")
-			.with_pool(pool.clone())
-			.with_db_backend(DbBackend::Postgres),
-	);
+	let viewset: Arc<ModelViewSet<Item, ItemSerializer>> =
+		Arc::new(ModelViewSet::new("items").with_connection(database.connection));
 	router.register_viewset("items", viewset);
 
 	// Act
@@ -323,19 +323,16 @@ async fn modelviewset_create_with_existing_primary_key_does_not_update_row(
 	#[future] postgres_container: (ContainerAsync<GenericImage>, Arc<sqlx::PgPool>, u16, String),
 ) {
 	// Arrange
-	let (_container, _pg_pool, _port, pg_url) = postgres_container.await;
-	let pool = pool_with_items_table(&pg_url).await;
+	let (_container, pool, _port, pg_url) = postgres_container.await;
+	let database = database_with_items_table(&pool, &pg_url).await;
 	sqlx::query("INSERT INTO items (id, name) VALUES (1, 'original')")
 		.execute(pool.as_ref())
 		.await
 		.unwrap();
 
 	let mut router = DefaultRouter::new();
-	let viewset: Arc<ModelViewSet<Item, ItemSerializer>> = Arc::new(
-		ModelViewSet::new("items")
-			.with_pool(pool.clone())
-			.with_db_backend(DbBackend::Postgres),
-	);
+	let viewset: Arc<ModelViewSet<Item, ItemSerializer>> =
+		Arc::new(ModelViewSet::new("items").with_connection(database.connection));
 	router.register_viewset("items", viewset);
 
 	// Act
@@ -359,19 +356,16 @@ async fn modelviewset_list_returns_real_rows_from_database(
 ) {
 	// Arrange: seed the table directly with raw SQL so this test isolates the
 	// "list returns real rows" regression from the create flow.
-	let (_container, _pg_pool, _port, pg_url) = postgres_container.await;
-	let pool = pool_with_items_table(&pg_url).await;
+	let (_container, pool, _port, pg_url) = postgres_container.await;
+	let database = database_with_items_table(&pool, &pg_url).await;
 	sqlx::query("INSERT INTO items (name) VALUES ('alpha'), ('beta')")
 		.execute(pool.as_ref())
 		.await
 		.expect("seed items rows");
 
 	let mut router = DefaultRouter::new();
-	let viewset: Arc<ModelViewSet<Item, ItemSerializer>> = Arc::new(
-		ModelViewSet::new("items")
-			.with_pool(pool.clone())
-			.with_db_backend(DbBackend::Postgres),
-	);
+	let viewset: Arc<ModelViewSet<Item, ItemSerializer>> =
+		Arc::new(ModelViewSet::new("items").with_connection(database.connection));
 	router.register_viewset("items", viewset);
 
 	// Act
@@ -400,19 +394,16 @@ async fn readonlymodelviewset_list_returns_real_rows(
 	#[future] postgres_container: (ContainerAsync<GenericImage>, Arc<sqlx::PgPool>, u16, String),
 ) {
 	// Arrange
-	let (_container, _pg_pool, _port, pg_url) = postgres_container.await;
-	let pool = pool_with_items_table(&pg_url).await;
+	let (_container, pool, _port, pg_url) = postgres_container.await;
+	let database = database_with_items_table(&pool, &pg_url).await;
 	sqlx::query("INSERT INTO items (name) VALUES ('gamma')")
 		.execute(pool.as_ref())
 		.await
 		.expect("seed items rows");
 
 	let mut router = DefaultRouter::new();
-	let viewset: Arc<ReadOnlyModelViewSet<Item, ItemSerializer>> = Arc::new(
-		ReadOnlyModelViewSet::new("items")
-			.with_pool(pool.clone())
-			.with_db_backend(DbBackend::Postgres),
-	);
+	let viewset: Arc<ReadOnlyModelViewSet<Item, ItemSerializer>> =
+		Arc::new(ReadOnlyModelViewSet::new("items").with_connection(database.connection));
 	router.register_viewset("items", viewset);
 
 	// Act
@@ -439,15 +430,12 @@ async fn readonlymodelviewset_rejects_writes(
 	#[future] postgres_container: (ContainerAsync<GenericImage>, Arc<sqlx::PgPool>, u16, String),
 ) {
 	// Arrange
-	let (_container, _pg_pool, _port, pg_url) = postgres_container.await;
-	let pool = pool_with_items_table(&pg_url).await;
+	let (_container, pool, _port, pg_url) = postgres_container.await;
+	let database = database_with_items_table(&pool, &pg_url).await;
 
 	let mut router = DefaultRouter::new();
-	let viewset: Arc<ReadOnlyModelViewSet<Item, ItemSerializer>> = Arc::new(
-		ReadOnlyModelViewSet::new("items")
-			.with_pool(pool)
-			.with_db_backend(DbBackend::Postgres),
-	);
+	let viewset: Arc<ReadOnlyModelViewSet<Item, ItemSerializer>> =
+		Arc::new(ReadOnlyModelViewSet::new("items").with_connection(database.connection));
 	router.register_viewset("items", viewset);
 
 	// Act: POST should be rejected by ReadOnlyModelViewSet's dispatch.
@@ -478,15 +466,14 @@ async fn model_and_readonly_viewsets_queryset_provider_scope_list_and_detail_in_
 	#[future] postgres_container: (ContainerAsync<GenericImage>, Arc<sqlx::PgPool>, u16, String),
 ) {
 	// Arrange
-	let (_container, _pg_pool, _port, pg_url) = postgres_container.await;
-	let pool = pool_with_scoped_items_table(&pg_url).await;
+	let (_container, pool, _port, pg_url) = postgres_container.await;
+	let database = database_with_scoped_items_table(&pool, &pg_url).await;
 
 	let mut model_router = DefaultRouter::new();
 	let model_viewset: Arc<ModelViewSet<ScopedItem, JsonSerializer<ScopedItem>>> = Arc::new(
 		ModelViewSet::new("scoped-items")
 			.with_queryset_provider(ScopedItemProvider(organization_queryset))
-			.with_pool(pool.clone())
-			.with_db_backend(DbBackend::Postgres),
+			.with_connection(database.connection),
 	);
 	model_router.register_viewset("scoped-items", model_viewset);
 
@@ -495,8 +482,7 @@ async fn model_and_readonly_viewsets_queryset_provider_scope_list_and_detail_in_
 		Arc::new(
 			ReadOnlyModelViewSet::new("scoped-items")
 				.with_queryset_provider(ScopedItemProvider(organization_queryset))
-				.with_pool(pool)
-				.with_db_backend(DbBackend::Postgres),
+				.with_connection(database.connection),
 		);
 	readonly_router.register_viewset("scoped-items", readonly_viewset);
 
@@ -510,8 +496,8 @@ async fn model_and_readonly_viewsets_queryset_provider_scope_list_and_detail_in_
 async fn model_and_readonly_viewsets_apply_custom_lookup_to_scoped_database_queries(
 	#[future] postgres_container: (ContainerAsync<GenericImage>, Arc<sqlx::PgPool>, u16, String),
 ) {
-	let (_container, _pg_pool, _port, pg_url) = postgres_container.await;
-	let pool = pool_with_scoped_items_table(&pg_url).await;
+	let (_container, pool, _port, pg_url) = postgres_container.await;
+	let database = database_with_scoped_items_table(&pool, &pg_url).await;
 	sqlx::query(
 		"INSERT INTO scoped_items (id, organization_id, is_archived, name) VALUES \
 			(4, 1, FALSE, 'own-delete'), \
@@ -528,8 +514,7 @@ async fn model_and_readonly_viewsets_apply_custom_lookup_to_scoped_database_quer
 			ReadOnlyModelViewSet::<ScopedItem, JsonSerializer<ScopedItem>>::new("scoped-items")
 				.with_lookup_field("name")
 				.with_queryset_provider(ScopedItemProvider(organization_queryset))
-				.with_pool(pool.clone())
-				.with_db_backend(DbBackend::Postgres),
+				.with_connection(database.connection),
 		),
 	);
 	let readonly_response = readonly_router
@@ -563,8 +548,7 @@ async fn model_and_readonly_viewsets_apply_custom_lookup_to_scoped_database_quer
 			ModelViewSet::<ScopedItem, JsonSerializer<ScopedItem>>::new("scoped-items")
 				.with_lookup_field("name")
 				.with_queryset_provider(ScopedItemProvider(organization_queryset))
-				.with_pool(pool.clone())
-				.with_db_backend(DbBackend::Postgres),
+				.with_connection(database.connection),
 		),
 	);
 	let retrieved = model_router
@@ -616,8 +600,8 @@ async fn modelviewset_queryset_provider_blocks_cross_scope_update_and_destroy(
 	#[future] postgres_container: (ContainerAsync<GenericImage>, Arc<sqlx::PgPool>, u16, String),
 ) {
 	// Arrange
-	let (_container, _pg_pool, _port, pg_url) = postgres_container.await;
-	let pool = pool_with_scoped_items_table(&pg_url).await;
+	let (_container, pool, _port, pg_url) = postgres_container.await;
+	let database = database_with_scoped_items_table(&pool, &pg_url).await;
 	sqlx::query(
 		"INSERT INTO scoped_items (id, organization_id, is_archived, name) VALUES \
 			(4, 2, FALSE, 'foreign'), \
@@ -632,8 +616,7 @@ async fn modelviewset_queryset_provider_blocks_cross_scope_update_and_destroy(
 	let viewset: Arc<ModelViewSet<ScopedItem, JsonSerializer<ScopedItem>>> = Arc::new(
 		ModelViewSet::new("scoped-items")
 			.with_queryset_provider(ScopedItemProvider(organization_queryset))
-			.with_pool(pool.clone())
-			.with_db_backend(DbBackend::Postgres),
+			.with_connection(database.connection),
 	);
 	router.register_viewset("scoped-items", viewset);
 
@@ -720,8 +703,8 @@ async fn modelviewset_scoped_update_preserves_route_primary_key(
 	#[future] postgres_container: (ContainerAsync<GenericImage>, Arc<sqlx::PgPool>, u16, String),
 ) {
 	// Arrange
-	let (_container, _pg_pool, _port, pg_url) = postgres_container.await;
-	let pool = pool_with_scoped_items_table(&pg_url).await;
+	let (_container, pool, _port, pg_url) = postgres_container.await;
+	let database = database_with_scoped_items_table(&pool, &pg_url).await;
 	sqlx::query(
 		"INSERT INTO scoped_items (id, organization_id, is_archived, name) VALUES \
 			(4, 2, FALSE, 'foreign')",
@@ -734,8 +717,7 @@ async fn modelviewset_scoped_update_preserves_route_primary_key(
 	let viewset: Arc<ModelViewSet<ScopedItem, JsonSerializer<ScopedItem>>> = Arc::new(
 		ModelViewSet::new("scoped-items")
 			.with_queryset_provider(ScopedItemProvider(organization_queryset))
-			.with_pool(pool.clone())
-			.with_db_backend(DbBackend::Postgres),
+			.with_connection(database.connection),
 	);
 	router.register_viewset("scoped-items", viewset);
 
@@ -779,14 +761,11 @@ async fn modelviewset_scoped_create_with_existing_primary_key_does_not_update_ro
 	#[future] postgres_container: (ContainerAsync<GenericImage>, Arc<sqlx::PgPool>, u16, String),
 ) {
 	// Arrange
-	let (_container, _pg_pool, _port, pg_url) = postgres_container.await;
-	let pool = pool_with_scoped_items_table(&pg_url).await;
+	let (_container, pool, _port, pg_url) = postgres_container.await;
+	let database = database_with_scoped_items_table(&pool, &pg_url).await;
 	let mut router = DefaultRouter::new();
-	let viewset: Arc<ModelViewSet<ScopedItem, JsonSerializer<ScopedItem>>> = Arc::new(
-		ModelViewSet::new("scoped-items")
-			.with_pool(pool.clone())
-			.with_db_backend(DbBackend::Postgres),
-	);
+	let viewset: Arc<ModelViewSet<ScopedItem, JsonSerializer<ScopedItem>>> =
+		Arc::new(ModelViewSet::new("scoped-items").with_connection(database.connection));
 	router.register_viewset("scoped-items", viewset);
 
 	// Act
@@ -814,8 +793,8 @@ async fn modelviewset_detail_uses_typed_primary_key_filters(
 	#[future] postgres_container: (ContainerAsync<GenericImage>, Arc<sqlx::PgPool>, u16, String),
 ) {
 	// Arrange
-	let (_container, _pg_pool, _port, pg_url) = postgres_container.await;
-	let pool = any_pool(&pg_url).await;
+	let (_container, pool, _port, pg_url) = postgres_container.await;
+	let database = test_database(&pg_url).await;
 	sqlx::query("CREATE TABLE integer_key_items (id BIGINT PRIMARY KEY, name TEXT NULL)")
 		.execute(pool.as_ref())
 		.await
@@ -866,8 +845,7 @@ async fn modelviewset_detail_uses_typed_primary_key_filters(
 			ModelViewSet::<IntegerKeyItem, JsonSerializer<IntegerKeyItem>>::new(
 				"integer-key-items",
 			)
-			.with_pool(pool.clone())
-			.with_db_backend(DbBackend::Postgres),
+			.with_connection(database.connection),
 		),
 	);
 	let mut string_router = DefaultRouter::new();
@@ -875,8 +853,7 @@ async fn modelviewset_detail_uses_typed_primary_key_filters(
 		"string-key-items",
 		Arc::new(
 			ModelViewSet::<StringKeyItem, JsonSerializer<StringKeyItem>>::new("string-key-items")
-				.with_pool(pool.clone())
-				.with_db_backend(DbBackend::Postgres),
+				.with_connection(database.connection),
 		),
 	);
 	let mut uuid_router = DefaultRouter::new();
@@ -884,8 +861,7 @@ async fn modelviewset_detail_uses_typed_primary_key_filters(
 		"uuid-key-items",
 		Arc::new(
 			ModelViewSet::<UuidKeyItem, JsonSerializer<UuidKeyItem>>::new("uuid-key-items")
-				.with_pool(pool.clone())
-				.with_db_backend(DbBackend::Postgres),
+				.with_connection(database.connection),
 		),
 	);
 	let mut timestamp_router = DefaultRouter::new();
@@ -895,8 +871,7 @@ async fn modelviewset_detail_uses_typed_primary_key_filters(
 			ModelViewSet::<TimestampKeyItem, JsonSerializer<TimestampKeyItem>>::new(
 				"timestamp-key-items",
 			)
-			.with_pool(pool.clone())
-			.with_db_backend(DbBackend::Postgres),
+			.with_connection(database.connection),
 		),
 	);
 
@@ -1034,8 +1009,8 @@ async fn modelviewset_create_skips_queryset_provider_and_refetches_by_primary_ke
 	#[future] postgres_container: (ContainerAsync<GenericImage>, Arc<sqlx::PgPool>, u16, String),
 ) {
 	// Arrange
-	let (_container, _pg_pool, _port, pg_url) = postgres_container.await;
-	let pool = pool_with_scoped_items_table(&pg_url).await;
+	let (_container, pool, _port, pg_url) = postgres_container.await;
+	let database = database_with_scoped_items_table(&pool, &pg_url).await;
 	let calls = Arc::new(AtomicUsize::new(0));
 	let hook_calls = calls.clone();
 	let viewset = ModelViewSet::<ScopedItem, JsonSerializer<ScopedItem>>::new("scoped-items")
@@ -1045,8 +1020,7 @@ async fn modelviewset_create_skips_queryset_provider_and_refetches_by_primary_ke
 				Err(ViewError::Permission("hook must not run".to_owned()))
 			},
 		))
-		.with_pool(pool)
-		.with_db_backend(DbBackend::Postgres);
+		.with_connection(database.connection);
 	let mut router = DefaultRouter::new();
 	router.register_viewset("scoped-items", Arc::new(viewset));
 
@@ -1072,12 +1046,12 @@ async fn modelviewset_create_skips_queryset_provider_and_refetches_by_primary_ke
 
 #[rstest]
 #[tokio::test]
-async fn queryset_provider_errors_before_query_and_without_pool_fails_closed(
+async fn queryset_provider_errors_before_query_and_without_connection_fails_closed(
 	#[future] postgres_container: (ContainerAsync<GenericImage>, Arc<sqlx::PgPool>, u16, String),
 ) {
 	// Arrange
-	let (_container, _pg_pool, _port, pg_url) = postgres_container.await;
-	let pool = any_pool(&pg_url).await;
+	let (_container, _pool, _port, pg_url) = postgres_container.await;
+	let database = test_database(&pg_url).await;
 	let mut hook_error_router = DefaultRouter::new();
 	hook_error_router.register_viewset(
 		"scoped-items",
@@ -1090,16 +1064,15 @@ async fn queryset_provider_errors_before_query_and_without_pool_fails_closed(
 						))
 					},
 				))
-				.with_pool(pool)
-				.with_db_backend(DbBackend::Postgres),
+				.with_connection(database.connection),
 		),
 	);
 
-	let mut poolless_router = DefaultRouter::new();
-	poolless_router.register_viewset(
-		"poolless-items",
+	let mut connectionless_router = DefaultRouter::new();
+	connectionless_router.register_viewset(
+		"connectionless-items",
 		Arc::new(
-			ModelViewSet::<ScopedItem, JsonSerializer<ScopedItem>>::new("poolless-items")
+			ModelViewSet::<ScopedItem, JsonSerializer<ScopedItem>>::new("connectionless-items")
 				.with_queryset(vec![ScopedItem {
 					id: Some(1),
 					organization_id: 1,
@@ -1115,8 +1088,13 @@ async fn queryset_provider_errors_before_query_and_without_pool_fails_closed(
 		.route(scoped_request(Method::GET, "/scoped-items/", "", None))
 		.await
 		.unwrap_err();
-	let poolless = poolless_router
-		.route(scoped_request(Method::GET, "/poolless-items/", "", Some(1)))
+	let connectionless = connectionless_router
+		.route(scoped_request(
+			Method::GET,
+			"/connectionless-items/",
+			"",
+			Some(1),
+		))
 		.await
 		.unwrap_err();
 
@@ -1126,7 +1104,7 @@ async fn queryset_provider_errors_before_query_and_without_pool_fails_closed(
 		reinhardt_core::exception::Error::Authorization(_)
 	));
 	assert!(matches!(
-		poolless,
+		connectionless,
 		reinhardt_core::exception::Error::Internal(_)
 	));
 }

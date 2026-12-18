@@ -72,7 +72,8 @@ fn model_database_value(
 	}
 }
 
-fn model_query_value(
+/// Lowers a model value to a query value the backend's native codec accepts.
+pub(crate) fn model_query_value(
 	value: DatabaseValue,
 	backend: Option<DatabaseBackend>,
 ) -> Result<reinhardt_query::value::Value, FieldCodecError> {
@@ -179,7 +180,7 @@ fn validate_bulk_update_values_for_backend(
 	Ok(())
 }
 
-fn build_select_sql_checked(
+pub(crate) fn build_select_sql_checked(
 	stmt: &SelectStatement,
 	backend: DatabaseBackend,
 	is_cockroachdb: bool,
@@ -193,7 +194,7 @@ fn build_select_sql_checked(
 	}
 }
 
-fn build_insert_sql_checked(
+pub(crate) fn build_insert_sql_checked(
 	stmt: &InsertStatement,
 	backend: DatabaseBackend,
 	is_cockroachdb: bool,
@@ -207,7 +208,7 @@ fn build_insert_sql_checked(
 	}
 }
 
-fn build_update_sql_checked(
+pub(crate) fn build_update_sql_checked(
 	stmt: &UpdateStatement,
 	backend: DatabaseBackend,
 	is_cockroachdb: bool,
@@ -221,7 +222,7 @@ fn build_update_sql_checked(
 	}
 }
 
-fn build_delete_sql_checked(
+pub(crate) fn build_delete_sql_checked(
 	stmt: &DeleteStatement,
 	backend: DatabaseBackend,
 	is_cockroachdb: bool,

@@ -1,28 +1,26 @@
 //! Session DML retains quoted identifiers, canonical values and transaction ownership.
 #![cfg(all(feature = "postgres", feature = "mysql", feature = "sqlite"))]
 
+use reinhardt_core::exception::Error;
+use reinhardt_db::orm::connection::{BackendsConnection, DatabaseConnectionLease};
 use reinhardt_db::orm::inspection::FieldInfo;
 use reinhardt_db::orm::json::Json;
-use reinhardt_db::orm::query_types::DbBackend;
-use reinhardt_db::orm::session::Session;
+use reinhardt_db::orm::session::{Session, SessionError};
 use reinhardt_db::orm::{
-	DatabaseArrayType, DatabaseStorageKind, DatabaseValue, FieldCodecError, FieldSelector, Manager,
-	Model,
+	AtomicTransaction, DatabaseArrayType, DatabaseBackend, DatabaseConnection, DatabaseStorageKind,
+	DatabaseValue, FieldCodecError, FieldSelector, Manager, Model, OrmExecutor,
 };
 use reinhardt_query::{
 	Expr, ExprTrait, MySqlQueryBuilder, PostgresQueryBuilder, Query, SimpleExpr,
-	SqliteQueryBuilder, Value,
+	SqliteQueryBuilder, UpdateStatement, Value,
 };
-use reinhardt_query_sqlx::{AnyBackend, prepare_any_with_text_codecs};
 use rstest::rstest;
 use serde::{Deserialize, Serialize};
-use serial_test::serial;
-use sqlx::AnyPool;
-use std::{
-	collections::{BTreeMap, HashMap},
-	sync::Arc,
-};
+use std::collections::{BTreeMap, HashMap};
 use testcontainers::{ImageExt, runners::AsyncRunner};
+
+/// Error the write scenario returns so its transaction rolls back.
+const ROLLBACK_REQUESTED: &str = "roll back the session write scenario";
 
 #[derive(Clone)]
 struct Fields;
@@ -208,20 +206,20 @@ impl Model for CaseMarker {
 	}
 }
 
-fn quoted(backend: DbBackend, name: &str) -> String {
+fn quoted(backend: DatabaseBackend, name: &str) -> String {
 	match backend {
-		DbBackend::Mysql => format!("`{}`", name.replace('`', "``")),
+		DatabaseBackend::MySql => format!("`{}`", name.replace('`', "``")),
 		_ => format!("\"{}\"", name.replace('"', "\"\"")),
 	}
 }
 
 fn fixture_value(
-	backend: DbBackend,
+	backend: DatabaseBackend,
 	value: Value,
 	postgres_type: Option<&'static str>,
 ) -> SimpleExpr {
 	let expression = Expr::val(value);
-	if backend == DbBackend::Postgres
+	if backend == DatabaseBackend::Postgres
 		&& let Some(name) = postgres_type
 	{
 		return expression.cast_as(name);
@@ -229,10 +227,49 @@ fn fixture_value(
 	expression.into_simple_expr()
 }
 
-async fn exercise_reads(pool: AnyPool, backend: DbBackend) {
+/// Executes one generated statement on the connection outside any transaction.
+async fn execute_fixture(
+	connection: &DatabaseConnection,
+	built: (String, reinhardt_query::Values),
+) {
+	connection
+		.clone()
+		.execute_generated(built, None)
+		.await
+		.unwrap();
+}
+
+/// Renders an INSERT with the dialect of `backend`.
+fn build_insert(
+	backend: DatabaseBackend,
+	statement: &reinhardt_query::InsertStatement,
+) -> (String, reinhardt_query::Values) {
+	match backend {
+		DatabaseBackend::Postgres => PostgresQueryBuilder.build_insert_checked(statement),
+		DatabaseBackend::MySql => MySqlQueryBuilder.build_insert_checked(statement),
+		DatabaseBackend::Sqlite => SqliteQueryBuilder.build_insert_checked(statement),
+	}
+	.unwrap()
+}
+
+/// Renders an UPDATE with the dialect of `backend`.
+fn build_update(
+	backend: DatabaseBackend,
+	statement: &UpdateStatement,
+) -> (String, reinhardt_query::Values) {
+	match backend {
+		DatabaseBackend::Postgres => PostgresQueryBuilder.build_update_checked(statement),
+		DatabaseBackend::MySql => MySqlQueryBuilder.build_update_checked(statement),
+		DatabaseBackend::Sqlite => SqliteQueryBuilder.build_update_checked(statement),
+	}
+	.unwrap()
+}
+
+async fn exercise_reads(connection: DatabaseConnection) {
+	let backend = connection.backend();
 	// Arrange: test-owned schema and arguments provide an independent stored-value control.
 	let (uid, amount, json, items, date, time, timestamp, bytes) = match backend {
-		DbBackend::Postgres => (
+		DatabaseBackend::Postgres => (
 			"UUID",
 			"NUMERIC(30,12)",
 			"JSONB",
@@ -242,7 +279,7 @@ async fn exercise_reads(pool: AnyPool, backend: DbBackend) {
 			"TIMESTAMPTZ",
 			"BYTEA",
 		),
-		DbBackend::Mysql => (
+		DatabaseBackend::MySql => (
 			"CHAR(36)",
 			"DECIMAL(30,12)",
 			"JSON",
@@ -252,7 +289,7 @@ async fn exercise_reads(pool: AnyPool, backend: DbBackend) {
 			"DATETIME(6)",
 			"BLOB",
 		),
-		DbBackend::Sqlite => (
+		DatabaseBackend::Sqlite => (
 			"TEXT", "TEXT", "TEXT", "TEXT", "TEXT", "TEXT", "TEXT", "BLOB",
 		),
 	};
@@ -262,9 +299,12 @@ async fn exercise_reads(pool: AnyPool, backend: DbBackend) {
 	let schema = format!(
 		"CREATE TABLE {table} ({key} BIGINT PRIMARY KEY, {name} TEXT, uid {uid}, enabled BOOLEAN, amount {amount}, payload {json}, optional_payload {json}, items {items}, on_date {date}, on_time {time}, at {timestamp}, bytes {bytes})"
 	);
-	sqlx::query(&schema).execute(&pool).await.unwrap();
-	sqlx::query("CREATE TABLE mapped_keys (id BIGINT PRIMARY KEY, name TEXT)")
-		.execute(&pool)
+	connection.execute(&schema, Vec::new()).await.unwrap();
+	connection
+		.execute(
+			"CREATE TABLE mapped_keys (id BIGINT PRIMARY KEY, name TEXT)",
+			Vec::new(),
+		)
 		.await
 		.unwrap();
 	let expected = Record {
@@ -304,7 +344,7 @@ async fn exercise_reads(pool: AnyPool, backend: DbBackend) {
 			fixture_value(backend, optional, Some("jsonb")),
 			fixture_value(
 				backend,
-				if backend == DbBackend::Postgres {
+				if backend == DatabaseBackend::Postgres {
 					"{\"alpha\",NULL}".into()
 				} else {
 					"[\"alpha\",null]".into()
@@ -315,7 +355,7 @@ async fn exercise_reads(pool: AnyPool, backend: DbBackend) {
 			fixture_value(backend, record.on_time.to_string().into(), Some("time")),
 			fixture_value(
 				backend,
-				if backend == DbBackend::Mysql {
+				if backend == DatabaseBackend::MySql {
 					record.at.naive_utc().to_string().into()
 				} else {
 					record.at.to_rfc3339().into()
@@ -338,71 +378,23 @@ async fn exercise_reads(pool: AnyPool, backend: DbBackend) {
 			)
 			.values_expr(values.into())
 			.unwrap();
-		let (built, adapter) = match backend {
-			DbBackend::Postgres => (
-				PostgresQueryBuilder
-					.build_insert_checked(&statement)
-					.unwrap(),
-				AnyBackend::Postgres,
-			),
-			DbBackend::Mysql => (
-				MySqlQueryBuilder.build_insert_checked(&statement).unwrap(),
-				AnyBackend::MySql,
-			),
-			DbBackend::Sqlite => (
-				SqliteQueryBuilder.build_insert_checked(&statement).unwrap(),
-				AnyBackend::Sqlite,
-			),
-		};
-		let (sql, arguments) = prepare_any_with_text_codecs(built, adapter)
-			.unwrap()
-			.into_parts();
-		sqlx::query_with(&sql, arguments)
-			.execute(&pool)
-			.await
-			.unwrap();
+		execute_fixture(&connection, build_insert(backend, &statement)).await;
 	}
 	let mut insert = Query::insert();
 	insert
 		.into_table("mapped_keys")
 		.columns(["id", "name"])
 		.values_panic([Value::from(105_i64), "codec".into()]);
-	let (built, adapter) = match backend {
-		DbBackend::Postgres => (
-			PostgresQueryBuilder.build_insert_checked(&insert).unwrap(),
-			AnyBackend::Postgres,
-		),
-		DbBackend::Mysql => (
-			MySqlQueryBuilder.build_insert_checked(&insert).unwrap(),
-			AnyBackend::MySql,
-		),
-		DbBackend::Sqlite => (
-			SqliteQueryBuilder.build_insert_checked(&insert).unwrap(),
-			AnyBackend::Sqlite,
-		),
-	};
-	let (sql, arguments) = prepare_any_with_text_codecs(built, adapter)
-		.unwrap()
-		.into_parts();
-	sqlx::query_with(&sql, arguments)
-		.execute(&pool)
-		.await
-		.unwrap();
+	execute_fixture(&connection, build_insert(backend, &insert)).await;
 	// Independent fixed fixtures exercise the public safe JOIN API.
-	sqlx::query("INSERT INTO mapped_keys VALUES (106, 'second')")
-		.execute(&pool)
-		.await
-		.unwrap();
-	sqlx::query("CREATE TABLE case_marker (id BIGINT PRIMARY KEY)")
-		.execute(&pool)
-		.await
-		.unwrap();
-	sqlx::query("INSERT INTO case_marker VALUES (105), (106)")
-		.execute(&pool)
-		.await
-		.unwrap();
-	let pool = Arc::new(pool);
-	let mut session = Session::new(pool.clone(), backend).await.unwrap();
+	for sql in [
+		"INSERT INTO mapped_keys VALUES (106, 'second')",
+		"CREATE TABLE case_marker (id BIGINT PRIMARY KEY)",
+		"INSERT INTO case_marker VALUES (105), (106)",
+	] {
+		connection.execute(sql, Vec::new()).await.unwrap();
+	}
+	let mut session = Session::new(connection);
 	// Act / Assert: direct reads and identity hits retain all projected types.
 	assert_eq!(
 		session.get::<Record>(expected.id).await.unwrap(),
@@ -438,7 +430,42 @@ async fn exercise_reads(pool: AnyPool, backend: DbBackend) {
 		})
 	);
 	assert_joined_case_matches(&session).await;
-	exercise_writes(pool, backend, expected).await;
+	if backend == DatabaseBackend::Sqlite {
+		assert_sqlite_decimal_flush_is_rejected(&connection, expected).await;
+	} else {
+		exercise_writes(&connection, expected).await;
+	}
+}
+
+/// SQLite gives DECIMAL columns NUMERIC affinity, which rounds through REAL, so
+/// the native codec rejects Decimal arguments before the statement runs.
+async fn assert_sqlite_decimal_flush_is_rejected(
+	connection: &DatabaseConnection,
+	original: Record,
+) {
+	// Arrange
+	let mut writer = Session::new(*connection);
+	let rejected = Record {
+		id: original.id + 2,
+		..original
+	};
+	writer.add_new(rejected.clone()).await.unwrap();
+
+	// Act
+	let error = writer.flush().await.unwrap_err();
+
+	// Assert
+	assert!(
+		matches!(&error, SessionError::FlushError(message) if message.contains("cannot encode Decimal")),
+		"unexpected flush error: {error:?}"
+	);
+	assert!(
+		Session::new(*connection)
+			.list(&keyed(rejected.id))
+			.await
+			.unwrap()
+			.is_empty()
+	);
 }
 
 fn keyed(id: i64) -> reinhardt_db::orm::QuerySet<Record> {
@@ -450,11 +477,11 @@ fn keyed(id: i64) -> reinhardt_db::orm::QuerySet<Record> {
 	))
 }
 
-async fn exercise_writes(pool: Arc<AnyPool>, backend: DbBackend, original: Record) {
-	// Arrange: use one caller-owned transaction for reads, locks and every write.
-	let mut writer = Session::new(pool.clone(), backend).await.unwrap();
-	let reader = Session::new(pool.clone(), backend).await.unwrap();
-	let mut transaction = pool.begin().await.unwrap();
+async fn exercise_writes(connection: &DatabaseConnection, original: Record) {
+	// Arrange: use one transaction for reads, locks and every write.
+	let backend = connection.backend();
+	let mut writer = Session::new(*connection);
+	let reader = Session::new(*connection);
 	let inserted = Record {
 		id: original.id + 2,
 		name: "Insert' $50 ? %_\\雪 Tail42 12.5 True".into(),
@@ -462,97 +489,93 @@ async fn exercise_writes(pool: Arc<AnyPool>, backend: DbBackend, original: Recor
 		optional_payload: None,
 		..original.clone()
 	};
-	// Act / Assert: verify stored values through a separate reader on the same connection.
-	writer.add_new(inserted.clone()).await.unwrap();
-	writer
-		.flush_with_connection(&mut transaction)
-		.await
-		.unwrap();
-	assert_eq!(
-		reader
-			.list_with_connection(&keyed(inserted.id), &mut transaction)
-			.await
-			.unwrap(),
-		vec![inserted.clone()]
-	);
-	if backend != DbBackend::Sqlite {
-		assert_eq!(
-			reader
-				.list_with_connection_for_update(&keyed(inserted.id), &mut transaction)
-				.await
-				.unwrap(),
-			vec![inserted.clone()]
-		);
-	}
-	assert_insensitive_matches(&reader, &mut transaction, &inserted).await;
-	assert_range_matches(&reader, &mut transaction, &inserted).await;
-	assert_expression_matches(&reader, &mut transaction, backend, &inserted).await;
-	assert_case_matches(&reader, &mut transaction, backend, &inserted).await;
-	if backend == DbBackend::Mysql {
-		// This connection belongs to a disposable container; its guard owns cleanup.
-		sqlx::query("SET SESSION sql_mode = 'NO_BACKSLASH_ESCAPES'")
-			.execute(&mut *transaction)
-			.await
-			.unwrap();
-		assert_insensitive_matches(&reader, &mut transaction, &inserted).await;
-		assert_range_matches(&reader, &mut transaction, &inserted).await;
-		assert_expression_matches(&reader, &mut transaction, backend, &inserted).await;
-		assert_case_matches(&reader, &mut transaction, backend, &inserted).await;
-		sqlx::query("SET SESSION sql_mode = ''")
-			.execute(&mut *transaction)
-			.await
-			.unwrap();
-		assert_expression_matches(&reader, &mut transaction, backend, &inserted).await;
-		assert_case_matches(&reader, &mut transaction, backend, &inserted).await;
-	}
-	let updated = Record {
-		name: "update' $70 ?".into(),
-		enabled: false,
-		payload: Json(serde_json::json!(["changed' $99", null])),
-		optional_payload: Some(Json(serde_json::Value::Null)),
-		..inserted
-	};
-	writer.add(updated.clone()).await.unwrap();
-	writer
-		.flush_with_connection(&mut transaction)
-		.await
-		.unwrap();
-	assert_eq!(
-		reader
-			.list_with_connection(&keyed(updated.id), &mut transaction)
-			.await
-			.unwrap(),
-		vec![updated.clone()]
-	);
-	writer.delete(updated.clone()).await.unwrap();
-	writer
-		.flush_with_connection(&mut transaction)
-		.await
-		.unwrap();
-	assert!(
-		reader
-			.list_with_connection(&keyed(updated.id), &mut transaction)
-			.await
-			.unwrap()
-			.is_empty()
-	);
 	let rolled_back = Record {
 		id: original.id + 3,
 		..original
 	};
-	writer.add_new(rolled_back.clone()).await.unwrap();
-	writer
-		.flush_with_connection(&mut transaction)
-		.await
-		.unwrap();
-	assert_eq!(
-		reader
-			.list_with_connection(&keyed(rolled_back.id), &mut transaction)
-			.await
-			.unwrap(),
-		vec![rolled_back.clone()]
+	let outcome: Result<(), Error> = connection
+		.atomic(async |transaction| {
+			// Act / Assert: verify stored values through a separate reader in the same transaction.
+			writer.add_new(inserted.clone()).await.unwrap();
+			writer.flush_with_connection(transaction).await.unwrap();
+			assert_eq!(
+				reader
+					.list_with_connection(&keyed(inserted.id), transaction)
+					.await
+					.unwrap(),
+				vec![inserted.clone()]
+			);
+			if backend != DatabaseBackend::Sqlite {
+				assert_eq!(
+					reader
+						.list_with_connection_for_update(&keyed(inserted.id), transaction)
+						.await
+						.unwrap(),
+					vec![inserted.clone()]
+				);
+			}
+			assert_insensitive_matches(&reader, transaction, &inserted).await;
+			assert_range_matches(&reader, transaction, &inserted).await;
+			assert_expression_matches(&reader, transaction, &inserted).await;
+			assert_case_matches(&reader, transaction, &inserted).await;
+			if backend == DatabaseBackend::MySql {
+				// This connection belongs to a disposable container; its guard owns cleanup.
+				transaction
+					.execute("SET SESSION sql_mode = 'NO_BACKSLASH_ESCAPES'", Vec::new())
+					.await
+					.unwrap();
+				assert_insensitive_matches(&reader, transaction, &inserted).await;
+				assert_range_matches(&reader, transaction, &inserted).await;
+				assert_expression_matches(&reader, transaction, &inserted).await;
+				assert_case_matches(&reader, transaction, &inserted).await;
+				transaction
+					.execute("SET SESSION sql_mode = ''", Vec::new())
+					.await
+					.unwrap();
+				assert_expression_matches(&reader, transaction, &inserted).await;
+				assert_case_matches(&reader, transaction, &inserted).await;
+			}
+			let updated = Record {
+				name: "update' $70 ?".into(),
+				enabled: false,
+				payload: Json(serde_json::json!(["changed' $99", null])),
+				optional_payload: Some(Json(serde_json::Value::Null)),
+				..inserted.clone()
+			};
+			writer.add(updated.clone()).await.unwrap();
+			writer.flush_with_connection(transaction).await.unwrap();
+			assert_eq!(
+				reader
+					.list_with_connection(&keyed(updated.id), transaction)
+					.await
+					.unwrap(),
+				vec![updated.clone()]
+			);
+			writer.delete(updated.clone()).await.unwrap();
+			writer.flush_with_connection(transaction).await.unwrap();
+			assert!(
+				reader
+					.list_with_connection(&keyed(updated.id), transaction)
+					.await
+					.unwrap()
+					.is_empty()
+			);
+			writer.add_new(rolled_back.clone()).await.unwrap();
+			writer.flush_with_connection(transaction).await.unwrap();
+			assert_eq!(
+				reader
+					.list_with_connection(&keyed(rolled_back.id), transaction)
+					.await
+					.unwrap(),
+				vec![rolled_back.clone()]
+			);
+			Err(Error::Internal(ROLLBACK_REQUESTED.into()))
+		})
+		.await;
+	assert!(
+		matches!(&outcome, Err(Error::Internal(message)) if message == ROLLBACK_REQUESTED),
+		"unexpected transaction outcome: {outcome:?}"
 	);
-	transaction.rollback().await.unwrap();
 	assert!(
 		reader
 			.list(&keyed(rolled_back.id))
@@ -617,10 +640,10 @@ async fn assert_joined_case_matches(reader: &Session) {
 
 async fn assert_case_matches(
 	reader: &Session,
-	connection: &mut sqlx::AnyConnection,
-	backend: DbBackend,
+	connection: &mut AtomicTransaction,
 	expected: &Record,
 ) {
+	let backend = connection.backend();
 	use reinhardt_db::orm::annotation::{AnnotationValue as AV, Expression, Value as Scalar, When};
 	use reinhardt_db::orm::expressions::{F, Q};
 	use reinhardt_db::orm::query::{Filter, FilterOperator, FilterValue, UpdateValue};
@@ -665,31 +688,10 @@ async fn assert_case_matches(
 			}),
 		)]);
 		let statement = keyed(expected.id).update_query(&updates).unwrap();
-		let (built, adapter) = match backend {
-			DbBackend::Postgres => (
-				PostgresQueryBuilder
-					.build_update_checked(&statement)
-					.unwrap(),
-				AnyBackend::Postgres,
-			),
-			DbBackend::Mysql => (
-				MySqlQueryBuilder.build_update_checked(&statement).unwrap(),
-				AnyBackend::MySql,
-			),
-			DbBackend::Sqlite => (
-				SqliteQueryBuilder.build_update_checked(&statement).unwrap(),
-				AnyBackend::Sqlite,
-			),
-		};
+		let built = build_update(backend, &statement);
 		assert!(!built.0.contains(&name));
-		let (sql, arguments) = prepare_any_with_text_codecs(built, adapter)
-			.unwrap()
-			.into_parts();
-		let result = sqlx::query_with(&sql, arguments)
-			.execute(&mut *connection)
-			.await
-			.unwrap();
-		assert_eq!(result.rows_affected(), 1);
+		let result = connection.execute_generated(built, None).await.unwrap();
+		assert_eq!(result.rows_affected, 1);
 		assert_eq!(
 			reader
 				.list_with_connection(&keyed(expected.id), connection)
@@ -705,10 +707,10 @@ async fn assert_case_matches(
 
 async fn assert_expression_matches(
 	reader: &Session,
-	connection: &mut sqlx::AnyConnection,
-	backend: DbBackend,
+	connection: &mut AtomicTransaction,
 	expected: &Record,
 ) {
+	let backend = connection.backend();
 	use reinhardt_db::orm::annotation::{AnnotationValue as AV, Expression, Value as Scalar};
 	use reinhardt_db::orm::expressions::F;
 	use reinhardt_db::orm::query::{Filter, FilterOperator, FilterValue, UpdateValue};
@@ -799,31 +801,10 @@ async fn assert_expression_matches(
 			),
 		]);
 		let statement = keyed(expected.id).update_query(&updates).unwrap();
-		let (built, adapter) = match backend {
-			DbBackend::Postgres => (
-				PostgresQueryBuilder
-					.build_update_checked(&statement)
-					.unwrap(),
-				AnyBackend::Postgres,
-			),
-			DbBackend::Mysql => (
-				MySqlQueryBuilder.build_update_checked(&statement).unwrap(),
-				AnyBackend::MySql,
-			),
-			DbBackend::Sqlite => (
-				SqliteQueryBuilder.build_update_checked(&statement).unwrap(),
-				AnyBackend::Sqlite,
-			),
-		};
+		let built = build_update(backend, &statement);
 		assert!(!built.0.contains(&name));
-		let (sql, arguments) = prepare_any_with_text_codecs(built, adapter)
-			.unwrap()
-			.into_parts();
-		let result = sqlx::query_with(&sql, arguments)
-			.execute(&mut *connection)
-			.await
-			.unwrap();
-		assert_eq!(result.rows_affected(), 1);
+		let result = connection.execute_generated(built, None).await.unwrap();
+		assert_eq!(result.rows_affected, 1);
 		assert_eq!(
 			reader
 				.list_with_connection(&keyed(expected.id), connection)
@@ -839,7 +820,7 @@ async fn assert_expression_matches(
 
 async fn assert_range_matches(
 	reader: &Session,
-	connection: &mut sqlx::AnyConnection,
+	connection: &mut AtomicTransaction,
 	expected: &Record,
 ) {
 	use reinhardt_db::orm::query::{Filter, FilterOperator, FilterValue};
@@ -873,7 +854,7 @@ async fn assert_range_matches(
 
 async fn assert_insensitive_matches(
 	reader: &Session,
-	connection: &mut sqlx::AnyConnection,
+	connection: &mut AtomicTransaction,
 	expected: &Record,
 ) {
 	use reinhardt_db::orm::query::{Filter, FilterOperator, FilterValue};
@@ -934,54 +915,51 @@ async fn assert_insensitive_matches(
 	}
 }
 
+fn register(owner: BackendsConnection) -> (DatabaseConnectionLease, DatabaseConnection) {
+	let lease = DatabaseConnectionLease::register(owner).unwrap();
+	let connection = lease.handle();
+	(lease, connection)
+}
+
 #[rstest]
-#[serial(sqlx_drivers)]
 #[tokio::test]
 async fn postgres_session_reads() {
-	sqlx::any::install_default_drivers();
 	let container = testcontainers_modules::postgres::Postgres::default()
 		.start()
 		.await
 		.unwrap();
 	let port = container.get_host_port_ipv4(5432).await.unwrap();
-	let pool = sqlx::any::AnyPoolOptions::new()
-		.max_connections(1)
-		.connect(&format!(
-			"postgres://postgres:postgres@127.0.0.1:{port}/postgres"
-		))
-		.await
-		.unwrap();
-	exercise_reads(pool, DbBackend::Postgres).await;
+	let owner = BackendsConnection::connect_postgres(&format!(
+		"postgres://postgres:postgres@127.0.0.1:{port}/postgres"
+	))
+	.await
+	.unwrap();
+	let (_lease, connection) = register(owner);
+	exercise_reads(connection).await;
 }
 
 #[rstest]
-#[serial(sqlx_drivers)]
 #[tokio::test]
 async fn mysql_session_reads() {
-	sqlx::any::install_default_drivers();
 	let container = testcontainers_modules::mysql::Mysql::default()
 		.with_startup_timeout(std::time::Duration::from_secs(180))
 		.start()
 		.await
 		.unwrap();
 	let port = container.get_host_port_ipv4(3306).await.unwrap();
-	let pool = sqlx::any::AnyPoolOptions::new()
-		.max_connections(1)
-		.connect(&format!("mysql://root@127.0.0.1:{port}/test"))
+	let owner = BackendsConnection::connect_mysql(&format!("mysql://root@127.0.0.1:{port}/test"))
 		.await
 		.unwrap();
-	exercise_reads(pool, DbBackend::Mysql).await;
+	let (_lease, connection) = register(owner);
+	exercise_reads(connection).await;
 }
 
 #[rstest]
-#[serial(sqlx_drivers)]
 #[tokio::test]
 async fn sqlite_session_reads() {
-	sqlx::any::install_default_drivers();
-	let pool = sqlx::any::AnyPoolOptions::new()
-		.max_connections(1)
-		.connect("sqlite::memory:")
+	let owner = BackendsConnection::connect_sqlite("sqlite::memory:")
 		.await
 		.unwrap();
-	exercise_reads(pool, DbBackend::Sqlite).await;
+	let (_lease, connection) = register(owner);
+	exercise_reads(connection).await;
 }

@@ -656,7 +656,7 @@ impl OrmEventRegistry {
 			listener
 				.before_flush(&mut context)
 				.await
-				.map_err(|error| vetoed_flush(error))?;
+				.map_err(vetoed_flush)?;
 		}
 		Ok(())
 	}
