@@ -119,6 +119,7 @@ cfg_aliases = "0.2"
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["full"] }
+tracing-subscriber = { workspace = true, features = ["registry", "std"] }
 tokio-test = "0.4"
 scopeguard = "1.2"
 serial_test = { workspace = true }
