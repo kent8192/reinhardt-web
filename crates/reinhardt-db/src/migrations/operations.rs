@@ -1,41 +1,28 @@
 //! Migration operations
 //!
-//! This module provides various migration operations inspired by Django's migration system.
-//! Operations are organized into three categories:
+//! [`Operation`] is the single executable representation of a schema change.
+//! It updates project state, renders SQL, computes reversals, and round-trips
+//! through migration sources.
 //!
-//! - **Model operations** (`models`): Create, delete, and rename models (tables)
-//! - **Field operations** (`fields`): Add, remove, alter, and rename fields (columns)
-//! - **Special operations** (`special`): Run raw SQL or custom code
+//! The submodules describe changes in other vocabularies and carry data only:
+//!
+//! - **Model descriptions** (`models`): create, delete, rename, and move models (tables)
+//! - **Field descriptions** (`fields`): add, remove, alter, and rename fields (columns)
+//! - **PostgreSQL extensions** (`postgres`): convert into [`Operation::CreateExtension`]
+//!   and [`Operation::DropExtension`]
+//! - **Special operations** (`special`): run raw SQL or custom code
 //!
 //! # Example
 //!
 //! ```rust
-//! use reinhardt_db::migrations::operations::{
-//!     models::{CreateModel, DeleteModel},
-//!     fields::{AddField, RemoveField},
-//!     special::RunSQL,
-//!     FieldDefinition,
-//! };
-//! use reinhardt_db::migrations::{ProjectState, FieldType};
+//! use reinhardt_db::migrations::{Operation, ProjectState};
 //!
 //! let mut state = ProjectState::new();
-//!
-//! // Create a model
-//! let create = CreateModel::new(
-//!     "User",
-//!     vec![
-//!         FieldDefinition::new("id", FieldType::Integer, true, false, Option::<&str>::None),
-//!         FieldDefinition::new("name", FieldType::VarChar(100), false, false, Option::<&str>::None),
-//!     ],
-//! );
-//! create.state_forwards("myapp", &mut state);
-//!
-//! // Add a field
-//! let add = AddField::new("User", FieldDefinition::new("email", FieldType::VarChar(255), false, false, Option::<&str>::None));
-//! add.state_forwards("myapp", &mut state);
-//!
-//! // Run custom SQL
-//! let sql = RunSQL::new("CREATE INDEX idx_email ON myapp_user(email)");
+//! let operation = Operation::RunSQL {
+//!     sql: "CREATE INDEX idx_email ON myapp_user(email)".to_string(),
+//!     reverse_sql: Some("DROP INDEX idx_email".to_string()),
+//! };
+//! operation.state_forwards("myapp", &mut state);
 //! ```
 
 pub mod fields;
@@ -47,8 +34,8 @@ mod to_tokens;
 // Re-export commonly used types for convenience
 pub use fields::{AddField, AlterField, RemoveField, RenameField};
 pub use models::{CreateModel, DeleteModel, FieldDefinition, MoveModel, RenameModel};
-pub use postgres::{CreateCollation, CreateExtension, DropExtension};
-pub use special::{RunCode, RunSQL, StateOperation};
+pub use postgres::{CreateExtension, DropExtension};
+pub use special::{RunCode, RunSQL};
 
 // Legacy types for backward compatibility
 // These are maintained from the original operations.rs
