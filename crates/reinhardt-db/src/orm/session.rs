@@ -1624,6 +1624,45 @@ mod tests {
 	}
 
 	#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+	struct ByteSessionModel {
+		id: i64,
+		payload: Vec<u8>,
+	}
+
+	impl Model for ByteSessionModel {
+		type PrimaryKey = i64;
+		type Fields = TestUserFields;
+		type Objects = Manager<Self>;
+
+		fn table_name() -> &'static str {
+			"byte_session_models"
+		}
+
+		fn new_fields() -> Self::Fields {
+			TestUserFields
+		}
+
+		fn primary_key(&self) -> Option<i64> {
+			Some(self.id)
+		}
+
+		fn set_primary_key(&mut self, value: i64) {
+			self.id = value;
+		}
+
+		fn field_metadata() -> Vec<FieldInfo> {
+			vec![
+				test_field_info("id", "BigIntegerField", false, true),
+				typed_test_field_info(
+					"payload",
+					"BinaryField",
+					crate::orm::DatabaseStorageKind::Bytes,
+				),
+			]
+		}
+	}
+
+	#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 	struct CodecSessionModel<const ALIASED: bool> {
 		id: i64,
 		name: String,
@@ -2125,6 +2164,38 @@ mod tests {
 				id: Some(1),
 				name: "名前 ok".to_owned(),
 				email: "a@example.com".to_owned(),
+			})
+		);
+	}
+
+	#[rstest]
+	#[case::base64_alphabet("abcd")]
+	#[case::multibyte("名前")]
+	#[tokio::test]
+	async fn session_reads_text_stored_in_a_byte_field_as_its_bytes(#[case] stored: &str) {
+		// Arrange: SQLite returns a text value as text even in a BLOB column.
+		let connection = sqlite_database(&[
+			"CREATE TABLE byte_session_models (id INTEGER PRIMARY KEY, payload BLOB NOT NULL)",
+		])
+		.await;
+		connection
+			.execute(
+				"INSERT INTO byte_session_models (id, payload) VALUES (1, ?)",
+				vec![QueryValue::String(stored.to_owned())],
+			)
+			.await
+			.unwrap();
+		let mut session = session_on(&connection);
+
+		// Act
+		let model = session.get::<ByteSessionModel>(1).await.unwrap();
+
+		// Assert: the stored bytes, not a base64 decoding of the text.
+		assert_eq!(
+			model,
+			Some(ByteSessionModel {
+				id: 1,
+				payload: stored.as_bytes().to_vec(),
 			})
 		);
 	}

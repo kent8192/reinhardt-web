@@ -79,6 +79,21 @@ fn is_text_field(field: &super::inspection::FieldInfo) -> bool {
 	}
 }
 
+/// Model field types whose values are raw bytes.
+const BYTE_FIELD_TYPES: [&str; 1] = ["BinaryField"];
+
+/// Returns whether a field stores raw bytes.
+///
+/// Fields without generated storage metadata fall back to their model field type.
+fn is_byte_field(field: &super::inspection::FieldInfo) -> bool {
+	match field.storage_kind {
+		Some(kind) => kind == super::DatabaseStorageKind::Bytes,
+		None => BYTE_FIELD_TYPES
+			.iter()
+			.any(|byte_type| field.field_type.rsplit('.').next() == Some(*byte_type)),
+	}
+}
+
 fn float_array_json(values: impl IntoIterator<Item = Option<f64>>) -> serde_json::Value {
 	serde_json::Value::Array(
 		values
@@ -240,7 +255,7 @@ impl QueryRow {
 	) -> std::result::Result<M, super::FieldCodecError> {
 		let mut data = self.data.clone();
 		if let serde_json::Value::Object(values) = &mut data {
-			self.decode_text_byte_carriers::<M>(values)?;
+			self.decode_mismatched_carriers::<M>(values)?;
 			for field in M::field_metadata()
 				.into_iter()
 				.filter(|field| field.storage_kind == Some(super::DatabaseStorageKind::DateTime))
@@ -263,36 +278,49 @@ impl QueryRow {
 		)
 	}
 
-	/// Replaces byte carriers of text fields with their complete UTF-8 text.
+	/// Re-encodes the fields whose driver carrier does not match their storage.
 	///
 	/// Drivers can return a text column as bytes, such as a MySQL `BLOB` or a
 	/// PostgreSQL `BYTEA` that backs a character field. The JSON bridge encodes
 	/// bytes as base64, which would otherwise hydrate the text field with the
 	/// encoding instead of the stored characters. Bytes that are not UTF-8 are
 	/// rejected rather than decoded lossily.
-	fn decode_text_byte_carriers<M: super::Model>(
+	///
+	/// In the other direction, the MySQL backend returns stored bytes that
+	/// happen to be UTF-8 as text, and SQLite returns a text value stored in a
+	/// byte column as text. A byte field would then decode that text as
+	/// base64, so its bytes are encoded instead.
+	fn decode_mismatched_carriers<M: super::Model>(
 		&self,
 		values: &mut serde_json::Map<String, serde_json::Value>,
 	) -> std::result::Result<(), super::FieldCodecError> {
+		use base64::Engine;
+
 		let Some(row) = &self.inner else {
 			return Ok(());
 		};
-		for field in M::field_metadata().into_iter().filter(is_text_field) {
+		for field in M::field_metadata() {
 			let column = field.db_column.as_deref().unwrap_or(&field.name);
-			let Some(QueryValue::Bytes(bytes)) = row.data.get(column) else {
-				continue;
-			};
-			let text = std::str::from_utf8(bytes).map_err(|error| {
-				super::FieldCodecError::Serialization(format!(
-					"table `{}`, field `{}`, column `{column}`: invalid UTF-8: {error}",
-					M::table_name(),
-					field.name,
-				))
-			})?;
-			values.insert(
-				column.to_owned(),
-				serde_json::Value::String(text.to_owned()),
-			);
+			match row.data.get(column) {
+				Some(QueryValue::Bytes(bytes)) if is_text_field(&field) => {
+					let text = std::str::from_utf8(bytes).map_err(|error| {
+						super::FieldCodecError::Serialization(format!(
+							"table `{}`, field `{}`, column `{column}`: invalid UTF-8: {error}",
+							M::table_name(),
+							field.name,
+						))
+					})?;
+					values.insert(
+						column.to_owned(),
+						serde_json::Value::String(text.to_owned()),
+					);
+				}
+				Some(QueryValue::String(text)) if is_byte_field(&field) => {
+					let encoded = base64::engine::general_purpose::STANDARD.encode(text.as_bytes());
+					values.insert(column.to_owned(), serde_json::Value::String(encoded));
+				}
+				_ => {}
+			}
 		}
 		Ok(())
 	}

@@ -323,9 +323,11 @@ async fn exercise_reads(connection: DatabaseConnection) {
 			.with_timezone(&chrono::Utc),
 		bytes: vec![0, 1, 127, 255],
 	};
+	// ASCII bytes that are also valid base64 tell a byte carrier from text.
 	let second = Record {
 		id: expected.id + 1,
 		optional_payload: None,
+		bytes: b"abcd".to_vec(),
 		..expected.clone()
 	};
 	for record in [&expected, &second] {
