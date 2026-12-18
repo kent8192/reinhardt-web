@@ -1,6 +1,7 @@
 //! HTTP method route macros
 
 mod options;
+mod params;
 mod response_options;
 
 use crate::crate_paths::{
@@ -65,6 +66,8 @@ struct RouteOptions {
 	security: Option<(Vec<String>, Span)>,
 	/// Documentation keys that were declared, in declaration order.
 	documentation_keys: Vec<String>,
+	/// `#[param(...)]` attribute of each handler argument, by position.
+	parameter_attrs: Vec<Option<params::ParamAttr>>,
 }
 
 /// Information about parameter extractors
@@ -414,6 +417,13 @@ fn endpoint_docs_method(
 		});
 		builder.extend(quote! { .with_extensions(__reinhardt_route_extensions) });
 	}
+	params::extend_with_parameters(
+		&mut builder,
+		&mut items,
+		&input.sig.inputs,
+		&options.parameter_attrs,
+		&endpoint,
+	);
 	extend_with_responses(&mut builder, &mut items, options, &endpoint);
 	if let Some((security, _)) = &options.security {
 		builder.extend(quote! { .with_security(&[#(#security),*]) });
@@ -1304,13 +1314,14 @@ fn emit_non_kebab_name_warning(fn_name: &syn::Ident, name: &str) -> TokenStream 
 	}
 }
 
-fn route_impl(method: &str, args: TokenStream, input: ItemFn) -> Result<TokenStream> {
+fn route_impl(method: &str, args: TokenStream, mut input: ItemFn) -> Result<TokenStream> {
 	let reinhardt_crate = crate::crate_paths::get_reinhardt_crate();
 	let core_crate = get_reinhardt_core_crate();
 	let http_crate = get_reinhardt_http_crate();
 	let async_trait_crate = get_async_trait_crate();
 
 	let options::RouteArgs { path, mut options } = syn::parse2(args)?;
+	options.parameter_attrs = params::take_param_attrs(&mut input)?;
 	if let Some((path_str, span)) = &path {
 		validate_route_path(path_str, *span)?;
 	}

@@ -1,0 +1,5 @@
+error: #[param] cannot describe `Query<T>`, which reads several parameters; document each field with `#[derive(Schema)]` field attributes on its type instead
+ --> tests/ui/routes/fail/param_on_query.rs:6:18
+  |
+6 | async fn handler(#[param(description = "Page")] Query(page): Query<Page>) -> String {
+  |                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

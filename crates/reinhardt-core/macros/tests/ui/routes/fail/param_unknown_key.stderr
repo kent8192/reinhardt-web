@@ -1,0 +1,5 @@
+error: unknown #[param] key `alias`, expected one of `description`, `example`, `examples`, `deprecated`, `include_in_schema`
+ --> tests/ui/routes/fail/param_unknown_key.rs:6:26
+  |
+6 | async fn handler(#[param(alias = "thread")] Path(id): Path<u64>) -> String {
+  |                          ^^^^^

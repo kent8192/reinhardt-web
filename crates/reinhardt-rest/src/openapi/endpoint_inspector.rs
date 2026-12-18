@@ -7,11 +7,12 @@
 use super::SchemaError;
 use regex::Regex;
 use reinhardt_core::endpoint::{
-	AuthProtection, EndpointDocs, RequestBodyDocs, ResolvedEndpoint, ResponseDocs,
+	AuthProtection, EndpointDocs, ParameterDocs, ParameterLocation, ParameterShape,
+	RequestBodyDocs, ResolvedEndpoint, ResponseDocs, TypeSchema,
 };
 use std::sync::LazyLock;
 use utoipa::openapi::{
-	Deprecated, HttpMethod, Response, ResponseBuilder,
+	Deprecated, HttpMethod, RefOr, Response, ResponseBuilder,
 	content::ContentBuilder,
 	example::ExampleBuilder,
 	extensions::Extensions,
@@ -26,6 +27,11 @@ use utoipa::openapi::{
 /// Matches Django-style path parameters such as `{<int:id>}`.
 static DJANGO_PATH_PARAMETER: LazyLock<Regex> = LazyLock::new(|| {
 	Regex::new(r"\{<([^:]+):([^>]+)>\}").expect("path parameter pattern is valid")
+});
+
+/// Matches path placeholders: `{<int:id>}` (converter and name) or `{id}`.
+static PATH_PLACEHOLDER: LazyLock<Regex> = LazyLock::new(|| {
+	Regex::new(r"\{(?:<([^:>]+):([^>]+)>|([^{}<>]+))\}").expect("placeholder pattern is valid")
 });
 
 /// Matches the module path in front of each type in a type name.
@@ -64,8 +70,9 @@ pub(crate) struct InspectedOperation {
 	pub(crate) method: HttpMethod,
 	/// The OpenAPI operation.
 	pub(crate) operation: Operation,
-	/// Request body type documented with a placeholder schema.
-	pub(crate) missing_schema: Option<&'static str>,
+	/// Types documented without a schema because they do not implement
+	/// `ToSchema`.
+	pub(crate) missing_schemas: Vec<&'static str>,
 }
 
 impl EndpointInspector {
@@ -89,9 +96,11 @@ impl EndpointInspector {
 		security_schemes: &[String],
 	) -> Result<InspectedOperation, SchemaError> {
 		let method = http_method(&endpoint.method)?;
-		let (request_body, missing_schema) = self.create_request_body(endpoint);
+		let (request_body, missing_body_schema) = self.create_request_body(endpoint);
 
 		let docs = endpoint.docs.unwrap_or(&EndpointDocs::EMPTY);
+		let (parameters, mut missing_schemas) = build_parameters(&endpoint.resolved_path, docs);
+		missing_schemas.extend(missing_body_schema);
 		let summary = docs
 			.summary
 			.map_or_else(|| inferred_summary(endpoint), str::to_string);
@@ -108,7 +117,7 @@ impl EndpointInspector {
 		if docs.deprecated {
 			builder = builder.deprecated(Some(Deprecated::True));
 		}
-		for parameter in self.extract_path_parameters(&endpoint.resolved_path) {
+		for parameter in parameters {
 			builder = builder.parameter(parameter);
 		}
 		if let Some(request_body) = request_body {
@@ -143,7 +152,7 @@ impl EndpointInspector {
 			path: self.normalize_path(&endpoint.resolved_path),
 			method,
 			operation,
-			missing_schema,
+			missing_schemas,
 		})
 	}
 
@@ -199,49 +208,6 @@ impl EndpointInspector {
 			.content(content_type, content.build())
 			.build();
 		(Some(request_body), missing_schema)
-	}
-
-	/// Extract path parameters from a path pattern
-	///
-	/// Parses Django-style path parameters and converts them to OpenAPI parameters.
-	///
-	/// Supported patterns:
-	/// - `{<uuid:user_id>}` → name="user_id", type="string", format="uuid"
-	/// - `{<int:id>}` → name="id", type="integer"
-	/// - `{<str:slug>}` → name="slug", type="string"
-	fn extract_path_parameters(&self, path: &str) -> Vec<Parameter> {
-		DJANGO_PATH_PARAMETER
-			.captures_iter(path)
-			.map(|captures| {
-				let (schema_type, format) = self.django_type_to_openapi(&captures[1]);
-				let mut schema = ObjectBuilder::new().schema_type(schema_type);
-				if let Some(format) = format {
-					schema = schema.format(Some(format));
-				}
-				ParameterBuilder::new()
-					.name(&captures[2])
-					.parameter_in(ParameterIn::Path)
-					.required(utoipa::openapi::Required::True)
-					.schema(Some(Schema::Object(schema.build())))
-					.build()
-			})
-			.collect()
-	}
-
-	/// Convert Django type specifier to OpenAPI type and format
-	///
-	/// Mappings:
-	/// - `uuid` → (string, uuid)
-	/// - `int` → (integer, None)
-	/// - `str` → (string, None)
-	/// - `slug` → (string, None)
-	/// - `path` → (string, None)
-	fn django_type_to_openapi(&self, django_type: &str) -> (Type, Option<SchemaFormat>) {
-		match django_type {
-			"uuid" => (Type::String, Some(SchemaFormat::Custom("uuid".to_string()))),
-			"int" => (Type::Integer, None),
-			_ => (Type::String, None),
-		}
 	}
 
 	/// Infer tags from module path
@@ -387,6 +353,231 @@ fn add_security(
 /// The success response comes first under `status_code`. A declared entry
 /// with the same status adds its headers, examples, and content type to it;
 /// every other entry becomes its own response.
+/// One placeholder of a mounted path.
+struct Placeholder<'a> {
+	name: &'a str,
+	/// Converter of `{<converter:name>}`, such as `int`.
+	converter: Option<&'a str>,
+}
+
+fn path_placeholders(path: &str) -> Vec<Placeholder<'_>> {
+	PATH_PLACEHOLDER
+		.captures_iter(path)
+		.filter_map(
+			|captures| match (captures.get(1), captures.get(2), captures.get(3)) {
+				(Some(converter), Some(name), _) => Some(Placeholder {
+					name: name.as_str(),
+					converter: Some(converter.as_str()),
+				}),
+				(_, _, Some(name)) => Some(Placeholder {
+					name: name.as_str(),
+					converter: None,
+				}),
+				_ => None,
+			},
+		)
+		.collect()
+}
+
+/// Schema of a path placeholder that no extractor type describes, derived
+/// from its converter. A placeholder without one is a string.
+fn converter_schema(converter: Option<&str>) -> Schema {
+	let (schema_type, format) = match converter.unwrap_or("str") {
+		"int" | "i8" | "i16" | "i32" | "i64" | "u8" | "u16" | "u32" | "u64" => {
+			(Type::Integer, None)
+		}
+		"f32" | "f64" => (Type::Number, None),
+		"bool" => (Type::Boolean, None),
+		format @ ("uuid" | "email" | "date") => (Type::String, Some(format)),
+		_ => (Type::String, None),
+	};
+	let mut schema = ObjectBuilder::new().schema_type(schema_type);
+	if let Some(format) = format {
+		schema = schema.format(Some(SchemaFormat::Custom(format.to_string())));
+	}
+	Schema::Object(schema.build())
+}
+
+/// Resolve a type's schema, recording its name when it has none.
+fn resolve_schema(schema: &TypeSchema, missing: &mut Vec<&'static str>) -> Option<Schema> {
+	let resolved = schema
+		.schema()
+		.and_then(|schema| schema.downcast::<Schema>().ok())
+		.map(|schema| *schema);
+	if resolved.is_none() {
+		missing.push(schema.type_name());
+	}
+	resolved
+}
+
+fn parameter_in(location: ParameterLocation) -> ParameterIn {
+	match location {
+		ParameterLocation::Path => ParameterIn::Path,
+		ParameterLocation::Header => ParameterIn::Header,
+		ParameterLocation::Cookie => ParameterIn::Cookie,
+		_ => ParameterIn::Query,
+	}
+}
+
+fn required(value: bool) -> utoipa::openapi::Required {
+	if value {
+		utoipa::openapi::Required::True
+	} else {
+		utoipa::openapi::Required::False
+	}
+}
+
+/// Build one parameter, adding the values of a `#[param(...)]` attribute.
+fn build_parameter(
+	name: &str,
+	location: ParameterIn,
+	is_required: bool,
+	schema: RefOr<Schema>,
+	declared: Option<&ParameterDocs>,
+) -> Parameter {
+	// A field's own description and deprecation describe the parameter.
+	let (field_description, field_deprecated) = match &schema {
+		RefOr::T(Schema::Object(object)) => (
+			object.description.clone(),
+			matches!(object.deprecated, Some(Deprecated::True)),
+		),
+		_ => (None, false),
+	};
+	let description = declared
+		.and_then(|declared| declared.description)
+		.map(str::to_string)
+		.or(field_description);
+	let deprecated = field_deprecated || declared.is_some_and(|declared| declared.deprecated);
+	let mut builder = ParameterBuilder::new()
+		.name(name)
+		.parameter_in(location)
+		.required(required(is_required))
+		.description(description)
+		.schema(Some(schema));
+	if deprecated {
+		builder = builder.deprecated(Some(Deprecated::True));
+	}
+	let mut named_examples = serde_json::Map::new();
+	if let Some(examples) = declared.and_then(|declared| declared.examples) {
+		for (example_name, value) in examples() {
+			match example_name {
+				Some(example_name) => {
+					named_examples.insert(
+						example_name.to_string(),
+						serde_json::json!({ "value": value }),
+					);
+				}
+				None => builder = builder.example(Some(value)),
+			}
+		}
+	}
+	let mut parameter = builder.build();
+	if !named_examples.is_empty() {
+		// utoipa 5.5's `Parameter` has no `examples` field. Its extensions map is
+		// flattened into the serialized parameter without a key check, so the
+		// OpenAPI `examples` map is written through it. Replace this with the
+		// field once utoipa's `Parameter` gains one.
+		parameter
+			.extensions
+			.get_or_insert_with(Extensions::default)
+			.insert(
+				"examples".to_string(),
+				serde_json::Value::Object(named_examples),
+			);
+	}
+	parameter
+}
+
+/// Build the operation parameters of an endpoint.
+///
+/// Path parameters come first, one per placeholder of the mounted path in
+/// order. Each takes its schema from the handler's path extractor when the
+/// extractor type has one, and otherwise from the placeholder's converter.
+/// The parameters of the other extractors follow in argument order. Returns
+/// the types that have no schema as well.
+fn build_parameters(path: &str, docs: &EndpointDocs) -> (Vec<Parameter>, Vec<&'static str>) {
+	let placeholders = path_placeholders(path);
+	let mut path_schemas: Vec<Option<RefOr<Schema>>> = vec![None; placeholders.len()];
+	let mut path_declared: Vec<Option<&ParameterDocs>> = vec![None; placeholders.len()];
+	let mut others = Vec::new();
+	let mut missing = Vec::new();
+
+	for declared in docs.parameters {
+		match declared.shape {
+			ParameterShape::PathValue(schema) => {
+				// A scalar path value is the handler's own placeholder: the last one.
+				let resolved = resolve_schema(&schema, &mut missing);
+				if let Some(last) = placeholders.len().checked_sub(1) {
+					path_declared[last] = Some(declared);
+					path_schemas[last] = resolved.map(RefOr::T);
+				}
+			}
+			ParameterShape::PathTuple(schemas) => {
+				for (index, schema) in schemas.iter().enumerate() {
+					let resolved = resolve_schema(schema, &mut missing);
+					if let Some(slot) = path_schemas.get_mut(index) {
+						*slot = resolved.map(RefOr::T);
+					}
+				}
+			}
+			ParameterShape::Fields(schema) => {
+				let Some(Schema::Object(object)) = resolve_schema(&schema, &mut missing) else {
+					continue;
+				};
+				if declared.location == ParameterLocation::Path {
+					for (index, placeholder) in placeholders.iter().enumerate() {
+						if let Some(property) = object.properties.get(placeholder.name) {
+							path_schemas[index] = Some(property.clone());
+						}
+					}
+					continue;
+				}
+				for (name, property) in &object.properties {
+					others.push(build_parameter(
+						name,
+						parameter_in(declared.location),
+						object.required.contains(name),
+						property.clone(),
+						None,
+					));
+				}
+			}
+			ParameterShape::Named {
+				name,
+				schema,
+				required,
+			} => {
+				let Some(resolved) = resolve_schema(&schema, &mut missing) else {
+					continue;
+				};
+				if declared.include_in_schema {
+					others.push(build_parameter(
+						name,
+						parameter_in(declared.location),
+						required,
+						RefOr::T(resolved),
+						Some(declared),
+					));
+				}
+			}
+			_ => {}
+		}
+	}
+
+	let mut parameters: Vec<Parameter> = placeholders
+		.iter()
+		.zip(path_schemas)
+		.zip(path_declared)
+		.map(|((placeholder, schema), declared)| {
+			let schema =
+				schema.unwrap_or_else(|| RefOr::T(converter_schema(placeholder.converter)));
+			build_parameter(placeholder.name, ParameterIn::Path, true, schema, declared)
+		})
+		.collect();
+	parameters.extend(others);
+	(parameters, missing)
+}
+
 fn build_responses(docs: &EndpointDocs) -> Vec<(String, Response)> {
 	let success_status = docs.status_code.to_string();
 	let merged = docs
@@ -576,24 +767,23 @@ mod tests {
 	}
 
 	#[rstest]
-	#[case::uuid("uuid", Type::String, Some(SchemaFormat::Custom("uuid".to_string())))]
-	#[case::int("int", Type::Integer, None)]
-	#[case::str("str", Type::String, None)]
-	#[case::unknown("other", Type::String, None)]
-	fn django_type_maps_to_openapi_type(
-		#[case] django_type: &str,
-		#[case] expected_type: Type,
-		#[case] expected_format: Option<SchemaFormat>,
+	#[case::uuid(Some("uuid"), serde_json::json!({"type": "string", "format": "uuid"}))]
+	#[case::int(Some("int"), serde_json::json!({"type": "integer"}))]
+	#[case::signed(Some("i64"), serde_json::json!({"type": "integer"}))]
+	#[case::float(Some("f64"), serde_json::json!({"type": "number"}))]
+	#[case::boolean(Some("bool"), serde_json::json!({"type": "boolean"}))]
+	#[case::date(Some("date"), serde_json::json!({"type": "string", "format": "date"}))]
+	#[case::str(Some("str"), serde_json::json!({"type": "string"}))]
+	#[case::plain(None, serde_json::json!({"type": "string"}))]
+	fn converter_maps_to_openapi_schema(
+		#[case] converter: Option<&str>,
+		#[case] expected: serde_json::Value,
 	) {
-		// Arrange
-		let inspector = EndpointInspector::new();
-
 		// Act
-		let (schema_type, format) = inspector.django_type_to_openapi(django_type);
+		let schema = converter_schema(converter);
 
 		// Assert
-		assert_eq!(json(schema_type), json(expected_type));
-		assert_eq!(json(format), json(expected_format));
+		assert_eq!(json(schema), expected);
 	}
 
 	#[rstest]
@@ -678,8 +868,8 @@ mod tests {
 			request_body_schema(&second, "application/json"),
 			Some(json(second::Payload::schema()))
 		);
-		assert_eq!(first.missing_schema, None);
-		assert_eq!(second.missing_schema, None);
+		assert!(first.missing_schemas.is_empty());
+		assert!(second.missing_schemas.is_empty());
 	}
 
 	#[rstest]
@@ -693,10 +883,10 @@ mod tests {
 
 		// Assert
 		assert_eq!(
-			operation.missing_schema,
-			Some(
+			operation.missing_schemas,
+			vec![
 				"alloc::vec::Vec<reinhardt_rest::openapi::endpoint_inspector::tests::Undocumented>"
-			)
+			]
 		);
 		assert_eq!(
 			request_body_schema(&operation, "application/x-www-form-urlencoded"),
@@ -725,7 +915,7 @@ mod tests {
 				.map(|content| content.schema.is_none()),
 			Some(true)
 		);
-		assert_eq!(operation.missing_schema, None);
+		assert!(operation.missing_schemas.is_empty());
 	}
 
 	#[rstest]
@@ -741,7 +931,7 @@ mod tests {
 
 		// Assert
 		assert!(operation.operation.request_body.is_none());
-		assert_eq!(operation.missing_schema, None);
+		assert!(operation.missing_schemas.is_empty());
 	}
 
 	#[rstest]
@@ -934,5 +1124,285 @@ mod tests {
 		);
 		assert_eq!(json["x-idempotent"], true);
 		assert_eq!(json["x-guard"], "role=reader");
+	}
+
+	mod parameters {
+		use super::*;
+		use utoipa::openapi::schema::{ObjectBuilder, Schema, Type};
+
+		/// Query, header, and cookie fields: `page` is required, `q` is not.
+		struct Page;
+
+		impl ToSchema for Page {
+			fn schema() -> Schema {
+				Schema::Object(
+					ObjectBuilder::new()
+						.property(
+							"page",
+							ObjectBuilder::new()
+								.schema_type(Type::Integer)
+								.description(Some("Page number")),
+						)
+						.property("q", ObjectBuilder::new().schema_type(Type::String))
+						.required("page")
+						.build(),
+				)
+			}
+		}
+
+		/// Path fields named after the placeholders.
+		struct ThreadPath;
+
+		impl ToSchema for ThreadPath {
+			fn schema() -> Schema {
+				Schema::Object(
+					ObjectBuilder::new()
+						.property("org", ObjectBuilder::new().schema_type(Type::Integer))
+						.property("id", ObjectBuilder::new().schema_type(Type::Boolean))
+						.build(),
+				)
+			}
+		}
+
+		struct Undocumented;
+
+		const PATH: &str = "/orgs/{org}/threads/{<int:id>}/";
+
+		fn thread_id_examples() -> Vec<(Option<&'static str>, serde_json::Value)> {
+			vec![(None, serde_json::json!(7))]
+		}
+
+		fn request_id_examples() -> Vec<(Option<&'static str>, serde_json::Value)> {
+			vec![
+				(Some("first"), serde_json::json!("a1")),
+				(Some("second"), serde_json::json!("b2")),
+			]
+		}
+
+		static PATH_TUPLE: [TypeSchema; 2] = [
+			crate::__reinhardt_endpoint_schema!(String),
+			crate::__reinhardt_endpoint_schema!(Undocumented),
+		];
+
+		fn operation(path: &str, parameters: &'static [ParameterDocs]) -> serde_json::Value {
+			let docs = Box::leak(Box::new(EndpointDocs::EMPTY.with_parameters(parameters)));
+			let mut endpoint = endpoint("GET", None, "show", docs);
+			endpoint.resolved_path = path.to_string();
+			let inspected = EndpointInspector::new()
+				.inspect(&endpoint, "show", &[])
+				.unwrap();
+			let mut operation = json(&inspected.operation);
+			operation["missing"] = json(&inspected.missing_schemas);
+			operation
+		}
+
+		#[rstest]
+		fn placeholders_without_extractors_are_documented_from_the_template() {
+			// Act
+			let operation = operation(PATH, &[]);
+
+			// Assert
+			assert_eq!(
+				operation["parameters"],
+				serde_json::json!([
+					{"name": "org", "in": "path", "required": true, "schema": {"type": "string"}},
+					{"name": "id", "in": "path", "required": true, "schema": {"type": "integer"}},
+				])
+			);
+		}
+
+		#[rstest]
+		fn scalar_path_describes_the_last_placeholder() {
+			// Arrange
+			static PARAMETERS: [ParameterDocs; 1] =
+				[
+					ParameterDocs::path(crate::__reinhardt_endpoint_schema!(u64))
+						.with_description("Thread id")
+						.with_examples(thread_id_examples)
+						.with_deprecated(true),
+				];
+
+			// Act
+			let operation = operation(PATH, &PARAMETERS);
+
+			// Assert
+			assert_eq!(
+				operation["parameters"][0]["schema"],
+				serde_json::json!({"type": "string"})
+			);
+			let id = &operation["parameters"][1];
+			assert_eq!(id["name"], "id");
+			assert_eq!(id["description"], "Thread id");
+			assert_eq!(id["example"], 7);
+			assert_eq!(id["deprecated"], true);
+			assert_eq!(id["schema"]["type"], "integer");
+		}
+
+		#[rstest]
+		fn tuple_path_follows_placeholder_order() {
+			// Arrange
+			static PARAMETERS: [ParameterDocs; 1] = [ParameterDocs::path_tuple(&PATH_TUPLE)];
+
+			// Act
+			let operation = operation(PATH, &PARAMETERS);
+
+			// Assert
+			assert_eq!(
+				operation["parameters"][0]["schema"],
+				serde_json::json!({"type": "string"})
+			);
+			// The second element has no schema, so the converter decides it.
+			assert_eq!(
+				operation["parameters"][1]["schema"],
+				serde_json::json!({"type": "integer"})
+			);
+			assert_eq!(
+				operation["missing"],
+				serde_json::json!([
+					"reinhardt_rest::openapi::endpoint_inspector::tests::parameters::Undocumented"
+				])
+			);
+		}
+
+		#[rstest]
+		fn path_struct_fields_match_placeholders_by_name() {
+			// Arrange
+			static PARAMETERS: [ParameterDocs; 1] = [ParameterDocs::fields(
+				ParameterLocation::Path,
+				crate::__reinhardt_endpoint_schema!(ThreadPath),
+			)];
+
+			// Act
+			let operation = operation(PATH, &PARAMETERS);
+
+			// Assert
+			assert_eq!(
+				operation["parameters"][0]["schema"],
+				serde_json::json!({"type": "integer"})
+			);
+			assert_eq!(
+				operation["parameters"][1]["schema"],
+				serde_json::json!({"type": "boolean"})
+			);
+		}
+
+		#[rstest]
+		#[case::query(ParameterLocation::Query, "query")]
+		#[case::header(ParameterLocation::Header, "header")]
+		#[case::cookie(ParameterLocation::Cookie, "cookie")]
+		fn fields_become_one_parameter_each(
+			#[case] location: ParameterLocation,
+			#[case] expected_in: &str,
+		) {
+			// Arrange
+			let parameters: &'static [ParameterDocs] =
+				Box::leak(Box::new([ParameterDocs::fields(
+					location,
+					crate::__reinhardt_endpoint_schema!(Page),
+				)]));
+
+			// Act
+			let operation = operation("/threads/", parameters);
+
+			// Assert
+			assert_eq!(
+				operation["parameters"],
+				serde_json::json!([
+					{
+						"name": "page",
+						"in": expected_in,
+						"required": true,
+						"description": "Page number",
+						"schema": {"type": "integer", "description": "Page number"},
+					},
+					{"name": "q", "in": expected_in, "required": false, "schema": {"type": "string"}},
+				])
+			);
+		}
+
+		#[rstest]
+		fn named_parameters_carry_their_wire_name_and_examples() {
+			// Arrange
+			static PARAMETERS: [ParameterDocs; 2] = [
+				ParameterDocs::named(
+					ParameterLocation::Header,
+					"X-Request-Id",
+					crate::__reinhardt_endpoint_schema!(String),
+				)
+				.with_description("Correlation id")
+				.with_examples(request_id_examples),
+				ParameterDocs::named(
+					ParameterLocation::Cookie,
+					"sessionid",
+					crate::__reinhardt_endpoint_schema!(String),
+				)
+				.optional(),
+			];
+
+			// Act
+			let operation = operation("/threads/", &PARAMETERS);
+
+			// Assert
+			assert_eq!(
+				operation["parameters"],
+				serde_json::json!([
+					{
+						"name": "X-Request-Id",
+						"in": "header",
+						"required": true,
+						"description": "Correlation id",
+						"schema": {"type": "string"},
+						"examples": {"first": {"value": "a1"}, "second": {"value": "b2"}},
+					},
+					{"name": "sessionid", "in": "cookie", "required": false, "schema": {"type": "string"}},
+				])
+			);
+		}
+
+		#[rstest]
+		fn hidden_named_parameter_is_left_out() {
+			// Arrange
+			static PARAMETERS: [ParameterDocs; 1] = [ParameterDocs::named(
+				ParameterLocation::Header,
+				"X-Internal",
+				crate::__reinhardt_endpoint_schema!(String),
+			)
+			.with_include_in_schema(false)];
+
+			// Act
+			let operation = operation("/threads/", &PARAMETERS);
+
+			// Assert
+			assert_eq!(operation.get("parameters"), None);
+		}
+
+		#[rstest]
+		fn extractor_types_without_schema_emit_no_parameters() {
+			// Arrange
+			static PARAMETERS: [ParameterDocs; 2] = [
+				ParameterDocs::fields(
+					ParameterLocation::Query,
+					crate::__reinhardt_endpoint_schema!(Undocumented),
+				),
+				ParameterDocs::named(
+					ParameterLocation::Header,
+					"X-Request-Id",
+					crate::__reinhardt_endpoint_schema!(Undocumented),
+				),
+			];
+
+			// Act
+			let operation = operation("/threads/", &PARAMETERS);
+
+			// Assert
+			assert_eq!(operation.get("parameters"), None);
+			assert_eq!(
+				operation["missing"],
+				serde_json::json!([
+					"reinhardt_rest::openapi::endpoint_inspector::tests::parameters::Undocumented",
+					"reinhardt_rest::openapi::endpoint_inspector::tests::parameters::Undocumented",
+				])
+			);
+		}
 	}
 }
