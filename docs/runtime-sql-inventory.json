@@ -41688,7 +41688,7 @@
         "crates/reinhardt-db/tests/runtime_sql_generated_backend.rs: native PostgreSQL/MySQL/SQLite FK count/pagination, M2M add/contains/count/join/filter/remove/clear and committed/rolled-back replacement",
         "crates/reinhardt-db/src/orm/many_to_many_accessor.rs: SQLite UUID-key and integer relationship regression",
         "crates/reinhardt-db/src/orm/reverse_accessor.rs: SQL generation regression",
-        "Issue #6962 moved this typed write body behind ORM write events without changing statement construction: orm_write_events (32), transaction_executor_orm (45), composite_key_updates (20, PostgreSQL/MySQL/SQLite) and runtime_sql_session_reads (PostgreSQL/MySQL/SQLite) passed."
+        "Issue #6962 routes ManyToManyAccessor and associations ManyToManyManager link changes through this helper. Every caller renders a typed reinhardt-query INSERT or DELETE with the backend builder and passes the owned SQL/Values pair. MySQL link inserts are a plain INSERT whose unique violation means the link exists; the other backends keep ON CONFLICT DO NOTHING. orm_write_events relation tests and the association manager lifecycle test passed on SQLite, PostgreSQL and MySQL."
       ]
     },
     {
@@ -43210,7 +43210,7 @@
         "crates/reinhardt-db/tests/transaction_executor_orm.rs: 45 custom executor contracts, physical/composite keys, hydration and caller-owned transaction semantics",
         "crates/reinhardt-db/tests/pgvector_orm.rs: native vector model and typed-distance workflow",
         "crates/reinhardt-db/src/orm/manager.rs: 88 focused unit tests and executable Manager doctests",
-        "Issue #6962 moved this typed write body behind ORM write events without changing statement construction: orm_write_events (32), transaction_executor_orm (45), composite_key_updates (20, PostgreSQL/MySQL/SQLite) and runtime_sql_session_reads (PostgreSQL/MySQL/SQLite) passed."
+        "Issue #6962 moved this body from Manager::delete_with_conn into the delete helper that write events wrap. Its typed WHERE now has one equality per key column from Model::primary_key_database_values, so composite keys match every key column. composite_key_updates (20, PostgreSQL/MySQL/SQLite, Manager/Model/Session deletes), orm_write_events (32) and transaction_executor_orm (45) passed."
       ]
     },
     {
@@ -43244,7 +43244,7 @@
         "crates/reinhardt-db/src/orm/manager.rs: 88 focused unit tests and executable Manager doctests",
         "Expanded three native-backend scenarios passed ordinary create/update through leased ORM and dedicated transaction executors, with JSON-backed model arrays on MySQL/SQLite and native PostgreSQL arrays, empty-array updates and quote-bearing strings. Shared model encoding repairs unreleased migration regression #6538; direct SQL arrays remain rejected on MySQL/SQLite.",
         "Final caller-owned executor regression target: 45 tests passed after checking exact CASE Values instead of inline payload text; strict focused Clippy passed after the two pre-existing test lint repairs tracked in #6541. Production/native Clippy, eight executable Manager doctests and warning-denied rustdoc also passed.",
-        "Issue #6962 moved this typed write body behind ORM write events without changing statement construction: orm_write_events (32), transaction_executor_orm (45), composite_key_updates (20, PostgreSQL/MySQL/SQLite) and runtime_sql_session_reads (PostgreSQL/MySQL/SQLite) passed."
+        "Issue #6962 moved this body from Manager::create_with_conn_outcome into the insert helper that write events wrap; statement construction and checked rendering are unchanged. orm_write_events (32), transaction_executor_orm (45) and runtime_sql_session_reads (PostgreSQL/MySQL/SQLite, Session inserts through the manager) passed."
       ]
     },
     {
@@ -43278,7 +43278,7 @@
         "crates/reinhardt-db/src/orm/manager.rs: 88 focused unit tests and executable Manager doctests",
         "Expanded three native-backend scenarios passed ordinary create/update through leased ORM and dedicated transaction executors, with JSON-backed model arrays on MySQL/SQLite and native PostgreSQL arrays, empty-array updates and quote-bearing strings. Shared model encoding repairs unreleased migration regression #6538; direct SQL arrays remain rejected on MySQL/SQLite.",
         "Final caller-owned executor regression target: 45 tests passed after checking exact CASE Values instead of inline payload text; strict focused Clippy passed after the two pre-existing test lint repairs tracked in #6541. Production/native Clippy, eight executable Manager doctests and warning-denied rustdoc also passed.",
-        "Issue #6962 moved this typed write body behind ORM write events without changing statement construction: orm_write_events (32), transaction_executor_orm (45), composite_key_updates (20, PostgreSQL/MySQL/SQLite) and runtime_sql_session_reads (PostgreSQL/MySQL/SQLite) passed."
+        "Issue #6962 moved this body from Manager::create_with_conn_outcome into the insert helper that write events wrap; statement construction and checked rendering are unchanged. orm_write_events (32), transaction_executor_orm (45) and runtime_sql_session_reads (PostgreSQL/MySQL/SQLite, Session inserts through the manager) passed."
       ]
     },
     {
@@ -43312,7 +43312,7 @@
         "crates/reinhardt-db/src/orm/manager.rs: 88 focused unit tests and executable Manager doctests",
         "Expanded three native-backend scenarios passed ordinary create/update through leased ORM and dedicated transaction executors, with JSON-backed model arrays on MySQL/SQLite and native PostgreSQL arrays, empty-array updates and quote-bearing strings. Shared model encoding repairs unreleased migration regression #6538; direct SQL arrays remain rejected on MySQL/SQLite.",
         "Final caller-owned executor regression target: 45 tests passed after checking exact CASE Values instead of inline payload text; strict focused Clippy passed after the two pre-existing test lint repairs tracked in #6541. Production/native Clippy, eight executable Manager doctests and warning-denied rustdoc also passed.",
-        "Issue #6962 moved this typed write body behind ORM write events without changing statement construction: orm_write_events (32), transaction_executor_orm (45), composite_key_updates (20, PostgreSQL/MySQL/SQLite) and runtime_sql_session_reads (PostgreSQL/MySQL/SQLite) passed."
+        "Issue #6962 moved this body from Manager::create_with_conn_outcome into the insert helper that write events wrap; statement construction and checked rendering are unchanged. orm_write_events (32), transaction_executor_orm (45) and runtime_sql_session_reads (PostgreSQL/MySQL/SQLite, Session inserts through the manager) passed."
       ]
     },
     {
@@ -43346,7 +43346,7 @@
         "crates/reinhardt-db/src/orm/manager.rs: 88 focused unit tests and executable Manager doctests",
         "Expanded three native-backend scenarios passed ordinary create/update through leased ORM and dedicated transaction executors, with JSON-backed model arrays on MySQL/SQLite and native PostgreSQL arrays, empty-array updates and quote-bearing strings. Shared model encoding repairs unreleased migration regression #6538; direct SQL arrays remain rejected on MySQL/SQLite.",
         "Final caller-owned executor regression target: 45 tests passed after checking exact CASE Values instead of inline payload text; strict focused Clippy passed after the two pre-existing test lint repairs tracked in #6541. Production/native Clippy, eight executable Manager doctests and warning-denied rustdoc also passed.",
-        "Issue #6962 moved this typed write body behind ORM write events without changing statement construction: orm_write_events (32), transaction_executor_orm (45), composite_key_updates (20, PostgreSQL/MySQL/SQLite) and runtime_sql_session_reads (PostgreSQL/MySQL/SQLite) passed."
+        "Issue #6962 moved this body from Manager::update_with_conn into the update helper that write events wrap; statement construction and checked rendering are unchanged. orm_write_events (32), transaction_executor_orm (45) and runtime_sql_session_reads (PostgreSQL/MySQL/SQLite, Session updates through the manager) passed."
       ]
     },
     {
@@ -43380,7 +43380,7 @@
         "crates/reinhardt-db/src/orm/manager.rs: 88 focused unit tests and executable Manager doctests",
         "Expanded three native-backend scenarios passed ordinary create/update through leased ORM and dedicated transaction executors, with JSON-backed model arrays on MySQL/SQLite and native PostgreSQL arrays, empty-array updates and quote-bearing strings. Shared model encoding repairs unreleased migration regression #6538; direct SQL arrays remain rejected on MySQL/SQLite.",
         "Final caller-owned executor regression target: 45 tests passed after checking exact CASE Values instead of inline payload text; strict focused Clippy passed after the two pre-existing test lint repairs tracked in #6541. Production/native Clippy, eight executable Manager doctests and warning-denied rustdoc also passed.",
-        "Issue #6962 moved this typed write body behind ORM write events without changing statement construction: orm_write_events (32), transaction_executor_orm (45), composite_key_updates (20, PostgreSQL/MySQL/SQLite) and runtime_sql_session_reads (PostgreSQL/MySQL/SQLite) passed."
+        "Issue #6962 moved this body from Manager::update_with_conn into the update helper that write events wrap; statement construction and checked rendering are unchanged. orm_write_events (32), transaction_executor_orm (45) and runtime_sql_session_reads (PostgreSQL/MySQL/SQLite, Session updates through the manager) passed."
       ]
     },
     {
@@ -43414,7 +43414,7 @@
         "crates/reinhardt-db/src/orm/manager.rs: 88 focused unit tests and executable Manager doctests",
         "Expanded three native-backend scenarios passed ordinary create/update through leased ORM and dedicated transaction executors, with JSON-backed model arrays on MySQL/SQLite and native PostgreSQL arrays, empty-array updates and quote-bearing strings. Shared model encoding repairs unreleased migration regression #6538; direct SQL arrays remain rejected on MySQL/SQLite.",
         "Final caller-owned executor regression target: 45 tests passed after checking exact CASE Values instead of inline payload text; strict focused Clippy passed after the two pre-existing test lint repairs tracked in #6541. Production/native Clippy, eight executable Manager doctests and warning-denied rustdoc also passed.",
-        "Issue #6962 moved this typed write body behind ORM write events without changing statement construction: orm_write_events (32), transaction_executor_orm (45), composite_key_updates (20, PostgreSQL/MySQL/SQLite) and runtime_sql_session_reads (PostgreSQL/MySQL/SQLite) passed."
+        "Issue #6962 moved this body from Manager::update_with_conn into the update helper that write events wrap; statement construction and checked rendering are unchanged. orm_write_events (32), transaction_executor_orm (45) and runtime_sql_session_reads (PostgreSQL/MySQL/SQLite, Session updates through the manager) passed."
       ]
     },
     {
@@ -48189,7 +48189,7 @@
         "80 upsert tests passed, including SQLite competing writers, conflict/savepoint recovery, model hooks and composite/physical primary-key cases.",
         "Three native scenarios passed get-or-create creation/existing lookup and write-intent update-or-create update/create; PostgreSQL separately reproduced cache limitation #6533.",
         "Production/native-test Clippy, two upsert doctests and unmodified 6d1f5e91ce query/DB SemVer passed (196 checks / 49 skips each).",
-        "Issue #6962 moved this typed write body behind ORM write events without changing statement construction: orm_write_events (32), transaction_executor_orm (45), composite_key_updates (20, PostgreSQL/MySQL/SQLite) and runtime_sql_session_reads (PostgreSQL/MySQL/SQLite) passed."
+        "Issue #6962 made the enclosing function run on any OrmExecutor and inside the upsert write unit when the table has listeners; the typed statement and its rendering are unchanged. orm_write_events upsert tests passed."
       ]
     },
     {
@@ -48249,7 +48249,7 @@
         "80 upsert tests passed, including SQLite competing writers, conflict/savepoint recovery, model hooks and composite/physical primary-key cases.",
         "Three native scenarios passed get-or-create creation/existing lookup and write-intent update-or-create update/create; PostgreSQL separately reproduced cache limitation #6533.",
         "Production/native-test Clippy, two upsert doctests and unmodified 6d1f5e91ce query/DB SemVer passed (196 checks / 49 skips each).",
-        "Issue #6962 moved this typed write body behind ORM write events without changing statement construction: orm_write_events (32), transaction_executor_orm (45), composite_key_updates (20, PostgreSQL/MySQL/SQLite) and runtime_sql_session_reads (PostgreSQL/MySQL/SQLite) passed."
+        "Issue #6962 split the INSERT attempt out of execute_get_or_create/execute_update_or_create so write events can wrap it; the typed sql::insert rendering is unchanged. orm_write_events upsert tests (creation, existing row, lost insert race, veto) passed."
       ]
     },
     {
@@ -48281,7 +48281,7 @@
         "80 upsert tests passed, including SQLite competing writers, conflict/savepoint recovery, model hooks and composite/physical primary-key cases.",
         "Three native scenarios passed get-or-create creation/existing lookup and write-intent update-or-create update/create; PostgreSQL separately reproduced cache limitation #6533.",
         "Production/native-test Clippy, two upsert doctests and unmodified 6d1f5e91ce query/DB SemVer passed (196 checks / 49 skips each).",
-        "Issue #6962 moved this typed write body behind ORM write events without changing statement construction: orm_write_events (32), transaction_executor_orm (45), composite_key_updates (20, PostgreSQL/MySQL/SQLite) and runtime_sql_session_reads (PostgreSQL/MySQL/SQLite) passed."
+        "Issue #6962 split the INSERT attempt out of execute_get_or_create/execute_update_or_create so write events can wrap it; the typed sql::insert rendering is unchanged. orm_write_events upsert tests (creation, existing row, lost insert race, veto) passed."
       ]
     },
     {
@@ -48313,7 +48313,7 @@
         "80 upsert tests passed, including SQLite competing writers, conflict/savepoint recovery, model hooks and composite/physical primary-key cases.",
         "Three native scenarios passed get-or-create creation/existing lookup and write-intent update-or-create update/create; PostgreSQL separately reproduced cache limitation #6533.",
         "Production/native-test Clippy, two upsert doctests and unmodified 6d1f5e91ce query/DB SemVer passed (196 checks / 49 skips each).",
-        "Issue #6962 moved this typed write body behind ORM write events without changing statement construction: orm_write_events (32), transaction_executor_orm (45), composite_key_updates (20, PostgreSQL/MySQL/SQLite) and runtime_sql_session_reads (PostgreSQL/MySQL/SQLite) passed."
+        "Issue #6962 split the INSERT attempt out of execute_get_or_create/execute_update_or_create so write events can wrap it; the typed sql::insert rendering is unchanged. orm_write_events upsert tests (creation, existing row, lost insert race, veto) passed."
       ]
     },
     {
@@ -48345,7 +48345,7 @@
         "80 upsert tests passed, including SQLite competing writers, conflict/savepoint recovery, model hooks and composite/physical primary-key cases.",
         "Three native scenarios passed get-or-create creation/existing lookup and write-intent update-or-create update/create; PostgreSQL separately reproduced cache limitation #6533.",
         "Production/native-test Clippy, two upsert doctests and unmodified 6d1f5e91ce query/DB SemVer passed (196 checks / 49 skips each).",
-        "Issue #6962 moved this typed write body behind ORM write events without changing statement construction: orm_write_events (32), transaction_executor_orm (45), composite_key_updates (20, PostgreSQL/MySQL/SQLite) and runtime_sql_session_reads (PostgreSQL/MySQL/SQLite) passed."
+        "Issue #6962 split the INSERT attempt out of execute_get_or_create/execute_update_or_create so write events can wrap it; the typed sql::insert rendering is unchanged. orm_write_events upsert tests (creation, existing row, lost insert race, veto) passed."
       ]
     },
     {
@@ -48377,7 +48377,7 @@
         "80 upsert tests passed, including SQLite competing writers, conflict/savepoint recovery, model hooks and composite/physical primary-key cases.",
         "Three native scenarios passed get-or-create creation/existing lookup and write-intent update-or-create update/create; PostgreSQL separately reproduced cache limitation #6533.",
         "Production/native-test Clippy, two upsert doctests and unmodified 6d1f5e91ce query/DB SemVer passed (196 checks / 49 skips each).",
-        "Issue #6962 moved this typed write body behind ORM write events without changing statement construction: orm_write_events (32), transaction_executor_orm (45), composite_key_updates (20, PostgreSQL/MySQL/SQLite) and runtime_sql_session_reads (PostgreSQL/MySQL/SQLite) passed."
+        "Issue #6962 split the INSERT attempt out of execute_get_or_create/execute_update_or_create so write events can wrap it; the typed sql::insert rendering is unchanged. orm_write_events upsert tests (creation, existing row, lost insert race, veto) passed."
       ]
     },
     {
@@ -48409,7 +48409,7 @@
         "80 upsert tests passed, including SQLite competing writers, conflict/savepoint recovery, model hooks and composite/physical primary-key cases.",
         "Three native scenarios passed get-or-create creation/existing lookup and write-intent update-or-create update/create; PostgreSQL separately reproduced cache limitation #6533.",
         "Production/native-test Clippy, two upsert doctests and unmodified 6d1f5e91ce query/DB SemVer passed (196 checks / 49 skips each).",
-        "Issue #6962 moved this typed write body behind ORM write events without changing statement construction: orm_write_events (32), transaction_executor_orm (45), composite_key_updates (20, PostgreSQL/MySQL/SQLite) and runtime_sql_session_reads (PostgreSQL/MySQL/SQLite) passed."
+        "Issue #6962 split the INSERT attempt out of execute_get_or_create/execute_update_or_create so write events can wrap it; the typed sql::insert rendering is unchanged. orm_write_events upsert tests (creation, existing row, lost insert race, veto) passed."
       ]
     },
     {
@@ -48497,7 +48497,7 @@
         "80 upsert tests passed, including SQLite competing writers, conflict/savepoint recovery, model hooks and composite/physical primary-key cases.",
         "Three native scenarios passed get-or-create creation/existing lookup and write-intent update-or-create update/create; PostgreSQL separately reproduced cache limitation #6533.",
         "Production/native-test Clippy, two upsert doctests and unmodified 6d1f5e91ce query/DB SemVer passed (196 checks / 49 skips each).",
-        "Issue #6962 moved this typed write body behind ORM write events without changing statement construction: orm_write_events (32), transaction_executor_orm (45), composite_key_updates (20, PostgreSQL/MySQL/SQLite) and runtime_sql_session_reads (PostgreSQL/MySQL/SQLite) passed."
+        "Issue #6962 made the enclosing function run on any OrmExecutor and inside the upsert write unit when the table has listeners; the typed statement and its rendering are unchanged. orm_write_events upsert tests passed."
       ]
     },
     {
@@ -48619,7 +48619,7 @@
         "80 upsert tests passed, including SQLite competing writers, conflict/savepoint recovery, model hooks and composite/physical primary-key cases.",
         "Three native scenarios passed get-or-create creation/existing lookup and write-intent update-or-create update/create; PostgreSQL separately reproduced cache limitation #6533.",
         "Production/native-test Clippy, two upsert doctests and unmodified 6d1f5e91ce query/DB SemVer passed (196 checks / 49 skips each).",
-        "Issue #6962 moved this typed write body behind ORM write events without changing statement construction: orm_write_events (32), transaction_executor_orm (45), composite_key_updates (20, PostgreSQL/MySQL/SQLite) and runtime_sql_session_reads (PostgreSQL/MySQL/SQLite) passed."
+        "Issue #6962 made the enclosing function run on any OrmExecutor and inside the upsert write unit when the table has listeners; the typed statement and its rendering are unchanged. orm_write_events upsert tests passed."
       ]
     },
     {
@@ -48651,7 +48651,7 @@
         "80 upsert tests passed, including SQLite competing writers, conflict/savepoint recovery, model hooks and composite/physical primary-key cases.",
         "Three native scenarios passed get-or-create creation/existing lookup and write-intent update-or-create update/create; PostgreSQL separately reproduced cache limitation #6533.",
         "Production/native-test Clippy, two upsert doctests and unmodified 6d1f5e91ce query/DB SemVer passed (196 checks / 49 skips each).",
-        "Issue #6962 moved this typed write body behind ORM write events without changing statement construction: orm_write_events (32), transaction_executor_orm (45), composite_key_updates (20, PostgreSQL/MySQL/SQLite) and runtime_sql_session_reads (PostgreSQL/MySQL/SQLite) passed."
+        "Issue #6962 made the enclosing function run on any OrmExecutor and inside the upsert write unit when the table has listeners; the typed statement and its rendering are unchanged. orm_write_events upsert tests passed."
       ]
     },
     {
@@ -48683,7 +48683,7 @@
         "80 upsert tests passed, including SQLite competing writers, conflict/savepoint recovery, model hooks and composite/physical primary-key cases.",
         "Three native scenarios passed get-or-create creation/existing lookup and write-intent update-or-create update/create; PostgreSQL separately reproduced cache limitation #6533.",
         "Production/native-test Clippy, two upsert doctests and unmodified 6d1f5e91ce query/DB SemVer passed (196 checks / 49 skips each).",
-        "Issue #6962 moved this typed write body behind ORM write events without changing statement construction: orm_write_events (32), transaction_executor_orm (45), composite_key_updates (20, PostgreSQL/MySQL/SQLite) and runtime_sql_session_reads (PostgreSQL/MySQL/SQLite) passed."
+        "Issue #6962 made the enclosing function run on any OrmExecutor and inside the upsert write unit when the table has listeners; the typed statement and its rendering are unchanged. orm_write_events upsert tests passed."
       ]
     },
     {
