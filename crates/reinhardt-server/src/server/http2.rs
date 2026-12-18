@@ -18,6 +18,7 @@ use tokio::time::timeout;
 use crate::shutdown::ShutdownCoordinator;
 
 use super::accept::{AcceptErrorHandler, Acceptor, RetryAcceptErrors};
+use super::access_logged_body::AccessLoggedBody;
 
 use super::body::{RequestBodyPlan, collect_request_body, request_body_plan_collecting_unsized};
 use super::{PreBodyAdmitted, RequestAdmission, RequestHead};
@@ -360,7 +361,7 @@ async fn observe_and_handle_request(
 	request_entry: Arc<RequestEntry>,
 	remote_addr: SocketAddr,
 	max_body_size: u64,
-) -> Result<hyper::Response<ServerResponseBody>, BoxError> {
+) -> Result<hyper::Response<AccessLoggedBody>, BoxError> {
 	super::http::observe_request(req, remote_addr, &request_entry, |req, entered| {
 		handle_request(
 			req,
