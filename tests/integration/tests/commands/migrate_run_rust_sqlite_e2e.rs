@@ -180,8 +180,14 @@ async fn forward_target_plan_rejects_run_rust() {
 
 #[tokio::test]
 async fn fake_records_run_rust_migration() {
-	// Arrange
+	// Arrange: a previously migrated database, because `--fake` on a fresh one
+	// fails before recording anything (#6967).
 	let (_tempdir, migrations_dir, database_url) = arrange_run_rust_migration();
+	recorder(&database_url)
+		.await
+		.ensure_schema_table()
+		.await
+		.expect("create migration recorder table");
 
 	// Act
 	MigrateCommand
