@@ -2,10 +2,15 @@
 
 use std::sync::Arc;
 
+use futures::TryStreamExt;
+
+#[cfg(feature = "orm")]
+use super::transaction_escape::AtomicScopeDatabase;
 use super::{
 	backend::DatabaseBackend,
 	error::Result,
 	query_builder::{DeleteBuilder, InsertBuilder, SelectBuilder, UpdateBuilder},
+	transaction_escape::{self, EscapeOperation},
 	types::{
 		DatabaseType, QueryResult, QueryValue, Row, RowLockCapabilities, RowStream,
 		TransactionExecutor,
@@ -817,6 +822,33 @@ impl DatabaseConnection {
 		self.backend.clone()
 	}
 
+	/// Applies the transaction escape policy before work takes a pooled connection.
+	fn check_transaction_escape(&self, operation: EscapeOperation) -> Result<()> {
+		transaction_escape::check(&self.backend, operation)
+	}
+
+	/// Defers the transaction escape check for `rows` to the stream's first poll.
+	///
+	/// Native backends take a pooled connection when a row stream is first
+	/// polled, not when it is created. Checking at that point catches a stream
+	/// created before an atomic scope and polled inside it, and lets a stream
+	/// created inside a scope be drained after the scope ends.
+	fn check_transaction_escape_on_poll<'a>(&'a self, rows: RowStream<'a>) -> RowStream<'a> {
+		Box::pin(
+			futures::stream::once(async move {
+				self.check_transaction_escape(EscapeOperation::Fetch)
+					.map(|()| rows)
+			})
+			.try_flatten(),
+		)
+	}
+
+	/// Identifies this connection's database for an atomic scope.
+	#[cfg(feature = "orm")]
+	pub(crate) fn atomic_scope_database(&self) -> AtomicScopeDatabase {
+		AtomicScopeDatabase::of(&self.backend)
+	}
+
 	/// Get the database type
 	pub fn database_type(&self) -> super::types::DatabaseType {
 		self.backend.database_type()
@@ -931,8 +963,10 @@ impl DatabaseConnection {
 		chunk_size: usize,
 		context: Option<super::error::PgvectorOperationKind>,
 	) -> Result<RowStream<'a>> {
-		self.backend
-			.fetch_stream_generated(built, chunk_size, context)
+		let rows = self
+			.backend
+			.fetch_stream_generated(built, chunk_size, context)?;
+		Ok(self.check_transaction_escape_on_poll(rows))
 	}
 
 	/// Execute a generated statement using its exact owned SQL/Values pair (native-only, P0).
@@ -944,6 +978,7 @@ impl DatabaseConnection {
 		built: (String, reinhardt_query::Values),
 		context: Option<super::error::PgvectorOperationKind>,
 	) -> Result<QueryResult> {
+		self.check_transaction_escape(EscapeOperation::Execute)?;
 		self.backend.execute_generated(built, context).await
 	}
 
@@ -956,6 +991,7 @@ impl DatabaseConnection {
 		built: (String, reinhardt_query::Values),
 		context: Option<super::error::PgvectorOperationKind>,
 	) -> Result<Row> {
+		self.check_transaction_escape(EscapeOperation::Fetch)?;
 		self.backend.fetch_one_generated(built, context).await
 	}
 
@@ -968,6 +1004,7 @@ impl DatabaseConnection {
 		built: (String, reinhardt_query::Values),
 		context: Option<super::error::PgvectorOperationKind>,
 	) -> Result<Vec<Row>> {
+		self.check_transaction_escape(EscapeOperation::Fetch)?;
 		self.backend.fetch_all_generated(built, context).await
 	}
 
@@ -980,6 +1017,7 @@ impl DatabaseConnection {
 		built: (String, reinhardt_query::Values),
 		context: Option<super::error::PgvectorOperationKind>,
 	) -> Result<Option<Row>> {
+		self.check_transaction_escape(EscapeOperation::Fetch)?;
 		self.backend.fetch_optional_generated(built, context).await
 	}
 
@@ -989,6 +1027,7 @@ impl DatabaseConnection {
 		sql: &str,
 		params: Vec<super::types::QueryValue>,
 	) -> Result<super::types::QueryResult> {
+		self.check_transaction_escape(EscapeOperation::Execute)?;
 		self.backend.execute(sql, params).await
 	}
 
@@ -999,6 +1038,7 @@ impl DatabaseConnection {
 		params: Vec<super::types::QueryValue>,
 		context: Option<super::error::PgvectorOperationKind>,
 	) -> Result<super::types::QueryResult> {
+		self.check_transaction_escape(EscapeOperation::Execute)?;
 		self.backend
 			.execute_with_context(sql, params, context)
 			.await
@@ -1010,6 +1050,7 @@ impl DatabaseConnection {
 		sql: &str,
 		params: Vec<super::types::QueryValue>,
 	) -> Result<super::types::Row> {
+		self.check_transaction_escape(EscapeOperation::Fetch)?;
 		self.backend.fetch_one(sql, params).await
 	}
 
@@ -1020,6 +1061,7 @@ impl DatabaseConnection {
 		params: Vec<super::types::QueryValue>,
 		context: Option<super::error::PgvectorOperationKind>,
 	) -> Result<super::types::Row> {
+		self.check_transaction_escape(EscapeOperation::Fetch)?;
 		self.backend
 			.fetch_one_with_context(sql, params, context)
 			.await
@@ -1031,6 +1073,7 @@ impl DatabaseConnection {
 		sql: &str,
 		params: Vec<super::types::QueryValue>,
 	) -> Result<Vec<super::types::Row>> {
+		self.check_transaction_escape(EscapeOperation::Fetch)?;
 		self.backend.fetch_all(sql, params).await
 	}
 
@@ -1041,7 +1084,8 @@ impl DatabaseConnection {
 		params: Vec<super::types::QueryValue>,
 		chunk_size: usize,
 	) -> Result<RowStream<'_>> {
-		self.backend.fetch_stream(sql, params, chunk_size)
+		let rows = self.backend.fetch_stream(sql, params, chunk_size)?;
+		Ok(self.check_transaction_escape_on_poll(rows))
 	}
 
 	#[cfg(feature = "orm")]
@@ -1052,8 +1096,10 @@ impl DatabaseConnection {
 		chunk_size: usize,
 		context: Option<super::error::PgvectorOperationKind>,
 	) -> Result<RowStream<'_>> {
-		self.backend
-			.fetch_stream_with_context(sql, params, chunk_size, context)
+		let rows = self
+			.backend
+			.fetch_stream_with_context(sql, params, chunk_size, context)?;
+		Ok(self.check_transaction_escape_on_poll(rows))
 	}
 
 	#[cfg(feature = "orm")]
@@ -1068,6 +1114,7 @@ impl DatabaseConnection {
 		params: Vec<super::types::QueryValue>,
 		context: Option<super::error::PgvectorOperationKind>,
 	) -> Result<Vec<super::types::Row>> {
+		self.check_transaction_escape(EscapeOperation::Fetch)?;
 		self.backend
 			.fetch_all_with_context(sql, params, context)
 			.await
@@ -1079,6 +1126,7 @@ impl DatabaseConnection {
 		sql: &str,
 		params: Vec<super::types::QueryValue>,
 	) -> Result<Option<super::types::Row>> {
+		self.check_transaction_escape(EscapeOperation::Fetch)?;
 		self.backend.fetch_optional(sql, params).await
 	}
 
@@ -1089,6 +1137,7 @@ impl DatabaseConnection {
 		params: Vec<super::types::QueryValue>,
 		context: Option<super::error::PgvectorOperationKind>,
 	) -> Result<Option<super::types::Row>> {
+		self.check_transaction_escape(EscapeOperation::Fetch)?;
 		self.backend
 			.fetch_optional_with_context(sql, params, context)
 			.await
@@ -1121,6 +1170,7 @@ impl DatabaseConnection {
 	/// # }
 	/// ```
 	pub async fn begin(&self) -> Result<Box<dyn super::types::TransactionExecutor>> {
+		self.check_transaction_escape(EscapeOperation::Begin)?;
 		let inner = self.backend.begin().await?;
 		Ok(Box::new(FlavoredTransactionExecutor {
 			inner,
@@ -1131,6 +1181,7 @@ impl DatabaseConnection {
 
 	/// Begins a transaction that acquires write intent before reading.
 	pub async fn begin_write(&self) -> Result<Box<dyn super::types::TransactionExecutor>> {
+		self.check_transaction_escape(EscapeOperation::Begin)?;
 		let inner = self.backend.begin_write().await?;
 		Ok(Box::new(FlavoredTransactionExecutor {
 			inner,
@@ -1160,6 +1211,7 @@ impl DatabaseConnection {
 		&self,
 		level: super::types::IsolationLevel,
 	) -> Result<Box<dyn super::types::TransactionExecutor>> {
+		self.check_transaction_escape(EscapeOperation::Begin)?;
 		let inner = self.backend.begin_with_isolation(level).await?;
 		Ok(Box::new(FlavoredTransactionExecutor {
 			inner,

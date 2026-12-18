@@ -541,6 +541,10 @@ pub mod db {
 	pub use reinhardt_db::DatabaseConnection;
 	pub use reinhardt_db::DatabaseError as Error;
 	pub use reinhardt_db::Json;
+	pub use reinhardt_db::backends::{
+		TRANSACTION_ESCAPE_TARGET, TransactionEscapePolicy, in_atomic_scope, independent,
+		set_transaction_escape_policy, transaction_escape_policy,
+	};
 
 	/// Validated pgvector value types.
 	#[cfg(feature = "db-pgvector")]

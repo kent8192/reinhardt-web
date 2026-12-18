@@ -428,6 +428,7 @@ impl Error {
 					| DatabaseErrorKind::ColumnNotFound
 					| DatabaseErrorKind::ConnectionHandleExpired
 					| DatabaseErrorKind::Transaction
+					| DatabaseErrorKind::TransactionEscape
 					| DatabaseErrorKind::Configuration
 					| DatabaseErrorKind::Serialization
 					| DatabaseErrorKind::Unsupported
