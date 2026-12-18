@@ -97,6 +97,7 @@ impl ServerRouter {
 			compiled_routes: OnceLock::new(),
 			exception_handler: None,
 			openapi_document: None,
+			openapi_defaults: None,
 		}
 	}
 
@@ -122,6 +123,34 @@ impl ServerRouter {
 		document: reinhardt_core::openapi_document::OpenApiDocument,
 	) -> Self {
 		self.openapi_document = Some(document);
+		self
+	}
+
+	/// Declares documentation for every documented operation mounted beneath
+	/// this router, including operations of nested routers.
+	///
+	/// See [`OperationDefaults`](reinhardt_core::openapi_document::OperationDefaults)
+	/// for how the defaults of nested routers and the operation's own route
+	/// options merge. Declaring defaults twice replaces the earlier ones.
+	///
+	/// # Examples
+	///
+	/// ```
+	/// use reinhardt_core::openapi_document::OperationDefaults;
+	/// use reinhardt_urls::routers::ServerRouter;
+	///
+	/// let threads = ServerRouter::new().openapi_defaults(
+	///     OperationDefaults::new()
+	///         .tags(["Threads"])
+	///         .response(404, "Thread not found"),
+	/// );
+	/// let router = ServerRouter::new().mount("/threads/", threads);
+	/// ```
+	pub fn openapi_defaults(
+		mut self,
+		defaults: reinhardt_core::openapi_document::OperationDefaults,
+	) -> Self {
+		self.openapi_defaults = Some(Arc::new(defaults));
 		self
 	}
 

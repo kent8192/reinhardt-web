@@ -15,6 +15,7 @@ mod rest {
 	mod openapi_parameter_recognition_tests;
 	mod openapi_response_options_tests;
 	mod openapi_route_options_tests;
+	mod openapi_router_defaults_tests;
 	mod openapi_router_integration;
 	mod openapi_schema_generation_integration;
 	mod openapi_security_tests;

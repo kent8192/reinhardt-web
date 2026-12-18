@@ -10,7 +10,8 @@ use reinhardt_core::endpoint::{
 	AuthProtection, EndpointDocs, ParameterDocs, ParameterLocation, ParameterShape,
 	RequestBodyDocs, ResolvedEndpoint, ResponseDocs, TypeSchema,
 };
-use std::sync::LazyLock;
+use reinhardt_core::openapi_document::OperationDefaults;
+use std::sync::{Arc, LazyLock};
 use utoipa::openapi::{
 	Deprecated, HttpMethod, RefOr, Response, ResponseBuilder,
 	content::ContentBuilder,
@@ -87,10 +88,14 @@ impl EndpointInspector {
 		Self { config }
 	}
 
-	/// Builds the operation of a documented endpoint.
+	/// Builds the operation of a documented endpoint, merged with the
+	/// defaults of the routers it is mounted beneath, outermost first.
+	///
+	/// See [`OperationDefaults`] for the merge rules.
 	pub(crate) fn inspect(
 		&self,
 		endpoint: &ResolvedEndpoint,
+		defaults: &[Arc<OperationDefaults>],
 		operation_id: &str,
 		security_schemes: &[String],
 	) -> Result<InspectedOperation, SchemaError> {
@@ -103,17 +108,25 @@ impl EndpointInspector {
 		let summary = docs
 			.summary
 			.map_or_else(|| inferred_summary(endpoint), str::to_string);
-		let tags = if docs.tags.is_empty() {
-			self.infer_tags(&endpoint.module_path)
-		} else {
-			docs.tags.iter().map(|tag| tag.to_string()).collect()
-		};
+		let mut tags: Vec<String> = Vec::new();
+		let declared_tags = defaults
+			.iter()
+			.flat_map(|level| level.declared_tags().iter().map(String::as_str))
+			.chain(docs.tags.iter().copied());
+		for tag in declared_tags {
+			if !tags.iter().any(|existing| existing == tag) {
+				tags.push(tag.to_string());
+			}
+		}
+		if tags.is_empty() {
+			tags = self.infer_tags(&endpoint.module_path);
+		}
 		let mut builder = OperationBuilder::new()
 			.operation_id(Some(operation_id))
 			.summary(Some(summary))
 			.description(docs.description)
 			.tags(Some(tags));
-		if docs.deprecated {
+		if docs.deprecated || defaults.iter().any(|level| level.is_deprecated()) {
 			builder = builder.deprecated(Some(Deprecated::True));
 		}
 		for parameter in parameters {
@@ -122,10 +135,10 @@ impl EndpointInspector {
 		if let Some(request_body) = request_body {
 			builder = builder.request_body(Some(request_body));
 		}
-		for (status, response) in build_responses(docs) {
+		for (status, response) in merge_default_responses(build_responses(docs), defaults) {
 			builder = builder.response(status, response);
 		}
-		builder = add_security(builder, endpoint, docs, security_schemes)?;
+		builder = add_security(builder, endpoint, docs, defaults, security_schemes)?;
 		let mut extensions = Extensions::default();
 		if let Some(declared) = docs.extensions {
 			for (key, value) in declared() {
@@ -301,13 +314,16 @@ fn http_method(method: &str) -> Result<HttpMethod, SchemaError> {
 /// - Optional: as protected, plus `{}`.
 /// - None: no `security` field.
 ///
-/// Applicable schemes are the operation's `security` names, or every declared
-/// scheme. With no applicable scheme, protected and optional operations emit
-/// no `security` field. A name that is not declared fails generation.
+/// Applicable schemes are the operation's `security` names, else those of the
+/// innermost router defaults that name any, else every declared scheme. With
+/// no applicable scheme, protected and optional operations emit no `security`
+/// field. An operation name that is not declared fails generation; the
+/// generator checks router defaults before inspection.
 fn add_security(
 	mut builder: OperationBuilder,
 	endpoint: &ResolvedEndpoint,
 	docs: &EndpointDocs,
+	defaults: &[Arc<OperationDefaults>],
 	security_schemes: &[String],
 ) -> Result<OperationBuilder, SchemaError> {
 	let applicable: Vec<&str> = match docs.security {
@@ -323,7 +339,14 @@ fn add_security(
 			}
 			names.to_vec()
 		}
-		None => security_schemes.iter().map(String::as_str).collect(),
+		None => match defaults
+			.iter()
+			.rev()
+			.find_map(|level| level.declared_security())
+		{
+			Some(names) => names.iter().map(String::as_str).collect(),
+			None => security_schemes.iter().map(String::as_str).collect(),
+		},
 	};
 	let requirements = applicable
 		.iter()
@@ -609,6 +632,31 @@ fn build_responses(docs: &EndpointDocs) -> Vec<(String, Response)> {
 	responses
 }
 
+/// Adds the responses of router defaults that the operation does not declare.
+///
+/// The operation's responses come first and win. Default responses follow in
+/// order of first declaration, outermost router first; an inner router's
+/// response replaces an outer one with the same status.
+fn merge_default_responses(
+	operation: Vec<(String, Response)>,
+	defaults: &[Arc<OperationDefaults>],
+) -> Vec<(String, Response)> {
+	let mut inherited: indexmap::IndexMap<&str, &str> = indexmap::IndexMap::new();
+	for response in defaults.iter().flat_map(|level| level.declared_responses()) {
+		inherited.insert(&response.status, &response.description);
+	}
+	let mut responses = operation;
+	for (status, description) in inherited {
+		if !responses.iter().any(|(declared, _)| declared == status) {
+			responses.push((
+				status.to_string(),
+				ResponseBuilder::new().description(description).build(),
+			));
+		}
+	}
+	responses
+}
+
 /// Builds one OpenAPI response from its declaration.
 fn build_response(declared: &ResponseDocs) -> Response {
 	let mut response = ResponseBuilder::new().description(declared.description.unwrap_or_default());
@@ -855,8 +903,10 @@ mod tests {
 		let second = endpoint("PUT", None, "update_second", &SECOND_DOCS);
 
 		// Act
-		let first = inspector.inspect(&first, "create_first", &[]).unwrap();
-		let second = inspector.inspect(&second, "update_second", &[]).unwrap();
+		let first = inspector.inspect(&first, &[], "create_first", &[]).unwrap();
+		let second = inspector
+			.inspect(&second, &[], "update_second", &[])
+			.unwrap();
 
 		// Assert
 		assert_eq!(
@@ -878,7 +928,7 @@ mod tests {
 		let endpoint = endpoint("POST", None, "submit", &UNDOCUMENTED_DOCS);
 
 		// Act
-		let operation = inspector.inspect(&endpoint, "submit", &[]).unwrap();
+		let operation = inspector.inspect(&endpoint, &[], "submit", &[]).unwrap();
 
 		// Assert
 		assert_eq!(
@@ -903,7 +953,7 @@ mod tests {
 		let endpoint = endpoint("POST", None, "upload", &MULTIPART_DOCS);
 
 		// Act
-		let operation = inspector.inspect(&endpoint, "upload", &[]).unwrap();
+		let operation = inspector.inspect(&endpoint, &[], "upload", &[]).unwrap();
 
 		// Assert
 		let request_body = operation.operation.request_body.as_ref().unwrap();
@@ -926,7 +976,7 @@ mod tests {
 		let endpoint = endpoint(method, None, "read", &FIRST_DOCS);
 
 		// Act
-		let operation = inspector.inspect(&endpoint, "read", &[]).unwrap();
+		let operation = inspector.inspect(&endpoint, &[], "read", &[]).unwrap();
 
 		// Assert
 		assert!(operation.operation.request_body.is_none());
@@ -941,7 +991,7 @@ mod tests {
 		endpoint.resolved_path = "/api/users/{<uuid:user_id>}/".to_string();
 
 		// Act
-		let operation = inspector.inspect(&endpoint, "detail", &[]).unwrap();
+		let operation = inspector.inspect(&endpoint, &[], "detail", &[]).unwrap();
 
 		// Assert
 		assert_eq!(operation.path, "/api/users/{user_id}/");
@@ -1018,7 +1068,9 @@ mod tests {
 		let declared = ["bearer".to_string(), "cookie".to_string()];
 
 		// Act
-		let operation = inspector.inspect(&endpoint, "secured", &declared).unwrap();
+		let operation = inspector
+			.inspect(&endpoint, &[], "secured", &declared)
+			.unwrap();
 		let json = serde_json::to_value(&operation.operation).unwrap();
 
 		// Assert
@@ -1035,7 +1087,7 @@ mod tests {
 		endpoint.auth_protection = protection;
 
 		// Act
-		let operation = inspector.inspect(&endpoint, "secured", &[]).unwrap();
+		let operation = inspector.inspect(&endpoint, &[], "secured", &[]).unwrap();
 		let json = serde_json::to_value(&operation.operation).unwrap();
 
 		// Assert
@@ -1051,7 +1103,7 @@ mod tests {
 
 		// Act
 		let error = inspector
-			.inspect(&endpoint, "secured", &["bearer".to_string()])
+			.inspect(&endpoint, &[], "secured", &["bearer".to_string()])
 			.err();
 
 		// Assert
@@ -1075,7 +1127,7 @@ mod tests {
 		endpoint.guard_description = guard.map(str::to_string);
 
 		// Act
-		let operation = inspector.inspect(&endpoint, "guarded", &[]).unwrap();
+		let operation = inspector.inspect(&endpoint, &[], "guarded", &[]).unwrap();
 		let json = serde_json::to_value(&operation.operation).unwrap();
 
 		// Assert
@@ -1107,7 +1159,7 @@ mod tests {
 
 		// Act
 		let inspected = inspector
-			.inspect(&endpoint, endpoint_operation_id(&endpoint), &[])
+			.inspect(&endpoint, &[], endpoint_operation_id(&endpoint), &[])
 			.unwrap();
 
 		// Assert
@@ -1137,7 +1189,7 @@ mod tests {
 
 		// Act
 		let inspected = inspector
-			.inspect(&endpoint, endpoint_operation_id(&endpoint), &[])
+			.inspect(&endpoint, &[], endpoint_operation_id(&endpoint), &[])
 			.unwrap();
 
 		// Assert
@@ -1210,7 +1262,7 @@ mod tests {
 			let mut endpoint = endpoint("GET", None, "show", docs);
 			endpoint.resolved_path = path.to_string();
 			let inspected = EndpointInspector::new()
-				.inspect(&endpoint, "show", &[])
+				.inspect(&endpoint, &[], "show", &[])
 				.unwrap();
 			let mut operation = json(&inspected.operation);
 			operation["missing"] = json(&inspected.missing_schemas);

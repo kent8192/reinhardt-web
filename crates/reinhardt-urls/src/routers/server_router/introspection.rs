@@ -11,8 +11,10 @@ use super::types::{
 };
 use crate::routers::RouteTopologyError;
 use hyper::Method;
-use reinhardt_core::endpoint::ResolvedEndpoint;
+use reinhardt_core::endpoint::{DocumentedOperation, ResolvedEndpoint};
+use reinhardt_core::openapi_document::OperationDefaults;
 use std::borrow::Cow;
+use std::sync::Arc;
 
 fn introspection_route_name(name: &Option<String>) -> Option<String> {
 	name.as_deref()
@@ -380,7 +382,7 @@ impl ServerRouter {
 	/// [`RouteTopologyError::NestedOpenApiDocument`]: crate::routers::RouteTopologyError::NestedOpenApiDocument
 	pub fn documented_topology(&self) -> Result<DocumentedTopology, RouteTopologyError> {
 		let mut operations = Vec::new();
-		self.collect_documented_operations(None, "", &mut operations)?;
+		self.collect_documented_operations(None, "", &[], &mut operations)?;
 		Ok(DocumentedTopology {
 			document: self.openapi_document.clone().unwrap_or_default(),
 			operations,
@@ -391,11 +393,17 @@ impl ServerRouter {
 		&self,
 		parent_namespace: Option<&str>,
 		parent_prefix: &str,
-		operations: &mut Vec<ResolvedEndpoint>,
+		parent_defaults: &[Arc<OperationDefaults>],
+		operations: &mut Vec<DocumentedOperation>,
 	) -> Result<(), RouteTopologyError> {
 		let full_namespace = self.get_full_namespace(parent_namespace);
 		let current_prefix =
 			crate::routers::path_utils::join_prefix_path(parent_prefix, &self.prefix);
+		let mut defaults = parent_defaults.to_vec();
+		defaults.extend(self.openapi_defaults.clone());
+		let document = |endpoint: ResolvedEndpoint| {
+			DocumentedOperation::new(endpoint).with_defaults(defaults.clone())
+		};
 
 		for route in &self.functions {
 			if route.metadata.docs.is_none() {
@@ -407,7 +415,7 @@ impl ServerRouter {
 				name: mounted_contract_name(&route.name, full_namespace.as_deref()),
 				metadata: route.metadata.clone(),
 			};
-			operations.push(contract.into_resolved_endpoint());
+			operations.push(document(contract.into_resolved_endpoint()));
 		}
 
 		#[cfg(feature = "viewsets")]
@@ -418,7 +426,7 @@ impl ServerRouter {
 				// List and create share a route name, as do the detail actions,
 				// so each operation is named after its action instead.
 				let operation_name = Some(format!("{basename}-{}", route.action));
-				operations.push(ResolvedEndpoint {
+				operations.push(document(ResolvedEndpoint {
 					handler_identity: format!("viewset:{basename}::{}", route.action),
 					method: route.method.to_string(),
 					resolved_path: route.path,
@@ -430,7 +438,7 @@ impl ServerRouter {
 					module_path: viewset.type_name().to_string(),
 					function_name: route.action.to_string(),
 					docs: Some(viewset_docs::for_action(route.action)),
-				});
+				}));
 			}
 		}
 
@@ -446,6 +454,7 @@ impl ServerRouter {
 			child.collect_documented_operations(
 				full_namespace.as_deref(),
 				&current_prefix,
+				&defaults,
 				operations,
 			)?;
 		}

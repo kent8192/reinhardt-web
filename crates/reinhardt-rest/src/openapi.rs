@@ -239,6 +239,16 @@ pub enum SchemaError {
 		/// The route that names it.
 		route: String,
 	},
+
+	/// Operation defaults declared on a router are invalid.
+	#[error("operation defaults of the router mounting {route} are invalid: {reason}")]
+	InvalidOperationDefaults {
+		/// The first documented route beneath the router, as
+		/// `METHOD path (handler)`.
+		route: String,
+		/// What is invalid.
+		reason: String,
+	},
 }
 
 /// Result type for OpenAPI schema operations.
