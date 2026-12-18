@@ -1,7 +1,8 @@
 use super::access_log::AccessLog;
 use super::request_id::{RequestId, RequestIdPolicy};
-use super::trace_context::TraceContext;
+use super::trace_context::{TRACEPARENT_HEADER, TRACESTATE_HEADER, TraceContext};
 use super::trusted_upstreams::TrustedUpstreams;
+use hyper::header::HeaderValue;
 use hyper::{HeaderMap, Method, StatusCode, Version};
 use std::net::IpAddr;
 use std::sync::Arc;
@@ -175,7 +176,7 @@ impl RequestEntry {
 		headers: &HeaderMap,
 		peer: Option<IpAddr>,
 	) -> Option<TraceContext> {
-		if !headers.contains_key(super::trace_context::TRACEPARENT_HEADER) {
+		if !headers.contains_key(TRACEPARENT_HEADER) {
 			return None;
 		}
 		let trusted = peer.is_some_and(|peer| self.trusted_upstreams.is_trusted(&peer));
@@ -201,6 +202,11 @@ impl RequestEntry {
 	/// with it so code that reads the header sees the assigned value, accepts
 	/// trace context, creates the request span and runs the
 	/// [span hook](RequestSpanHook) on it.
+	///
+	/// `traceparent` and `tracestate` are removed from `headers` unless the
+	/// trace context was accepted, and `tracestate` is replaced with its
+	/// validated form, so an OpenTelemetry propagator that reads the headers
+	/// cannot adopt trace context from an untrusted peer.
 	pub fn enter_http(
 		&self,
 		method: &Method,
@@ -214,6 +220,7 @@ impl RequestEntry {
 			request_id.header_value().clone(),
 		);
 		let trace_context = self.accept_trace_context(headers, peer);
+		retain_accepted_trace_headers(headers, trace_context.as_ref());
 		let span = http_request_span(method, path, &request_id);
 		if let Some(context) = &trace_context {
 			span.record("trace_id", context.trace_id());
@@ -230,6 +237,28 @@ impl RequestEntry {
 			method: method.clone(),
 			path: Arc::from(path),
 			started: Instant::now(),
+		}
+	}
+}
+
+/// Make the trace headers match the accepted trace context: remove them
+/// when none was accepted, and keep only the validated `tracestate`.
+fn retain_accepted_trace_headers(headers: &mut HeaderMap, trace_context: Option<&TraceContext>) {
+	let Some(context) = trace_context else {
+		headers.remove(TRACEPARENT_HEADER);
+		headers.remove(TRACESTATE_HEADER);
+		return;
+	};
+	// A validated `tracestate` is visible ASCII, so it is a valid header value.
+	match context
+		.tracestate()
+		.and_then(|tracestate| HeaderValue::from_str(tracestate).ok())
+	{
+		Some(tracestate) => {
+			headers.insert(TRACESTATE_HEADER, tracestate);
+		}
+		None => {
+			headers.remove(TRACESTATE_HEADER);
 		}
 	}
 }
@@ -494,5 +523,33 @@ mod tests {
 				.map(|c| c.trace_id().to_owned()),
 			Some("4bf92f3577b34da6a3ce929d0e0e4736".to_owned())
 		);
+	}
+
+	#[rstest]
+	#[case::untrusted(Some("203.0.113.1"), TRACEPARENT, None, None)]
+	#[case::trusted_malformed(Some("10.0.0.1"), "00-not-a-trace-01", None, None)]
+	#[case::trusted_valid(Some("10.0.0.1"), TRACEPARENT, Some(TRACEPARENT), Some("a=1,b=2"))]
+	fn enter_http_keeps_trace_headers_only_when_accepted(
+		#[case] peer: Option<&str>,
+		#[case] traceparent: &str,
+		#[case] expected_traceparent: Option<&str>,
+		#[case] expected_tracestate: Option<&str>,
+	) {
+		// Arrange
+		let mut headers = headers_with_traceparent(traceparent);
+		headers.insert("tracestate", " a=1 ,, b=2".parse().unwrap());
+
+		// Act
+		entry().enter_http(
+			&Method::GET,
+			"/",
+			&mut headers,
+			peer.map(|p| p.parse().unwrap()),
+		);
+
+		// Assert
+		let header = |name: &str| headers.get(name).map(|v| v.to_str().unwrap().to_owned());
+		assert_eq!(header("traceparent").as_deref(), expected_traceparent);
+		assert_eq!(header("tracestate").as_deref(), expected_tracestate);
 	}
 }
