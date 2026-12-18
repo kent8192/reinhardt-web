@@ -1580,6 +1580,7 @@ async fn pending_and_code_expiry_prevent_issuance() {
 
 mod client_display_tests;
 mod device_tests;
+mod metadata_document_tests;
 #[cfg(feature = "database")]
 mod refresh_postgres_tests;
 mod refresh_tests;

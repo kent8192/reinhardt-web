@@ -786,6 +786,61 @@ response member `client_name` report it; introspection omits the member when the
 client has no name. Client Credentials and Device Authorization tokens record
 the registration's name when they are issued.
 
+#### Client ID Metadata Documents
+
+A client may identify itself with an HTTPS URL instead of a registration. The
+URL serves the client's metadata document (Client ID Metadata Document,
+`draft-ietf-oauth-client-id-metadata-document`), which MCP clients use. Enable
+these clients with `OAuthServerConfig::with_metadata_document_clients`:
+
+```rust,ignore
+let mut policy = MetadataDocumentClientPolicy::new(
+	Arc::new(MyFetcher),
+	vec!["https://deploy.example/mcp".into()],
+);
+policy.scopes = vec!["mcp".into()];
+policy.default_scopes = vec!["mcp".into()];
+policy.refresh_tokens = Some(RefreshTokenPolicy::new(idle, absolute)?);
+let config = config.with_metadata_document_clients(policy)?;
+```
+
+The document only names the client and lists its redirect URIs. Every privilege
+comes from `MetadataDocumentClientPolicy`: audiences, scopes, and refresh-token
+lifetimes, which are independent of `OAuthServerConfig::refresh_tokens`. These
+clients are always public clients using the Authorization Code grant with PKCE;
+they never use Client Credentials, the Device Authorization Grant, or OpenID
+Connect. A registered client with the same `client_id` takes precedence and is
+used without fetching anything. Each refresh rechecks the current policy, so
+narrowing it applies to existing token families, and removing it makes their
+tokens inactive.
+
+The server validates the client identifier before fetching it (HTTPS, a path
+other than `/`, no user information, query, or fragment, canonical form, at most
+2048 bytes) and validates the document afterwards: its `client_id` must equal the
+URL, `client_name` is required, `token_endpoint_auth_method` must be `none`, no
+`client_secret` may appear, and every redirect URI must be HTTPS or a loopback
+redirect URI. The requested redirect URI must be listed in the document.
+
+The host supplies the `MetadataFetcher`, which decides which addresses may be
+reached. It must connect only to addresses the host allows, checking the address
+it actually connects to; bound the request with a timeout and the response with
+a size cap; never follow redirects; and treat every status other than `200 OK`
+as a failure. It reports the response's HTTP freshness lifetime; validated
+documents are cached for that long, never longer than
+`MetadataDocumentClientPolicy::max_cache_lifetime`, and refused documents are
+never cached. Fetches pass through the rate limiter under the key
+`MetadataFetch:host:<host>`. An optional `ClientTrustPolicy` can refuse clients
+by their validated document.
+
+A refused client cannot be redirected to, because its redirect URIs are not
+trusted. The authorization endpoint passes the failure to
+`OAuthConsentPresenter::present_error`, where `AuthorizationFailure::rejection`
+holds a `MetadataDocumentRejection` that tells the user why; the default
+implementation returns the OAuth error as JSON. Errors found after the client
+and redirect URI are validated, such as an invalid scope, redirect to the client
+as usual. The metadata document advertises
+`client_id_metadata_document_supported` when the policy is set.
+
 #### Refresh Tokens
 
 Refresh tokens are opt-in and apply only to the OAuth Authorization Code grant.

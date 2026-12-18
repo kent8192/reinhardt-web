@@ -20,6 +20,7 @@
 //! ```
 
 mod http;
+mod metadata_document;
 #[cfg(feature = "database")]
 mod postgres;
 mod protocol;
@@ -31,10 +32,14 @@ pub(crate) use protocol::CodeExchangeRequest;
 pub(crate) use protocol::PreparedAuthorization;
 
 pub use http::{OAuthBrowserSession, OAuthConsentPresenter, OAuthEndpoint, OAuthHandler};
+pub use metadata_document::{
+	ClientMetadataDocument, ClientTrustPolicy, FetchedMetadataDocument,
+	MetadataDocumentClientPolicy, MetadataDocumentRejection, MetadataFetchError, MetadataFetcher,
+};
 #[cfg(feature = "database")]
 pub use postgres::PostgresOAuthStore;
 pub use protocol::{
-	AuthorizationDecision, AuthorizationRequest, DeviceAuthorizationConfig,
+	AuthorizationDecision, AuthorizationFailure, AuthorizationRequest, DeviceAuthorizationConfig,
 	DeviceAuthorizationResponse, IssuedToken, OAuthError, OAuthRateLimiter, OAuthServer,
 	OAuthServerConfig, PendingAuthorization, PendingDeviceAuthorization, RefreshTokenPolicy,
 	SharedOAuthRateLimiter, TokenInfo, TokenPrincipal,
