@@ -6,10 +6,11 @@
 
 use super::SchemaError;
 use regex::Regex;
-use reinhardt_core::endpoint::{AuthProtection, RequestBodyDocs, ResolvedEndpoint};
+use reinhardt_core::endpoint::{AuthProtection, EndpointDocs, RequestBodyDocs, ResolvedEndpoint};
 use std::sync::LazyLock;
 use utoipa::openapi::{
-	HttpMethod, ResponseBuilder,
+	Deprecated, HttpMethod, ResponseBuilder,
+	external_docs::ExternalDocs,
 	content::ContentBuilder,
 	extensions::Extensions,
 	path::{Operation, OperationBuilder, Parameter, ParameterBuilder, ParameterIn},
@@ -89,10 +90,28 @@ impl EndpointInspector {
 		let method = http_method(&endpoint.method)?;
 		let (request_body, missing_schema) = self.create_request_body(endpoint);
 
+		let docs = endpoint.docs.unwrap_or(&EndpointDocs::EMPTY);
+		let summary = docs
+			.summary
+			.map_or_else(|| inferred_summary(endpoint), str::to_string);
+		let tags = if docs.tags.is_empty() {
+			self.infer_tags(&endpoint.module_path)
+		} else {
+			docs.tags.iter().map(|tag| tag.to_string()).collect()
+		};
 		let mut builder = OperationBuilder::new()
 			.operation_id(Some(operation_id))
-			.summary(Some(inferred_summary(endpoint)))
-			.tags(Some(self.infer_tags(&endpoint.module_path)));
+			.summary(Some(summary))
+			.description(docs.description)
+			.tags(Some(tags));
+		if docs.deprecated {
+			builder = builder.deprecated(Some(Deprecated::True));
+		}
+		if let Some(external_docs) = docs.external_docs {
+			let mut built = ExternalDocs::new(external_docs.url);
+			built.description = external_docs.description.map(str::to_string);
+			builder = builder.external_docs(Some(built));
+		}
 		for parameter in self.extract_path_parameters(&endpoint.resolved_path) {
 			builder = builder.parameter(parameter);
 		}
@@ -106,9 +125,16 @@ impl EndpointInspector {
 				.build(),
 		);
 		builder = self.add_security(builder, endpoint.auth_protection);
+		let mut extensions = Extensions::default();
+		if let Some(declared) = docs.extensions {
+			for (key, value) in declared() {
+				extensions.insert(key.to_string(), value);
+			}
+		}
 		if let Some(guard) = &endpoint.guard_description {
-			let mut extensions = Extensions::default();
 			extensions.insert("x-guard".to_string(), serde_json::json!(guard));
+		}
+		if !extensions.is_empty() {
 			builder = builder.extensions(Some(extensions));
 		}
 
@@ -145,6 +171,7 @@ impl EndpointInspector {
 		let Some(RequestBodyDocs {
 			content_type,
 			schema,
+			..
 		}) = endpoint.docs.and_then(|docs| docs.request_body)
 		else {
 			return (None, None);
@@ -272,12 +299,17 @@ impl Default for EndpointInspector {
 	}
 }
 
-/// Returns the inferred `operationId` of an endpoint.
+/// Returns the `operationId` of an endpoint.
 ///
-/// This is the fully resolved route name, including mounted namespaces, or
-/// the handler function name for an unnamed route.
-pub(crate) fn inferred_operation_id(endpoint: &ResolvedEndpoint) -> &str {
-	endpoint.name.as_deref().unwrap_or(&endpoint.function_name)
+/// This is the declared `operation_id` when there is one. Otherwise it is the
+/// fully resolved route name, including mounted namespaces, or the handler
+/// function name for an unnamed route.
+pub(crate) fn endpoint_operation_id(endpoint: &ResolvedEndpoint) -> &str {
+	endpoint
+		.docs
+		.and_then(|docs| docs.operation_id)
+		.or(endpoint.name.as_deref())
+		.unwrap_or(&endpoint.function_name)
 }
 
 /// Returns the inferred summary of an endpoint.
@@ -367,33 +399,17 @@ mod tests {
 
 	struct Undocumented;
 
-	static FIRST_DOCS: EndpointDocs = EndpointDocs {
-		request_body: Some(RequestBodyDocs {
-			content_type: "application/json",
-			schema: Some(crate::__reinhardt_endpoint_schema!(first::Payload)),
-		}),
-	};
+	static FIRST_DOCS: EndpointDocs = EndpointDocs::EMPTY
+		.with_request_body(RequestBodyDocs::new("application/json", Some(crate::__reinhardt_endpoint_schema!(first::Payload))));
 
-	static SECOND_DOCS: EndpointDocs = EndpointDocs {
-		request_body: Some(RequestBodyDocs {
-			content_type: "application/json",
-			schema: Some(crate::__reinhardt_endpoint_schema!(second::Payload)),
-		}),
-	};
+	static SECOND_DOCS: EndpointDocs = EndpointDocs::EMPTY
+		.with_request_body(RequestBodyDocs::new("application/json", Some(crate::__reinhardt_endpoint_schema!(second::Payload))));
 
-	static UNDOCUMENTED_DOCS: EndpointDocs = EndpointDocs {
-		request_body: Some(RequestBodyDocs {
-			content_type: "application/x-www-form-urlencoded",
-			schema: Some(crate::__reinhardt_endpoint_schema!(Vec<Undocumented>)),
-		}),
-	};
+	static UNDOCUMENTED_DOCS: EndpointDocs = EndpointDocs::EMPTY
+		.with_request_body(RequestBodyDocs::new("application/x-www-form-urlencoded", Some(crate::__reinhardt_endpoint_schema!(Vec<Undocumented>))));
 
-	static MULTIPART_DOCS: EndpointDocs = EndpointDocs {
-		request_body: Some(RequestBodyDocs {
-			content_type: "multipart/form-data",
-			schema: None,
-		}),
-	};
+	static MULTIPART_DOCS: EndpointDocs = EndpointDocs::EMPTY
+		.with_request_body(RequestBodyDocs::new("multipart/form-data", None));
 
 	fn endpoint(
 		method: &str,
@@ -520,7 +536,7 @@ mod tests {
 		let endpoint = endpoint("GET", name, function_name, &EndpointDocs::EMPTY);
 
 		// Act
-		let operation_id = inferred_operation_id(&endpoint);
+		let operation_id = endpoint_operation_id(&endpoint);
 
 		// Assert
 		assert_eq!(operation_id, expected);
@@ -712,5 +728,48 @@ mod tests {
 
 		// Assert
 		assert_eq!(json["x-guard"], expected);
+	}
+
+	fn declared_extensions() -> Vec<(&'static str, serde_json::Value)> {
+		vec![("x-idempotent", serde_json::json!(true))]
+	}
+
+	static DECLARED_DOCS: EndpointDocs = EndpointDocs::EMPTY
+		.with_summary("List threads")
+		.with_description("Every readable thread.")
+		.with_tags(&["Threads", "Reading"])
+		.with_deprecated(true)
+		.with_operation_id("listThreads")
+		.with_external_docs(
+			reinhardt_core::endpoint::ExternalDocs::new("https://docs.example.com")
+				.with_description("Guide"),
+		)
+		.with_extensions(declared_extensions);
+
+	#[rstest]
+	fn declared_docs_reach_the_operation() {
+		// Arrange
+		let inspector = EndpointInspector::new();
+		let mut endpoint = endpoint("GET", Some("thread-list"), "thread_list", &DECLARED_DOCS);
+		endpoint.guard_description = Some("role=reader".to_string());
+
+		// Act
+		let inspected = inspector
+			.inspect(&endpoint, endpoint_operation_id(&endpoint))
+			.unwrap();
+
+		// Assert
+		let json = json(&inspected.operation);
+		assert_eq!(json["operationId"], "listThreads");
+		assert_eq!(json["summary"], "List threads");
+		assert_eq!(json["description"], "Every readable thread.");
+		assert_eq!(json["tags"], serde_json::json!(["Threads", "Reading"]));
+		assert_eq!(json["deprecated"], true);
+		assert_eq!(
+			json["externalDocs"],
+			serde_json::json!({ "url": "https://docs.example.com", "description": "Guide" })
+		);
+		assert_eq!(json["x-idempotent"], true);
+		assert_eq!(json["x-guard"], "role=reader");
 	}
 }

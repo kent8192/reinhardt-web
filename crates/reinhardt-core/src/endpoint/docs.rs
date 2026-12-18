@@ -20,34 +20,121 @@ use std::fmt;
 /// Documentation declared or derived for one documented operation.
 ///
 /// HTTP method macros generate a `static` value of this type for each
-/// handler. Construct values outside the macros with struct update syntax
-/// from [`EndpointDocs::EMPTY`] so that new fields do not break them:
+/// handler. Build values with the `const` builder methods, starting from
+/// [`EndpointDocs::EMPTY`]; the type is `#[non_exhaustive]` so that new
+/// documentation fields are not breaking changes:
 ///
 /// ```rust
 /// use reinhardt_core::endpoint::{EndpointDocs, RequestBodyDocs};
 ///
-/// static DOCS: EndpointDocs = EndpointDocs {
-///     request_body: Some(RequestBodyDocs {
-///         content_type: "multipart/form-data",
-///         schema: None,
-///     }),
-///     ..EndpointDocs::EMPTY
-/// };
+/// static DOCS: EndpointDocs = EndpointDocs::EMPTY
+///     .with_summary("Upload an avatar")
+///     .with_tags(&["Accounts"])
+///     .with_request_body(RequestBodyDocs::new("multipart/form-data", None));
 ///
+/// assert_eq!(DOCS.summary, Some("Upload an avatar"));
 /// assert_eq!(
 ///     DOCS.request_body.as_ref().map(|body| body.content_type),
 ///     Some("multipart/form-data"),
 /// );
 /// ```
+///
+/// All values are *declared values*: they document the handler and never
+/// change its runtime behavior.
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug)]
 pub struct EndpointDocs {
 	/// The request body the handler extracts, if any.
 	pub request_body: Option<RequestBodyDocs>,
+	/// Operation summary. `None` infers it from the route name.
+	pub summary: Option<&'static str>,
+	/// Operation description, declared or taken from the doc comment.
+	pub description: Option<&'static str>,
+	/// Operation tags. Empty infers them from the module path.
+	pub tags: &'static [&'static str],
+	/// Whether the operation is documented as deprecated.
+	pub deprecated: bool,
+	/// Operation ID. `None` infers it from the route name.
+	pub operation_id: Option<&'static str>,
+	/// Whether the operation appears in the API document.
+	pub include_in_schema: bool,
+	/// Link to external documentation for the operation.
+	pub external_docs: Option<ExternalDocs>,
+	/// `x-*` specification extensions, evaluated when the document is
+	/// generated.
+	pub extensions: Option<ExtensionsFn>,
 }
+
+/// Produces the `x-*` extensions of an operation.
+pub type ExtensionsFn = fn() -> Vec<(&'static str, serde_json::Value)>;
 
 impl EndpointDocs {
 	/// Documentation with no declared or derived values.
-	pub const EMPTY: Self = Self { request_body: None };
+	pub const EMPTY: Self = Self {
+		request_body: None,
+		summary: None,
+		description: None,
+		tags: &[],
+		deprecated: false,
+		operation_id: None,
+		include_in_schema: true,
+		external_docs: None,
+		extensions: None,
+	};
+
+	/// Set the request body.
+	pub const fn with_request_body(mut self, request_body: RequestBodyDocs) -> Self {
+		self.request_body = Some(request_body);
+		self
+	}
+
+	/// Set the summary.
+	pub const fn with_summary(mut self, summary: &'static str) -> Self {
+		self.summary = Some(summary);
+		self
+	}
+
+	/// Set the description.
+	pub const fn with_description(mut self, description: &'static str) -> Self {
+		self.description = Some(description);
+		self
+	}
+
+	/// Set the tags.
+	pub const fn with_tags(mut self, tags: &'static [&'static str]) -> Self {
+		self.tags = tags;
+		self
+	}
+
+	/// Set whether the operation is deprecated.
+	pub const fn with_deprecated(mut self, deprecated: bool) -> Self {
+		self.deprecated = deprecated;
+		self
+	}
+
+	/// Set the operation ID.
+	pub const fn with_operation_id(mut self, operation_id: &'static str) -> Self {
+		self.operation_id = Some(operation_id);
+		self
+	}
+
+	/// Set whether the operation appears in the API document.
+	pub const fn with_include_in_schema(mut self, include_in_schema: bool) -> Self {
+		self.include_in_schema = include_in_schema;
+		self
+	}
+
+	/// Set the external documentation link.
+	pub const fn with_external_docs(mut self, external_docs: ExternalDocs) -> Self {
+		self.external_docs = Some(external_docs);
+		self
+	}
+
+	/// Set the function producing the `x-*` extensions.
+	pub const fn with_extensions(mut self, extensions: ExtensionsFn) -> Self {
+		self.extensions = Some(extensions);
+		self
+	}
 }
 
 impl Default for EndpointDocs {
@@ -57,6 +144,7 @@ impl Default for EndpointDocs {
 }
 
 /// The request body of a documented operation.
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug)]
 pub struct RequestBodyDocs {
 	/// Media type of the body, such as `application/json`.
@@ -68,6 +156,42 @@ pub struct RequestBodyDocs {
 	/// [`TypeSchema`] whose schema is unavailable means the payload type
 	/// does not implement the OpenAPI schema trait.
 	pub schema: Option<TypeSchema>,
+}
+
+impl RequestBodyDocs {
+	/// Create request body documentation.
+	pub const fn new(content_type: &'static str, schema: Option<TypeSchema>) -> Self {
+		Self {
+			content_type,
+			schema,
+		}
+	}
+}
+
+/// A link to external documentation.
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug)]
+pub struct ExternalDocs {
+	/// URL of the documentation.
+	pub url: &'static str,
+	/// Description of the linked documentation.
+	pub description: Option<&'static str>,
+}
+
+impl ExternalDocs {
+	/// Create a link to `url`.
+	pub const fn new(url: &'static str) -> Self {
+		Self {
+			url,
+			description: None,
+		}
+	}
+
+	/// Set the description of the link.
+	pub const fn with_description(mut self, description: &'static str) -> Self {
+		self.description = Some(description);
+		self
+	}
 }
 
 /// A lazily produced schema for one Rust type.
@@ -117,6 +241,12 @@ impl fmt::Debug for TypeSchema {
 
 fn no_schema() -> Option<Box<dyn Any>> {
 	None
+}
+
+/// Dependencies that macro-generated documentation refers to.
+#[doc(hidden)]
+pub mod __private {
+	pub use serde_json;
 }
 
 /// Produce a [`TypeSchema`] for a request or response payload type.

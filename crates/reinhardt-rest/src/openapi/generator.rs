@@ -4,7 +4,7 @@
 //! enum schema builder, and serde attributes support. Paths come from the
 //! documented operations of a mounted route topology.
 
-use super::endpoint_inspector::{EndpointInspector, inferred_operation_id};
+use super::endpoint_inspector::{EndpointInspector, endpoint_operation_id};
 use super::registry::SchemaRegistry;
 use super::{OpenApiSchema, SchemaError};
 use indexmap::IndexMap;
@@ -308,8 +308,12 @@ impl SchemaGenerator {
 		let mut operation_ids: HashMap<&str, &ResolvedEndpoint> = HashMap::new();
 		let mut missing_schemas = Vec::new();
 
-		for endpoint in &self.operations {
-			let operation_id = inferred_operation_id(endpoint);
+		let published = self
+			.operations
+			.iter()
+			.filter(|endpoint| endpoint.docs.is_none_or(|docs| docs.include_in_schema));
+		for endpoint in published {
+			let operation_id = endpoint_operation_id(endpoint);
 			if let Some(first) = operation_ids.insert(operation_id, endpoint) {
 				return Err(SchemaError::DuplicateOperationId {
 					operation_id: operation_id.to_string(),
@@ -701,12 +705,8 @@ mod tests {
 
 		struct Undocumented;
 
-		static UNDOCUMENTED_BODY: EndpointDocs = EndpointDocs {
-			request_body: Some(RequestBodyDocs {
-				content_type: "application/json",
-				schema: Some(crate::__reinhardt_endpoint_schema!(Undocumented)),
-			}),
-		};
+		static UNDOCUMENTED_BODY: EndpointDocs = EndpointDocs::EMPTY
+			.with_request_body(RequestBodyDocs::new("application/json", Some(crate::__reinhardt_endpoint_schema!(Undocumented))));
 
 		fn endpoint(
 			method: &str,
@@ -778,6 +778,44 @@ mod tests {
 					if operation_id == "item-list"
 						&& first == "GET /v1/items/ (app::views::handler_get)"
 						&& second == "POST /v2/items/ (app::views::handler_post)"
+			));
+		}
+
+		static HIDDEN: EndpointDocs = EndpointDocs::EMPTY.with_include_in_schema(false);
+		static DECLARED_ID: EndpointDocs = EndpointDocs::EMPTY.with_operation_id("item-list");
+
+		#[rstest]
+		fn hidden_operations_are_omitted_before_the_collision_check() {
+			// Arrange
+			let generator = SchemaGenerator::new().add_operations([
+				endpoint("GET", "/v1/items/", Some("item-list"), &HIDDEN),
+				endpoint("POST", "/v2/items/", Some("item-list"), &EndpointDocs::EMPTY),
+			]);
+
+			// Act
+			let json = serde_json::to_value(generator.generate().unwrap()).unwrap();
+
+			// Assert
+			let paths = json["paths"].as_object().expect("paths object");
+			assert_eq!(paths.keys().collect::<Vec<_>>(), vec!["/v2/items/"]);
+		}
+
+		#[rstest]
+		fn declared_operation_id_takes_part_in_the_collision_check() {
+			// Arrange
+			let generator = SchemaGenerator::new().add_operations([
+				endpoint("GET", "/v1/items/", Some("item-list"), &EndpointDocs::EMPTY),
+				endpoint("POST", "/v2/items/", Some("item-create"), &DECLARED_ID),
+			]);
+
+			// Act
+			let error = generator.generate().err();
+
+			// Assert
+			assert!(matches!(
+				error,
+				Some(SchemaError::DuplicateOperationId { ref operation_id, .. })
+					if operation_id == "item-list"
 			));
 		}
 

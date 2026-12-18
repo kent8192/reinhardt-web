@@ -8,7 +8,9 @@
 pub mod auth_protection;
 pub mod docs;
 
-pub use docs::{EndpointDocs, RequestBodyDocs, TypeSchema};
+#[doc(hidden)]
+pub use docs::__private;
+pub use docs::{EndpointDocs, ExtensionsFn, ExternalDocs, RequestBodyDocs, TypeSchema};
 
 pub use auth_protection::{
 	AuthProtection, EndpointSecurityViolation, collect_endpoint_security_violations,
