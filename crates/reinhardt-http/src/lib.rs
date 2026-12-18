@@ -94,6 +94,8 @@ pub mod extensions;
 pub mod messages_middleware;
 /// Middleware trait and handler chain.
 pub mod middleware;
+/// Request ids, trusted upstreams and the per-request entry step.
+pub mod observability;
 /// Ordered path parameter storage (`PathParams`).
 pub mod path_params;
 /// HTTP request type and builder.
@@ -118,8 +120,12 @@ pub use middleware::{
 	ExcludeMiddleware, Handler, Middleware, MiddlewareChain, MiddlewareDiRegistration,
 	RequestlessSyncHandler, RequestlessSyncHandlerAdapter, SyncHandler, SyncHandlerAdapter,
 };
+pub use observability::{
+	EnteredRequest, InvalidTrustedUpstream, REQUEST_ID_HEADER, RequestEntry, RequestId,
+	RequestIdPolicy, RequestIdValidator, TrustedUpstreams,
+};
 pub use path_params::PathParams;
-pub use request::{QueryParams, Request, RequestBuilder, TrustedProxies};
+pub use request::{QueryParams, Request, RequestBuilder};
 pub use response::{Response, SafeErrorResponse, StreamBody, StreamingResponse};
 pub use response_cookies::{ResponseCookies, SharedResponseCookies};
 pub use upload::{FileUploadError, FileUploadHandler, MemoryFileUpload, TemporaryFileUpload};

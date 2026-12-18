@@ -670,7 +670,7 @@ async fn use_case_flash_messages() {
 /// Scenario: Ensure all traffic uses HTTPS
 #[tokio::test]
 async fn use_case_https_redirect() {
-	use reinhardt_http::TrustedProxies;
+	use reinhardt_http::TrustedUpstreams;
 	use reinhardt_middleware::https_redirect::HttpsRedirectMiddleware;
 	use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 
@@ -683,7 +683,7 @@ async fn use_case_https_redirect() {
 	let mut request =
 		create_request_with_headers("GET", "/secure", &[("X-Forwarded-Proto", "https")]);
 	request.remote_addr = Some(SocketAddr::new(proxy_ip, 8080));
-	request.set_trusted_proxies(TrustedProxies::new(vec![proxy_ip]));
+	request.set_trusted_upstreams(TrustedUpstreams::new(vec![proxy_ip]));
 
 	let response = https_redirect.process(request, handler).await.unwrap();
 

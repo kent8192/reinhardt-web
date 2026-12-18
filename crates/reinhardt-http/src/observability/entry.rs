@@ -1,0 +1,293 @@
+use super::request_id::{RequestId, RequestIdPolicy};
+use super::trusted_upstreams::TrustedUpstreams;
+use hyper::{HeaderMap, Method, StatusCode};
+use std::net::IpAddr;
+use tracing::Span;
+use tracing::field::Empty;
+
+/// `tracing` target of the request span and of request entry events.
+pub const REQUEST_TRACING_TARGET: &str = "reinhardt::request";
+
+/// The entry step every server runs once per request.
+///
+/// It decides the [`RequestId`] from the request headers and the peer
+/// address alone, so it runs before admission and before the body is read,
+/// and it behaves the same for every protocol. An inbound request id is
+/// adopted only when the peer is a [trusted upstream](TrustedUpstreams) and
+/// the value passes the policy's validator. Otherwise the server generates
+/// one.
+///
+/// # Examples
+///
+/// ```
+/// use hyper::HeaderMap;
+/// use reinhardt_http::{RequestEntry, RequestIdPolicy, TrustedUpstreams};
+///
+/// let entry = RequestEntry::new(
+///     TrustedUpstreams::parse(["10.0.0.0/8"]).unwrap(),
+///     RequestIdPolicy::new(),
+/// );
+/// let mut headers = HeaderMap::new();
+/// headers.insert("x-request-id", "lb-42".parse().unwrap());
+///
+/// // A trusted load balancer's id is kept ...
+/// let trusted = entry.assign_request_id(&headers, Some("10.0.0.5".parse().unwrap()));
+/// assert_eq!(trusted.as_str(), "lb-42");
+///
+/// // ... while a client cannot choose its own.
+/// let direct = entry.assign_request_id(&headers, Some("203.0.113.9".parse().unwrap()));
+/// assert_ne!(direct.as_str(), "lb-42");
+/// ```
+#[derive(Debug, Clone, Default)]
+pub struct RequestEntry {
+	trusted_upstreams: TrustedUpstreams,
+	request_id_policy: RequestIdPolicy,
+}
+
+impl RequestEntry {
+	/// Create an entry step.
+	pub fn new(trusted_upstreams: TrustedUpstreams, request_id_policy: RequestIdPolicy) -> Self {
+		Self {
+			trusted_upstreams,
+			request_id_policy,
+		}
+	}
+
+	/// Use `trusted_upstreams`.
+	pub fn with_trusted_upstreams(mut self, trusted_upstreams: TrustedUpstreams) -> Self {
+		self.trusted_upstreams = trusted_upstreams;
+		self
+	}
+
+	/// Use `request_id_policy`.
+	pub fn with_request_id_policy(mut self, request_id_policy: RequestIdPolicy) -> Self {
+		self.request_id_policy = request_id_policy;
+		self
+	}
+
+	/// The trusted upstreams.
+	pub fn trusted_upstreams(&self) -> &TrustedUpstreams {
+		&self.trusted_upstreams
+	}
+
+	/// The request id policy.
+	pub fn request_id_policy(&self) -> &RequestIdPolicy {
+		&self.request_id_policy
+	}
+
+	/// Decide the request id for a request.
+	///
+	/// A discarded inbound request id emits one `debug` event with its
+	/// length and the reason. The value itself is never logged.
+	pub fn assign_request_id(&self, headers: &HeaderMap, peer: Option<IpAddr>) -> RequestId {
+		let Some(inbound) = headers.get(self.request_id_policy.header()) else {
+			return RequestId::generate();
+		};
+		let trusted = peer.is_some_and(|peer| self.trusted_upstreams.is_trusted(&peer));
+		if !trusted {
+			tracing::debug!(
+				target: REQUEST_TRACING_TARGET,
+				reason = "untrusted_peer",
+				length = inbound.len(),
+				"discarded inbound request id",
+			);
+			return RequestId::generate();
+		}
+		let adopted = inbound
+			.to_str()
+			.ok()
+			.and_then(|value| RequestId::adopt(value, self.request_id_policy.validator()));
+		adopted.unwrap_or_else(|| {
+			tracing::debug!(
+				target: REQUEST_TRACING_TARGET,
+				reason = "invalid_value",
+				length = inbound.len(),
+				"discarded inbound request id",
+			);
+			RequestId::generate()
+		})
+	}
+
+	/// Run the entry step for an HTTP request.
+	///
+	/// Assigns the request id, replaces the request id header in `headers`
+	/// with it so code that reads the header sees the assigned value, and
+	/// creates the request span.
+	pub fn enter_http(
+		&self,
+		method: &Method,
+		path: &str,
+		headers: &mut HeaderMap,
+		peer: Option<IpAddr>,
+	) -> EnteredRequest {
+		let request_id = self.assign_request_id(headers, peer);
+		headers.insert(
+			self.request_id_policy.header().clone(),
+			request_id.header_value().clone(),
+		);
+		let span = http_request_span(method, path, &request_id);
+		EnteredRequest {
+			request_id,
+			span,
+			header: self.request_id_policy.header().clone(),
+			trusted_upstreams: self.trusted_upstreams.clone(),
+		}
+	}
+}
+
+/// Create the request span for an HTTP request.
+///
+/// Fields that later stages learn are declared empty so they can be
+/// recorded: the trace id, the route template, the response status, and the
+/// OpenTelemetry span name and status. The query string is never recorded.
+fn http_request_span(method: &Method, path: &str, request_id: &RequestId) -> Span {
+	tracing::info_span!(
+		target: REQUEST_TRACING_TARGET,
+		"http.request",
+		request_id = %request_id,
+		trace_id = Empty,
+		"http.request.method" = %method,
+		"url.path" = path,
+		"http.route" = Empty,
+		"http.response.status_code" = Empty,
+		"otel.kind" = "server",
+		"otel.name" = %method,
+		"otel.status_code" = Empty,
+	)
+}
+
+/// The outcome of the entry step for one HTTP request.
+#[derive(Debug, Clone)]
+pub struct EnteredRequest {
+	request_id: RequestId,
+	span: Span,
+	header: hyper::header::HeaderName,
+	trusted_upstreams: TrustedUpstreams,
+}
+
+impl EnteredRequest {
+	/// The assigned request id.
+	pub fn request_id(&self) -> &RequestId {
+		&self.request_id
+	}
+
+	/// The request span. Run the rest of the request inside it.
+	pub fn span(&self) -> &Span {
+		&self.span
+	}
+
+	/// The trusted upstreams the request was judged against.
+	pub fn trusted_upstreams(&self) -> &TrustedUpstreams {
+		&self.trusted_upstreams
+	}
+
+	/// Attach the entry step's results to a request.
+	pub fn attach(&self, request: &crate::Request) {
+		request.extensions.insert(self.request_id.clone());
+		request.set_trusted_upstreams(self.trusted_upstreams.clone());
+	}
+
+	/// Record the response status on the span and set the request id header.
+	pub fn finish_response(&self, status: StatusCode, headers: &mut HeaderMap) {
+		headers.insert(self.header.clone(), self.request_id.header_value().clone());
+		self.span
+			.record("http.response.status_code", status.as_u16());
+		if status.is_server_error() {
+			self.span.record("otel.status_code", "error");
+		}
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+	use crate::RequestIdValidator;
+	use rstest::rstest;
+
+	fn headers_with(value: &str) -> HeaderMap {
+		let mut headers = HeaderMap::new();
+		headers.insert("x-request-id", value.parse().unwrap());
+		headers
+	}
+
+	fn entry() -> RequestEntry {
+		RequestEntry::new(
+			TrustedUpstreams::parse(["10.0.0.0/8"]).unwrap(),
+			RequestIdPolicy::new(),
+		)
+	}
+
+	#[rstest]
+	fn trusted_valid_inbound_id_is_adopted() {
+		// Act
+		let id =
+			entry().assign_request_id(&headers_with("lb-1"), Some("10.0.0.1".parse().unwrap()));
+
+		// Assert
+		assert_eq!(id.as_str(), "lb-1");
+	}
+
+	#[rstest]
+	#[case(Some("203.0.113.1"))]
+	#[case(None)]
+	fn untrusted_inbound_id_is_replaced(#[case] peer: Option<&str>) {
+		// Act
+		let id = entry().assign_request_id(&headers_with("lb-1"), peer.map(|p| p.parse().unwrap()));
+
+		// Assert
+		assert_ne!(id.as_str(), "lb-1");
+		assert!(uuid::Uuid::parse_str(id.as_str()).is_ok());
+	}
+
+	#[rstest]
+	fn trusted_invalid_inbound_id_is_replaced() {
+		// Act
+		let id = entry().assign_request_id(
+			&headers_with("status=200 forged"),
+			Some("10.0.0.1".parse().unwrap()),
+		);
+
+		// Assert
+		assert!(uuid::Uuid::parse_str(id.as_str()).is_ok());
+	}
+
+	#[rstest]
+	fn custom_validator_accepts_upstream_format() {
+		// Arrange
+		let entry = entry().with_request_id_policy(
+			RequestIdPolicy::new()
+				.with_validator(RequestIdValidator::custom(|v| v.starts_with("Root="))),
+		);
+
+		// Act
+		let id = entry.assign_request_id(
+			&headers_with("Root=1-abc"),
+			Some("10.0.0.1".parse().unwrap()),
+		);
+
+		// Assert
+		assert_eq!(id.as_str(), "Root=1-abc");
+	}
+
+	#[rstest]
+	fn enter_http_rewrites_request_header_and_finish_sets_response_header() {
+		// Arrange
+		let mut headers = headers_with("client-chosen");
+
+		// Act
+		let entered = entry().enter_http(
+			&Method::GET,
+			"/users/1",
+			&mut headers,
+			Some("203.0.113.1".parse().unwrap()),
+		);
+		let mut response_headers = HeaderMap::new();
+		entered.finish_response(StatusCode::OK, &mut response_headers);
+
+		// Assert
+		let assigned = entered.request_id().as_str();
+		assert_ne!(assigned, "client-chosen");
+		assert_eq!(headers.get("x-request-id").unwrap(), assigned);
+		assert_eq!(response_headers.get("x-request-id").unwrap(), assigned);
+	}
+}

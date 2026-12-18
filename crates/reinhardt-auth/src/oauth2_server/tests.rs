@@ -1262,7 +1262,7 @@ impl OAuthRateLimiter for CaptureLimiter {
 #[tokio::test]
 async fn rate_limit_uses_client_ip_from_trusted_proxy() {
 	use hyper::StatusCode;
-	use reinhardt_http::{Handler, Request, TrustedProxies};
+	use reinhardt_http::{Handler, Request, TrustedUpstreams};
 	use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 
 	let keys = Arc::new(tokio::sync::Mutex::new(Vec::new()));
@@ -1281,7 +1281,7 @@ async fn rate_limit_uses_client_ip_from_trusted_proxy() {
 		.header("X-Forwarded-Proto", "https")
 		.build()
 		.unwrap();
-	request.set_trusted_proxies(TrustedProxies::new(vec![proxy]));
+	request.set_trusted_upstreams(TrustedUpstreams::new(vec![proxy]));
 	assert!(request.is_secure());
 	let response = OAuthHandler::new(Arc::new(server), OAuthEndpoint::Metadata)
 		.handle(request)

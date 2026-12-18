@@ -9,7 +9,7 @@
 
 use bytes::Bytes;
 use hyper::{HeaderMap, Method, Uri, Version};
-use reinhardt_http::{Request, TrustedProxies};
+use reinhardt_http::{Request, TrustedUpstreams};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::str::FromStr;
 
@@ -259,7 +259,7 @@ fn test_secure_via_forwarded_proto() {
 		.unwrap();
 
 	// Configure trusted proxies so X-Forwarded-Proto is respected
-	request.set_trusted_proxies(TrustedProxies::new(vec![proxy_ip]));
+	request.set_trusted_upstreams(TrustedUpstreams::new(vec![proxy_ip]));
 
 	// Should detect HTTPS via X-Forwarded-Proto header from trusted proxy
 	assert!(request.is_secure());
