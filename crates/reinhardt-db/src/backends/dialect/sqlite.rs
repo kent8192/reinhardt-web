@@ -7,7 +7,6 @@ use sqlx::{
 	pool::PoolConnection, sqlite::SqliteRow,
 };
 use std::sync::Arc;
-use tracing::warn;
 
 use crate::backends::{
 	backend::DatabaseBackend,
@@ -26,6 +25,7 @@ fn transaction_consumed_error() -> DatabaseError {
 }
 
 const SQLITE_BEGIN_WRITE_SQL: &str = "BEGIN IMMEDIATE";
+const SQLITE_BEGIN_EXCLUSIVE_SQL: &str = "BEGIN EXCLUSIVE";
 const SQLITE_COMMIT_SQL: &str = "COMMIT";
 
 #[async_trait]
@@ -484,59 +484,28 @@ impl DatabaseBackend for SqliteBackend {
 
 	/// Begin a transaction with the specified isolation level.
 	///
-	/// ## SQLite Isolation Level Limitations
+	/// SQLite has no SQL isolation levels; it locks the whole database instead.
 	///
-	/// SQLite does not support the standard SQL isolation levels (Read Uncommitted,
-	/// Read Committed, Repeatable Read, Serializable). Instead, SQLite provides
-	/// transaction modes: DEFERRED, IMMEDIATE, and EXCLUSIVE.
-	///
-	/// ### Behavior
-	///
-	/// - **Default (all levels except Serializable)**: Uses DEFERRED mode.
-	///   The first read operation acquires a shared lock, and the first write
-	///   operation upgrades to an exclusive lock.
-	///
-	/// - **Serializable**: A warning is logged because true serializable isolation
-	///   requires EXCLUSIVE mode, which cannot be reliably set through connection
-	///   pooling. However, SQLite in WAL (Write-Ahead Logging) mode provides
-	///   snapshot isolation that is functionally similar to serializable isolation
-	///   for most use cases.
-	///
-	/// ### WAL Mode Considerations
-	///
-	/// When SQLite is configured with WAL mode (recommended for concurrent access),
-	/// readers don't block writers and writers don't block readers. Each transaction
-	/// sees a consistent snapshot of the database, effectively providing serializable
-	/// semantics for read operations.
-	///
-	/// ### For True EXCLUSIVE Transactions
-	///
-	/// If you need guaranteed exclusive access (e.g., for schema modifications),
-	/// use raw SQL with the connection's `execute()` method:
-	///
-	/// ```sql
-	/// BEGIN EXCLUSIVE;
-	/// -- your operations
-	/// COMMIT;
-	/// ```
+	/// - [`IsolationLevel::Serializable`] runs `BEGIN EXCLUSIVE` on a dedicated
+	///   pooled connection, so no other writer can start until the transaction
+	///   ends. In rollback-journal mode other connections cannot read either; in
+	///   WAL mode they keep reading their snapshot.
+	/// - Every other level begins a `DEFERRED` transaction, which takes its
+	///   locks at the first read and the first write.
 	async fn begin_with_isolation(
 		&self,
 		isolation_level: IsolationLevel,
 	) -> Result<Box<dyn TransactionExecutor>> {
-		// Generate the appropriate BEGIN statement for documentation purposes
-		let _begin_sql = isolation_level.begin_transaction_sql(DatabaseType::Sqlite);
-
-		// Warn users when Serializable is requested since SQLite's behavior differs
-		if matches!(isolation_level, IsolationLevel::Serializable) {
-			warn!(
-				"SQLite does not support Serializable isolation level natively. \
-				Using default DEFERRED mode. For WAL mode, this provides snapshot isolation. \
-				For true exclusive access, use raw SQL: BEGIN EXCLUSIVE;"
-			);
+		if !matches!(isolation_level, IsolationLevel::Serializable) {
+			let tx = self.pool.begin().await.map_err(map_sqlx_error)?;
+			return Ok(Box::new(SqliteTransactionExecutor::new(tx)));
 		}
-
-		let tx = self.pool.begin().await.map_err(map_sqlx_error)?;
-		Ok(Box::new(SqliteTransactionExecutor::new(tx)))
+		let conn = self.pool.acquire().await.map_err(map_sqlx_error)?;
+		let mut conn = CloseOnDropGuard::new(conn);
+		conn.connection_mut()
+			.execute_control(SQLITE_BEGIN_EXCLUSIVE_SQL)
+			.await?;
+		Ok(Box::new(SqliteRawTransactionExecutor::new(conn)))
 	}
 
 	fn as_any(&self) -> &dyn std::any::Any {
@@ -1366,7 +1335,7 @@ mod tests {
 	};
 	use crate::backends::backend::DatabaseBackend;
 	use crate::backends::error::Result;
-	use crate::backends::types::{DatabaseType, QueryValue, TransactionExecutor};
+	use crate::backends::types::{DatabaseType, IsolationLevel, QueryValue, TransactionExecutor};
 	use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
 	use std::str::FromStr;
 	use std::sync::{
@@ -1508,6 +1477,38 @@ mod tests {
 			"a second writer must remain blocked while BEGIN IMMEDIATE is active"
 		);
 		first.rollback().await.expect("roll back first writer");
+		let second = tokio::time::timeout(Duration::from_secs(2), second)
+			.await
+			.expect("second writer must enter after rollback")
+			.expect("second writer task must not panic")
+			.expect("begin second writer");
+		second.rollback().await.expect("roll back second writer");
+	}
+
+	#[tokio::test]
+	async fn sqlite_serializable_transaction_blocks_a_second_writer() {
+		// Arrange
+		let (_directory, backend) = sqlite_begin_write_backend().await;
+		let first = backend
+			.begin_with_isolation(IsolationLevel::Serializable)
+			.await
+			.expect("begin serializable transaction");
+		let second_backend = std::sync::Arc::clone(&backend);
+
+		// Act
+		let mut second = tokio::spawn(async move { second_backend.begin_write().await });
+
+		// Assert
+		assert!(
+			tokio::time::timeout(Duration::from_millis(100), &mut second)
+				.await
+				.is_err(),
+			"a second writer must remain blocked while BEGIN EXCLUSIVE is active"
+		);
+		first
+			.rollback()
+			.await
+			.expect("roll back serializable transaction");
 		let second = tokio::time::timeout(Duration::from_secs(2), second)
 			.await
 			.expect("second writer must enter after rollback")
