@@ -16,7 +16,6 @@ use utoipa::openapi::{
 	content::ContentBuilder,
 	example::ExampleBuilder,
 	extensions::Extensions,
-	external_docs::ExternalDocs,
 	header::HeaderBuilder,
 	path::{Operation, OperationBuilder, Parameter, ParameterBuilder, ParameterIn},
 	request_body::{RequestBody, RequestBodyBuilder},
@@ -136,17 +135,17 @@ impl EndpointInspector {
 		if let Some(guard) = &endpoint.guard_description {
 			extensions.insert("x-guard".to_string(), serde_json::json!(guard));
 		}
+		if let Some(external_docs) = docs.external_docs {
+			extensions.insert(
+				"externalDocs".to_string(),
+				super::generator::external_docs_value(external_docs.url, external_docs.description),
+			);
+		}
 		if !extensions.is_empty() {
 			builder = builder.extensions(Some(extensions));
 		}
 
-		let mut operation = builder.build();
-		// `OperationBuilder` has no external docs setter.
-		operation.external_docs = docs.external_docs.map(|external_docs| {
-			let mut built = ExternalDocs::new(external_docs.url);
-			built.description = external_docs.description.map(str::to_string);
-			built
-		});
+		let operation = builder.build();
 
 		Ok(InspectedOperation {
 			path: self.normalize_path(&endpoint.resolved_path),
@@ -1124,6 +1123,28 @@ mod tests {
 		);
 		assert_eq!(json["x-idempotent"], true);
 		assert_eq!(json["x-guard"], "role=reader");
+	}
+
+	static LINK_ONLY_DOCS: EndpointDocs = EndpointDocs::EMPTY.with_external_docs(
+		reinhardt_core::endpoint::ExternalDocs::new("https://docs.example.com"),
+	);
+
+	#[rstest]
+	fn external_docs_without_description_omit_the_field() {
+		// Arrange
+		let inspector = EndpointInspector::new();
+		let endpoint = endpoint("GET", Some("thread-list"), "thread_list", &LINK_ONLY_DOCS);
+
+		// Act
+		let inspected = inspector
+			.inspect(&endpoint, endpoint_operation_id(&endpoint), &[])
+			.unwrap();
+
+		// Assert
+		assert_eq!(
+			json(&inspected.operation)["externalDocs"],
+			serde_json::json!({ "url": "https://docs.example.com" })
+		);
 	}
 
 	mod parameters {

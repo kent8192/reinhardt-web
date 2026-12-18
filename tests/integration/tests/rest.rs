@@ -8,6 +8,7 @@ mod rest {
 	mod nested_orm_tests;
 	mod nested_serializer_tests;
 	mod openapi_derive_schema_tests;
+	mod openapi_document_metadata_tests;
 	mod openapi_macro_integration_tests;
 	mod openapi_mounted_topology_tests;
 	mod openapi_operation_parameters_tests;

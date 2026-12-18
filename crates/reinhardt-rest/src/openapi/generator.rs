@@ -10,13 +10,32 @@ use super::{OpenApiSchema, SchemaError};
 use indexmap::IndexMap;
 use reinhardt_core::endpoint::ResolvedEndpoint;
 use reinhardt_core::openapi_document::{
-	ApiKeyLocation, OpenApiDocument, SecurityScheme as DeclaredSecurityScheme, SecuritySchemeKind,
+	ApiKeyLocation, DocumentServer, DocumentTag, OpenApiDocument,
+	SecurityScheme as DeclaredSecurityScheme, SecuritySchemeKind,
 };
 use std::collections::HashMap;
+use utoipa::openapi::extensions::Extensions;
 use utoipa::openapi::path::PathItemBuilder;
 use utoipa::openapi::security::{
 	ApiKey, ApiKeyValue, Http, HttpAuthScheme, OpenIdConnect, SecurityScheme,
 };
+use utoipa::openapi::server::Server;
+use utoipa::openapi::tag::Tag;
+
+/// The OpenAPI External Documentation object for `url`.
+///
+/// utoipa 5.5's `ExternalDocs` serializes a missing description as `null`,
+/// which the OpenAPI schema rejects because `description` must be a string.
+/// Operations and tags therefore write the object through their extensions
+/// map, which is flattened into the serialized object without a key check.
+/// Use `ExternalDocs` again once utoipa skips a missing description.
+pub(super) fn external_docs_value(url: &str, description: Option<&str>) -> serde_json::Value {
+	let mut value = serde_json::json!({ "url": url });
+	if let Some(description) = description {
+		value["description"] = serde_json::json!(description);
+	}
+	value
+}
 
 /// Schema generator for OpenAPI schemas
 ///
@@ -59,6 +78,8 @@ pub struct SchemaGenerator {
 	require_schemas: bool,
 	security_schemes: Vec<(String, SecurityScheme)>,
 	security_scheme_names: Vec<String>,
+	tags: Vec<DocumentTag>,
+	servers: Vec<DocumentServer>,
 }
 
 impl SchemaGenerator {
@@ -82,6 +103,8 @@ impl SchemaGenerator {
 			require_schemas: false,
 			security_schemes: Vec::new(),
 			security_scheme_names: Vec::new(),
+			tags: Vec::new(),
+			servers: Vec::new(),
 		}
 	}
 
@@ -198,6 +221,9 @@ impl SchemaGenerator {
 
 	/// Apply the document configuration declared on the root router.
 	///
+	/// A title, version, or description declared in the configuration
+	/// replaces the value set before; an undeclared one keeps it.
+	///
 	/// # Example
 	///
 	/// ```rust
@@ -218,6 +244,17 @@ impl SchemaGenerator {
 			.iter()
 			.map(|(name, _)| name.clone())
 			.collect();
+		if let Some(title) = document.declared_title() {
+			self.title = title.to_string();
+		}
+		if let Some(version) = document.declared_version() {
+			self.version = version.to_string();
+		}
+		if let Some(description) = document.declared_description() {
+			self.description = Some(description.to_string());
+		}
+		self.tags = document.tags().to_vec();
+		self.servers = document.servers().to_vec();
 		self
 	}
 
@@ -312,7 +349,18 @@ impl SchemaGenerator {
 			.info(info_builder.build())
 			.components(Some(components));
 
-		let paths = self.build_paths()?;
+		let (paths, used_tags) = self.build_paths()?;
+		let tags = self.document_tags(used_tags);
+		if !tags.is_empty() {
+			builder = builder.tags(Some(tags));
+		}
+		if !self.servers.is_empty() {
+			builder = builder.servers(Some(self.servers.iter().map(|declared| {
+				let mut server = Server::new(&declared.url);
+				server.description = declared.description.clone();
+				server
+			})));
+		}
 		if !paths.is_empty() {
 			let mut paths_builder = utoipa::openapi::PathsBuilder::new();
 			for (path, path_item) in paths {
@@ -324,9 +372,31 @@ impl SchemaGenerator {
 		Ok(builder.build())
 	}
 
-	/// Build the path items of the documented operations.
-	fn build_paths(&self) -> Result<IndexMap<String, PathItemBuilder>, SchemaError> {
+	/// The top-level tags: declared tags in declaration order, then tags
+	/// that operations use without a declaration, in order of first use.
+	fn document_tags(&self, used_tags: Vec<String>) -> Vec<Tag> {
+		let declared = self.tags.iter().map(|declared| {
+			let mut tag = Tag::new(&declared.name);
+			tag.description = declared.description.clone();
+			if let Some(url) = &declared.external_docs_url {
+				tag.extensions
+					.get_or_insert_with(Extensions::default)
+					.insert("externalDocs".to_string(), external_docs_value(url, None));
+			}
+			tag
+		});
+		let undeclared = used_tags
+			.into_iter()
+			.filter(|name| !self.tags.iter().any(|declared| declared.name == *name))
+			.map(Tag::new);
+		declared.chain(undeclared).collect()
+	}
+
+	/// Build the path items of the documented operations, with the tags they
+	/// use in order of first use.
+	fn build_paths(&self) -> Result<(IndexMap<String, PathItemBuilder>, Vec<String>), SchemaError> {
 		let mut paths: IndexMap<String, PathItemBuilder> = IndexMap::new();
+		let mut used_tags: Vec<String> = Vec::new();
 		let mut operation_ids: HashMap<&str, &ResolvedEndpoint> = HashMap::new();
 		let mut missing_schemas = Vec::new();
 
@@ -350,6 +420,11 @@ impl SchemaGenerator {
 			for type_name in inspected.missing_schemas {
 				missing_schemas.push(format!("{}: {type_name}", describe_route(endpoint)));
 			}
+			for tag in inspected.operation.tags.iter().flatten() {
+				if !used_tags.contains(tag) {
+					used_tags.push(tag.clone());
+				}
+			}
 			let path_item = paths.entry(inspected.path).or_default();
 			*path_item = std::mem::take(path_item).operation(inspected.method, inspected.operation);
 		}
@@ -365,7 +440,7 @@ impl SchemaGenerator {
 			);
 		}
 
-		Ok(paths)
+		Ok((paths, used_tags))
 	}
 
 	/// Generate OpenAPI schema as JSON string
@@ -801,6 +876,104 @@ mod tests {
 				function_name: format!("handler_{}", method.to_lowercase()),
 				docs: Some(docs),
 			}
+		}
+
+		static THREADS_TAG: EndpointDocs = EndpointDocs::EMPTY.with_tags(&["Threads"]);
+		static USERS_AND_THREADS_TAGS: EndpointDocs =
+			EndpointDocs::EMPTY.with_tags(&["Users", "Threads", "Audit"]);
+
+		#[rstest]
+		fn declared_metadata_replaces_earlier_values() {
+			// Arrange
+			let generator = SchemaGenerator::new()
+				.title("API Documentation")
+				.version("1.0.0")
+				.description("Auto-generated API documentation")
+				.document(
+					&OpenApiDocument::new()
+						.title("Threads API")
+						.version("2.0.0")
+						.description("Conversation threads")
+						.server("https://api.example.com", "Production")
+						.server("http://localhost:8000", ""),
+				);
+
+			// Act
+			let json = serde_json::to_value(generator.generate().unwrap()).unwrap();
+
+			// Assert
+			assert_eq!(
+				json["info"],
+				serde_json::json!({
+					"title": "Threads API",
+					"version": "2.0.0",
+					"description": "Conversation threads",
+				})
+			);
+			assert_eq!(
+				json["servers"],
+				serde_json::json!([
+					{"url": "https://api.example.com", "description": "Production"},
+					{"url": "http://localhost:8000"},
+				])
+			);
+		}
+
+		#[rstest]
+		fn undeclared_metadata_keeps_earlier_values() {
+			// Arrange
+			let generator = SchemaGenerator::new()
+				.title("API Documentation")
+				.version("1.0.0")
+				.document(&OpenApiDocument::new());
+
+			// Act
+			let json = serde_json::to_value(generator.generate().unwrap()).unwrap();
+
+			// Assert
+			assert_eq!(json["info"]["title"], "API Documentation");
+			assert_eq!(json["info"]["version"], "1.0.0");
+			assert_eq!(json.get("servers"), None);
+			assert_eq!(json.get("tags"), None);
+		}
+
+		#[rstest]
+		fn declared_tags_come_first_and_used_tags_follow() {
+			// Arrange
+			let generator = SchemaGenerator::new()
+				.document(
+					&OpenApiDocument::new()
+						.tag("Threads", "Conversation threads")
+						.tag("Unused", "Declared but unused")
+						.tag_external_docs("Threads", "https://docs.example.com/threads"),
+				)
+				.add_operations([
+					endpoint("GET", "/threads/", Some("thread-list"), &THREADS_TAG),
+					endpoint(
+						"POST",
+						"/users/",
+						Some("user-create"),
+						&USERS_AND_THREADS_TAGS,
+					),
+				]);
+
+			// Act
+			let json = serde_json::to_value(generator.generate().unwrap()).unwrap();
+
+			// Assert
+			assert_eq!(
+				json["tags"],
+				serde_json::json!([
+					{
+						"name": "Threads",
+						"description": "Conversation threads",
+						"externalDocs": {"url": "https://docs.example.com/threads"},
+					},
+					{"name": "Unused", "description": "Declared but unused"},
+					{"name": "Users"},
+					{"name": "Audit"},
+				])
+			);
 		}
 
 		#[rstest]

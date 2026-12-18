@@ -91,8 +91,11 @@ cargo run --bin manage -- generateopenapi --output openapi.json
 cargo run --bin manage -- generateopenapi --format yaml --output openapi.yaml
 ```
 
-`OPENAPI_TITLE`, `OPENAPI_VERSION`, and `OPENAPI_DESCRIPTION` set the document
-information.
+The document information comes from the
+[document configuration](#document-configuration). `OPENAPI_TITLE`,
+`OPENAPI_VERSION`, and `OPENAPI_DESCRIPTION` override it for this command
+only, so release tooling can stamp a generated file, for example with the
+version being released.
 
 ## Request Body Schemas
 
@@ -330,3 +333,32 @@ pub fn routes() -> UnifiedRouter {
 schema. The configuration travels with the router, so `runserver`, a manual
 `OpenApiRouter::wrap`, and `generateopenapi` all apply it. Declaring it on a
 router mounted below the root is a generation error.
+
+The configuration also sets the document metadata:
+
+```rust
+OpenApiDocument::new()
+    .title("Messaging API")
+    .version("2.3.0")
+    .description("Threads and messages")
+    .tag("Threads", "Conversation threads")
+    .tag_external_docs("Threads", "https://docs.example.com/threads")
+    .tag("Messages", "Messages in a thread")
+    .server("https://api.example.com", "Production")
+```
+
+| Method | Document field | When absent |
+|---|---|---|
+| `title` | `info.title` | `API Documentation` |
+| `version` | `info.version` | `1.0.0` |
+| `description` | `info.description` | `Auto-generated API documentation` |
+| `tag` / `tag_external_docs` | `tags` | Only the tags operations use |
+| `server` | `servers` | No `servers` |
+
+Declared tags are listed in declaration order, including tags no operation
+uses. Tags that operations use without a declaration follow, without a
+description.
+
+Servers usually differ per environment. Build the configuration in the routes
+function from the values your settings provide, as with any other router
+configuration.
