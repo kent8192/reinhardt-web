@@ -38,17 +38,18 @@ fn field_codec_error(error: FieldCodecError) -> Error {
 	Error::database_with_source(kind, message, error)
 }
 
+/// Returns whether `primary_key` only marks an instance as not yet inserted.
+///
+/// Models whose primary key uses a zero sentinel store `0` until the database
+/// assigns the real key.
+pub(crate) fn primary_key_is_unset<M: Model>(primary_key: &M::PrimaryKey) -> bool {
+	M::primary_key_uses_zero_sentinel() && primary_key.to_string() == "0"
+}
+
 pub(crate) fn decode_model_row<M: Model>(row: Row) -> reinhardt_core::exception::Result<M> {
 	QueryRow::from_backend_row(row)
 		.deserialize_model::<M>()
 		.map_err(field_codec_error)
-}
-
-fn executor_field_codec_error(error: FieldCodecError) -> crate::backends::error::DatabaseError {
-	crate::backends::error::DatabaseError::new(
-		crate::backends::error::DatabaseErrorKind::Serialization,
-		error.to_string(),
-	)
 }
 
 fn executor_error(error: Error) -> crate::backends::error::DatabaseError {
@@ -969,22 +970,6 @@ impl<M: Model> Manager<M> {
 		}
 	}
 
-	fn executor_backend(executor: &dyn super::connection::TransactionExecutor) -> DatabaseBackend {
-		match executor.backend() {
-			crate::backends::types::DatabaseType::Postgres => DatabaseBackend::Postgres,
-			crate::backends::types::DatabaseType::Mysql => DatabaseBackend::MySql,
-			crate::backends::types::DatabaseType::Sqlite => DatabaseBackend::Sqlite,
-		}
-	}
-
-	fn decode_executor_row(
-		row: crate::backends::types::Row,
-	) -> Result<M, crate::backends::error::DatabaseError> {
-		super::connection::QueryRow::from_backend_row(row)
-			.deserialize_model::<M>()
-			.map_err(executor_field_codec_error)
-	}
-
 	/// Preserve the model-declared primary-key storage type when binding executor queries.
 	fn primary_key_query_value(
 		pk: &M::PrimaryKey,
@@ -1803,106 +1788,6 @@ impl<M: Model> Manager<M> {
 		self.create_with_conn(&mut conn, model).await
 	}
 
-	async fn create_with_executor(
-		&self,
-		executor: &mut dyn super::connection::TransactionExecutor,
-		model: &M,
-	) -> Result<M, crate::backends::error::DatabaseError> {
-		let backend = Self::executor_backend(executor);
-		let obj = model_fields_for_backend(model, backend).map_err(executor_field_codec_error)?;
-		let (sql, values, context) = {
-			let mut stmt =
-				Self::build_insert_statement_from_object(&obj, |field| model.field_is_none(field))
-					.map_err(executor_error)?;
-
-			if backend != DatabaseBackend::MySql {
-				stmt.returning(Self::returning_columns_from_object(&obj));
-			}
-			let context = super::execution::pgvector_context_for_insert(&stmt);
-			let (sql, values) = build_insert_sql_checked(&stmt, backend, executor.is_cockroachdb())
-				.map_err(executor_error)?;
-			(sql, values, context)
-		};
-
-		if backend == DatabaseBackend::MySql {
-			let explicit_primary_key = obj
-				.get(M::primary_key_field())
-				.filter(|value| {
-					!matches!(value, DatabaseValue::Null)
-						&& (!M::primary_key_uses_zero_sentinel()
-							|| !matches!(value, DatabaseValue::I32(0) | DatabaseValue::I64(0)))
-				})
-				.cloned();
-			if explicit_primary_key.is_none() {
-				let reset = Query::select()
-					.expr_as(
-						Func::mysql_last_insert_id(Some(Expr::val(0_i64).into_simple_expr())),
-						Alias::new("generated_id"),
-					)
-					.to_owned();
-				let reset = MySqlQueryBuilder
-					.build_select_checked(&reset)
-					.map_err(|error| executor_error(checked_query_build_error(error)))?;
-				executor
-					.fetch_one_generated(reset, None)
-					.await
-					.map_err(executor_error)?;
-			}
-			executor
-				.execute_generated((sql, values), context)
-				.await
-				.map_err(executor_error)?;
-
-			let primary_key_value = if let Some(primary_key) = explicit_primary_key {
-				database_value_to_query_value(primary_key)
-			} else {
-				let read = Query::select()
-					.expr_as(Func::mysql_last_insert_id(None), Alias::new("generated_id"))
-					.to_owned();
-				let read = MySqlQueryBuilder
-					.build_select_checked(&read)
-					.map_err(|error| executor_error(checked_query_build_error(error)))?;
-				let row = executor
-					.fetch_one_generated(read, None)
-					.await
-					.map_err(executor_error)?;
-				let generated_id = row.get::<i64>("generated_id")?;
-				if generated_id <= 0 {
-					return Err(crate::backends::error::DatabaseError::new(
-						crate::backends::error::DatabaseErrorKind::Unsupported,
-						"MySQL executor inserts without an explicit primary key require an auto-increment integer primary key",
-					));
-				}
-				reinhardt_query::value::Value::BigInt(Some(generated_id))
-			};
-
-			let (select_sql, select_values) = {
-				let mut select = Query::select();
-				select.from(Alias::new(M::table_name()));
-				select.column(ColumnRef::Asterisk);
-				let field_metadata = M::field_metadata();
-				let primary_key_column =
-					Self::field_column(&field_metadata, M::primary_key_field());
-				select.and_where(Expr::col(Alias::new(primary_key_column)).eq(primary_key_value));
-				let (select_sql, select_values) =
-					build_select_sql_checked(&select, backend, executor.is_cockroachdb())
-						.map_err(executor_error)?;
-				(select_sql, select_values)
-			};
-			let row = executor
-				.fetch_one_generated((select_sql, select_values), None)
-				.await
-				.map_err(executor_error)?;
-			return Self::decode_executor_row(row);
-		}
-
-		let row = executor
-			.fetch_one_generated((sql, values), context)
-			.await
-			.map_err(executor_error)?;
-		Self::decode_executor_row(row)
-	}
-
 	/// Insert a model through a caller-owned transaction executor, regardless of
 	/// whether its primary key is already populated.
 	pub async fn insert_with_executor(
@@ -1910,7 +1795,10 @@ impl<M: Model> Manager<M> {
 		executor: &mut dyn super::connection::TransactionExecutor,
 		model: &M,
 	) -> Result<M, crate::backends::error::DatabaseError> {
-		self.create_with_executor(executor, model).await
+		let mut executor = super::write_unit::TransactionExecutorOrm::new(executor);
+		self.create_with_conn(&mut executor, model)
+			.await
+			.map_err(executor_error)
 	}
 
 	/// Save a model through a caller-owned transaction executor.
@@ -1919,11 +1807,13 @@ impl<M: Model> Manager<M> {
 		executor: &mut dyn super::connection::TransactionExecutor,
 		model: &M,
 	) -> Result<M, crate::backends::error::DatabaseError> {
-		if model.primary_key().is_some() {
-			self.update_with_executor(executor, model).await
+		let mut executor = super::write_unit::TransactionExecutorOrm::new(executor);
+		let saved = if model.primary_key().is_some() {
+			self.update_with_conn(&mut executor, model).await
 		} else {
-			self.create_with_executor(executor, model).await
-		}
+			self.create_with_conn(&mut executor, model).await
+		};
+		saved.map_err(executor_error)
 	}
 
 	/// Create a new record through a caller-owned ORM executor.
@@ -1968,7 +1858,103 @@ impl<M: Model> Manager<M> {
 	}
 
 	/// Inserts a record and reports whether a later hydration failure happened after the write.
+	///
+	/// When `M`'s table has write-event listeners, the insert and its
+	/// `before_insert` / `after_insert` listeners run as one write unit. A
+	/// listener failure, or any failure that the write unit undoes, is reported
+	/// as [`CreateWithConnOutcome::FailedBeforeInsert`](super::custom_manager::CreateWithConnOutcome::FailedBeforeInsert)
+	/// unless the insert may already have taken effect.
 	pub async fn create_with_conn_outcome<E>(
+		&self,
+		conn: &mut E,
+		model: &M,
+	) -> super::custom_manager::CreateWithConnOutcome<M>
+	where
+		E: OrmExecutor + ?Sized,
+	{
+		use super::custom_manager::CreateWithConnOutcome;
+		use super::events::{ListenedWrite, WriteEvent, model_values, primary_key_value};
+		use super::write_unit::rollback_after;
+
+		let write = match ListenedWrite::begin(&*conn, M::table_name()) {
+			Ok(Some(write)) => write,
+			Ok(None) => return self.insert_row_outcome(conn, model).await,
+			Err(error) => return CreateWithConnOutcome::FailedBeforeInsert(error),
+		};
+		let prepared = model_values(model).and_then(|values| {
+			let primary_key = match model.primary_key() {
+				Some(primary_key) if !primary_key_is_unset::<M>(&primary_key) => {
+					Some(primary_key_value::<M>(&primary_key)?)
+				}
+				_ => None,
+			};
+			Ok((values, primary_key))
+		});
+		let (values, primary_key) = match prepared {
+			Ok(prepared) => prepared,
+			Err(error) => return CreateWithConnOutcome::FailedBeforeInsert(error),
+		};
+		let mut unit = match conn.begin_write_unit().await {
+			Ok(unit) => unit,
+			Err(error) => return CreateWithConnOutcome::FailedBeforeInsert(error),
+		};
+		if let Err(error) = write
+			.dispatch(
+				WriteEvent::BeforeInsert(&values),
+				primary_key.as_ref(),
+				&mut *unit,
+			)
+			.await
+		{
+			return CreateWithConnOutcome::FailedBeforeInsert(
+				rollback_after(unit, write.table(), error).await,
+			);
+		}
+		let created = match self.insert_row_outcome(&mut *unit, model).await {
+			CreateWithConnOutcome::Created(created) => created,
+			CreateWithConnOutcome::FailedBeforeInsert(error) => {
+				return CreateWithConnOutcome::FailedBeforeInsert(
+					rollback_after(unit, write.table(), error).await,
+				);
+			}
+			CreateWithConnOutcome::FailedAfterInsert(error) => {
+				return CreateWithConnOutcome::FailedAfterInsert(
+					rollback_after(unit, write.table(), error).await,
+				);
+			}
+		};
+		let stored = model_values(&created).and_then(|stored| {
+			let primary_key = created
+				.primary_key()
+				.map(|primary_key| primary_key_value::<M>(&primary_key))
+				.transpose()?;
+			Ok((stored, primary_key))
+		});
+		let after = match stored {
+			Ok((stored, primary_key)) => {
+				write
+					.dispatch(
+						WriteEvent::AfterInsert(&stored),
+						primary_key.as_ref(),
+						&mut *unit,
+					)
+					.await
+			}
+			Err(error) => Err(error),
+		};
+		if let Err(error) = after {
+			return CreateWithConnOutcome::FailedBeforeInsert(
+				rollback_after(unit, write.table(), error).await,
+			);
+		}
+		match unit.commit().await {
+			Ok(()) => CreateWithConnOutcome::Created(created),
+			Err(error) => CreateWithConnOutcome::FailedAfterInsert(error),
+		}
+	}
+
+	/// Runs the insert statements of one record without write events.
+	async fn insert_row_outcome<E>(
 		&self,
 		conn: &mut E,
 		model: &M,
@@ -2387,63 +2373,6 @@ impl<M: Model> Manager<M> {
 		self.update_with_conn(&mut conn, model).await
 	}
 
-	async fn update_with_executor(
-		&self,
-		executor: &mut dyn super::connection::TransactionExecutor,
-		model: &M,
-	) -> Result<M, crate::backends::error::DatabaseError> {
-		model.primary_key().ok_or_else(|| {
-			crate::backends::error::DatabaseError::new(
-				crate::backends::error::DatabaseErrorKind::Query,
-				"Model must have primary key",
-			)
-		})?;
-		let backend = Self::executor_backend(executor);
-		let obj = model_fields_for_backend(model, backend).map_err(executor_field_codec_error)?;
-		let (sql, values, context) = {
-			let stmt = Self::build_update_statement_from_object_with_returning(
-				&obj,
-				backend != DatabaseBackend::MySql,
-			)
-			.map_err(executor_field_codec_error)?;
-			let context = super::execution::pgvector_context_for_update(&stmt);
-			let (sql, values) = build_update_sql_checked(&stmt, backend, executor.is_cockroachdb())
-				.map_err(executor_error)?;
-			(sql, values, context)
-		};
-
-		if backend == DatabaseBackend::MySql {
-			executor
-				.execute_generated((sql, values), context)
-				.await
-				.map_err(executor_error)?;
-			let (select_sql, select_values) = {
-				let mut select = Query::select();
-				select.from(Alias::new(M::table_name()));
-				select.column(ColumnRef::Asterisk);
-				select.cond_where(
-					Self::primary_key_condition_from_object(&obj)
-						.map_err(executor_field_codec_error)?,
-				);
-				let (select_sql, select_values) =
-					build_select_sql_checked(&select, backend, executor.is_cockroachdb())
-						.map_err(executor_error)?;
-				(select_sql, select_values)
-			};
-			let row = executor
-				.fetch_one_generated((select_sql, select_values), None)
-				.await
-				.map_err(executor_error)?;
-			return Self::decode_executor_row(row);
-		}
-
-		let row = executor
-			.fetch_one_generated((sql, values), context)
-			.await
-			.map_err(executor_error)?;
-		Self::decode_executor_row(row)
-	}
-
 	/// Update an existing record through a caller-owned ORM executor.
 	///
 	/// Pass the transaction supplied by [`DatabaseConnection::atomic`] when the
@@ -2475,6 +2404,59 @@ impl<M: Model> Manager<M> {
 		conn: &mut E,
 		model: &M,
 	) -> reinhardt_core::exception::Result<M>
+	where
+		E: OrmExecutor + ?Sized,
+	{
+		use super::events::{ListenedWrite, WriteEvent, model_values, primary_key_value};
+		use super::write_unit::rollback_after;
+
+		let primary_key = model.primary_key().ok_or_else(|| {
+			Error::from(DatabaseError::new(
+				DatabaseErrorKind::Query,
+				"Model must have primary key",
+			))
+		})?;
+		let Some(write) = ListenedWrite::begin(&*conn, M::table_name())? else {
+			return self.update_row(conn, model).await;
+		};
+		let values = model_values(model)?;
+		let primary_key = primary_key_value::<M>(&primary_key)?;
+		let mut unit = conn.begin_write_unit().await?;
+		if let Err(error) = write
+			.dispatch(
+				WriteEvent::BeforeUpdate(&values),
+				Some(&primary_key),
+				&mut *unit,
+			)
+			.await
+		{
+			return Err(rollback_after(unit, write.table(), error).await);
+		}
+		let updated = match self.update_row(&mut *unit, model).await {
+			Ok(updated) => updated,
+			Err(error) => return Err(rollback_after(unit, write.table(), error).await),
+		};
+		let after = match model_values(&updated) {
+			Ok(stored) => {
+				write
+					.dispatch(
+						WriteEvent::AfterUpdate(&stored),
+						Some(&primary_key),
+						&mut *unit,
+					)
+					.await
+			}
+			Err(error) => Err(error),
+		};
+		if let Err(error) = after {
+			return Err(rollback_after(unit, write.table(), error).await);
+		}
+		unit.commit().await?;
+		Ok(updated)
+	}
+
+	/// Runs the update statements of one record without write events.
+	async fn update_row<E>(&self, conn: &mut E, model: &M) -> reinhardt_core::exception::Result<M>
 	where
 		E: OrmExecutor + ?Sized,
 	{
@@ -2539,21 +2521,10 @@ impl<M: Model> Manager<M> {
 		executor: &mut dyn super::connection::TransactionExecutor,
 		pk: M::PrimaryKey,
 	) -> Result<(), crate::backends::error::DatabaseError> {
-		let (sql, values) = {
-			let stmt = Self::build_delete_statement(&pk).map_err(executor_field_codec_error)?;
-			let (sql, values) = build_delete_sql_checked(
-				&stmt,
-				Self::executor_backend(executor),
-				executor.is_cockroachdb(),
-			)
-			.map_err(executor_error)?;
-			(sql, values)
-		};
-		executor
-			.execute_generated((sql, values), None)
+		let mut executor = super::write_unit::TransactionExecutorOrm::new(executor);
+		self.delete_with_conn(&mut executor, pk)
 			.await
-			.map_err(executor_error)?;
-		Ok(())
+			.map_err(executor_error)
 	}
 
 	/// Delete a record through a caller-owned ORM executor.
@@ -2589,18 +2560,61 @@ impl<M: Model> Manager<M> {
 		pk: M::PrimaryKey,
 	) -> reinhardt_core::exception::Result<()>
 	where
-		E: OrmExecutor,
+		E: OrmExecutor + ?Sized,
+	{
+		use super::events::{ListenedWrite, WriteEvent, primary_key_value};
+		use super::write_unit::rollback_after;
+
+		let Some(write) = ListenedWrite::begin(&*conn, M::table_name())? else {
+			self.delete_row(conn, &pk).await?;
+			return Ok(());
+		};
+		let primary_key = primary_key_value::<M>(&pk)?;
+		let mut unit = conn.begin_write_unit().await?;
+		if let Err(error) = write
+			.dispatch(WriteEvent::BeforeDelete, Some(&primary_key), &mut *unit)
+			.await
+		{
+			return Err(rollback_after(unit, write.table(), error).await);
+		}
+		let deleted = match self.delete_row(&mut *unit, &pk).await {
+			Ok(deleted) => deleted,
+			Err(error) => return Err(rollback_after(unit, write.table(), error).await),
+		};
+		// Deleting a missing row is not an error, but nothing was written, so
+		// no after event is sent.
+		if deleted > 0
+			&& let Err(error) = write
+				.dispatch(WriteEvent::AfterDelete, Some(&primary_key), &mut *unit)
+				.await
+		{
+			return Err(rollback_after(unit, write.table(), error).await);
+		}
+		unit.commit().await
+	}
+
+	/// Runs the delete statement of one record without write events and
+	/// returns the number of deleted rows.
+	async fn delete_row<E>(
+		&self,
+		conn: &mut E,
+		pk: &M::PrimaryKey,
+	) -> reinhardt_core::exception::Result<u64>
+	where
+		E: OrmExecutor + ?Sized,
 	{
 		let (sql, values) = {
-			let stmt = Self::build_delete_statement(&pk).map_err(field_codec_error)?;
+			let stmt = Self::build_delete_statement(pk).map_err(field_codec_error)?;
 
 			let (sql, values) =
 				build_delete_sql_checked(&stmt, conn.backend(), conn.is_cockroachdb())?;
 			(sql, values)
 		};
 
-		conn.execute_generated((sql, values), None).await?;
-		Ok(())
+		Ok(conn
+			.execute_generated((sql, values), None)
+			.await?
+			.rows_affected)
 	}
 
 	/// Count records using reinhardt-query
@@ -3421,6 +3435,20 @@ mod tests {
 	#[cfg(feature = "pgvector")]
 	#[async_trait::async_trait]
 	impl crate::orm::OrmExecutor for VectorManagerOrmExecutor {
+		fn event_scope(&self) -> Option<crate::orm::events::EventScope> {
+			None
+		}
+
+		async fn begin_write_unit(
+			&mut self,
+		) -> reinhardt_core::exception::Result<Box<dyn crate::orm::write_unit::WriteUnit + '_>> {
+			Err(reinhardt_core::exception::DatabaseError::new(
+				reinhardt_core::exception::DatabaseErrorKind::Unsupported,
+				"test executor does not open write units",
+			)
+			.into())
+		}
+
 		fn backend(&self) -> DatabaseBackend {
 			self.backend
 		}

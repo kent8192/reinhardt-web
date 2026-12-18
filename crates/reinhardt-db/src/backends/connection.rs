@@ -1196,16 +1196,16 @@ impl DatabaseConnection {
 		self.open_transaction(inner, true).await
 	}
 
-	/// Begins a transaction that exposes this connection's event hooks but does
-	/// not report its lifecycle to them.
+	/// Begins a write-intent transaction that exposes this connection's event
+	/// hooks but does not report its lifecycle to them.
 	///
 	/// The ORM uses this for the transaction it opens around a single write and
 	/// its listeners, which is not a transaction the application opened.
 	#[cfg(feature = "orm")]
-	pub(crate) async fn begin_unreported(
+	pub(crate) async fn begin_write_unreported(
 		&self,
 	) -> Result<Box<dyn super::types::TransactionExecutor>> {
-		let inner = self.backend.begin().await?;
+		let inner = self.backend.begin_write().await?;
 		self.open_transaction(inner, false).await
 	}
 

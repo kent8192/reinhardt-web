@@ -702,12 +702,15 @@ pub trait Model: Serialize + for<'de> Deserialize<'de> + Send + Sync + Clone {
 		Self::Objects::default()
 	}
 
-	/// Save the model instance to the database with event dispatching
+	/// Save the model instance to the database.
 	///
-	/// If the primary key is None, performs an INSERT and dispatches before_insert/after_insert events.
-	/// If the primary key is Some, performs an UPDATE and dispatches before_update/after_update events.
-	///
-	/// Event listeners can veto the operation by returning `EventResult::Veto`.
+	/// If the primary key is unset, performs an INSERT; otherwise performs an
+	/// UPDATE. The write goes through [`Self::objects`], so the manager's
+	/// [`before_save`](super::custom_manager::CustomManager::before_save) hook
+	/// runs first, followed by the `before_insert` / `before_update` and
+	/// `after_insert` / `after_update` write events of the connection's
+	/// [`OrmEventRegistry`](super::events::OrmEventRegistry). A write-event
+	/// listener can veto the write from its before event.
 	///
 	/// # Examples
 	///
@@ -761,6 +764,10 @@ pub trait Model: Serialize + for<'de> Deserialize<'de> + Send + Sync + Clone {
 	}
 
 	/// Save the model instance through a caller-owned ORM executor.
+	///
+	/// Inserts when the primary key is unset and updates otherwise, through
+	/// [`Self::objects`] so the model's manager hooks run before the write
+	/// events.
 	fn save_with_conn<'a, E>(
 		&'a mut self,
 		conn: &'a mut E,
@@ -770,98 +777,27 @@ pub trait Model: Serialize + for<'de> Deserialize<'de> + Send + Sync + Clone {
 		E: super::connection::OrmExecutor + 'a,
 	{
 		async move {
-			use super::events::{EventResult, get_active_registry};
+			use super::custom_manager::CustomManager;
 
-			let registry = get_active_registry();
-			let manager = super::Manager::<Self>::new();
-
-			let json = serde_json::to_value(&*self).map_err(|error| {
-				Error::from(DatabaseError::new(
-					DatabaseErrorKind::Serialization,
-					error.to_string(),
-				))
-			})?;
-
-			let uses_zero_sentinel_primary_key = Self::primary_key_uses_zero_sentinel()
-				&& json
-					.as_object()
-					.and_then(|fields| fields.get(Self::primary_key_field()))
-					.is_some_and(|value| value.as_i64() == Some(0) || value.as_u64() == Some(0));
-
-			if self.primary_key().is_none() || uses_zero_sentinel_primary_key {
-				// INSERT: new record
-				let instance_id = format!("{}-new-{}", Self::table_name(), uuid::Uuid::now_v7());
-
-				// Dispatch before_insert event if registry is active
-				if let Some(ref reg) = registry {
-					let result = reg
-						.dispatch_before_insert(Self::table_name(), &instance_id, &json)
-						.await;
-					if result == EventResult::Veto {
-						return Err(DatabaseError::new(
-							DatabaseErrorKind::Query,
-							"Insert operation vetoed by event listener",
-						)
-						.into());
-					}
-				}
-
-				// Perform the INSERT
-				let created = manager.create_with_conn(conn, self).await?;
-				*self = created;
-
-				// Dispatch after_insert event if registry is active
-				if let Some(ref reg) = registry {
-					let final_id = format!(
-						"{}-{}",
-						Self::table_name(),
-						self.primary_key()
-							.map(|pk| pk.to_string())
-							.unwrap_or_default()
-					);
-					reg.dispatch_after_insert(Self::table_name(), &final_id)
-						.await;
-				}
+			let manager = Self::objects();
+			let is_insert = match self.primary_key() {
+				None => true,
+				Some(primary_key) => super::manager::primary_key_is_unset::<Self>(&primary_key),
+			};
+			let saved = if is_insert {
+				manager.create_with_conn(conn, &*self).await?
 			} else {
-				// UPDATE: existing record
-				let instance_id = format!(
-					"{}-{}",
-					Self::table_name(),
-					self.primary_key()
-						.map(|pk| pk.to_string())
-						.unwrap_or_default()
-				);
-
-				// Dispatch before_update event if registry is active
-				if let Some(ref reg) = registry {
-					let result = reg
-						.dispatch_before_update(Self::table_name(), &instance_id, &json)
-						.await;
-					if result == EventResult::Veto {
-						return Err(DatabaseError::new(
-							DatabaseErrorKind::Query,
-							"Update operation vetoed by event listener",
-						)
-						.into());
-					}
-				}
-
-				// Perform the UPDATE
-				let updated = manager.update_with_conn(conn, self).await?;
-				*self = updated;
-
-				// Dispatch after_update event if registry is active
-				if let Some(ref reg) = registry {
-					reg.dispatch_after_update(Self::table_name(), &instance_id)
-						.await;
-				}
-			}
-
+				manager.update_with_conn(conn, &*self).await?
+			};
+			*self = saved;
 			Ok(())
 		}
 	}
 
 	/// Save this model through a caller-owned transaction executor.
+	///
+	/// Inserts when the primary key is `None` and updates otherwise, through
+	/// [`Self::objects`].
 	fn save_with_executor(
 		&mut self,
 		executor: &mut dyn super::connection::TransactionExecutor,
@@ -870,66 +806,16 @@ pub trait Model: Serialize + for<'de> Deserialize<'de> + Send + Sync + Clone {
 		Self: Sized,
 	{
 		async move {
-			use super::events::{EventResult, get_active_registry};
+			use super::custom_manager::CustomManager;
 
-			let registry = get_active_registry();
-			let manager = super::Manager::<Self>::new();
-			let json = serde_json::to_value(&*self).map_err(|error| {
-				DatabaseError::new(DatabaseErrorKind::Serialization, error.to_string())
-			})?;
-			let is_insert = self.primary_key().is_none();
-			let instance_id = if is_insert {
-				format!("{}-new-{}", Self::table_name(), uuid::Uuid::now_v7())
+			let manager = Self::objects();
+			let mut executor = super::write_unit::TransactionExecutorOrm::new(executor);
+			let saved = if self.primary_key().is_none() {
+				manager.create_with_conn(&mut executor, &*self).await
 			} else {
-				format!(
-					"{}-{}",
-					Self::table_name(),
-					self.primary_key()
-						.map(|pk| pk.to_string())
-						.unwrap_or_default()
-				)
+				manager.update_with_conn(&mut executor, &*self).await
 			};
-
-			if let Some(ref registry) = registry {
-				let result = if is_insert {
-					registry
-						.dispatch_before_insert(Self::table_name(), &instance_id, &json)
-						.await
-				} else {
-					registry
-						.dispatch_before_update(Self::table_name(), &instance_id, &json)
-						.await
-				};
-				if result == EventResult::Veto {
-					let operation = if is_insert { "Insert" } else { "Update" };
-					return Err(crate::backends::error::DatabaseError::new(
-						crate::backends::error::DatabaseErrorKind::Query,
-						format!("{operation} operation vetoed by event listener"),
-					));
-				}
-			}
-
-			*self = manager.save_with_executor(executor, self).await?;
-
-			if let Some(ref registry) = registry {
-				if is_insert {
-					let final_id = format!(
-						"{}-{}",
-						Self::table_name(),
-						self.primary_key()
-							.map(|pk| pk.to_string())
-							.unwrap_or_default()
-					);
-					registry
-						.dispatch_after_insert(Self::table_name(), &final_id)
-						.await;
-				} else {
-					registry
-						.dispatch_after_update(Self::table_name(), &instance_id)
-						.await;
-				}
-			}
-
+			*self = saved.map_err(crate::backends::error::into_database_error)?;
 			Ok(())
 		}
 	}
@@ -947,50 +833,26 @@ pub trait Model: Serialize + for<'de> Deserialize<'de> + Send + Sync + Clone {
 		Self: Sized,
 	{
 		async move {
-			use super::events::{EventResult, get_active_registry};
+			use super::custom_manager::CustomManager;
 
-			let registry = get_active_registry();
-			let manager = super::Manager::<Self>::new();
-			let json = serde_json::to_value(&*self).map_err(|error| {
-				DatabaseError::new(DatabaseErrorKind::Serialization, error.to_string())
-			})?;
-			let instance_id = format!("{}-new-{}", Self::table_name(), uuid::Uuid::now_v7());
-
-			if let Some(ref registry) = registry {
-				let result = registry
-					.dispatch_before_insert(Self::table_name(), &instance_id, &json)
-					.await;
-				if result == EventResult::Veto {
-					return Err(crate::backends::error::DatabaseError::new(
-						crate::backends::error::DatabaseErrorKind::Query,
-						"Insert operation vetoed by event listener",
-					));
-				}
-			}
-
-			*self = manager.insert_with_executor(executor, self).await?;
-
-			if let Some(ref registry) = registry {
-				let final_id = format!(
-					"{}-{}",
-					Self::table_name(),
-					self.primary_key()
-						.map(|pk| pk.to_string())
-						.unwrap_or_default()
-				);
-				registry
-					.dispatch_after_insert(Self::table_name(), &final_id)
-					.await;
-			}
-
+			let mut executor = super::write_unit::TransactionExecutorOrm::new(executor);
+			let created = Self::objects()
+				.create_with_conn(&mut executor, &*self)
+				.await
+				.map_err(crate::backends::error::into_database_error)?;
+			*self = created;
 			Ok(())
 		}
 	}
 
-	/// Delete the model instance from the database with event dispatching
+	/// Delete the model instance from the database.
 	///
-	/// Dispatches before_delete/after_delete events. Event listeners can veto
-	/// the operation by returning `EventResult::Veto`.
+	/// The delete goes through [`Self::objects`], so the manager's
+	/// [`before_delete`](super::custom_manager::CustomManager::before_delete)
+	/// hook runs first, followed by the `before_delete` and `after_delete`
+	/// write events. A write-event listener can veto the delete from its
+	/// before event. Deleting a row that does not exist succeeds and emits no
+	/// `after_delete` event.
 	///
 	/// # Examples
 	///
@@ -1040,6 +902,9 @@ pub trait Model: Serialize + for<'de> Deserialize<'de> + Send + Sync + Clone {
 	}
 
 	/// Delete the model instance through a caller-owned ORM executor.
+	///
+	/// Deletes through [`Self::objects`] so the model's manager hook runs
+	/// before the write events.
 	fn delete_with_conn<'a, E>(
 		&'a self,
 		conn: &'a mut E,
@@ -1049,7 +914,7 @@ pub trait Model: Serialize + for<'de> Deserialize<'de> + Send + Sync + Clone {
 		E: super::connection::OrmExecutor + 'a,
 	{
 		async move {
-			use super::events::{EventResult, get_active_registry};
+			use super::custom_manager::CustomManager;
 
 			let pk = self.primary_key().ok_or_else(|| {
 				Error::from(DatabaseError::new(
@@ -1057,36 +922,7 @@ pub trait Model: Serialize + for<'de> Deserialize<'de> + Send + Sync + Clone {
 					"Cannot delete model without primary key",
 				))
 			})?;
-
-			let manager = super::Manager::<Self>::new();
-
-			let instance_id = format!("{}-{}", Self::table_name(), pk);
-
-			// Dispatch before_delete event if registry is available
-			if let Some(registry) = get_active_registry() {
-				let result = registry
-					.dispatch_before_delete(Self::table_name(), &instance_id)
-					.await;
-				if result == EventResult::Veto {
-					return Err(DatabaseError::new(
-						DatabaseErrorKind::Query,
-						"Delete operation vetoed by event listener",
-					)
-					.into());
-				}
-			}
-
-			// Perform the DELETE
-			manager.delete_with_conn(conn, pk.clone()).await?;
-
-			// Dispatch after_delete event if registry is available
-			if let Some(registry) = get_active_registry() {
-				registry
-					.dispatch_after_delete(Self::table_name(), &instance_id)
-					.await;
-			}
-
-			Ok(())
+			Self::objects().delete_with_conn(conn, pk).await
 		}
 	}
 
@@ -1099,7 +935,7 @@ pub trait Model: Serialize + for<'de> Deserialize<'de> + Send + Sync + Clone {
 		Self: Sized,
 	{
 		async move {
-			use super::events::{EventResult, get_active_registry};
+			use super::custom_manager::CustomManager;
 
 			let pk = self.primary_key().ok_or_else(|| {
 				crate::backends::error::DatabaseError::new(
@@ -1107,31 +943,11 @@ pub trait Model: Serialize + for<'de> Deserialize<'de> + Send + Sync + Clone {
 					"Cannot delete model without primary key",
 				)
 			})?;
-			let instance_id = format!("{}-{}", Self::table_name(), pk);
-
-			if let Some(registry) = get_active_registry() {
-				let result = registry
-					.dispatch_before_delete(Self::table_name(), &instance_id)
-					.await;
-				if result == EventResult::Veto {
-					return Err(crate::backends::error::DatabaseError::new(
-						crate::backends::error::DatabaseErrorKind::Query,
-						"Delete operation vetoed by event listener",
-					));
-				}
-			}
-
-			super::Manager::<Self>::new()
-				.delete_with_executor(executor, pk)
-				.await?;
-
-			if let Some(registry) = get_active_registry() {
-				registry
-					.dispatch_after_delete(Self::table_name(), &instance_id)
-					.await;
-			}
-
-			Ok(())
+			let mut executor = super::write_unit::TransactionExecutorOrm::new(executor);
+			Self::objects()
+				.delete_with_conn(&mut executor, pk)
+				.await
+				.map_err(crate::backends::error::into_database_error)
 		}
 	}
 }

@@ -31,8 +31,11 @@
 //! - [`CustomManager::before_delete`] — invoked before `delete`
 //! - [`CustomManager::before_bulk_update`] — invoked before `bulk_update`
 //!
-//! Returning `Err(_)` from any hook vetoes the operation, mirroring the event
-//! veto behavior already present on `Model::save`/`Model::delete`.
+//! Returning `Err(_)` from a hook refuses the operation before any write event
+//! is dispatched. Every single-instance write made through `Model::save`,
+//! `Model::delete`, `QuerySet::create`, or a `Session` flush goes through the
+//! model's manager, so these hooks run for all of them, in the order manager
+//! hook, `before_*` write event, SQL, `after_*` write event.
 //!
 //! # Quick Start
 //!
@@ -220,9 +223,9 @@ pub enum CreateWithConnOutcome<M> {
 ///
 /// # Hooks
 ///
-/// Hook methods allow custom implementations to validate, mutate, or veto
-/// operations before they reach the database. The default implementations are
-/// no-ops returning `Ok(())`.
+/// Hook methods allow custom implementations to validate, mutate, or refuse
+/// operations before they reach the database and before any write event is
+/// dispatched. The default implementations are no-ops returning `Ok(())`.
 ///
 /// # Bounds
 ///
@@ -766,8 +769,8 @@ pub trait CustomManager: Sized + Send + Sync {
 	// Hooks — default to no-op
 	// =========================================================================
 
-	/// Hook invoked before a `create` or `update`. Returning `Err(_)` vetoes
-	/// the write.
+	/// Hook invoked before a `create` or `update`. Returning `Err(_)` refuses
+	/// the write before its `before_*` write event is dispatched.
 	fn before_save(&self, _model: &mut Self::Model) -> reinhardt_core::exception::Result<()> {
 		Ok(())
 	}
@@ -792,14 +795,16 @@ pub trait CustomManager: Sized + Send + Sync {
 		Ok(())
 	}
 
-	/// Hook invoked before a `delete`. Returning `Err(_)` vetoes the delete.
+	/// Hook invoked before a `delete`. Returning `Err(_)` refuses the delete
+	/// before its `before_delete` write event is dispatched.
 	fn before_delete(&self, _model: &Self::Model) -> reinhardt_core::exception::Result<()> {
 		Ok(())
 	}
 
-	/// Hook invoked before a `bulk_update`. Returning `Err(_)` vetoes the
+	/// Hook invoked before a `bulk_update`. Returning `Err(_)` refuses the
 	/// entire batch; mutating `models` in place lets implementations rewrite
-	/// records before the update is built.
+	/// records before the update is built. A bulk update is a set write and
+	/// emits no write events.
 	fn before_bulk_update(
 		&self,
 		_models: &mut [Self::Model],
@@ -822,6 +827,20 @@ impl<M: Model> CustomManager for Manager<M> {
 		Manager::new()
 	}
 
+	// The default manager's hooks do nothing, so its writes skip the model
+	// clone and the delete pre-read that the hook-running defaults need.
+
+	fn create_with_conn<'a, E>(
+		&'a self,
+		conn: &'a mut E,
+		model: &'a Self::Model,
+	) -> impl Future<Output = reinhardt_core::exception::Result<Self::Model>> + Send + 'a
+	where
+		E: OrmExecutor + ?Sized + 'a,
+	{
+		Manager::create_with_conn(self, conn, model)
+	}
+
 	fn create_with_conn_outcome<'a, E>(
 		&'a self,
 		conn: &'a mut E,
@@ -831,6 +850,28 @@ impl<M: Model> CustomManager for Manager<M> {
 		E: OrmExecutor + ?Sized + 'a,
 	{
 		Manager::create_with_conn_outcome(self, conn, model)
+	}
+
+	fn update_with_conn<'a, E>(
+		&'a self,
+		conn: &'a mut E,
+		model: &'a Self::Model,
+	) -> impl Future<Output = reinhardt_core::exception::Result<Self::Model>> + Send + 'a
+	where
+		E: OrmExecutor + ?Sized + 'a,
+	{
+		Manager::update_with_conn(self, conn, model)
+	}
+
+	fn delete_with_conn<'a, E>(
+		&'a self,
+		conn: &'a mut E,
+		pk: <Self::Model as Model>::PrimaryKey,
+	) -> impl Future<Output = reinhardt_core::exception::Result<()>> + Send + 'a
+	where
+		E: OrmExecutor + 'a,
+	{
+		Manager::delete_with_conn(self, conn, pk)
 	}
 }
 

@@ -655,6 +655,9 @@ pub struct AtomicTransaction {
 	outcome: AtomicTransactionOutcome,
 	savepoint_outcomes: Vec<AtomicTransactionOutcome>,
 	poisoned: Arc<AtomicBool>,
+	/// How many write units enclose this transaction's writes. Zero for a
+	/// transaction the application opened.
+	event_depth: usize,
 }
 
 impl AtomicTransaction {
@@ -670,12 +673,24 @@ impl AtomicTransaction {
 			outcome: AtomicTransactionOutcome::pending(),
 			savepoint_outcomes: Vec::new(),
 			poisoned: Arc::new(AtomicBool::new(false)),
+			event_depth: 0,
 		}
 	}
 
 	pub(crate) fn new_write(executor: Box<dyn TransactionExecutor>) -> Self {
 		let mut transaction = Self::new(executor);
 		transaction.write_intent = true;
+		transaction
+	}
+
+	/// Wraps the transaction the ORM opened around one write and its
+	/// listeners, nested `event_depth` write units deep.
+	pub(crate) fn new_write_unit(
+		executor: Box<dyn TransactionExecutor>,
+		event_depth: usize,
+	) -> Self {
+		let mut transaction = Self::new_write(executor);
+		transaction.event_depth = event_depth;
 		transaction
 	}
 
@@ -956,7 +971,85 @@ impl Drop for AtomicTransaction {
 }
 
 #[async_trait::async_trait]
+impl super::write_unit::SavepointHost for AtomicTransaction {
+	fn next_write_unit_savepoint(&mut self) -> reinhardt_core::exception::Result<String> {
+		self.next_savepoint_name()
+	}
+
+	async fn create_savepoint(&mut self, name: &str) -> reinhardt_core::exception::Result<()> {
+		self.executor_mut()?.savepoint(name).await
+	}
+
+	async fn keep_savepoint(&mut self, name: &str) -> reinhardt_core::exception::Result<()> {
+		self.executor_mut()?.release_savepoint(name).await
+	}
+
+	async fn discard_savepoint(&mut self, name: &str) -> reinhardt_core::exception::Result<()> {
+		let (rollback_result, release_result) = self.cleanup_savepoint(name).await;
+		rollback_result.and(release_result)
+	}
+
+	fn poison(&mut self) {
+		self.poisoned.store(true, Ordering::Release);
+	}
+}
+
+/// The transaction the ORM opens around one write and its listeners when the
+/// caller has none.
+#[async_trait::async_trait]
+impl super::write_unit::WriteUnit for AtomicTransaction {
+	async fn commit(mut self: Box<Self>) -> reinhardt_core::exception::Result<()> {
+		if self.poisoned.load(Ordering::Acquire) {
+			// A nested unit was dropped unfinished; never commit its partial work.
+			return self
+				.rollback_cancelled_scope::<(), reinhardt_core::exception::Error>()
+				.await;
+		}
+		match AtomicTransaction::commit(&mut self).await {
+			Ok(()) => {
+				self.outcome.set_committed();
+				Ok(())
+			}
+			Err(error) => {
+				self.outcome.set_unknown();
+				Err(error)
+			}
+		}
+	}
+
+	async fn rollback(mut self: Box<Self>) -> reinhardt_core::exception::Result<()> {
+		match AtomicTransaction::rollback(&mut self).await {
+			Ok(()) => {
+				self.outcome.set_rolled_back();
+				Ok(())
+			}
+			Err(error) => {
+				self.outcome.set_unknown();
+				Err(error)
+			}
+		}
+	}
+}
+
+#[async_trait::async_trait]
 impl OrmExecutor for AtomicTransaction {
+	fn event_scope(&self) -> Option<super::events::EventScope> {
+		super::events::EventScope::from_hooks(
+			self.executor_ref()
+				.and_then(|executor| executor.event_hooks()),
+			self.event_depth,
+		)
+	}
+
+	async fn begin_write_unit(
+		&mut self,
+	) -> reinhardt_core::exception::Result<Box<dyn super::write_unit::WriteUnit + '_>> {
+		let scope = self.event_scope().map(|scope| scope.nested());
+		Ok(Box::new(
+			super::write_unit::SavepointWriteUnit::begin(self, scope).await?,
+		))
+	}
+
 	async fn execute_generated(
 		&mut self,
 		built: (String, reinhardt_query::Values),

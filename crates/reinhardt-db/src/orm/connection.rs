@@ -11,7 +11,9 @@ use std::sync::Arc;
 use reinhardt_core::exception::{DatabaseError, DatabaseErrorKind, Result};
 
 use super::connection_registry::{self, ConnectionSlot, Generation, RegisteredConnection};
+use super::events::{EventScope, OrmEventRegistry};
 use super::transaction::AtomicTransaction;
+use super::write_unit::WriteUnit;
 
 /// Re-export backends types
 pub use crate::backends::connection::DatabaseConnection as BackendsConnection;
@@ -407,6 +409,22 @@ pub trait OrmExecutor: Send {
 	/// Returns the backend used to generate SQL for this executor.
 	fn backend(&self) -> DatabaseBackend;
 
+	/// Returns the event registry this executor's writes dispatch to.
+	///
+	/// Executors backed by a registered connection return its registry. A
+	/// wrapping executor must forward its inner executor's scope; returning
+	/// `None` means no write event, relation change event, or flush event is
+	/// ever dispatched for work done through this executor.
+	fn event_scope(&self) -> Option<super::events::EventScope>;
+
+	/// Opens a write unit for one single-instance write and its listeners.
+	///
+	/// A pool-backed connection opens a transaction that reports no
+	/// transaction events; an executor inside a transaction opens a savepoint.
+	/// The ORM calls this only for tables with write-event or relation-change
+	/// listeners. A wrapping executor must forward it to its inner executor.
+	async fn begin_write_unit(&mut self) -> Result<Box<dyn super::write_unit::WriteUnit + '_>>;
+
 	/// Returns whether contextual pgvector error hints are supported.
 	fn supports_pgvector_error_hints(&self) -> bool {
 		false
@@ -682,6 +700,32 @@ impl DatabaseConnection {
 		Ok(connection_registry::resolve(self.slot, self.generation)?)
 	}
 
+	/// Returns the event registry of this connection.
+	///
+	/// Every registered connection has one registry, created when the
+	/// connection is registered. Listeners registered on it observe all work
+	/// done through this connection, its transactions, and the sessions built
+	/// on it.
+	///
+	/// # Errors
+	///
+	/// Returns `DatabaseErrorKind::ConnectionHandleExpired` when the lease that
+	/// registered the connection has been dropped.
+	pub fn event_registry(&self) -> Result<OrmEventRegistry> {
+		let owner = self.resolve()?;
+		owner
+			.event_hooks()
+			.cloned()
+			.and_then(OrmEventRegistry::from_hooks)
+			.ok_or_else(|| {
+				DatabaseError::new(
+					DatabaseErrorKind::Configuration,
+					"The connection was registered without an ORM event registry",
+				)
+				.into()
+			})
+	}
+
 	/// Performs the backend operation.
 	pub fn backend(&self) -> DatabaseBackend {
 		self.backend
@@ -791,6 +835,18 @@ impl DatabaseConnection {
 
 #[async_trait]
 impl OrmExecutor for DatabaseConnection {
+	fn event_scope(&self) -> Option<EventScope> {
+		let owner = self.resolve().ok()?;
+		EventScope::from_hooks(owner.event_hooks().cloned(), 0)
+	}
+
+	async fn begin_write_unit(&mut self) -> Result<Box<dyn WriteUnit + '_>> {
+		let owner = self.resolve()?;
+		let executor = owner.begin_write_unreported().await?;
+		// The unit is nested one level inside this connection's scope.
+		Ok(Box::new(AtomicTransaction::new_write_unit(executor, 1)))
+	}
+
 	async fn execute_generated(
 		&mut self,
 		built: (String, reinhardt_query::Values),
