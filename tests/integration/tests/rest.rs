@@ -17,6 +17,7 @@ mod rest {
 	mod openapi_router_integration;
 	mod openapi_schema_generation_integration;
 	mod openapi_security_tests;
+	mod openapi_viewset_operations_tests;
 	mod ordering_field_tests;
 	mod query_filter_tests;
 	mod schema_integration_tests;

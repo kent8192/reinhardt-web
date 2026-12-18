@@ -3243,8 +3243,6 @@ fn documented_topology_lists_only_mounted_endpoint_operations() {
 		.endpoint(|| ProtectedEndpoint)
 		.handler_for_method("/raw", Method::GET, MethodRouteHandler("raw"))
 		.view("/class", ContractClassView);
-	#[cfg(feature = "viewsets")]
-	let api = api.viewset("contracts", ContractViewSet);
 	let router = ServerRouter::new().mount("/api/", api);
 
 	// Act
@@ -3274,6 +3272,132 @@ fn documented_topology_lists_only_mounted_endpoint_operations() {
 	assert_eq!(
 		topology.operations[0].guard_description.as_deref(),
 		Some("role=admin")
+	);
+}
+
+#[cfg(feature = "viewsets")]
+#[rstest]
+fn documented_topology_lists_mounted_viewset_actions() {
+	// Arrange
+	let api = ServerRouter::new()
+		.with_namespace("api")
+		.viewset("contracts", ContractViewSet);
+	let router = ServerRouter::new().mount("/api/", api);
+
+	// Act
+	let topology = router.documented_topology().unwrap();
+
+	// Assert
+	let operations: Vec<_> = topology
+		.operations
+		.iter()
+		.map(|operation| {
+			(
+				operation.method.as_str(),
+				operation.resolved_path.as_str(),
+				operation.name.as_deref(),
+				operation.handler_identity.as_str(),
+				operation.function_name.as_str(),
+				operation.docs.map(|docs| docs.status_code),
+			)
+		})
+		.collect();
+	assert_eq!(
+		operations,
+		vec![
+			(
+				"GET",
+				"/api/contracts/",
+				Some("api:contracts-list"),
+				"viewset:contracts::list",
+				"list",
+				Some(200)
+			),
+			(
+				"POST",
+				"/api/contracts/",
+				Some("api:contracts-create"),
+				"viewset:contracts::create",
+				"create",
+				Some(201)
+			),
+			(
+				"GET",
+				"/api/contracts/{id}/",
+				Some("api:contracts-retrieve"),
+				"viewset:contracts::retrieve",
+				"retrieve",
+				Some(200)
+			),
+			(
+				"PUT",
+				"/api/contracts/{id}/",
+				Some("api:contracts-update"),
+				"viewset:contracts::update",
+				"update",
+				Some(200)
+			),
+			(
+				"DELETE",
+				"/api/contracts/{id}/",
+				Some("api:contracts-destroy"),
+				"viewset:contracts::destroy",
+				"destroy",
+				Some(204)
+			),
+		]
+	);
+	assert!(topology.operations.iter().all(|operation| {
+		operation.auth_protection == reinhardt_core::endpoint::AuthProtection::Public
+			&& operation.module_path.ends_with("tests::ContractViewSet")
+	}));
+	let create_docs = topology.operations[1].docs.unwrap();
+	assert_eq!(
+		create_docs.request_body.map(|body| body.content_type),
+		Some("application/json")
+	);
+	assert_eq!(
+		create_docs
+			.responses
+			.iter()
+			.map(|response| response.status)
+			.collect::<Vec<_>>(),
+		vec!["400"]
+	);
+}
+
+#[cfg(feature = "viewsets")]
+#[rstest]
+fn documented_topology_follows_viewset_authentication() {
+	// Arrange
+	let router = ServerRouter::new().viewset("/permission-only", PermissionOnlyViewSet);
+
+	// Act
+	let topology = router.documented_topology().unwrap();
+
+	// Assert
+	assert_eq!(topology.operations.len(), 5);
+	assert!(topology.operations.iter().all(|operation| {
+		operation.auth_protection == reinhardt_core::endpoint::AuthProtection::None
+	}));
+}
+
+#[cfg(feature = "viewsets")]
+#[rstest]
+fn documented_topology_omits_unmounted_viewsets() {
+	// Arrange
+	let _unmounted = ServerRouter::new().viewset("contracts", ContractViewSet);
+	let router = ServerRouter::new().endpoint(|| ProtectedEndpoint);
+
+	// Act
+	let topology = router.documented_topology().unwrap();
+
+	// Assert
+	assert!(
+		topology
+			.operations
+			.iter()
+			.all(|operation| !operation.handler_identity.starts_with("viewset:"))
 	);
 }
 
