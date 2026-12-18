@@ -265,6 +265,8 @@ pub use vector::{MAX_DENSE_VECTOR_DIMENSIONS, Vector, VectorError};
 pub use paste;
 
 // Core exports - always available
+#[cfg(feature = "postgres")]
+pub use crate::backends::advisory_lock::AdvisoryLockGuard;
 pub use crate::backends::advisory_lock::{
 	AdvisoryKey, AdvisoryLockExt, AdvisoryLockMode, AdvisoryNamespace,
 };

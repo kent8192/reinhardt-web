@@ -385,7 +385,7 @@ impl Error {
 	/// - `MethodNotAllowed`: 405 (Method Not Allowed)
 	/// - `Conflict`: 409 (Conflict)
 	/// - database constraint errors: 400 or 409 depending on classification
-	/// - database connection and timeout errors: 503 (Service Unavailable)
+	/// - database connection, timeout and lost advisory lock errors: 503 (Service Unavailable)
 	/// - all other `Database` errors, `Internal`, `ImproperlyConfigured`: 500 (Internal Server Error)
 	///
 	/// # Examples
@@ -422,7 +422,9 @@ impl Error {
 						409
 					}
 					DatabaseErrorKind::NotNullViolation | DatabaseErrorKind::CheckViolation => 400,
-					DatabaseErrorKind::Connection | DatabaseErrorKind::Timeout => 503,
+					DatabaseErrorKind::Connection
+					| DatabaseErrorKind::Timeout
+					| DatabaseErrorKind::LockLost => 503,
 					DatabaseErrorKind::Syntax
 					| DatabaseErrorKind::Type
 					| DatabaseErrorKind::ColumnNotFound

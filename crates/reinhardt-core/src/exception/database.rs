@@ -34,6 +34,9 @@ pub enum DatabaseErrorKind {
 	Unsupported,
 	/// A database query failed for a reason not covered by a more specific kind.
 	Query,
+	/// An advisory lock that the caller relied on is no longer held, for
+	/// example because the database session that held it ended.
+	LockLost,
 }
 
 /// Structured database failure retained by the framework error boundary.

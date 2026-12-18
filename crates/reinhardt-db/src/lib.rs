@@ -67,6 +67,9 @@
 //! - **Database-Specific Implementations**: PostgreSQL, MySQL, SQLite support
 //! - **DDL Operations**: CREATE TABLE, ALTER TABLE, CREATE INDEX, etc.
 //! - **Query Builder**: Type-safe query construction
+//! - **Advisory Locks**: PostgreSQL transaction-scoped locks on any
+//!   `TransactionExecutor` (`AdvisoryLockExt`) and session-scoped locks held by
+//!   `AdvisoryLockGuard`
 //!
 //! ### Connection Pooling (`pool` module)
 //!
@@ -562,6 +565,13 @@
 //! result
 //! # }
 //! ```
+//!
+//! ## Planned Features
+//!
+//! - **MySQL session advisory locks**: an `AdvisoryLockGuard` counterpart built
+//!   on MySQL's `GET_LOCK`. MySQL lock names are strings of at most 64
+//!   characters rather than hashed keys, and MySQL has no shared lock mode, so
+//!   it needs its own key mapping and an exclusive-only API.
 //!
 //! ## Architecture
 //!

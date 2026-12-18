@@ -182,6 +182,16 @@ impl AdvisoryKey {
 			],
 		}
 	}
+
+	/// Returns the advisory lock function arguments for framework crates.
+	///
+	/// `reinhardt-db` builds session-level lock calls from these arguments for
+	/// its lock guard. Session-level functions are deliberately not public
+	/// expressions, so this method is not part of the public API.
+	#[doc(hidden)]
+	pub fn __lock_arguments(&self) -> Vec<SimpleExpr> {
+		self.arguments()
+	}
 }
 
 /// PostgreSQL transaction-level advisory lock function selected by a request.
