@@ -11,9 +11,11 @@ use hyper::{HeaderMap, Method, Uri};
 use hyper_util::rt::TokioIo;
 use reinhardt_di::InjectionContext;
 use reinhardt_http::{
+	EnteredRequest, Request, RequestEntry, RequestIdPolicy, Response, TrustedUpstreams,
+};
+use reinhardt_http::{
 	ExceptionHandler, ExceptionHandlingHandler, Handler, Middleware, MiddlewareChain,
 };
-use reinhardt_http::{Request, Response};
 use std::future::Future;
 use std::net::SocketAddr;
 use std::pin::Pin;
@@ -22,6 +24,7 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::mpsc;
 use tokio::task::JoinSet;
 use tokio::time::timeout;
+use tracing::Instrument;
 
 use crate::shutdown::ShutdownCoordinator;
 
@@ -41,6 +44,7 @@ struct ConnectionServices {
 	handler: Arc<dyn Handler>,
 	di_context: Option<Arc<InjectionContext>>,
 	request_admission: Option<Arc<dyn RequestAdmission>>,
+	request_entry: Arc<RequestEntry>,
 }
 
 /// One-shot Hyper Upgrade state attached to a Reinhardt request.
@@ -88,6 +92,7 @@ pub struct HttpServer {
 	exception_handler: Option<Arc<dyn ExceptionHandler>>,
 	request_admission: Option<Arc<dyn RequestAdmission>>,
 	accept_error_handler: Arc<dyn AcceptErrorHandler>,
+	request_entry: RequestEntry,
 }
 
 impl HttpServer {
@@ -120,7 +125,43 @@ impl HttpServer {
 			exception_handler: None,
 			request_admission: None,
 			accept_error_handler: Arc::new(RetryAcceptErrors::default()),
+			request_entry: RequestEntry::default(),
 		}
+	}
+
+	/// Declare the peers allowed to vouch for forwarded request metadata.
+	///
+	/// Only requests whose connection comes from a trusted upstream may set
+	/// the client address, the forwarded protocol, or an inbound request id.
+	/// By default no peer is trusted. The set is attached to every request,
+	/// so [`Request::get_client_ip`] uses it too.
+	///
+	/// # Examples
+	///
+	/// ```
+	/// # use reinhardt_http::{Handler, Request, Response, TrustedUpstreams};
+	/// # use reinhardt_server::HttpServer;
+	/// # struct App;
+	/// # #[async_trait::async_trait]
+	/// # impl Handler for App {
+	/// # async fn handle(&self, _: Request) -> reinhardt_http::Result<Response> { Ok(Response::ok()) }
+	/// # }
+	/// let server = HttpServer::new(App)
+	///     .with_trusted_upstreams(TrustedUpstreams::parse(["10.0.0.0/8"]).unwrap());
+	/// # let _ = server;
+	/// ```
+	pub fn with_trusted_upstreams(mut self, trusted_upstreams: TrustedUpstreams) -> Self {
+		self.request_entry = self.request_entry.with_trusted_upstreams(trusted_upstreams);
+		self
+	}
+
+	/// Set the request id header and the validator for inbound request ids.
+	///
+	/// Every response carries the request id header, including responses the
+	/// server produces before the middleware chain runs.
+	pub fn with_request_id_policy(mut self, policy: RequestIdPolicy) -> Self {
+		self.request_entry = self.request_entry.with_request_id_policy(policy);
+		self
 	}
 
 	/// Installs an exception handler for failures that reach the configured
@@ -408,6 +449,7 @@ impl HttpServer {
 			handler: self.build_handler(),
 			di_context: self.di_context.clone(),
 			request_admission: self.request_admission.clone(),
+			request_entry: Arc::new(self.request_entry.clone()),
 		};
 		let mut shutdown_rx = coordinator.subscribe();
 		let (upgrade_tx, mut upgrade_rx) = mpsc::unbounded_channel::<UpgradeTask>();
@@ -566,6 +608,7 @@ impl HttpServer {
 				handler,
 				di_context,
 				request_admission,
+				request_entry,
 			} = services.clone();
 			let upgrade_tasks = upgrade_tasks.clone();
 
@@ -578,6 +621,7 @@ impl HttpServer {
 				socket_addr,
 				di_context,
 				request_admission,
+				request_entry,
 				max_body_size,
 				Some(upgrade_tasks),
 			)
@@ -621,6 +665,7 @@ impl HttpServer {
 	{
 		let io = TokioIo::new(stream);
 		let (upgrade_tasks, upgrade_rx) = mpsc::unbounded_channel();
+		let request_entry = Arc::new(RequestEntry::default());
 		let service = service_fn(move |req| {
 			let handler = handler.clone();
 			let di_context = di_context.clone();
@@ -632,6 +677,7 @@ impl HttpServer {
 				socket_addr,
 				di_context,
 				None,
+				Arc::clone(&request_entry),
 				DEFAULT_MAX_BODY_SIZE,
 				Some(upgrade_tasks),
 			)
@@ -694,9 +740,11 @@ impl HttpServer {
 	{
 		let io = TokioIo::new(stream);
 		let (upgrade_tasks, upgrade_rx) = mpsc::unbounded_channel();
+		let request_entry = Arc::new(RequestEntry::default());
 		let service = service_fn(move |req| {
 			let handler = handler.clone();
 			let precheck = precheck.clone();
+			let request_entry = Arc::clone(&request_entry);
 			let di_context = di_context.clone();
 			let upgrade_tasks = upgrade_tasks.clone();
 
@@ -706,6 +754,7 @@ impl HttpServer {
 				handler,
 				socket_addr,
 				di_context,
+				request_entry,
 				DEFAULT_MAX_BODY_SIZE,
 				Some(upgrade_tasks),
 			)
@@ -764,12 +813,72 @@ where
 const DEFAULT_MAX_BODY_SIZE: u64 = 10 * 1024 * 1024;
 type BoxError = Box<dyn std::error::Error + Send + Sync>;
 
+/// Run the request entry step, then `serve` inside the request span.
+///
+/// The entry step assigns the request id before admission, so every
+/// response, including ones the server produces itself, carries it.
+pub(super) async fn observe_request<Fut>(
+	req: hyper::Request<Incoming>,
+	remote_addr: SocketAddr,
+	request_entry: &RequestEntry,
+	serve: impl FnOnce(hyper::Request<Incoming>, EnteredRequest) -> Fut,
+) -> Result<hyper::Response<ServerResponseBody>, BoxError>
+where
+	Fut: Future<Output = Result<hyper::Response<ServerResponseBody>, BoxError>>,
+{
+	let (mut parts, body) = req.into_parts();
+	let entered = request_entry.enter_http(
+		&parts.method,
+		parts.uri.path(),
+		&mut parts.headers,
+		Some(remote_addr.ip()),
+	);
+	let span = entered.span().clone();
+	let mut response = serve(hyper::Request::from_parts(parts, body), entered.clone())
+		.instrument(span)
+		.await?;
+	entered.finish_response(response.status(), response.headers_mut());
+	Ok(response)
+}
+
+#[allow(clippy::too_many_arguments)] // Connection services are passed individually so each listener can clone only what it uses.
 async fn handle_request_with<F, Fut>(
+	req: hyper::Request<Incoming>,
+	handler: F,
+	remote_addr: SocketAddr,
+	di_context: Option<Arc<InjectionContext>>,
+	request_admission: Option<Arc<dyn RequestAdmission>>,
+	request_entry: Arc<RequestEntry>,
+	max_body_size: u64,
+	upgrade_tasks: Option<mpsc::UnboundedSender<UpgradeTask>>,
+) -> Result<hyper::Response<ServerResponseBody>, BoxError>
+where
+	F: Fn(Request) -> Fut + Clone + Send + Sync + 'static,
+	Fut: Future<Output = reinhardt_http::Result<Response>> + Send + 'static,
+{
+	observe_request(req, remote_addr, &request_entry, |req, entered| {
+		serve_request_with(
+			req,
+			handler,
+			remote_addr,
+			di_context,
+			request_admission,
+			entered,
+			max_body_size,
+			upgrade_tasks,
+		)
+	})
+	.await
+}
+
+#[allow(clippy::too_many_arguments)] // Mirrors handle_request_with plus the entry step's result.
+async fn serve_request_with<F, Fut>(
 	mut req: hyper::Request<Incoming>,
 	handler: F,
 	remote_addr: SocketAddr,
 	di_context: Option<Arc<InjectionContext>>,
 	request_admission: Option<Arc<dyn RequestAdmission>>,
+	entered: EnteredRequest,
 	max_body_size: u64,
 	upgrade_tasks: Option<mpsc::UnboundedSender<UpgradeTask>>,
 ) -> Result<hyper::Response<ServerResponseBody>, BoxError>
@@ -838,6 +947,8 @@ where
 		Some(remote_addr),
 	);
 
+	entered.attach(&request);
+
 	// Set DI context if available
 	if let Some(ctx) = di_context {
 		request.set_di_context(ctx);
@@ -877,12 +988,48 @@ where
 	Ok(into_hyper_response(response))
 }
 
+#[allow(clippy::too_many_arguments)] // Connection services are passed individually so each listener can clone only what it uses.
 async fn handle_request_sync_with_precheck<F, P>(
+	req: hyper::Request<Incoming>,
+	precheck: P,
+	handler: F,
+	remote_addr: SocketAddr,
+	di_context: Option<Arc<InjectionContext>>,
+	request_entry: Arc<RequestEntry>,
+	max_body_size: u64,
+	upgrade_tasks: Option<mpsc::UnboundedSender<UpgradeTask>>,
+) -> Result<hyper::Response<ServerResponseBody>, BoxError>
+where
+	F: Fn(Request) -> reinhardt_http::Result<Response> + Clone + Send + Sync + 'static,
+	P: Fn(&Method, &Uri, &HeaderMap) -> Option<reinhardt_http::Result<Response>>
+		+ Clone
+		+ Send
+		+ Sync
+		+ 'static,
+{
+	observe_request(req, remote_addr, &request_entry, |req, entered| {
+		serve_request_sync_with_precheck(
+			req,
+			precheck,
+			handler,
+			remote_addr,
+			di_context,
+			entered,
+			max_body_size,
+			upgrade_tasks,
+		)
+	})
+	.await
+}
+
+#[allow(clippy::too_many_arguments)] // Mirrors handle_request_sync_with_precheck plus the entry step's result.
+async fn serve_request_sync_with_precheck<F, P>(
 	mut req: hyper::Request<Incoming>,
 	precheck: P,
 	handler: F,
 	remote_addr: SocketAddr,
 	di_context: Option<Arc<InjectionContext>>,
+	entered: EnteredRequest,
 	max_body_size: u64,
 	upgrade_tasks: Option<mpsc::UnboundedSender<UpgradeTask>>,
 ) -> Result<hyper::Response<ServerResponseBody>, BoxError>
@@ -929,6 +1076,7 @@ where
 		Some(remote_addr),
 	);
 
+	entered.attach(&request);
 	if let Some(ctx) = di_context {
 		request.set_di_context(ctx);
 	}
