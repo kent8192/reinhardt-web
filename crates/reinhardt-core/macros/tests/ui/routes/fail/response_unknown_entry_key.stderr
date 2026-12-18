@@ -1,0 +1,5 @@
+error: unknown responses entry key `descripton`, expected one of `status`, `description`, `body`, `content_type`, `headers`, `example`, `examples`
+ --> tests/ui/routes/fail/response_unknown_entry_key.rs:5:41
+  |
+5 | #[get("/test", responses((status = 404, descripton = "Missing")))]
+  |                                         ^^^^^^^^^^

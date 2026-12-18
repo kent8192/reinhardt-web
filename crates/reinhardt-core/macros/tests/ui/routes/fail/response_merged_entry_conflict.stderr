@@ -1,0 +1,5 @@
+error: the responses entry for status 201 merges into the success response; declare its description with `response_description`
+ --> tests/ui/routes/fail/response_merged_entry_conflict.rs:5:60
+  |
+5 | #[get("/test", status_code = 201, responses((status = 201, description = "Created")))]
+  |                                                            ^^^^^^^^^^^

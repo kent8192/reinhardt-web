@@ -240,6 +240,40 @@ pub fn action(args: TokenStream, input: TokenStream) -> TokenStream {
 ///   is generated. Keys must start with `x-`; `x-guard` is reserved for
 ///   `guard`.
 ///
+/// ## Responses
+///
+/// | Route option | OpenAPI | FastAPI | When absent |
+/// |---|---|---|---|
+/// | `status_code = 201` | Success response key | `status_code` | `200` |
+/// | `response = Type` | Success response schema | `response_model` | No schema |
+/// | `response_description = "…"` | Success response `description` | `response_description` | `"Successful response"` |
+/// | `responses((status = 404, description = "…"), …)` | Additional responses | `responses` | none |
+///
+/// Unlike FastAPI's `status_code` and `response_model`, these values are
+/// **documentation only**: they never change the status or body the handler
+/// returns.
+///
+/// Each `responses` entry takes:
+///
+/// - `status` (required): an integer from 100 to 599, a range from `"1XX"`
+///   to `"5XX"`, or `"default"`. Statuses must be unique.
+/// - `description`: required, except on the entry that merges into the
+///   success response (below).
+/// - `body = Type`: the body schema.
+/// - `content_type`: defaults to `application/json`.
+/// - `headers(("Retry-After", description = "…"), …)`: headers of this
+///   response only.
+/// - `example = <value>` or `examples(("name", <value>), …)`: any
+///   `serde_json::json!` input, evaluated when the document is generated.
+///
+/// An entry whose `status` equals `status_code` merges into the success
+/// response and adds its headers, examples, and content type; declare its
+/// description and body with `response_description` and `response` instead.
+///
+/// `response = Type` and `body = Type` require
+/// `Type: reinhardt::rest::openapi::ToSchema`; a type without a schema is a
+/// compile error.
+///
 /// Unknown options, duplicate options, option names that are not plain
 /// identifiers, and values of the wrong kind are compile errors.
 ///

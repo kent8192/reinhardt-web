@@ -15,6 +15,7 @@ Guide to the OpenAPI document Reinhardt generates from the routes an application
 - [Request Body Schemas](#request-body-schemas)
 - [Inferred Summaries and Operation IDs](#inferred-summaries-and-operation-ids)
 - [Declaring Operation Details](#declaring-operation-details)
+- [Declaring Responses](#declaring-responses)
 - [Document Configuration](#document-configuration)
 
 ---
@@ -174,6 +175,46 @@ async fn list_messages() -> ViewResult<Response> {
 - Extension values accept any `serde_json::json!` input. Keys must start with
   `x-`; `x-guard` is reserved for the `guard` option.
 - Unknown, duplicate, or malformed route options are compile errors.
+
+## Declaring Responses
+
+Without declarations, every operation documents a single
+`200 "Successful response"` without a schema. Response route options replace
+it:
+
+```rust
+#[post(
+    "/messages/",
+    name = "channel-message-create",
+    status_code = 201,
+    response = Message,
+    responses(
+        (status = 404, description = "Channel not found"),
+        (status = 409, description = "Channel is closed", body = Problem,
+         content_type = "application/problem+json"),
+        (status = 429, description = "Message limit reached",
+         headers(("Retry-After", description = "Seconds to wait"))),
+        (status = 201, headers(("Location", description = "URL of the message"))),
+    ),
+)]
+async fn create_message(Json(payload): Json<NewMessage>) -> ViewResult<Response> {
+    // ...
+}
+```
+
+| Route option | OpenAPI | FastAPI |
+|---|---|---|
+| `status_code = 201` | Success response key | `status_code` |
+| `response = Type` | Success response schema | `response_model` |
+| `response_description = "…"` | Success response description | `response_description` |
+| `responses((…), …)` | Additional responses | `responses` |
+
+These values only document the operation; unlike FastAPI, they do not change
+the status or body the handler returns. `response` and `body` types must
+derive `Schema` (implement `ToSchema`), or the handler does not compile. A
+`responses` entry with the same status as `status_code` adds its headers and
+examples to the success response. Each entry may also declare
+`example = <value>` or `examples(("name", <value>), …)`.
 
 ## Document Configuration
 

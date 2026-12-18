@@ -6,13 +6,17 @@
 
 use super::SchemaError;
 use regex::Regex;
-use reinhardt_core::endpoint::{AuthProtection, EndpointDocs, RequestBodyDocs, ResolvedEndpoint};
+use reinhardt_core::endpoint::{
+	AuthProtection, EndpointDocs, RequestBodyDocs, ResolvedEndpoint, ResponseDocs,
+};
 use std::sync::LazyLock;
 use utoipa::openapi::{
-	Deprecated, HttpMethod, ResponseBuilder,
+	Deprecated, HttpMethod, Response, ResponseBuilder,
 	content::ContentBuilder,
+	example::ExampleBuilder,
 	extensions::Extensions,
 	external_docs::ExternalDocs,
+	header::HeaderBuilder,
 	path::{Operation, OperationBuilder, Parameter, ParameterBuilder, ParameterIn},
 	request_body::{RequestBody, RequestBodyBuilder},
 	schema::{ObjectBuilder, Schema, SchemaFormat, Type},
@@ -113,12 +117,9 @@ impl EndpointInspector {
 		if let Some(request_body) = request_body {
 			builder = builder.request_body(Some(request_body));
 		}
-		builder = builder.response(
-			"200",
-			ResponseBuilder::new()
-				.description("Successful response")
-				.build(),
-		);
+		for (status, response) in build_responses(docs) {
+			builder = builder.response(status, response);
+		}
 		builder = self.add_security(builder, endpoint.auth_protection);
 		let mut extensions = Extensions::default();
 		if let Some(declared) = docs.extensions {
@@ -190,7 +191,7 @@ impl EndpointInspector {
 				Some(schema) => *schema,
 				None => {
 					missing_schema = Some(type_schema.type_name());
-					placeholder_schema(type_schema.type_name())
+					placeholder_schema("Request body", type_schema.type_name())
 				}
 			};
 			content = content.schema(Some(schema));
@@ -359,12 +360,95 @@ fn http_method(method: &str) -> Result<HttpMethod, SchemaError> {
 	}
 }
 
+/// Builds the declared responses of an operation.
+///
+/// The success response comes first under `status_code`. A declared entry
+/// with the same status adds its headers, examples, and content type to it;
+/// every other entry becomes its own response.
+fn build_responses(docs: &EndpointDocs) -> Vec<(String, Response)> {
+	let success_status = docs.status_code.to_string();
+	let merged = docs
+		.responses
+		.iter()
+		.find(|response| response.status == success_status);
+
+	let mut success = ResponseDocs::new("")
+		.with_description(docs.response_description.unwrap_or("Successful response"));
+	if let Some(body) = docs.response {
+		success = success.with_body(body);
+	}
+	if let Some(merged) = merged {
+		success = success.with_headers(merged.headers);
+		if let Some(content_type) = merged.content_type {
+			success = success.with_content_type(content_type);
+		}
+		if let Some(examples) = merged.examples {
+			success = success.with_examples(examples);
+		}
+	}
+
+	let mut responses = vec![(success_status.clone(), build_response(&success))];
+	responses.extend(
+		docs.responses
+			.iter()
+			.filter(|response| response.status != success_status)
+			.map(|response| (response.status.to_string(), build_response(response))),
+	);
+	responses
+}
+
+/// Builds one OpenAPI response from its declaration.
+fn build_response(declared: &ResponseDocs) -> Response {
+	let mut response = ResponseBuilder::new().description(declared.description.unwrap_or_default());
+	if declared.body.is_some() || declared.examples.is_some() {
+		let mut content = ContentBuilder::new();
+		if let Some(body) = declared.body {
+			let schema = body
+				.schema()
+				.and_then(|schema| schema.downcast::<Schema>().ok())
+				.map_or_else(
+					|| placeholder_schema("Body", body.type_name()),
+					|schema| *schema,
+				);
+			content = content.schema(Some(schema));
+		}
+		if let Some(examples) = declared.examples {
+			let mut named = Vec::new();
+			for (name, value) in examples() {
+				match name {
+					Some(name) => {
+						named.push((name, ExampleBuilder::new().value(Some(value)).build()))
+					}
+					None => content = content.example(Some(value)),
+				}
+			}
+			content = content.examples_from_iter(named);
+		}
+		response = response.content(
+			declared.content_type.unwrap_or("application/json"),
+			content.build(),
+		);
+	}
+	for header in declared.headers {
+		response = response.header(
+			header.name,
+			HeaderBuilder::new()
+				.schema(Schema::Object(
+					ObjectBuilder::new().schema_type(Type::String).build(),
+				))
+				.description(header.description)
+				.build(),
+		);
+	}
+	response.build()
+}
+
 /// Schema documented for a request body type without `ToSchema`.
-fn placeholder_schema(type_name: &str) -> Schema {
+fn placeholder_schema(label: &str, type_name: &str) -> Schema {
 	let short_name = MODULE_PATH.replace_all(type_name, "");
 	Schema::Object(
 		ObjectBuilder::new()
-			.description(Some(format!("Request body for {short_name}")))
+			.description(Some(format!("{label} for {short_name}")))
 			.build(),
 	)
 }

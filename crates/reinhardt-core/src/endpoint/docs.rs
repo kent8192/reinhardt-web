@@ -63,6 +63,17 @@ pub struct EndpointDocs {
 	/// `x-*` specification extensions, evaluated when the document is
 	/// generated.
 	pub extensions: Option<ExtensionsFn>,
+	/// Status code of the success response.
+	pub status_code: u16,
+	/// Schema of the success response body.
+	pub response: Option<TypeSchema>,
+	/// Description of the success response. `None` uses
+	/// `"Successful response"`.
+	pub response_description: Option<&'static str>,
+	/// Additional responses. An entry whose status equals
+	/// [`status_code`](Self::status_code) adds its headers and examples to
+	/// the success response.
+	pub responses: &'static [ResponseDocs],
 }
 
 /// Produces the `x-*` extensions of an operation.
@@ -80,6 +91,10 @@ impl EndpointDocs {
 		include_in_schema: true,
 		external_docs: None,
 		extensions: None,
+		status_code: 200,
+		response: None,
+		response_description: None,
+		responses: &[],
 	};
 
 	/// Set the request body.
@@ -133,6 +148,135 @@ impl EndpointDocs {
 	/// Set the function producing the `x-*` extensions.
 	pub const fn with_extensions(mut self, extensions: ExtensionsFn) -> Self {
 		self.extensions = Some(extensions);
+		self
+	}
+
+	/// Set the status code of the success response.
+	pub const fn with_status_code(mut self, status_code: u16) -> Self {
+		self.status_code = status_code;
+		self
+	}
+
+	/// Set the schema of the success response body.
+	pub const fn with_response(mut self, response: TypeSchema) -> Self {
+		self.response = Some(response);
+		self
+	}
+
+	/// Set the description of the success response.
+	pub const fn with_response_description(mut self, description: &'static str) -> Self {
+		self.response_description = Some(description);
+		self
+	}
+
+	/// Set the additional responses.
+	pub const fn with_responses(mut self, responses: &'static [ResponseDocs]) -> Self {
+		self.responses = responses;
+		self
+	}
+}
+
+/// Produces named examples. A `None` name is the single `example` value.
+pub type ExamplesFn = fn() -> Vec<(Option<&'static str>, serde_json::Value)>;
+
+/// One declared response of a documented operation.
+///
+/// ```rust
+/// use reinhardt_core::endpoint::{HeaderDocs, ResponseDocs};
+///
+/// static RETRY_AFTER: [HeaderDocs; 1] =
+///     [HeaderDocs::new("Retry-After").with_description("Seconds to wait")];
+/// static RATE_LIMITED: ResponseDocs = ResponseDocs::new("429")
+///     .with_description("Message limit reached")
+///     .with_headers(&RETRY_AFTER);
+///
+/// assert_eq!(RATE_LIMITED.status, "429");
+/// assert_eq!(RATE_LIMITED.headers[0].name, "Retry-After");
+/// ```
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug)]
+pub struct ResponseDocs {
+	/// Status code (`"404"`), status range (`"4XX"`), or `"default"`.
+	pub status: &'static str,
+	/// Response description.
+	pub description: Option<&'static str>,
+	/// Schema of the response body.
+	pub body: Option<TypeSchema>,
+	/// Media type of the body. `None` uses `application/json`.
+	pub content_type: Option<&'static str>,
+	/// Headers sent with this response.
+	pub headers: &'static [HeaderDocs],
+	/// Examples of the response body, evaluated when the document is
+	/// generated.
+	pub examples: Option<ExamplesFn>,
+}
+
+impl ResponseDocs {
+	/// Create a response for `status`.
+	pub const fn new(status: &'static str) -> Self {
+		Self {
+			status,
+			description: None,
+			body: None,
+			content_type: None,
+			headers: &[],
+			examples: None,
+		}
+	}
+
+	/// Set the description.
+	pub const fn with_description(mut self, description: &'static str) -> Self {
+		self.description = Some(description);
+		self
+	}
+
+	/// Set the body schema.
+	pub const fn with_body(mut self, body: TypeSchema) -> Self {
+		self.body = Some(body);
+		self
+	}
+
+	/// Set the media type of the body.
+	pub const fn with_content_type(mut self, content_type: &'static str) -> Self {
+		self.content_type = Some(content_type);
+		self
+	}
+
+	/// Set the headers.
+	pub const fn with_headers(mut self, headers: &'static [HeaderDocs]) -> Self {
+		self.headers = headers;
+		self
+	}
+
+	/// Set the function producing the examples.
+	pub const fn with_examples(mut self, examples: ExamplesFn) -> Self {
+		self.examples = Some(examples);
+		self
+	}
+}
+
+/// A header sent with a declared response.
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug)]
+pub struct HeaderDocs {
+	/// Header name.
+	pub name: &'static str,
+	/// Header description.
+	pub description: Option<&'static str>,
+}
+
+impl HeaderDocs {
+	/// Create a header named `name`.
+	pub const fn new(name: &'static str) -> Self {
+		Self {
+			name,
+			description: None,
+		}
+	}
+
+	/// Set the description.
+	pub const fn with_description(mut self, description: &'static str) -> Self {
+		self.description = Some(description);
 		self
 	}
 }
@@ -257,6 +401,9 @@ pub mod __private {
 #[doc(hidden)]
 #[macro_export]
 macro_rules! __reinhardt_endpoint_schema {
+	(@required $ty:ty) => {
+		$crate::endpoint::TypeSchema::unavailable::<$ty>()
+	};
 	($ty:ty) => {
 		$crate::endpoint::TypeSchema::unavailable::<$ty>()
 	};

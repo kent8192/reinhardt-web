@@ -1,0 +1,5 @@
+error: duplicate responses entry key `description`
+ --> tests/ui/routes/fail/response_duplicate_entry_key.rs:5:60
+  |
+5 | #[get("/test", responses((status = 404, description = "A", description = "B")))]
+  |                                                            ^^^^^^^^^^^

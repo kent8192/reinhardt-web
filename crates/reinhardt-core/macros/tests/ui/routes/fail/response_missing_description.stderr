@@ -1,0 +1,5 @@
+error: the responses entry for status "404" requires `description = "..."`
+ --> tests/ui/routes/fail/response_missing_description.rs:5:36
+  |
+5 | #[get("/test", responses((status = 404)))]
+  |                                    ^^^
