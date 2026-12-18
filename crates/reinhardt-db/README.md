@@ -348,6 +348,7 @@ repeated `LIMIT`/`OFFSET` pagination for this API.
   - Mutable executor ownership for transaction-scoped ORM work
   - Typed callback errors with automatic conversion from framework failures
   - Typed, transaction-safe `QuerySet::select_for_update` row locking
+  - Transaction-scoped PostgreSQL advisory locks on any `TransactionExecutor`
 
 - **Structured Database Errors**
   - `DatabaseErrorKind` provides portable connection, constraint, transaction, serialization, and query categories
@@ -494,6 +495,53 @@ To preserve the statement's lock scope, row locking rejects CTE-backed
 querysets, derived `FROM` sources, LATERAL joins, raw aggregate projections
 passed to `values`, and aggregate annotations. Use a direct non-aggregate
 queryset for locking reads.
+
+### Transaction-scoped advisory locks
+
+`AdvisoryLockExt` adds PostgreSQL transaction-level advisory locks to every
+`TransactionExecutor`, including `dyn TransactionExecutor` and the transaction
+passed to `DatabaseConnection::atomic`. PostgreSQL releases the lock when the
+transaction ends, or when the transaction rolls back to a savepoint taken before
+the lock; there is no explicit unlock. Keys come from `AdvisoryKey`: a named key
+pairs a declared `AdvisoryNamespace` with a discriminator and is derived in the
+database with `hashtextextended` (PostgreSQL 11 or newer), so it matches keys
+written by hand as `hashtextextended('<namespace>:<discriminator>', 0)`.
+
+```rust,no_run
+use std::time::Duration;
+
+use reinhardt_core::exception::Error;
+use reinhardt_db::orm::{
+    AdvisoryKey, AdvisoryLockExt, AdvisoryLockMode, AdvisoryNamespace, DatabaseConnection,
+};
+
+const INVOICE_EXPORT: AdvisoryNamespace = AdvisoryNamespace::new("billing.invoice_export");
+
+async fn export_invoice(connection: &DatabaseConnection, invoice_id: i64) -> Result<bool, Error> {
+    connection
+        .atomic(async |transaction| {
+            let key = AdvisoryKey::named(INVOICE_EXPORT, invoice_id);
+            if !transaction
+                .advisory_lock_timeout(&key, AdvisoryLockMode::Exclusive, Duration::from_secs(2))
+                .await?
+            {
+                return Ok(false);
+            }
+            // Only one transaction at a time exports this invoice.
+            Ok(true)
+        })
+        .await
+}
+```
+
+`advisory_lock` waits without its own bound, `try_advisory_lock` never waits,
+and `advisory_lock_timeout` waits inside a savepoint with a transaction-local
+`lock_timeout`, keeping the transaction usable when the wait times out.
+`AdvisoryLockMode::Shared` locks conflict only with exclusive holders. A
+namespace must be non-empty, must not contain `:`, and must not start with the
+reserved `reinhardt.` prefix; a `const` namespace that breaks these rules fails
+to compile. CockroachDB, MySQL and SQLite return an `Unsupported` database error
+before any SQL is sent.
 
 - **Database Replication and Routing**
   - Read/write splitting via DatabaseRouter
