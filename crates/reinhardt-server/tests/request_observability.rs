@@ -3,11 +3,11 @@
 //! and handlers see the same id and the trusted client address.
 use reinhardt_http::Handler;
 use reinhardt_server::{
-	Http2Server, HttpServer, Request, RequestIdPolicy, Response, ShutdownCoordinator,
-	TrustedUpstreams,
+	AdmittedRequest, Http2Server, HttpServer, Request, RequestAdmission, RequestHead,
+	RequestIdPolicy, Response, ShutdownCoordinator, TrustedUpstreams,
 };
 use rstest::rstest;
-use std::time::Duration;
+use std::{sync::Arc, time::Duration};
 use tokio::{net::TcpListener, task::JoinHandle};
 
 /// Echoes the request id and client address the handler observes.
@@ -51,6 +51,27 @@ struct Setup {
 	trusted_upstreams: TrustedUpstreams,
 	policy: RequestIdPolicy,
 	max_body_size: Option<u64>,
+	admission: Option<Arc<dyn RequestAdmission>>,
+}
+
+/// Rejects every request before the handler runs.
+struct RejectAll;
+
+#[async_trait::async_trait]
+impl RequestAdmission for RejectAll {
+	async fn admit(&self, _head: RequestHead<'_>) -> Result<AdmittedRequest, Response> {
+		Err(Response::new(hyper::StatusCode::SERVICE_UNAVAILABLE))
+	}
+}
+
+/// Admits every request but allows only a short body receive window.
+struct ShortReceiveWindow;
+
+#[async_trait::async_trait]
+impl RequestAdmission for ShortReceiveWindow {
+	async fn admit(&self, _head: RequestHead<'_>) -> Result<AdmittedRequest, Response> {
+		Ok(AdmittedRequest::new(1024, Duration::from_millis(100), ()))
+	}
 }
 
 impl Default for Setup {
@@ -59,6 +80,7 @@ impl Default for Setup {
 			trusted_upstreams: TrustedUpstreams::none(),
 			policy: RequestIdPolicy::default(),
 			max_body_size: None,
+			admission: None,
 		}
 	}
 }
@@ -77,6 +99,9 @@ async fn serve(protocol: Protocol, setup: Setup) -> (String, reqwest::Client, Se
 				if let Some(limit) = setup.max_body_size {
 					server = server.with_max_body_size(limit);
 				}
+				if let Some(admission) = setup.admission {
+					server = server.with_request_admission(admission);
+				}
 				server
 					.listen_on_with_shutdown(listener, serving)
 					.await
@@ -88,6 +113,9 @@ async fn serve(protocol: Protocol, setup: Setup) -> (String, reqwest::Client, Se
 					.with_request_id_policy(setup.policy);
 				if let Some(limit) = setup.max_body_size {
 					server = server.with_max_body_size(limit);
+				}
+				if let Some(admission) = setup.admission {
+					server = server.with_request_admission(admission);
 				}
 				server
 					.listen_on_with_shutdown(listener, serving)
@@ -268,4 +296,59 @@ async fn server_rejection_carries_the_request_id(#[case] protocol: Protocol) {
 	// Assert
 	assert_eq!(response.status(), reqwest::StatusCode::PAYLOAD_TOO_LARGE);
 	assert_eq!(response.headers()["x-request-id"], "edge-413");
+}
+
+#[rstest]
+#[case::http1(Protocol::Http1)]
+#[case::http2(Protocol::Http2)]
+#[tokio::test]
+async fn admission_rejection_carries_the_request_id(#[case] protocol: Protocol) {
+	// Arrange
+	let setup = Setup {
+		trusted_upstreams: loopback_trusted(),
+		admission: Some(Arc::new(RejectAll)),
+		..Setup::default()
+	};
+	let (url, client, _server) = serve(protocol, setup).await;
+
+	// Act
+	let response = client
+		.get(&url)
+		.header("x-request-id", "edge-503")
+		.send()
+		.await
+		.unwrap();
+
+	// Assert
+	assert_eq!(response.status(), reqwest::StatusCode::SERVICE_UNAVAILABLE);
+	assert_eq!(response.headers()["x-request-id"], "edge-503");
+}
+
+#[rstest]
+#[case::http1(Protocol::Http1)]
+#[case::http2(Protocol::Http2)]
+#[tokio::test]
+async fn body_receive_timeout_carries_the_request_id(#[case] protocol: Protocol) {
+	// Arrange
+	let setup = Setup {
+		admission: Some(Arc::new(ShortReceiveWindow)),
+		..Setup::default()
+	};
+	let (url, client, _server) = serve(protocol, setup).await;
+	let stalled_body = futures_util::StreamExt::chain(
+		futures_util::stream::once(async { Ok::<_, std::io::Error>(bytes::Bytes::from("a")) }),
+		futures_util::stream::pending(),
+	);
+
+	// Act
+	let response = client
+		.post(&url)
+		.body(reqwest::Body::wrap_stream(stalled_body))
+		.send()
+		.await
+		.unwrap();
+
+	// Assert
+	assert_eq!(response.status(), reqwest::StatusCode::REQUEST_TIMEOUT);
+	assert_generated(response.headers()["x-request-id"].to_str().unwrap());
 }

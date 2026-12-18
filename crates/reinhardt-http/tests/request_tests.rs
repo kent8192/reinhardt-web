@@ -578,3 +578,29 @@ fn test_invalid_language_codes_rejected() {
 	assert_eq!(languages.len(), 1);
 	assert_eq!(languages[0].0, "en");
 }
+
+/// Test: forwarded client addresses are honoured only for peers inside a
+/// trusted CIDR network.
+#[rstest::rstest]
+#[case::inside_network("10.20.30.40", "203.0.113.9")]
+#[case::outside_network("192.0.2.1", "192.0.2.1")]
+fn test_get_client_ip_matches_trusted_cidr(#[case] peer: &str, #[case] expected: &str) {
+	// Arrange
+	let mut headers = HeaderMap::new();
+	headers.insert("x-forwarded-for", "203.0.113.9".parse().unwrap());
+	let request = Request::builder()
+		.method(Method::GET)
+		.uri("/")
+		.headers(headers)
+		.remote_addr(SocketAddr::new(peer.parse().unwrap(), 443))
+		.body(Bytes::new())
+		.build()
+		.unwrap();
+	request.set_trusted_upstreams(TrustedUpstreams::parse(["10.0.0.0/8"]).unwrap());
+
+	// Act
+	let client_ip = request.get_client_ip();
+
+	// Assert
+	assert_eq!(client_ip, Some(expected.parse::<IpAddr>().unwrap()));
+}
