@@ -1,11 +1,11 @@
 //! Connection-scoped event hooks.
 //!
-//! A [`DatabaseConnection`](super::connection::DatabaseConnection) can carry one
+//! A [`DatabaseConnection`](crate::backends::connection::DatabaseConnection) can carry one
 //! set of [`ConnectionEventHooks`]. Every transaction the connection opens
-//! through [`begin`](super::connection::DatabaseConnection::begin) and its
+//! through [`begin`](crate::backends::connection::DatabaseConnection::begin) and its
 //! variants reports its lifecycle to those hooks, and every executor the
 //! connection hands out exposes them through
-//! [`TransactionExecutor::event_hooks`](super::types::TransactionExecutor::event_hooks).
+//! [`TransactionExecutor::event_hooks`](crate::backends::types::TransactionExecutor::event_hooks).
 //!
 //! The ORM installs its event registry here, so the registry follows the
 //! connection into every transaction instead of living in ambient

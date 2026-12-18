@@ -1,6 +1,6 @@
 //! ORM event listeners.
 //!
-//! Each registered [`DatabaseConnection`](super::connection::DatabaseConnection)
+//! Each registered [`DatabaseConnection`](crate::orm::connection::DatabaseConnection)
 //! carries one [`OrmEventRegistry`]. Listeners registered there receive four
 //! kinds of events, all dispatched through the connection rather than through
 //! thread-local or task-local state:
@@ -27,7 +27,8 @@
 //!   error stops the rest.
 //! - An error from a before event is a *veto*: the write, link change, or
 //!   commit does not happen, and the call fails with
-//!   [`DatabaseErrorKind::Vetoed`] carrying the listener's error as its source.
+//!   [`DatabaseErrorKind::Vetoed`](reinhardt_core::exception::DatabaseErrorKind::Vetoed)
+//!   carrying the listener's error as its source.
 //! - An after event means the row or link was actually written. Deleting a
 //!   missing primary key, an upsert that loses its insert race, and an insert
 //!   whose stored row cannot be read back emit no after event.
