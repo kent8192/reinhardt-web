@@ -5216,6 +5216,9 @@ mod run_rust_tests {
 	//! `code` stays a string. Forward application must fail before any DDL or
 	//! recorder write, and rollback must treat it as an unexecuted operation.
 
+	// These tests exercise the deprecated `Operation::RunRust` variant on purpose.
+	#![allow(deprecated)]
+
 	use super::*;
 	use crate::backends::DatabaseConnection;
 	use crate::migrations::recorder::DatabaseMigrationRecorder;

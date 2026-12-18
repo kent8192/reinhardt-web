@@ -973,6 +973,8 @@ fn parse_single_operation_strict(
 				};
 				return Ok(super::Operation::RunSQL { sql, reverse_sql });
 			}
+			// RunRust is deprecated but stays handled until its removal in 0.4.0.
+			#[allow(deprecated)]
 			"RunRust" => {
 				validate_exact_named_fields(
 					&operation.fields,
@@ -2305,6 +2307,8 @@ fn parse_single_operation(expr: &Expr) -> Option<super::Operation> {
 				let reverse_sql = extract_optional_str_field(&expr_struct.fields, "reverse_sql");
 				return Some(super::Operation::RunSQL { sql, reverse_sql });
 			}
+			// RunRust is deprecated but stays handled until its removal in 0.4.0.
+			#[allow(deprecated)]
 			"RunRust" => {
 				let code = extract_string_field(&expr_struct.fields, "code")?;
 				let reverse_code = extract_optional_str_field(&expr_struct.fields, "reverse_code");
@@ -5351,6 +5355,7 @@ mod parser_tests {
 	}
 
 	#[test]
+	#[allow(deprecated)] // Exercises the deprecated RunRust variant on purpose.
 	fn strict_metadata_round_trips_run_rust_operations() {
 		// Arrange
 		let source = r#"pub fn migration() -> Migration {

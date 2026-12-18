@@ -48,6 +48,8 @@ mod to_tokens;
 pub use fields::{AddField, AlterField, RemoveField, RenameField};
 pub use models::{CreateModel, DeleteModel, FieldDefinition, MoveModel, RenameModel};
 pub use postgres::{CreateCollation, CreateExtension, DropExtension};
+// Keeps the deprecated RunCode importable until its removal in 0.4.0.
+#[allow(deprecated)]
 pub use special::{RunCode, RunSQL, StateOperation};
 
 // Legacy types for backward compatibility
@@ -1675,6 +1677,14 @@ pub enum Operation {
 		reverse_sql: Option<String>,
 	},
 	/// RunRust variant.
+	///
+	/// Never executes: migration files are parsed, not compiled, so `code` stays
+	/// a string. Applying a migration that contains it fails, and rolling one
+	/// back skips it as an unexecuted operation.
+	#[deprecated(
+		since = "0.4.0-alpha.24",
+		note = "RunRust never executes because migration files are parsed, not compiled; use `RunSQL` instead. It will be removed in 0.4.0."
+	)]
 	RunRust {
 		/// The code.
 		code: String,
@@ -2501,6 +2511,8 @@ impl Operation {
 						}));
 				}
 			}
+			// RunRust is deprecated but stays handled until its removal in 0.4.0.
+			#[allow(deprecated)]
 			Operation::RestoreIndexOnRollback { .. }
 			| Operation::RunRust { .. }
 			| Operation::AlterTableComment { .. }
@@ -3771,6 +3783,8 @@ impl Operation {
 				}
 			},
 			Operation::RunSQL { sql, .. } => sql.to_string(),
+			// RunRust is deprecated but stays handled until its removal in 0.4.0.
+			#[allow(deprecated)]
 			Operation::RunRust { code, .. } => {
 				// For SQL generation, RunRust is a no-op comment
 				format!("-- RunRust: {}", code.lines().next().unwrap_or(""))
@@ -3980,6 +3994,8 @@ impl Operation {
 		dialect: &SqlDialect,
 	) -> super::Result<PlannedOperationOutput> {
 		match self {
+			// RunRust is deprecated but stays handled until its removal in 0.4.0.
+			#[allow(deprecated)]
 			Operation::RunRust { code, .. } => Ok(PlannedOperationOutput::Comment(format!(
 				"RunRust: {}",
 				code.lines().next().unwrap_or("")
@@ -4714,7 +4730,8 @@ impl Operation {
 				Ok(reverse_sql.as_ref().map(|s| vec![s.to_string()]))
 			}
 			// RunRust code never ran, so its reverse is a comment whatever
-			// `reverse_code` holds.
+			// `reverse_code` holds. The variant is deprecated until its removal in 0.4.0.
+			#[allow(deprecated)]
 			Operation::RunRust { .. } => Ok(Some(vec![
 				"-- RunRust (unexecuted operation): its code never ran, so there is nothing to reverse"
 					.to_string(),
@@ -7103,9 +7120,9 @@ impl Operation {
 				}))
 			}
 			// Operations that are not reversible as Operations
-			Operation::RunSQL { .. } | Operation::RunRust { .. } | Operation::BulkLoad { .. } => {
-				Ok(None)
-			}
+			// RunRust is deprecated but stays handled until its removal in 0.4.0.
+			#[allow(deprecated)]
+			Operation::RunSQL { .. } | Operation::RunRust { .. } | Operation::BulkLoad { .. } => Ok(None),
 			// Other operations - not reversible via to_reverse_operation
 			_ => Ok(None),
 		}
@@ -7445,6 +7462,8 @@ impl Operation {
 				OperationStatement::IndexDrop(self.build_drop_index(name))
 			}
 			Operation::RunSQL { sql, .. } => OperationStatement::RawSql(sql.to_string()),
+			// RunRust is deprecated but stays handled until its removal in 0.4.0.
+			#[allow(deprecated)]
 			Operation::RunRust { code, .. } => {
 				// RunRust operations don't produce SQL
 				OperationStatement::RawSql(format!(
@@ -8142,7 +8161,9 @@ impl MigrationOperation for Operation {
 			Operation::DropNamedIndex { name, .. } => {
 				Some(format!("drop_index_{}", name.to_lowercase()))
 			}
-			Operation::RunSQL { .. } => None,  // Triggers auto-naming
+			Operation::RunSQL { .. } => None, // Triggers auto-naming
+			// RunRust is deprecated but stays handled until its removal in 0.4.0.
+			#[allow(deprecated)]
 			Operation::RunRust { .. } => None, // Triggers auto-naming
 			Operation::AlterTableComment { table, .. } => {
 				Some(format!("alter_comment_{}", table.to_lowercase()))
@@ -8262,6 +8283,8 @@ impl MigrationOperation for Operation {
 				};
 				format!("RunSQL: {}", preview)
 			}
+			// RunRust is deprecated but stays handled until its removal in 0.4.0.
+			#[allow(deprecated)]
 			Operation::RunRust { code, .. } => {
 				let preview = if code.len() > 50 {
 					format!("{}...", &code[..50])

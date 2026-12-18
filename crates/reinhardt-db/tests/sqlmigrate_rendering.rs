@@ -185,6 +185,7 @@ async fn database_only_migration_does_not_change_reconstructed_project_state() {
 }
 
 #[tokio::test]
+#[allow(deprecated)] // Exercises the deprecated RunRust variant on purpose.
 async fn rendered_sql_uses_effective_atomic_ddl_and_consistent_terminators() {
 	let connection = DatabaseConnection::connect_sqlite("sqlite::memory:")
 		.await

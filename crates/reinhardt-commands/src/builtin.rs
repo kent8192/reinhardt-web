@@ -2259,6 +2259,8 @@ fn makemigrations_operation_description(operation: &reinhardt_db::migrations::Op
 			format!("Remove constraint {} from {}", constraint.name(), table)
 		}
 		Operation::RunSQL { .. } => "Execute custom SQL".to_string(),
+		// RunRust is deprecated but stays handled until its removal in 0.4.0.
+		#[allow(deprecated)]
 		Operation::RunRust { .. } => "Run Rust code (unsupported: never executes)".to_string(),
 		_ => format!("{:?}", operation),
 	}
@@ -8323,6 +8325,7 @@ mod tests {
 
 	#[test]
 	#[cfg(feature = "migrations")]
+	#[allow(deprecated)] // Exercises the deprecated RunRust variant on purpose.
 	fn unexecuted_run_rust_warnings_cover_only_applied_run_rust_migrations() {
 		use reinhardt_db::migrations::{Migration, Operation, recorder::MigrationRecord};
 

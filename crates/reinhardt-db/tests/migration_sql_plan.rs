@@ -20,6 +20,15 @@ async fn sqlite_connection() -> DatabaseConnection {
 		.expect("connect to SQLite")
 }
 
+// Builds the deprecated RunRust variant on purpose, to cover its rejection.
+#[allow(deprecated)]
+fn run_rust(code: &str, reverse_code: Option<&str>) -> Operation {
+	Operation::RunRust {
+		code: code.to_string(),
+		reverse_code: reverse_code.map(str::to_string),
+	}
+}
+
 struct PlanningBackend(DatabaseType);
 
 #[async_trait]
@@ -230,10 +239,9 @@ async fn backward_plan_reverses_operation_order_and_each_statement_is_separate()
 async fn forward_plan_rejects_run_rust(#[case] state_only: bool) {
 	let connection = sqlite_connection().await;
 	let mut migration = Migration::new("0003_seed", "catalog").state_only(state_only);
-	migration.operations.push(Operation::RunRust {
-		code: "seed_catalog();".to_string(),
-		reverse_code: Some("clear_catalog();".to_string()),
-	});
+	migration
+		.operations
+		.push(run_rust("seed_catalog();", Some("clear_catalog();")));
 
 	let error = plan_migration_sql(
 		&connection,
@@ -261,10 +269,9 @@ async fn backward_run_rust_is_an_unexecuted_comment_and_non_atomic_metadata_is_p
 ) {
 	let connection = sqlite_connection().await;
 	let mut migration = Migration::new("0003_seed", "catalog").atomic(false);
-	migration.operations.push(Operation::RunRust {
-		code: "seed_catalog();".to_string(),
-		reverse_code: reverse_code.map(str::to_string),
-	});
+	migration
+		.operations
+		.push(run_rust("seed_catalog();", reverse_code));
 
 	let plan = plan_migration_sql(
 		&connection,
@@ -1318,10 +1325,9 @@ async fn sqlite_column_rename_rejects_typed_expression_index_with_columns() {
 async fn executor_consumes_comment_plan_without_dispatching_it_as_sql() {
 	let connection = sqlite_connection().await;
 	let mut migration = Migration::new("0022_rust_only", "catalog");
-	migration.operations.push(Operation::RunRust {
-		code: "seed();".to_string(),
-		reverse_code: Some("panic_if_executed_as_sql();".to_string()),
-	});
+	migration
+		.operations
+		.push(run_rust("seed();", Some("panic_if_executed_as_sql();")));
 	let recorder = DatabaseMigrationRecorder::new(connection.clone());
 	recorder.ensure_schema_table().await.unwrap();
 	recorder
