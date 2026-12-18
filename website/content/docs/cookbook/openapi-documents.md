@@ -14,6 +14,7 @@ Guide to the OpenAPI document Reinhardt generates from the routes an application
 - [Writing the Document to a File](#writing-the-document-to-a-file)
 - [Request Body Schemas](#request-body-schemas)
 - [Inferred Summaries and Operation IDs](#inferred-summaries-and-operation-ids)
+- [Declaring Operation Details](#declaring-operation-details)
 - [Document Configuration](#document-configuration)
 
 ---
@@ -129,6 +130,50 @@ type. To turn the warning into an error, require schemas in the
   `channel-message-create` becomes `Channel Message Create`, and
   `get_HTTP_status` becomes `Get HTTP Status`.
 - **Tags**: inferred from the handler's module path (`apps::<app>`).
+- **Description**: the handler's doc comment.
+
+## Declaring Operation Details
+
+The HTTP method macros accept route options that replace the inferred values.
+They only document the operation; the handler runs the same way.
+
+```rust
+/// List the messages of a channel.
+///
+/// Messages are ordered by creation time.
+/// \f
+/// Not published: the query is served from the read replica.
+#[get(
+    "/messages/",
+    name = "channel-message-list",
+    summary = "List messages",
+    tags = ["Messages"],
+    operation_id = "listChannelMessages",
+    external_docs(url = "https://docs.example.com/messages"),
+    extensions("x-idempotent" = true),
+)]
+async fn list_messages() -> ViewResult<Response> {
+    Ok(Response::ok())
+}
+```
+
+| Route option | OpenAPI field | FastAPI |
+|---|---|---|
+| `summary = "…"` | `summary` | `summary` |
+| `description = "…"` | `description` | `description` / docstring |
+| `tags = ["…"]` | `tags` | `tags` |
+| `deprecated` | `deprecated` | `deprecated` |
+| `operation_id = "…"` | `operationId` | `operation_id` |
+| `include_in_schema = false` | operation omitted | `include_in_schema` |
+| `external_docs(url = "…", description = "…")` | `externalDocs` | — |
+| `extensions("x-…" = value)` | `x-*` keys | `openapi_extra` |
+
+- Without `description`, the doc comment is used. Text from a line that
+  contains only `\f` to the end is left out, so internal notes can follow it.
+- `include_in_schema = false` hides the operation but still serves the route.
+- Extension values accept any `serde_json::json!` input. Keys must start with
+  `x-`; `x-guard` is reserved for the `guard` option.
+- Unknown, duplicate, or malformed route options are compile errors.
 
 ## Document Configuration
 
