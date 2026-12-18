@@ -12278,6 +12278,12 @@ mod tests {
 	#[cfg(feature = "pgvector")]
 	#[async_trait::async_trait]
 	impl crate::orm::connection::TransactionExecutor for SourcedErrorTransactionExecutor {
+		fn event_hooks(
+			&self,
+		) -> Option<std::sync::Arc<dyn crate::backends::events::ConnectionEventHooks>> {
+			None
+		}
+
 		fn supports_pgvector_error_hints(&self) -> bool {
 			true
 		}
@@ -12422,6 +12428,12 @@ mod tests {
 	#[cfg(feature = "pgvector")]
 	#[async_trait::async_trait]
 	impl crate::orm::connection::TransactionExecutor for RecordingExecutor {
+		fn event_hooks(
+			&self,
+		) -> Option<std::sync::Arc<dyn crate::backends::events::ConnectionEventHooks>> {
+			None
+		}
+
 		fn backend(&self) -> crate::backends::types::DatabaseType {
 			match self.backend {
 				DatabaseBackend::Postgres => crate::backends::types::DatabaseType::Postgres,
@@ -13645,6 +13657,12 @@ mod tests {
 
 	#[async_trait::async_trait]
 	impl crate::orm::TransactionExecutor for ExplainTransactionExecutor {
+		fn event_hooks(
+			&self,
+		) -> Option<std::sync::Arc<dyn crate::backends::events::ConnectionEventHooks>> {
+			None
+		}
+
 		fn backend(&self) -> crate::backends::types::DatabaseType {
 			crate::backends::types::DatabaseType::Postgres
 		}

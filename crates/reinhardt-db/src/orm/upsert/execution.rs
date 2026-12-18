@@ -1005,6 +1005,12 @@ mod tests {
 
 	#[async_trait]
 	impl TransactionExecutor for Recorder {
+		fn event_hooks(
+			&self,
+		) -> Option<std::sync::Arc<dyn crate::backends::events::ConnectionEventHooks>> {
+			None
+		}
+
 		fn backend(&self) -> DatabaseType {
 			self.backend
 		}

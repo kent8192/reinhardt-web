@@ -1250,6 +1250,13 @@ impl OrmExecutor for AtomicTransaction {
 // to the closure-scoped `AtomicTransaction` API.
 #[async_trait::async_trait]
 impl TransactionExecutor for AtomicTransaction {
+	fn event_hooks(
+		&self,
+	) -> Option<std::sync::Arc<dyn crate::backends::events::ConnectionEventHooks>> {
+		self.executor_ref()
+			.and_then(|executor| executor.event_hooks())
+	}
+
 	async fn execute_generated(
 		&mut self,
 		built: (String, reinhardt_query::Values),
@@ -1526,6 +1533,12 @@ mod tests {
 
 	#[async_trait::async_trait]
 	impl TransactionExecutor for MockTransactionExecutor {
+		fn event_hooks(
+			&self,
+		) -> Option<std::sync::Arc<dyn crate::backends::events::ConnectionEventHooks>> {
+			None
+		}
+
 		fn backend(&self) -> DatabaseType {
 			DatabaseType::Postgres
 		}
@@ -1640,6 +1653,12 @@ mod tests {
 
 	#[async_trait::async_trait]
 	impl TransactionExecutor for UnsupportedSavepointTransactionExecutor {
+		fn event_hooks(
+			&self,
+		) -> Option<std::sync::Arc<dyn crate::backends::events::ConnectionEventHooks>> {
+			None
+		}
+
 		fn backend(&self) -> DatabaseType {
 			DatabaseType::Postgres
 		}

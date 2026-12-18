@@ -3509,6 +3509,12 @@ mod tests {
 	#[cfg(feature = "pgvector")]
 	#[async_trait::async_trait]
 	impl crate::orm::connection::TransactionExecutor for VectorManagerTransaction {
+		fn event_hooks(
+			&self,
+		) -> Option<std::sync::Arc<dyn crate::backends::events::ConnectionEventHooks>> {
+			None
+		}
+
 		fn backend(&self) -> crate::backends::types::DatabaseType {
 			self.backend
 		}

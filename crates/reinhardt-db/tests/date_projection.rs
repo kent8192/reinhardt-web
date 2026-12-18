@@ -122,6 +122,12 @@ impl OrmExecutor for RecordingExecutor {
 
 #[async_trait]
 impl TransactionExecutor for RecordingExecutor {
+	fn event_hooks(
+		&self,
+	) -> Option<std::sync::Arc<dyn reinhardt_db::backends::events::ConnectionEventHooks>> {
+		None
+	}
+
 	fn backend(&self) -> DatabaseType {
 		match self.backend {
 			reinhardt_db::orm::DatabaseBackend::Postgres => DatabaseType::Postgres,

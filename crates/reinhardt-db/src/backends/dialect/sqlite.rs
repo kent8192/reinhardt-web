@@ -703,6 +703,12 @@ impl SqliteTransactionExecutor {
 
 #[async_trait]
 impl TransactionExecutor for SqliteTransactionExecutor {
+	fn event_hooks(
+		&self,
+	) -> Option<std::sync::Arc<dyn crate::backends::events::ConnectionEventHooks>> {
+		None
+	}
+
 	fn fetch_stream_generated<'a>(
 		&'a mut self,
 		built: (String, reinhardt_query::Values),
@@ -1065,6 +1071,12 @@ impl Drop for SqliteRawTransactionExecutor {
 
 #[async_trait]
 impl TransactionExecutor for SqliteRawTransactionExecutor {
+	fn event_hooks(
+		&self,
+	) -> Option<std::sync::Arc<dyn crate::backends::events::ConnectionEventHooks>> {
+		None
+	}
+
 	fn fetch_stream_generated<'a>(
 		&'a mut self,
 		built: (String, reinhardt_query::Values),

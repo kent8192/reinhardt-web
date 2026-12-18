@@ -5,6 +5,7 @@ use std::sync::Arc;
 use super::{
 	backend::DatabaseBackend,
 	error::Result,
+	events::{ConnectionEventHooks, TransactionId},
 	query_builder::{DeleteBuilder, InsertBuilder, SelectBuilder, UpdateBuilder},
 	types::{
 		DatabaseType, QueryResult, QueryValue, Row, RowLockCapabilities, RowStream,
@@ -103,12 +104,29 @@ pub struct DatabaseConnection {
 	/// probe and is `false` for any non-Postgres backend.
 	is_cockroachdb: bool,
 	row_lock_capabilities: Option<RowLockCapabilities>,
+	/// Hooks that observe the transactions this connection opens.
+	event_hooks: Option<Arc<dyn ConnectionEventHooks>>,
 }
 
 struct FlavoredTransactionExecutor {
 	inner: Box<dyn TransactionExecutor>,
 	is_cockroachdb: bool,
 	row_lock_capabilities: Option<RowLockCapabilities>,
+	event_hooks: Option<Arc<dyn ConnectionEventHooks>>,
+	transaction_id: TransactionId,
+	/// False for transactions the ORM opens internally around a single write;
+	/// those still expose the hooks but do not report their lifecycle.
+	reports_lifecycle: bool,
+}
+
+impl FlavoredTransactionExecutor {
+	fn lifecycle_hooks(&self) -> Option<Arc<dyn ConnectionEventHooks>> {
+		if self.reports_lifecycle {
+			self.event_hooks.clone()
+		} else {
+			None
+		}
+	}
 }
 
 #[async_trait::async_trait]
@@ -250,12 +268,41 @@ impl TransactionExecutor for FlavoredTransactionExecutor {
 			.await
 	}
 
+	fn event_hooks(&self) -> Option<Arc<dyn ConnectionEventHooks>> {
+		self.event_hooks.clone()
+	}
+
 	async fn commit(self: Box<Self>) -> Result<()> {
-		self.inner.commit().await
+		let mut this = *self;
+		let Some(hooks) = this.lifecycle_hooks() else {
+			return this.inner.commit().await;
+		};
+		let transaction_id = this.transaction_id;
+		if let Err(error) = hooks.before_commit(transaction_id, &mut this).await {
+			match this.inner.rollback().await {
+				Ok(()) => hooks.after_rollback(transaction_id).await,
+				Err(rollback_error) => tracing::error!(
+					%transaction_id,
+					before_commit_error = %error,
+					%rollback_error,
+					"Rolling back after a failed before-commit hook also failed"
+				),
+			}
+			return Err(error);
+		}
+		this.inner.commit().await?;
+		hooks.after_commit(transaction_id).await;
+		Ok(())
 	}
 
 	async fn rollback(self: Box<Self>) -> Result<()> {
-		self.inner.rollback().await
+		let hooks = self.lifecycle_hooks();
+		let transaction_id = self.transaction_id;
+		self.inner.rollback().await?;
+		if let Some(hooks) = hooks {
+			hooks.after_rollback(transaction_id).await;
+		}
+		Ok(())
 	}
 
 	async fn savepoint(&mut self, name: &str) -> Result<()> {
@@ -397,6 +444,7 @@ impl DatabaseConnection {
 			backend,
 			is_cockroachdb,
 			row_lock_capabilities,
+			event_hooks: None,
 		}
 	}
 
@@ -414,7 +462,24 @@ impl DatabaseConnection {
 			backend,
 			is_cockroachdb,
 			row_lock_capabilities: Some(row_lock_capabilities),
+			event_hooks: None,
 		}
+	}
+
+	/// Attaches the hooks that observe the transactions this connection opens.
+	///
+	/// Only the ORM attaches hooks: it installs its event registry when the
+	/// connection is registered, before any clone of the connection exists.
+	#[cfg(feature = "orm")]
+	pub(crate) fn with_event_hooks(mut self, hooks: Arc<dyn ConnectionEventHooks>) -> Self {
+		self.event_hooks = Some(hooks);
+		self
+	}
+
+	/// Returns the hooks that observe the transactions this connection opens.
+	#[cfg(feature = "orm")]
+	pub(crate) fn event_hooks(&self) -> Option<&Arc<dyn ConnectionEventHooks>> {
+		self.event_hooks.as_ref()
 	}
 
 	#[cfg(feature = "postgres")]
@@ -443,6 +508,7 @@ impl DatabaseConnection {
 			backend: Arc::new(PostgresBackend::new(pool)),
 			is_cockroachdb,
 			row_lock_capabilities: Some(row_lock_capabilities),
+			event_hooks: None,
 		})
 	}
 
@@ -552,6 +618,7 @@ impl DatabaseConnection {
 						version.as_deref(),
 						is_cockroachdb,
 					)),
+					event_hooks: None,
 				});
 			}
 			Err(e) => {
@@ -675,6 +742,7 @@ impl DatabaseConnection {
 				backend: Arc::new(SqliteBackend::new(pool)),
 				is_cockroachdb: false,
 				row_lock_capabilities: Some(RowLockCapabilities::unsupported()),
+				event_hooks: None,
 			});
 		}
 
@@ -783,6 +851,7 @@ impl DatabaseConnection {
 			backend: Arc::new(SqliteBackend::new(pool)),
 			is_cockroachdb: false,
 			row_lock_capabilities: Some(RowLockCapabilities::unsupported()),
+			event_hooks: None,
 		})
 	}
 
@@ -793,6 +862,7 @@ impl DatabaseConnection {
 			backend: Arc::new(SqliteBackend::new(pool)),
 			is_cockroachdb: false,
 			row_lock_capabilities: Some(RowLockCapabilities::unsupported()),
+			event_hooks: None,
 		}
 	}
 
@@ -809,6 +879,7 @@ impl DatabaseConnection {
 			backend: Arc::new(MySqlBackend::new(pool)),
 			is_cockroachdb: false,
 			row_lock_capabilities: Some(mysql_row_lock_capabilities(version.as_deref())),
+			event_hooks: None,
 		})
 	}
 
@@ -1122,21 +1193,26 @@ impl DatabaseConnection {
 	/// ```
 	pub async fn begin(&self) -> Result<Box<dyn super::types::TransactionExecutor>> {
 		let inner = self.backend.begin().await?;
-		Ok(Box::new(FlavoredTransactionExecutor {
-			inner,
-			is_cockroachdb: self.is_cockroachdb,
-			row_lock_capabilities: self.row_lock_capabilities,
-		}))
+		self.open_transaction(inner, true).await
+	}
+
+	/// Begins a transaction that exposes this connection's event hooks but does
+	/// not report its lifecycle to them.
+	///
+	/// The ORM uses this for the transaction it opens around a single write and
+	/// its listeners, which is not a transaction the application opened.
+	#[cfg(feature = "orm")]
+	pub(crate) async fn begin_unreported(
+		&self,
+	) -> Result<Box<dyn super::types::TransactionExecutor>> {
+		let inner = self.backend.begin().await?;
+		self.open_transaction(inner, false).await
 	}
 
 	/// Begins a transaction that acquires write intent before reading.
 	pub async fn begin_write(&self) -> Result<Box<dyn super::types::TransactionExecutor>> {
 		let inner = self.backend.begin_write().await?;
-		Ok(Box::new(FlavoredTransactionExecutor {
-			inner,
-			is_cockroachdb: self.is_cockroachdb,
-			row_lock_capabilities: self.row_lock_capabilities,
-		}))
+		self.open_transaction(inner, true).await
 	}
 
 	/// Begin a transaction with a specific isolation level
@@ -1161,11 +1237,42 @@ impl DatabaseConnection {
 		level: super::types::IsolationLevel,
 	) -> Result<Box<dyn super::types::TransactionExecutor>> {
 		let inner = self.backend.begin_with_isolation(level).await?;
-		Ok(Box::new(FlavoredTransactionExecutor {
+		self.open_transaction(inner, true).await
+	}
+
+	/// Wraps a freshly begun backend transaction and reports its start.
+	///
+	/// When the `after_begin` hook fails, the transaction is rolled back and the
+	/// hook's error is returned instead of the executor.
+	async fn open_transaction(
+		&self,
+		inner: Box<dyn TransactionExecutor>,
+		reports_lifecycle: bool,
+	) -> Result<Box<dyn super::types::TransactionExecutor>> {
+		let mut executor = FlavoredTransactionExecutor {
 			inner,
 			is_cockroachdb: self.is_cockroachdb,
 			row_lock_capabilities: self.row_lock_capabilities,
-		}))
+			event_hooks: self.event_hooks.clone(),
+			transaction_id: uuid::Uuid::now_v7(),
+			reports_lifecycle,
+		};
+		if let Some(hooks) = executor.lifecycle_hooks() {
+			let transaction_id = executor.transaction_id;
+			if let Err(error) = hooks.after_begin(transaction_id, &mut executor).await {
+				match executor.inner.rollback().await {
+					Ok(()) => hooks.after_rollback(transaction_id).await,
+					Err(rollback_error) => tracing::error!(
+						%transaction_id,
+						after_begin_error = %error,
+						%rollback_error,
+						"Rolling back after a failed after-begin hook also failed"
+					),
+				}
+				return Err(error);
+			}
+		}
+		Ok(Box::new(executor))
 	}
 
 	#[cfg(feature = "postgres")]

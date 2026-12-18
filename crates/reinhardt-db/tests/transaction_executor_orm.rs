@@ -107,6 +107,12 @@ impl RecordingTransactionExecutor {
 
 #[async_trait]
 impl TransactionExecutor for RecordingTransactionExecutor {
+	fn event_hooks(
+		&self,
+	) -> Option<std::sync::Arc<dyn reinhardt_db::backends::events::ConnectionEventHooks>> {
+		None
+	}
+
 	fn backend(&self) -> reinhardt_db::backends::types::DatabaseType {
 		self.backend
 	}
@@ -290,6 +296,12 @@ impl RowLockTransactionExecutor {
 
 #[async_trait]
 impl TransactionExecutor for RowLockTransactionExecutor {
+	fn event_hooks(
+		&self,
+	) -> Option<std::sync::Arc<dyn reinhardt_db::backends::events::ConnectionEventHooks>> {
+		None
+	}
+
 	fn backend(&self) -> reinhardt_db::backends::DatabaseType {
 		self.backend
 	}

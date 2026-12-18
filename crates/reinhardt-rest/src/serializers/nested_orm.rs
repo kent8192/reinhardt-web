@@ -602,6 +602,12 @@ mod tests {
 
 	#[async_trait]
 	impl TransactionExecutor for RecordingTransactionExecutor {
+		fn event_hooks(
+			&self,
+		) -> Option<std::sync::Arc<dyn reinhardt_db::backends::events::ConnectionEventHooks>> {
+			None
+		}
+
 		fn backend(&self) -> DatabaseType {
 			DatabaseType::Postgres
 		}
