@@ -165,26 +165,25 @@ Middleware not working as expected due to incorrect order.
 ### Causes
 
 - CORS middleware after authentication middleware
-- Logging middleware after middleware that can short-circuit the request
+- Tracing middleware after middleware that can short-circuit the request
 
 ### Solution
 
-Recommended middleware order (the server assigns the request id before any
-middleware runs):
+Recommended middleware order (the server assigns the request id and logs
+every request before any middleware runs):
 
 ```rust
 use reinhardt::ServerRouter;
 use reinhardt::middleware::*;
 
 let router = ServerRouter::new()
-    .with_middleware(LoggingMiddleware::new())       // 1. Logging
-    .with_middleware(TracingMiddleware::new())       // 2. Tracing
-    .with_middleware(SecurityMiddleware::new())      // 3. Security headers
-    .with_middleware(CorsMiddleware::permissive())    // 4. CORS
-    .with_middleware(SessionMiddleware::new(store))   // 5. Session
-    .with_middleware(AuthenticationMiddleware)       // 6. Authentication
-    .with_middleware(CsrfMiddleware::default())      // 7. CSRF
-    .with_middleware(RateLimitMiddleware::new(strat, store)); // 8. Rate limiting
+    .with_middleware(TracingMiddleware::new())       // 1. Tracing
+    .with_middleware(SecurityMiddleware::new())      // 2. Security headers
+    .with_middleware(CorsMiddleware::permissive())    // 3. CORS
+    .with_middleware(SessionMiddleware::new(store))   // 4. Session
+    .with_middleware(AuthenticationMiddleware)       // 5. Authentication
+    .with_middleware(CsrfMiddleware::default())      // 6. CSRF
+    .with_middleware(RateLimitMiddleware::new(strat, store)); // 7. Rate limiting
 ```
 
 ---

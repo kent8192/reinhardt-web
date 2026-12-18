@@ -213,26 +213,25 @@ impl Middleware for RateLimiter {
 ### Recommended Order
 
 Middleware execution order matters. The server assigns the request id before
-any middleware runs, so middleware can read it with `request.request_id()`.
+any middleware runs, so middleware can read it with `request.request_id()`,
+and it logs every request itself (see [Request logging](#request-logging)).
 A typical recommended order:
 
-1. `LoggingMiddleware` - Log all requests
-2. `TracingMiddleware` - Start tracing span
-3. `SecurityMiddleware` - Apply security headers
-4. `CorsMiddleware` - Handle CORS preflight
-5. `SessionMiddleware` - Load session
-6. `AuthenticationMiddleware` - Authenticate user
-7. `CsrfMiddleware` - Validate CSRF token
-8. `RateLimitMiddleware` - Apply rate limits
-10. Application handlers
+1. `TracingMiddleware` - Start tracing span
+2. `SecurityMiddleware` - Apply security headers
+3. `CorsMiddleware` - Handle CORS preflight
+4. `SessionMiddleware` - Load session
+5. `AuthenticationMiddleware` - Authenticate user
+6. `CsrfMiddleware` - Validate CSRF token
+7. `RateLimitMiddleware` - Apply rate limits
+8. Application handlers
 
 ```rust
 use reinhardt::ServerRouter;
-use reinhardt::{LoggingMiddleware, CorsMiddleware, SessionMiddleware};
+use reinhardt::{CorsMiddleware, SessionMiddleware};
 use reinhardt_middleware::{SecurityMiddleware, CsrfMiddleware, RateLimitMiddleware};
 
 let router = ServerRouter::new()
-    .with_middleware(LoggingMiddleware::new())
     .with_middleware(SecurityMiddleware::new())
     .with_middleware(CorsMiddleware::permissive())
     .with_middleware(SessionMiddleware::new(store))
@@ -277,9 +276,22 @@ Reinhardt includes 30+ built-in middleware components.
 
 | Middleware | Description |
 |------------|-------------|
-| `LoggingMiddleware` | Request/response logging |
 | `TracingMiddleware` | Distributed tracing |
 | `MetricsMiddleware` | Performance metrics collection |
+
+### Request logging
+
+The HTTP servers log every request themselves, including responses produced
+before middleware runs (admission rejections, body limits and timeouts). Each
+finished or aborted response emits one `tracing` event with target
+`reinhardt::access`; turning an error into a response emits one event with
+target `reinhardt::error` (`error` for 5xx, `debug` for 4xx).
+
+`runserver` prints access log events in the Django development server format
+and other events at `warn`. Set `RUST_LOG` to change the filter, for example
+`RUST_LOG=warn,reinhardt::access=info,reinhardt::error=debug`. Applications that
+install their own subscriber can add `reinhardt::server::AccessLogRenderer` to
+keep the development format.
 
 ### Rate Limiting
 

@@ -3879,6 +3879,37 @@ fn resolve_trusted_upstreams(
 	reinhardt_server::TrustedUpstreams::parse(entries).map_err(|error| invalid(error.to_string()))
 }
 
+/// Default `tracing` filter of `runserver`: access log events at `info`,
+/// error detail events at `debug`, and everything else at `warn`.
+#[cfg(feature = "server")]
+const DEFAULT_RUNSERVER_LOG_FILTER: &str = "warn,reinhardt::access=info,reinhardt::error=debug";
+
+/// Install the development `tracing` subscriber unless one is already set.
+///
+/// Access log events are printed by [`reinhardt_server::AccessLogRenderer`]
+/// in the Django development server format; every other event goes through
+/// the standard formatter on stderr. `RUST_LOG` replaces the default filter.
+#[cfg(feature = "server")]
+fn install_runserver_subscriber() {
+	use tracing_subscriber::Layer;
+	use tracing_subscriber::layer::SubscriberExt;
+	use tracing_subscriber::util::SubscriberInitExt;
+
+	let filter = tracing_subscriber::EnvFilter::try_from_default_env()
+		.unwrap_or_else(|_| tracing_subscriber::EnvFilter::new(DEFAULT_RUNSERVER_LOG_FILTER));
+	let events = tracing_subscriber::fmt::layer()
+		.with_writer(std::io::stderr)
+		.with_filter(tracing_subscriber::filter::filter_fn(|metadata| {
+			metadata.target() != reinhardt_http::ACCESS_LOG_TARGET
+		}));
+	// An application that installed its own subscriber keeps it.
+	let _ = tracing_subscriber::registry()
+		.with(filter)
+		.with(reinhardt_server::AccessLogRenderer::new())
+		.with(events)
+		.try_init();
+}
+
 /// Collect the request id policy from the runserver hooks.
 ///
 /// At most one hook may supply a policy: discovery order is not stable across
@@ -4805,6 +4836,7 @@ impl RunServerCommand {
 
 		use std::time::Duration;
 
+		install_runserver_subscriber();
 		let launch_plan = Self::prepare_native_launch_plan(ctx).await?;
 		let base_router = launch_plan.router.clone();
 
@@ -4930,17 +4962,17 @@ impl RunServerCommand {
 		#[cfg(not(feature = "websockets"))]
 		let websocket_paths: Vec<String> = Vec::new();
 
-		// Create HTTP server with DI context and logging middleware. WebSocket
-		// consumers share this listener and the same DI context.
+		// Create HTTP server with DI context. The server itself emits the
+		// access log. WebSocket consumers share this listener and the same DI
+		// context.
 		#[cfg(feature = "websockets")]
 		let router = NativeProtocolHandler {
 			base: router,
 			websocket: launch_plan.websocket,
 			shutdown: coordinator.clone(),
 		};
-		let mut server = HttpServer::new(router)
-			.with_di_context(std::sync::Arc::clone(&di_context))
-			.with_middleware(reinhardt_middleware::LoggingMiddleware::new());
+		let mut server =
+			HttpServer::new(router).with_di_context(std::sync::Arc::clone(&di_context));
 		if let Some((hook_name, admission)) = request_admission {
 			ctx.verbose(&format!(
 				"Using the request admission policy supplied by {hook_name}"

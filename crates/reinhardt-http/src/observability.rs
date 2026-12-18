@@ -13,11 +13,21 @@
 //!   context.
 //! - [`RequestIdPolicy`] names the request id header and the
 //!   [`RequestIdValidator`] an inbound request id must pass.
+//!
+//! Servers also emit two kinds of `tracing` events:
+//!
+//! - one [access log](AccessLog) event per finished request, with target
+//!   [`ACCESS_LOG_TARGET`];
+//! - one error detail event each time an error is turned into a response,
+//!   with target [`ERROR_DETAIL_TARGET`]: `error` for 5xx, `debug` for 4xx.
+//!   It carries the error kind and message, never raw request values.
 
+mod access_log;
 mod entry;
 mod request_id;
 mod trusted_upstreams;
 
+pub use access_log::{ACCESS_LOG_TARGET, AccessLog, ERROR_DETAIL_TARGET};
 pub use entry::{EnteredRequest, REQUEST_TRACING_TARGET, RequestEntry};
 pub use request_id::{REQUEST_ID_HEADER, RequestId, RequestIdPolicy, RequestIdValidator};
 pub use trusted_upstreams::{InvalidTrustedUpstream, TrustedUpstreams};

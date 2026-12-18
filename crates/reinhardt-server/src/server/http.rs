@@ -29,6 +29,7 @@ use tracing::Instrument;
 use crate::shutdown::ShutdownCoordinator;
 
 use super::accept::{AcceptErrorHandler, Acceptor, RetryAcceptErrors};
+use super::access_logged_body::{AccessLoggedBody, is_bodyless};
 
 use super::body::{RequestBodyPlan, collect_request_body, request_body_plan};
 use super::{PreBodyAdmitted, RequestAdmission, RequestHead};
@@ -822,7 +823,7 @@ pub(super) async fn observe_request<Fut>(
 	remote_addr: SocketAddr,
 	request_entry: &RequestEntry,
 	serve: impl FnOnce(hyper::Request<Incoming>, EnteredRequest) -> Fut,
-) -> Result<hyper::Response<ServerResponseBody>, BoxError>
+) -> Result<hyper::Response<AccessLoggedBody>, BoxError>
 where
 	Fut: Future<Output = Result<hyper::Response<ServerResponseBody>, BoxError>>,
 {
@@ -833,12 +834,17 @@ where
 		&mut parts.headers,
 		Some(remote_addr.ip()),
 	);
+	let method = parts.method.clone();
+	// Dropped as aborted if serving fails or the connection cancels it.
+	let mut access_log = entered.access_log(parts.version);
 	let span = entered.span().clone();
 	let mut response = serve(hyper::Request::from_parts(parts, body), entered.clone())
 		.instrument(span)
 		.await?;
-	entered.finish_response(response.status(), response.headers_mut());
-	Ok(response)
+	let status = response.status();
+	entered.finish_response(status, response.headers_mut());
+	access_log.set_status(status);
+	Ok(response.map(|body| AccessLoggedBody::new(body, access_log, is_bodyless(&method, status))))
 }
 
 #[allow(clippy::too_many_arguments)] // Connection services are passed individually so each listener can clone only what it uses.
@@ -851,7 +857,7 @@ async fn handle_request_with<F, Fut>(
 	request_entry: Arc<RequestEntry>,
 	max_body_size: u64,
 	upgrade_tasks: Option<mpsc::UnboundedSender<UpgradeTask>>,
-) -> Result<hyper::Response<ServerResponseBody>, BoxError>
+) -> Result<hyper::Response<AccessLoggedBody>, BoxError>
 where
 	F: Fn(Request) -> Fut + Clone + Send + Sync + 'static,
 	Fut: Future<Output = reinhardt_http::Result<Response>> + Send + 'static,
@@ -998,7 +1004,7 @@ async fn handle_request_sync_with_precheck<F, P>(
 	request_entry: Arc<RequestEntry>,
 	max_body_size: u64,
 	upgrade_tasks: Option<mpsc::UnboundedSender<UpgradeTask>>,
-) -> Result<hyper::Response<ServerResponseBody>, BoxError>
+) -> Result<hyper::Response<AccessLoggedBody>, BoxError>
 where
 	F: Fn(Request) -> reinhardt_http::Result<Response> + Clone + Send + Sync + 'static,
 	P: Fn(&Method, &Uri, &HeaderMap) -> Option<reinhardt_http::Result<Response>>

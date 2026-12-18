@@ -758,6 +758,7 @@ chrono-tz = "0.10.4"
 bytes = "1.11.1"
 once_cell = "1.21.4"
 tracing = "0.1.44"
+tracing-subscriber = { version = "0.3.24", default-features = false }
 parking_lot = "0.12"
 base64 = "0.22"
 

@@ -18,7 +18,7 @@ pub type RouteInfo = Vec<(String, Option<String>, Option<String>, Vec<hyper::Met
 ///
 /// ```
 /// use reinhardt_urls::routers::RouteGroup;
-/// use reinhardt_middleware::LoggingMiddleware;
+/// use reinhardt_middleware::CommonMiddleware;
 /// # use hyper::Method;
 /// # use reinhardt_core::endpoint::EndpointInfo;
 /// # use reinhardt_http::{Handler, Request, Response, Result};
@@ -36,7 +36,7 @@ pub type RouteInfo = Vec<(String, Option<String>, Option<String>, Vec<hyper::Met
 ///
 /// let mut group = RouteGroup::new()
 ///     .with_prefix("/api/v1")
-///     .with_middleware(LoggingMiddleware::new());
+///     .with_middleware(CommonMiddleware::new());
 ///
 /// let router = group
 ///     .endpoint(|| UsersList)
@@ -101,10 +101,10 @@ impl RouteGroup {
 	///
 	/// ```
 	/// use reinhardt_urls::routers::RouteGroup;
-	/// use reinhardt_middleware::LoggingMiddleware;
+	/// use reinhardt_middleware::CommonMiddleware;
 	///
 	/// let group = RouteGroup::new()
-	///     .with_middleware(LoggingMiddleware::new());
+	///     .with_middleware(CommonMiddleware::new());
 	///
 	/// // Middleware is applied to the router
 	/// let router = group.build();
@@ -413,7 +413,7 @@ mod tests {
 	use super::*;
 	use hyper::Method;
 	use reinhardt_http::{Request, Response, Result};
-	use reinhardt_middleware::LoggingMiddleware;
+	use reinhardt_middleware::CommonMiddleware;
 
 	struct TestEndpoint<const ID: u8>;
 
@@ -474,7 +474,7 @@ mod tests {
 
 	#[test]
 	fn test_route_group_with_middleware() {
-		let group = RouteGroup::new().with_middleware(LoggingMiddleware::new());
+		let group = RouteGroup::new().with_middleware(CommonMiddleware::new());
 		let _router = group.build();
 		// Middleware is correctly added, verified in integration tests
 	}
@@ -501,8 +501,8 @@ mod tests {
 	#[test]
 	fn test_route_group_multiple_middleware() {
 		let group = RouteGroup::new()
-			.with_middleware(LoggingMiddleware::new())
-			.with_middleware(LoggingMiddleware::new())
+			.with_middleware(CommonMiddleware::new())
+			.with_middleware(CommonMiddleware::new())
 			.endpoint(|| TestEndpoint::<3>);
 
 		let _router = group.build();

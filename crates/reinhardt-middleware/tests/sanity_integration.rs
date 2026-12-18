@@ -508,21 +508,3 @@ async fn sanity_csrf_safe_methods() {
 		);
 	}
 }
-
-// =============================================================================
-// Logging Middleware Sanity
-// =============================================================================
-
-/// Tests LoggingMiddleware with default config.
-#[tokio::test]
-async fn sanity_logging_middleware() {
-	use reinhardt_middleware::logging::LoggingMiddleware;
-
-	let middleware = Arc::new(LoggingMiddleware::new());
-	let handler = Arc::new(ConfigurableTestHandler::always_success());
-
-	let request = create_test_request("GET", "/");
-	let response = middleware.process(request, handler).await.unwrap();
-
-	assert_eq!(response.status.as_u16(), 200);
-}

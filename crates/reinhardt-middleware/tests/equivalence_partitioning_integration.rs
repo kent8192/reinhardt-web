@@ -723,35 +723,6 @@ async fn test_xframe_option_partitions(#[case] option: &str, #[case] expected_he
 }
 
 // =============================================================================
-// Logging Level Partitions
-// =============================================================================
-
-/// Logging middleware level partitions
-#[rstest]
-#[case::success_status(200, "INFO")]
-#[case::client_error(400, "WARN")]
-#[case::server_error(500, "ERROR")]
-#[tokio::test]
-async fn test_logging_level_partitions(#[case] status_code: u16, #[case] expected_level: &str) {
-	// Logging level is determined by response status
-	let _handler = ConfigurableTestHandler::with_status_code(status_code);
-
-	let log_level = if status_code >= 500 {
-		"ERROR"
-	} else if status_code >= 400 {
-		"WARN"
-	} else {
-		"INFO"
-	};
-
-	assert_eq!(
-		log_level, expected_level,
-		"Status {} should log at {} level",
-		status_code, expected_level
-	);
-}
-
-// =============================================================================
 // Metrics Request Type Partitions
 // =============================================================================
 

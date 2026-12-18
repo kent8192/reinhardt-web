@@ -6,13 +6,27 @@
 
 use http::StatusCode;
 use reinhardt_http::{Handler, Middleware};
-use reinhardt_middleware::{LoggingMiddleware, MiddlewareChain};
+use reinhardt_middleware::MiddlewareChain;
 use reinhardt_test::APIClient;
 use reinhardt_test::server::{shutdown_test_server, spawn_test_server};
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use reinhardt_http::{Request, Response};
+
+/// Middleware that forwards every request unchanged.
+struct PassThroughMiddleware;
+
+#[async_trait]
+impl Middleware for PassThroughMiddleware {
+	async fn process(
+		&self,
+		request: Request,
+		next: Arc<dyn Handler>,
+	) -> reinhardt_http::Result<Response> {
+		next.handle(request).await
+	}
+}
 
 /// Simple test handler for middleware chain tests
 struct TestHandler {
@@ -83,9 +97,9 @@ async fn test_middleware_integration_chain() {
 	// Create a simple handler
 	let base_handler = Arc::new(TestHandler::new("Response through middleware"));
 
-	// Build middleware chain with logging middleware
+	// Build middleware chain with a pass-through middleware
 	let chain = MiddlewareChain::new(base_handler)
-		.with_middleware(Arc::new(LoggingMiddleware::new()) as Arc<dyn Middleware>);
+		.with_middleware(Arc::new(PassThroughMiddleware) as Arc<dyn Middleware>);
 
 	// Create a test request
 	use hyper::{HeaderMap, Method, Version};
@@ -114,8 +128,8 @@ async fn test_server_middleware_integration_multiple() {
 	let base_handler = Arc::new(TestHandler::new("Multi-middleware response"));
 
 	let chain = MiddlewareChain::new(base_handler)
-		.with_middleware(Arc::new(LoggingMiddleware::new()) as Arc<dyn Middleware>)
-		.with_middleware(Arc::new(LoggingMiddleware::new()) as Arc<dyn Middleware>);
+		.with_middleware(Arc::new(PassThroughMiddleware) as Arc<dyn Middleware>)
+		.with_middleware(Arc::new(PassThroughMiddleware) as Arc<dyn Middleware>);
 
 	use hyper::{HeaderMap, Method, Version};
 	let request = Request::builder()
@@ -139,7 +153,7 @@ async fn test_middleware_with_real_http_server() {
 	// Build middleware chain
 	let base_handler = Arc::new(TestHandler::new("Real server response"));
 	let chain = MiddlewareChain::new(base_handler)
-		.with_middleware(Arc::new(LoggingMiddleware::new()) as Arc<dyn Middleware>);
+		.with_middleware(Arc::new(PassThroughMiddleware) as Arc<dyn Middleware>);
 
 	// Spawn real HTTP server
 	let (url, handle) = spawn_test_server(Arc::new(chain)).await;
@@ -208,7 +222,7 @@ async fn test_middleware_order_with_real_server() {
 async fn test_concurrent_requests_through_middleware() {
 	let base_handler = Arc::new(TestHandler::new("Concurrent response"));
 	let chain = MiddlewareChain::new(base_handler)
-		.with_middleware(Arc::new(LoggingMiddleware::new()) as Arc<dyn Middleware>);
+		.with_middleware(Arc::new(PassThroughMiddleware) as Arc<dyn Middleware>);
 
 	let (url, handle) = spawn_test_server(Arc::new(chain)).await;
 

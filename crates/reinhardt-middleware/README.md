@@ -24,7 +24,7 @@ Then import middleware features:
 
 ```rust
 use reinhardt::middleware::{CsrfMiddleware, CorsMiddleware, GZipMiddleware};
-use reinhardt::middleware::{LoggingMiddleware, AuthenticationMiddleware};
+use reinhardt::middleware::AuthenticationMiddleware;
 use reinhardt::middleware::{SecurityMiddleware, HttpsRedirectMiddleware};
 ```
 
@@ -92,9 +92,6 @@ use reinhardt::middleware::{SecurityMiddleware, HttpsRedirectMiddleware};
   - Bearer token extraction
   - Token validation via `reinhardt-auth`
   - User type support
-- **Logging** - Request/response logging
-  - Timestamp, method, path, status code
-  - Request duration tracking
 
 ### Dependency Injection Support
 

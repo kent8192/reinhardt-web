@@ -35,7 +35,6 @@ use reinhardt_middleware::etag::{ETagConfig, ETagMiddleware};
 #[cfg(feature = "compression")]
 use reinhardt_middleware::gzip::GZipMiddleware;
 use reinhardt_middleware::locale::LocaleMiddleware;
-use reinhardt_middleware::logging::LoggingMiddleware;
 use reinhardt_middleware::metrics::{MetricsConfig, MetricsMiddleware};
 #[cfg(feature = "rate-limit")]
 use reinhardt_middleware::rate_limit::{RateLimitConfig, RateLimitMiddleware, RateLimitStrategy};
@@ -415,33 +414,6 @@ async fn test_session_creates_new_session(
 	// Verify: Response includes Set-Cookie header for session
 	assert_status(&response, 200);
 	assert_has_header(&response, "set-cookie");
-}
-
-// ============================================================================
-// Logging Middleware Tests
-// ============================================================================
-
-/// Test: Logging middleware processes request without affecting response
-#[rstest]
-#[tokio::test]
-#[serial(logging)]
-async fn test_logging_middleware_transparent() {
-	// Setup: Create Logging middleware with default configuration
-	let middleware = Arc::new(LoggingMiddleware::new());
-
-	// Create handler with specific status and body
-	let handler = Arc::new(
-		ConfigurableTestHandler::always_success()
-			.with_body(Bytes::from("Response body"))
-			.with_success_status(200),
-	);
-
-	// Execute: Send request
-	let request = create_test_request("GET", "/api/resource");
-	let response = middleware.process(request, handler).await.unwrap();
-
-	// Verify: Response is unchanged by logging middleware
-	assert_status(&response, 200);
 }
 
 // ============================================================================

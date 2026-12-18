@@ -128,12 +128,15 @@ let app = Router::new()
 
 ### Reinhardt Middleware
 
+The server logs every request itself, so request logging needs no
+middleware. Other middleware is added to the router:
+
 ```rust
 use reinhardt::ServerRouter;
-use reinhardt::LoggingMiddleware;
+use reinhardt::CorsMiddleware;
 
 let router = ServerRouter::new()
-    .with_middleware(LoggingMiddleware::new())
+    .with_middleware(CorsMiddleware::permissive())
     .function("/users", Method::GET, handler);
 ```
 
