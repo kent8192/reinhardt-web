@@ -502,6 +502,13 @@ fn parse_single_operation(expr: &Expr) -> Option<super::Operation> {
 				let reverse_sql = extract_optional_str_field(&expr_struct.fields, "reverse_sql");
 				return Some(super::Operation::RunSQL { sql, reverse_sql });
 			}
+			"RunRust" => {
+				// Kept rather than dropped so the executor can reject it: its code
+				// is never compiled, so it can never run.
+				let code = extract_string_field(&expr_struct.fields, "code")?;
+				let reverse_code = extract_optional_str_field(&expr_struct.fields, "reverse_code");
+				return Some(super::Operation::RunRust { code, reverse_code });
+			}
 			_ => {
 				// Log unhandled operation types
 				eprintln!(

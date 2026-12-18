@@ -505,6 +505,15 @@ impl DatabaseMigrationExecutor {
 		let project_state = super::ProjectState::default();
 
 		for operation in migration.operations.iter().rev() {
+			if matches!(operation, Operation::RunRust { .. }) {
+				tracing::warn!(
+					"Migration '{}' contains RunRust, an unexecuted operation: its code never ran, \
+					 so there is nothing to reverse",
+					migration.id()
+				);
+				continue;
+			}
+
 			// Check if SQLite and reverse operation requires recreation
 			#[cfg(feature = "sqlite")]
 			if matches!(dialect, SqlDialect::Sqlite)
@@ -571,6 +580,8 @@ impl DatabaseMigrationExecutor {
 	/// For databases that don't support transactional DDL (MySQL), operations
 	/// are executed directly without transaction wrapping, and a warning is logged.
 	async fn apply_migration(&self, migration: &Migration) -> Result<()> {
+		migration.ensure_executable()?;
+
 		// Skip database operations if state_only flag is set
 		// (Django's SeparateDatabaseAndState equivalent with state_operations only)
 		if migration.state_only {
@@ -742,6 +753,8 @@ impl DatabaseMigrationExecutor {
 			{
 				continue;
 			}
+
+			migration.ensure_executable()?;
 
 			// Apply migration
 			for operation in &migration.operations {
