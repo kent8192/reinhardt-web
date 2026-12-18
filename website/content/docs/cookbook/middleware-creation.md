@@ -300,6 +300,12 @@ Every request runs inside an `http.request` span. When a trusted upstream
 and on the access log event, and stores a `TraceContext` in the request
 extensions. Trace context from any other peer is ignored.
 
+When the router matches a route, it records the declared route template on the
+span as `http.route` and names the span after it, for example
+`GET /api/users/{id}/`. Group spans and metrics by the template rather than the
+concrete path, which creates one series per id. Requests that match no route
+leave `http.route` empty, and the span name stays the method alone.
+
 Reinhardt does not depend on OpenTelemetry. To export spans with a remote
 parent, register a request span hook; it runs before the span is first
 entered, which `tracing-opentelemetry` requires:

@@ -65,6 +65,14 @@ impl ServerRouter {
 
 	/// Resolve a request path using only the routing tables for `method`.
 	fn resolve_method(&self, path: &str, method: &Method) -> Option<RouteMatch<'_>> {
+		let mut route_match = self.resolve_method_unprefixed(path, method)?;
+		route_match.prepend_prefix(&self.prefix);
+		Some(route_match)
+	}
+
+	/// [`Self::resolve_method`] with the route template relative to this
+	/// router's prefix.
+	fn resolve_method_unprefixed(&self, path: &str, method: &Method) -> Option<RouteMatch<'_>> {
 		// 1. Check prefix and normalize remaining path (ensures leading `/`)
 		let remaining_path = Self::strip_prefix_normalized(&self.prefix, path)?;
 
@@ -98,6 +106,21 @@ impl ServerRouter {
 
 	/// Internal route resolution with middleware and DI context inheritance
 	pub(crate) fn resolve_internal(
+		&self,
+		path: &str,
+		method: &Method,
+		parent_middleware: &[Arc<dyn Middleware>],
+		parent_di: &Option<Arc<InjectionContext>>,
+	) -> Option<RouteMatch<'_>> {
+		let mut route_match =
+			self.resolve_internal_unprefixed(path, method, parent_middleware, parent_di)?;
+		route_match.prepend_prefix(&self.prefix);
+		Some(route_match)
+	}
+
+	/// [`Self::resolve_internal`] with the route template relative to this
+	/// router's prefix.
+	fn resolve_internal_unprefixed(
 		&self,
 		path: &str,
 		method: &Method,
@@ -178,6 +201,7 @@ impl ServerRouter {
 					params: $params,
 					middleware_stack: combined_middleware,
 					di_context,
+					route_template: Cow::Borrowed(&route_handler.template),
 				});
 			}};
 		}

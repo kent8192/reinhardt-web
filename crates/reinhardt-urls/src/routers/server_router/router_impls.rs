@@ -7,10 +7,12 @@
 use super::ServerRouter;
 #[cfg(feature = "viewsets")]
 use super::types::ViewRoute;
+use super::types::prefixed_route_template;
 use async_trait::async_trait;
 use reinhardt_http::{
 	Error, ExceptionHandlingHandler, Handler, MiddlewareChain, Request, Response, Result,
 };
+use std::borrow::Cow;
 use std::sync::Arc;
 
 impl std::fmt::Debug for ServerRouter {
@@ -155,6 +157,7 @@ macro_rules! dispatch_router_request {
 			}
 		};
 
+		req.record_route(&route_match.route_template);
 		if let Some(params) = route_match.params {
 			req.set_path_params(params);
 		} else if exception_handler.is_some() || !req.path_params.is_empty() {
@@ -267,6 +270,10 @@ impl ServerRouter {
 			}
 
 			if let Some(sync_handler) = route_handler.sync_handler.as_ref() {
+				req.record_route(&prefixed_route_template(
+					&self.prefix,
+					Cow::Borrowed(&route_handler.template),
+				));
 				if !req.path_params.is_empty() {
 					req.path_params = Default::default();
 				}
@@ -305,6 +312,7 @@ impl ServerRouter {
 		}
 
 		let sync_handler = route_match.sync_handler?;
+		req.record_route(&route_match.route_template);
 		if let Some(params) = route_match.params {
 			req.path_params = params;
 		} else if !req.path_params.is_empty() {

@@ -858,6 +858,34 @@ impl Request {
 		self.extensions.get::<crate::RequestId>()
 	}
 
+	/// The `http.request` span the server opened for this request.
+	///
+	/// `None` for requests that did not pass through a server entry step,
+	/// such as requests built directly in tests.
+	pub fn request_span(&self) -> Option<tracing::Span> {
+		self.extensions
+			.get::<crate::observability::RequestSpan>()
+			.map(|request_span| request_span.0)
+	}
+
+	/// Record the route template the request matched on the request span.
+	///
+	/// Sets `http.route` to `template` and `otel.name` to
+	/// `"{method} {template}"`, for example `GET /users/{id}`. Routers call
+	/// this on a match; the template keeps span names and metrics
+	/// low-cardinality where the concrete path would not. Does nothing
+	/// without a [request span](Self::request_span).
+	pub fn record_route(&self, template: &str) {
+		let Some(span) = self.request_span() else {
+			return;
+		};
+		if span.is_disabled() {
+			return;
+		}
+		span.record("http.route", template);
+		span.record("otel.name", format!("{} {template}", self.method).as_str());
+	}
+
 	/// Validate Content-Type header
 	///
 	/// Checks if the Content-Type header matches the expected value.
