@@ -205,6 +205,21 @@ impl BaseCommand for MigrateCommand {
 				}
 			};
 
+			// 4.2. Earlier releases recorded RunRust migrations as applied without
+			// running them, so their data changes are missing. The recorder is only
+			// read, and only when a migration file contains RunRust.
+			if all_migrations
+				.iter()
+				.any(reinhardt_db::migrations::Migration::contains_run_rust)
+			{
+				let recorder =
+					reinhardt_db::migrations::DatabaseMigrationRecorder::new(connection.clone());
+				let applied = probe_applied_migrations(&connection, &recorder).await?;
+				for warning in unexecuted_run_rust_warnings(&all_migrations, &applied) {
+					ctx.warning(&warning);
+				}
+			}
+
 			// 4.5. Direction detection (Django-style migrate-with-target semantics).
 			//
 			// `manage migrate <app> <target>` expresses both apply and unapply in a
@@ -237,11 +252,11 @@ impl BaseCommand for MigrateCommand {
 				// For real execution, ensure the recorder table exists so the rollback
 				// can persist its unapply records (`apply_migrations` does the same
 				// before recording). For `--plan` we must NOT create the table; instead
-				// `plan_applied_migrations` probes for it: a missing table on a fresh DB
+				// `probe_applied_migrations` probes for it: a missing table on a fresh DB
 				// degrades to an empty set, while a genuine DB error fails fast so the
 				// preview never misreports the applied state.
 				let applied = if is_plan {
-					plan_applied_migrations(&connection, &recorder).await?
+					probe_applied_migrations(&connection, &recorder).await?
 				} else {
 					recorder.ensure_schema_table().await.map_err(|e| {
 						crate::CommandError::ExecutionError(format!(
@@ -480,6 +495,7 @@ impl BaseCommand for MigrateCommand {
 				}
 
 				if is_plan {
+					ensure_executable(pending.iter().copied())?;
 					for replacement in &replacement_adoptions {
 						ctx.info(&format!(
 							"  - {}:{} (adopt replacement)",
@@ -628,7 +644,7 @@ impl BaseCommand for MigrateCommand {
 			if is_plan {
 				use reinhardt_db::migrations::DatabaseMigrationRecorder;
 				let recorder = DatabaseMigrationRecorder::new(connection.clone());
-				let applied = plan_applied_migrations(&connection, &recorder).await?;
+				let applied = probe_applied_migrations(&connection, &recorder).await?;
 				let ordered = dependency_ordered_migrations_with_applied_history(
 					&migrations_to_apply,
 					&applied,
@@ -677,6 +693,7 @@ impl BaseCommand for MigrateCommand {
 						})
 					})
 					.collect();
+				ensure_executable(pending.iter().copied())?;
 				if pending.is_empty() && cleanup.is_empty() && reconciliations.is_empty() {
 					ctx.info("[plan] No unapplied migrations.");
 					return Ok(());
@@ -727,7 +744,7 @@ impl BaseCommand for MigrateCommand {
 				ctx.info("Faking migrations (marking as applied without execution):");
 				let recorder =
 					reinhardt_db::migrations::DatabaseMigrationRecorder::new(connection.clone());
-				let applied = plan_applied_migrations(&connection, &recorder).await?;
+				let applied = probe_applied_migrations(&connection, &recorder).await?;
 				let migrations_to_fake = dependency_ordered_migrations_with_applied_history(
 					&migrations_to_apply,
 					&applied,
@@ -1229,6 +1246,7 @@ async fn execute_migration_target_plan(
 			pending,
 		} => {
 			if is_plan {
+				ensure_executable(pending.iter())?;
 				ctx.info(&format!(
 					"[plan] Would apply {} migration(s) for app '{}' to reach target '{}':",
 					pending.len(),
@@ -1841,8 +1859,54 @@ async fn fake_record_migration(
 		})
 }
 
-/// Resolve the applied-migration set for a `--plan` preview without creating the
-/// recorder table.
+/// Warning for a migration recorded as applied whose `RunRust` operation never ran.
+#[cfg(feature = "migrations")]
+pub(crate) fn unexecuted_run_rust_warning(
+	migration: &reinhardt_db::migrations::Migration,
+) -> String {
+	format!(
+		"Migration '{}' is recorded as applied, but its RunRust operation never ran; redo the \
+		 intended change in a new migration if it is still needed, then delete the RunRust \
+		 operation from the migration file",
+		migration.id()
+	)
+}
+
+/// Warnings for applied migrations that contain `RunRust`, which earlier
+/// releases recorded without executing.
+#[cfg(feature = "migrations")]
+fn unexecuted_run_rust_warnings(
+	migrations: &[reinhardt_db::migrations::Migration],
+	applied: &[reinhardt_db::migrations::recorder::MigrationRecord],
+) -> Vec<String> {
+	migrations
+		.iter()
+		.filter(|migration| {
+			migration.contains_run_rust()
+				&& applied.iter().any(|record| {
+					record.app == migration.app_label && record.name == migration.name
+				})
+		})
+		.map(unexecuted_run_rust_warning)
+		.collect()
+}
+
+/// Rejects a plan whose migrations would be recorded without running, as
+/// applying them would; `--fake` skips this because it never executes.
+#[cfg(feature = "migrations")]
+fn ensure_executable<'a>(
+	migrations: impl IntoIterator<Item = &'a reinhardt_db::migrations::Migration>,
+) -> CommandResult<()> {
+	for migration in migrations {
+		migration
+			.ensure_executable()
+			.map_err(|error| crate::CommandError::ExecutionError(error.to_string()))?;
+	}
+	Ok(())
+}
+
+/// Resolve the applied-migration set without creating the recorder table, for
+/// `--plan` previews and read-only checks before execution.
 ///
 /// Dry-run contract: a missing recorder table on a fresh database means nothing
 /// has been applied yet, so its absence degrades to an empty set. A genuine
@@ -1851,7 +1915,7 @@ async fn fake_record_migration(
 /// is applied. The existence probe therefore distinguishes "table missing" from
 /// "real failure" and fails fast on the latter.
 #[cfg(feature = "migrations")]
-async fn plan_applied_migrations(
+async fn probe_applied_migrations(
 	connection: &DatabaseConnection,
 	recorder: &reinhardt_db::migrations::DatabaseMigrationRecorder,
 ) -> CommandResult<Vec<reinhardt_db::migrations::recorder::MigrationRecord>> {
@@ -1864,7 +1928,7 @@ async fn plan_applied_migrations(
 		.await
 		.map_err(|e| {
 			crate::CommandError::ExecutionError(format!(
-				"Failed to inspect migration recorder table in --plan mode: {}",
+				"Failed to inspect migration recorder table: {}",
 				e
 			))
 		})?;
@@ -1874,13 +1938,13 @@ async fn plan_applied_migrations(
 		.await
 		.map_err(|e| {
 			crate::CommandError::ExecutionError(format!(
-				"Failed to check migration recorder table existence in --plan mode: {}",
+				"Failed to check migration recorder table existence: {}",
 				e
 			))
 		})? {
 		recorder.get_applied_migrations().await.map_err(|e| {
 			crate::CommandError::ExecutionError(format!(
-				"Failed to query applied migrations in --plan mode: {}",
+				"Failed to query applied migrations: {}",
 				e
 			))
 		})
@@ -2195,7 +2259,7 @@ fn makemigrations_operation_description(operation: &reinhardt_db::migrations::Op
 			format!("Remove constraint {} from {}", constraint.name(), table)
 		}
 		Operation::RunSQL { .. } => "Execute custom SQL".to_string(),
-		Operation::RunRust { .. } => "Execute custom Rust code".to_string(),
+		Operation::RunRust { .. } => "Run Rust code (unsupported: never executes)".to_string(),
 		_ => format!("{:?}", operation),
 	}
 }
@@ -6305,12 +6369,15 @@ impl BaseCommand for CheckCommand {
 		if database_url.is_some() {
 			ctx.info("Checking migrations...");
 			match Self::check_migrations(database_url.as_deref().expect("checked above")).await {
-				Ok(count) => {
+				Ok((count, unexecuted_warnings)) => {
 					if count == 0 {
 						ctx.success("  ✓ All migrations applied");
 						checks_passed += 1;
 					} else {
 						ctx.warning(&format!("  ⚠ {} unapplied migrations found", count));
+					}
+					for warning in unexecuted_warnings {
+						ctx.warning(&format!("  ⚠ {}", warning));
 					}
 				}
 				Err(e) => {
@@ -6526,8 +6593,9 @@ impl CheckCommand {
 		passed
 	}
 
-	/// Check migrations status
-	async fn check_migrations(database_url: &str) -> Result<u32, String> {
+	/// Count unapplied migrations and warn about applied ones whose `RunRust`
+	/// operation never ran.
+	async fn check_migrations(database_url: &str) -> Result<(u32, Vec<String>), String> {
 		#[cfg(feature = "migrations")]
 		{
 			use reinhardt_db::migrations::{
@@ -6560,8 +6628,9 @@ impl CheckCommand {
 				.await
 				.map_err(|e| format!("Failed to create migration table: {}", e))?;
 
-			// 4. Count unapplied migrations
+			// 4. Count unapplied migrations and collect applied RunRust ones
 			let mut unapplied_count = 0;
+			let mut unexecuted_warnings = Vec::new();
 			for migration in &all_migrations {
 				let is_applied = recorder
 					.is_applied(&migration.app_label, &migration.name)
@@ -6570,17 +6639,19 @@ impl CheckCommand {
 
 				if !is_applied {
 					unapplied_count += 1;
+				} else if migration.contains_run_rust() {
+					unexecuted_warnings.push(unexecuted_run_rust_warning(migration));
 				}
 			}
 
-			Ok(unapplied_count)
+			Ok((unapplied_count, unexecuted_warnings))
 		}
 
 		#[cfg(not(feature = "migrations"))]
 		{
 			let _ = database_url;
 			// Without migrations feature, assume no unapplied migrations
-			Ok(0)
+			Ok((0, Vec::new()))
 		}
 	}
 
@@ -8246,6 +8317,42 @@ mod tests {
 				"users.0001_initial",
 				"profiles.0001_initial",
 				"articles.0001_initial"
+			]
+		);
+	}
+
+	#[test]
+	#[cfg(feature = "migrations")]
+	fn unexecuted_run_rust_warnings_cover_only_applied_run_rust_migrations() {
+		use reinhardt_db::migrations::{Migration, Operation, recorder::MigrationRecord};
+
+		// Arrange
+		let run_rust = || Operation::RunRust {
+			code: "seed_items(&conn).await?;".to_string(),
+			reverse_code: None,
+		};
+		let applied_seed = Migration::new("0001_seed", "shop").add_operation(run_rust());
+		let pending_seed = Migration::new("0002_reseed", "shop").add_operation(run_rust());
+		let applied_plain = Migration::new("0001_initial", "blog");
+		let record = |app: &str, name: &str| MigrationRecord {
+			app: app.to_string(),
+			name: name.to_string(),
+			applied: chrono::Utc::now(),
+		};
+		let applied = [record("shop", "0001_seed"), record("blog", "0001_initial")];
+
+		// Act
+		let warnings =
+			unexecuted_run_rust_warnings(&[applied_seed, pending_seed, applied_plain], &applied);
+
+		// Assert
+		assert_eq!(
+			warnings,
+			vec![
+				"Migration 'shop.0001_seed' is recorded as applied, but its RunRust operation \
+				 never ran; redo the intended change in a new migration if it is still needed, \
+				 then delete the RunRust operation from the migration file"
+					.to_string()
 			]
 		);
 	}
