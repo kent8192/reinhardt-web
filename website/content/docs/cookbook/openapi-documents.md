@@ -16,6 +16,7 @@ Guide to the OpenAPI document Reinhardt generates from the routes an application
 - [Inferred Summaries and Operation IDs](#inferred-summaries-and-operation-ids)
 - [Declaring Operation Details](#declaring-operation-details)
 - [Declaring Responses](#declaring-responses)
+- [Security Schemes](#security-schemes)
 - [Document Configuration](#document-configuration)
 
 ---
@@ -215,6 +216,34 @@ derive `Schema` (implement `ToSchema`), or the handler does not compile. A
 `responses` entry with the same status as `status_code` adds its headers and
 examples to the success response. Each entry may also declare
 `example = <value>` or `examples(("name", <value>), …)`.
+
+## Security Schemes
+
+Declare the security schemes once, in the document configuration on the root
+router. They are published under `components.securitySchemes`:
+
+```rust
+use reinhardt::{OpenApiDocument, SecurityScheme};
+
+UnifiedRouter::new().openapi_document(
+    OpenApiDocument::new()
+        .security_scheme("bearer_auth", SecurityScheme::http_bearer().bearer_format("JWT")),
+)
+```
+
+An operation's `auth` route option decides whether authentication is
+required. `auth = "protected"` requires any one of the declared schemes,
+`auth = "optional"` also allows anonymous access (`{}`), and
+`auth = "public"` documents `security: [{}]`. The `security` route option
+narrows the applicable schemes:
+
+```rust
+#[get("/reports/", name = "report-list", auth = "protected", security = ["bearer_auth"])]
+```
+
+`security` is a compile error with `auth = "public"`, `auth = "none"`, or no
+`auth`, and naming an undeclared scheme fails document generation in
+`runserver`, `OpenApiRouter::wrap`, and `generateopenapi`.
 
 ## Document Configuration
 

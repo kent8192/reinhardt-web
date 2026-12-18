@@ -5826,6 +5826,98 @@ mod tests {
 		);
 	}
 
+	#[cfg(feature = "openapi")]
+	mod generateopenapi_security {
+		use reinhardt_core::endpoint::{AuthProtection, EndpointDocs, EndpointInfo};
+		use reinhardt_core::openapi_document::{OpenApiDocument, SecurityScheme};
+		use reinhardt_http::{Handler, Request, Response, Result};
+		use reinhardt_urls::routers::{ServerRouter, clear_router, register_router};
+
+		/// Clears the global router when the test ends, even on panic.
+		struct RegisteredRouter;
+
+		impl RegisteredRouter {
+			fn register(router: ServerRouter) -> Self {
+				register_router(router);
+				Self
+			}
+		}
+
+		impl Drop for RegisteredRouter {
+			fn drop(&mut self) {
+				clear_router();
+			}
+		}
+
+		static OAUTH_ONLY: EndpointDocs = EndpointDocs::EMPTY.with_security(&["oauth"]);
+
+		struct ListAccounts;
+
+		impl EndpointInfo for ListAccounts {
+			fn path() -> &'static str {
+				"/accounts/"
+			}
+
+			fn method() -> hyper::Method {
+				hyper::Method::GET
+			}
+
+			fn name() -> &'static str {
+				"account-list"
+			}
+
+			fn handler_identity() -> &'static str {
+				"app::views::account_list"
+			}
+
+			fn auth_protection() -> AuthProtection {
+				AuthProtection::Protected
+			}
+
+			fn docs() -> &'static EndpointDocs {
+				&OAUTH_ONLY
+			}
+		}
+
+		#[async_trait::async_trait]
+		impl Handler for ListAccounts {
+			async fn handle(&self, _request: Request) -> Result<Response> {
+				Ok(Response::ok())
+			}
+		}
+
+		#[tokio::test]
+		#[serial_test::serial(cli_openapi_env)]
+		async fn generateopenapi_fails_on_undeclared_security_scheme() {
+			// Arrange
+			let _router = RegisteredRouter::register(
+				ServerRouter::new()
+					.openapi_document(
+						OpenApiDocument::new()
+							.security_scheme("bearer_auth", SecurityScheme::http_bearer()),
+					)
+					.endpoint(|| ListAccounts),
+			);
+			let temp_dir = tempfile::tempdir().expect("temporary API output directory");
+			let output = temp_dir.path().join("openapi.json");
+
+			// Act
+			let error =
+				super::super::execute_generateopenapi("json".to_string(), output.clone(), false, 0)
+					.await
+					.err()
+					.expect("generation fails");
+
+			// Assert
+			assert_eq!(
+				error.to_string(),
+				"GET /accounts/ (app::views::account_list) names security scheme `oauth`, which \
+				 is not declared; declare it with OpenApiDocument::security_scheme"
+			);
+			assert!(!output.exists());
+		}
+	}
+
 	#[tokio::test]
 	#[cfg(feature = "openapi")]
 	#[serial_test::serial(cli_openapi_env)]

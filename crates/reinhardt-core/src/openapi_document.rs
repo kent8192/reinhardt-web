@@ -13,6 +13,10 @@
 //! builds generate a document; on WASM the configuration is inert data with
 //! no network, filesystem, or registration side effect.
 
+mod security;
+
+pub use security::{ApiKeyLocation, SecurityScheme, SecuritySchemeKind};
+
 /// Document-level configuration for the generated OpenAPI document.
 ///
 /// Declare it on the root router. Declaring it on a router that is mounted
@@ -31,6 +35,7 @@
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct OpenApiDocument {
 	require_schemas: bool,
+	security_schemes: Vec<(String, SecurityScheme)>,
 }
 
 impl OpenApiDocument {
@@ -53,6 +58,39 @@ impl OpenApiDocument {
 	/// Whether generation fails when a payload type has no schema.
 	pub fn requires_schemas(&self) -> bool {
 		self.require_schemas
+	}
+
+	/// Declare a security scheme under `name`.
+	///
+	/// Declared schemes are published under `components.securitySchemes`.
+	/// An operation with `auth = "protected"` or `auth = "optional"` requires
+	/// every declared scheme (any one satisfies it) unless its `security`
+	/// route option names a subset. Declaring a name twice replaces the
+	/// earlier scheme and keeps its position.
+	///
+	/// ```rust
+	/// use reinhardt_core::openapi_document::{OpenApiDocument, SecurityScheme};
+	///
+	/// let document = OpenApiDocument::new()
+	///     .security_scheme("bearer_auth", SecurityScheme::http_bearer().bearer_format("JWT"));
+	/// assert_eq!(document.security_schemes()[0].0, "bearer_auth");
+	/// ```
+	pub fn security_scheme(mut self, name: impl Into<String>, scheme: SecurityScheme) -> Self {
+		let name = name.into();
+		match self
+			.security_schemes
+			.iter_mut()
+			.find(|(existing, _)| *existing == name)
+		{
+			Some((_, existing)) => *existing = scheme,
+			None => self.security_schemes.push((name, scheme)),
+		}
+		self
+	}
+
+	/// Declared security schemes, in declaration order.
+	pub fn security_schemes(&self) -> &[(String, SecurityScheme)] {
+		&self.security_schemes
 	}
 }
 
@@ -83,5 +121,31 @@ mod tests {
 
 		// Assert
 		assert!(document.requires_schemas());
+	}
+
+	#[rstest]
+	fn redeclared_security_scheme_replaces_in_place() {
+		// Arrange
+		let document = OpenApiDocument::new()
+			.security_scheme("bearer_auth", SecurityScheme::http_bearer())
+			.security_scheme(
+				"cookie_auth",
+				SecurityScheme::api_key(ApiKeyLocation::Cookie, "sid"),
+			);
+
+		// Act
+		let document = document.security_scheme("bearer_auth", SecurityScheme::http_basic());
+
+		// Assert
+		let names = document
+			.security_schemes()
+			.iter()
+			.map(|(name, _)| name.as_str())
+			.collect::<Vec<_>>();
+		assert_eq!(names, vec!["bearer_auth", "cookie_auth"]);
+		assert_eq!(
+			document.security_schemes()[0].1,
+			SecurityScheme::http_basic()
+		);
 	}
 }
