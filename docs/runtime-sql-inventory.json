@@ -14078,8 +14078,8 @@
       "path": "crates/reinhardt-db/src/backends/connection.rs",
       "symbol": "DatabaseConnection::fetch_stream",
       "kind": "execution-wrapper",
-      "line": 1069,
-      "fingerprint": "5ef5d2c83e3b4c18bd8a26e0f1188a925529faaf49b024baed545e39896599a2",
+      "line": 1087,
+      "fingerprint": "dd87c2f777ad64aa47168b83c4a24fd87aae5b74d26c06cbd890d2dc87dcd07a",
       "conditions": [],
       "test_only": false,
       "category": "review-required",
@@ -14098,7 +14098,7 @@
         "Reviewed public DatabaseBackend and TransactionExecutor raw SQL signatures and contextual forwarding defaults.",
         "Reviewed pool, managed-transaction and raw-transaction execute/fetch bodies in this dialect; no local framework statement assembly occurs. Raw streaming bodies and generated providers retain their separately reviewed classifications.",
         "Reviewed Backend/TransactionExecutor context defaults, FlavoredTransactionExecutor, backend DatabaseConnection and ORM DatabaseConnection/OrmExecutor forwarding bodies: caller SQL/parameters pass through unchanged; resolver ownership, savepoint delegation, row conversion and error context remain intact.",
-        "Re-reviewed for #6961: the body now runs the transaction escape policy check (`transaction_escape::check`) before forwarding; caller SQL, parameters, backend selection and row handling are unchanged."
+        "Re-reviewed for #6961: the body forwards to the backend and wraps the returned stream so the transaction escape policy check (`transaction_escape::check`) runs at its first poll, before the backend takes a pooled connection; caller SQL, parameters, backend selection and row handling are unchanged."
       ]
     },
     {
@@ -14106,8 +14106,8 @@
       "path": "crates/reinhardt-db/src/backends/connection.rs",
       "symbol": "DatabaseConnection::fetch_stream_generated",
       "kind": "execution-wrapper",
-      "line": 949,
-      "fingerprint": "7bc86c5218b7c3ce973f2c2ba2a6e75522be43b9b7548df07081c45c2bbf9244",
+      "line": 966,
+      "fingerprint": "02eb5587b437ff59bd019aa42a0d554455568db4836b20eece618aab903a911f",
       "conditions": [],
       "test_only": false,
       "category": "review-required",
@@ -14127,7 +14127,7 @@
       "evidence": [
         "crates/reinhardt-db/tests/runtime_sql_generated_backend.rs",
         "crates/reinhardt-db/src/backends/generated.rs",
-        "Re-reviewed for #6961: the body now runs the transaction escape policy check (`transaction_escape::check`) before forwarding; caller SQL, parameters, backend selection and row handling are unchanged."
+        "Re-reviewed for #6961: the body forwards to the backend and wraps the returned stream so the transaction escape policy check (`transaction_escape::check`) runs at its first poll, before the backend takes a pooled connection; caller SQL, parameters, backend selection and row handling are unchanged."
       ]
     },
     {
@@ -14135,8 +14135,8 @@
       "path": "crates/reinhardt-db/src/backends/connection.rs",
       "symbol": "DatabaseConnection::fetch_stream_with_context",
       "kind": "execution-wrapper",
-      "line": 1081,
-      "fingerprint": "66ccf813b6c68f0985965073bf5c61ef3057992ab8e7945b0e0f98a8f4d9ac2b",
+      "line": 1099,
+      "fingerprint": "2a1a328851698ee40ea09356a08a48da86384d139099c5d721bdddaf522ab09f",
       "conditions": [
         "# [cfg (feature = \"orm\")]"
       ],
@@ -14158,7 +14158,7 @@
         "Reviewed pool, managed-transaction and raw-transaction execute/fetch bodies in this dialect; no local framework statement assembly occurs. Raw streaming bodies and generated providers retain their separately reviewed classifications.",
         "Reviewed Backend/TransactionExecutor context defaults, FlavoredTransactionExecutor, backend DatabaseConnection and ORM DatabaseConnection/OrmExecutor forwarding bodies: caller SQL/parameters pass through unchanged; resolver ownership, savepoint delegation, row conversion and error context remain intact.",
         "Reviewed the #6880 feature gate: `fetch_stream_with_context` now compiles only when its orm callers are enabled; the forwarding body and fingerprint are unchanged.",
-        "Re-reviewed for #6961: the body now runs the transaction escape policy check (`transaction_escape::check`) before forwarding; caller SQL, parameters, backend selection and row handling are unchanged."
+        "Re-reviewed for #6961: the body forwards to the backend and wraps the returned stream so the transaction escape policy check (`transaction_escape::check`) runs at its first poll, before the backend takes a pooled connection; caller SQL, parameters, backend selection and row handling are unchanged."
       ]
     },
     {
