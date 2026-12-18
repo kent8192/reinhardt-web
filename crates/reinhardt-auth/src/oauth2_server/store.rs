@@ -69,6 +69,10 @@ pub struct ClientRegistration {
 	pub browser_origins: Vec<String>,
 	/// Disabled registrations cannot issue tokens.
 	pub enabled: bool,
+	/// Whether this registration was derived from the metadata-document client policy
+	/// rather than stored by an administrator. Never persisted.
+	#[serde(skip)]
+	pub(crate) metadata_document: bool,
 }
 
 impl ClientRegistration {
@@ -106,6 +110,7 @@ impl ClientRegistration {
 			default_audience: None,
 			browser_origins: Vec::new(),
 			enabled: true,
+			metadata_document: false,
 		}
 	}
 }
