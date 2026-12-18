@@ -77,6 +77,8 @@ pub struct EndpointDocs {
 	/// Names of the security schemes that apply, any one of which
 	/// satisfies the operation. `None` applies every declared scheme.
 	pub security: Option<&'static [&'static str]>,
+	/// Parameters read by the handler's extractors.
+	pub parameters: &'static [ParameterDocs],
 }
 
 /// Produces the `x-*` extensions of an operation.
@@ -99,6 +101,7 @@ impl EndpointDocs {
 		response_description: None,
 		responses: &[],
 		security: None,
+		parameters: &[],
 	};
 
 	/// Set the request body.
@@ -182,6 +185,169 @@ impl EndpointDocs {
 	/// Set the names of the security schemes that apply.
 	pub const fn with_security(mut self, security: &'static [&'static str]) -> Self {
 		self.security = Some(security);
+		self
+	}
+
+	/// Set the parameters.
+	pub const fn with_parameters(mut self, parameters: &'static [ParameterDocs]) -> Self {
+		self.parameters = parameters;
+		self
+	}
+}
+
+/// Where an operation parameter is read from.
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ParameterLocation {
+	/// A placeholder of the mounted path.
+	Path,
+	/// The query string.
+	Query,
+	/// A request header.
+	Header,
+	/// A request cookie.
+	Cookie,
+}
+
+/// How one handler argument maps to operation parameters.
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug)]
+pub enum ParameterShape {
+	/// The only value of a scalar `Path<T>`. Its name is the last placeholder
+	/// of the mounted path.
+	PathValue(TypeSchema),
+	/// The elements of a tuple `Path<(A, B)>`, matched to the placeholders of
+	/// the mounted path in order.
+	PathTuple(&'static [TypeSchema]),
+	/// One parameter per property of the type's object schema, as read by
+	/// `Query<T>`, `PathStruct<T>`, `HeaderStruct<T>`, and `CookieStruct<T>`.
+	Fields(TypeSchema),
+	/// One parameter whose wire name is carried by the extractor type, as
+	/// read by `HeaderNamed<N, T>` and `CookieNamed<N, T>`.
+	Named {
+		/// Wire name of the parameter.
+		name: &'static str,
+		/// Schema of the value.
+		schema: TypeSchema,
+		/// Whether the request must carry the parameter.
+		required: bool,
+	},
+}
+
+/// The operation parameters read by one handler argument.
+///
+/// HTTP method macros derive these from the handler's extractors and add
+/// the values of a `#[param(...)]` attribute:
+///
+/// ```rust
+/// use reinhardt_core::endpoint::{ParameterDocs, ParameterLocation, TypeSchema};
+///
+/// static REQUEST_ID: ParameterDocs = ParameterDocs::named(
+///     ParameterLocation::Header,
+///     "X-Request-Id",
+///     TypeSchema::unavailable::<String>(),
+/// )
+/// .with_description("Correlation id");
+///
+/// assert_eq!(REQUEST_ID.location, ParameterLocation::Header);
+/// assert_eq!(REQUEST_ID.description, Some("Correlation id"));
+/// ```
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug)]
+pub struct ParameterDocs {
+	/// Where the parameters are read from.
+	pub location: ParameterLocation,
+	/// How the argument maps to parameters.
+	pub shape: ParameterShape,
+	/// Parameter description.
+	pub description: Option<&'static str>,
+	/// Examples of the parameter value, evaluated when the document is
+	/// generated.
+	pub examples: Option<ExamplesFn>,
+	/// Whether the parameter is documented as deprecated.
+	pub deprecated: bool,
+	/// Whether the parameter appears in the API document.
+	pub include_in_schema: bool,
+}
+
+impl ParameterDocs {
+	const fn new(location: ParameterLocation, shape: ParameterShape) -> Self {
+		Self {
+			location,
+			shape,
+			description: None,
+			examples: None,
+			deprecated: false,
+			include_in_schema: true,
+		}
+	}
+
+	/// The value of a scalar `Path<T>`.
+	pub const fn path(schema: TypeSchema) -> Self {
+		Self::new(ParameterLocation::Path, ParameterShape::PathValue(schema))
+	}
+
+	/// The elements of a tuple `Path<(A, B)>`, in placeholder order.
+	pub const fn path_tuple(schemas: &'static [TypeSchema]) -> Self {
+		Self::new(ParameterLocation::Path, ParameterShape::PathTuple(schemas))
+	}
+
+	/// One parameter per property of `schema`, read from `location`.
+	pub const fn fields(location: ParameterLocation, schema: TypeSchema) -> Self {
+		Self::new(location, ParameterShape::Fields(schema))
+	}
+
+	/// One required parameter named `name`, read from `location`.
+	pub const fn named(
+		location: ParameterLocation,
+		name: &'static str,
+		schema: TypeSchema,
+	) -> Self {
+		Self::new(
+			location,
+			ParameterShape::Named {
+				name,
+				schema,
+				required: true,
+			},
+		)
+	}
+
+	/// Mark a [`named`](Self::named) parameter as optional. Other shapes
+	/// take their requirement from the path or the type's schema and are
+	/// returned unchanged.
+	pub const fn optional(mut self) -> Self {
+		if let ParameterShape::Named { name, schema, .. } = self.shape {
+			self.shape = ParameterShape::Named {
+				name,
+				schema,
+				required: false,
+			};
+		}
+		self
+	}
+
+	/// Set the description.
+	pub const fn with_description(mut self, description: &'static str) -> Self {
+		self.description = Some(description);
+		self
+	}
+
+	/// Set the function producing the examples.
+	pub const fn with_examples(mut self, examples: ExamplesFn) -> Self {
+		self.examples = Some(examples);
+		self
+	}
+
+	/// Set whether the parameter is deprecated.
+	pub const fn with_deprecated(mut self, deprecated: bool) -> Self {
+		self.deprecated = deprecated;
+		self
+	}
+
+	/// Set whether the parameter appears in the API document.
+	pub const fn with_include_in_schema(mut self, include_in_schema: bool) -> Self {
+		self.include_in_schema = include_in_schema;
 		self
 	}
 }

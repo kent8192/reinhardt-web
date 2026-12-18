@@ -347,7 +347,7 @@ impl SchemaGenerator {
 			let inspected =
 				self.inspector
 					.inspect(endpoint, operation_id, &self.security_scheme_names)?;
-			if let Some(type_name) = inspected.missing_schema {
+			for type_name in inspected.missing_schemas {
 				missing_schemas.push(format!("{}: {type_name}", describe_route(endpoint)));
 			}
 			let path_item = paths.entry(inspected.path).or_default();
@@ -359,8 +359,8 @@ impl SchemaGenerator {
 				return Err(SchemaError::MissingSchemas(missing_schemas));
 			}
 			tracing::warn!(
-				"request bodies documented without a schema because their types do not implement \
-				 ToSchema: {}",
+				"request bodies and parameters documented without a schema because their types do \
+				 not implement ToSchema: {}",
 				missing_schemas.join("; ")
 			);
 		}

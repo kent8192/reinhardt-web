@@ -293,6 +293,56 @@ pub fn action(args: TokenStream, input: TokenStream) -> TokenStream {
 /// document generation. Without declared schemes, protected and optional
 /// operations have no `security` field.
 ///
+/// ## Parameters
+///
+/// The operation's parameters come from the handler's extractors:
+///
+/// | Extractor | Documented parameters |
+/// |---|---|
+/// | none | One path parameter per placeholder of the mounted path, `{id}` or `{<int:id>}`, typed by its converter |
+/// | `Path<T>` | The last placeholder, with `T`'s schema |
+/// | `Path<(A, B)>` | The placeholders in order, with the element schemas |
+/// | `PathStruct<T>` | The placeholders named after `T`'s fields, with the field schemas |
+/// | `Query<T>` | One query parameter per field of `T`; `Option` fields are not required |
+/// | `HeaderStruct<T>` / `CookieStruct<T>` | One header or cookie per field of `T`, named by its serde name |
+/// | `HeaderNamed<N, T>` / `CookieNamed<N, T>` | One header or cookie named `N::NAME`; `Option<T>` is not required |
+/// | `Header<T>` / `Cookie<T>` | none: the wire name is not part of the signature |
+///
+/// Schemas come from `ToSchema`, which `#[derive(Schema)]` implements. Field
+/// doc comments and `#[derive(Schema)]` constraints carry over. A type
+/// without a schema documents no parameters, or a string for a path
+/// placeholder, and is listed in the generation warning, or fails
+/// generation when the document requires schemas.
+///
+/// `#[param(...)]` on a `Path<T>`, `HeaderNamed<N, T>`, or `CookieNamed<N, T>`
+/// argument documents that single parameter:
+///
+/// | Key | OpenAPI | FastAPI |
+/// |---|---|---|
+/// | `description = "…"` | `description` | `description` |
+/// | `example = <value>` | `example` | `example` |
+/// | `examples(("name", <value>), …)` | `examples` | `openapi_examples` |
+/// | `deprecated` or `deprecated = true` | `deprecated` | `deprecated` |
+/// | `include_in_schema = false` | Leaves the parameter out | `include_in_schema` |
+///
+/// Values accept any `serde_json::json!` input. There is no `name` or
+/// `alias` key: the wire name always comes from the extractor type. A path
+/// parameter cannot be left out, because the path template names it.
+/// `#[param]` on an extractor that reads several parameters, such as
+/// `Query<T>`, is a compile error; document each field with
+/// `#[derive(Schema)]` field attributes instead.
+///
+/// ```rust,ignore
+/// #[get("/threads/{id}/")]
+/// async fn thread_detail(
+///     #[param(description = "Thread id", example = 42)] Path(id): Path<u64>,
+///     #[param(description = "Correlation id")] request_id: HeaderNamed<XRequestId, String>,
+///     Query(page): Query<Page>,
+/// ) -> ViewResult<Response> {
+///     Ok(Response::ok())
+/// }
+/// ```
+///
 /// Unknown options, duplicate options, option names that are not plain
 /// identifiers, and values of the wrong kind are compile errors.
 ///

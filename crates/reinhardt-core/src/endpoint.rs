@@ -11,8 +11,8 @@ pub mod docs;
 #[doc(hidden)]
 pub use docs::__private;
 pub use docs::{
-	EndpointDocs, ExamplesFn, ExtensionsFn, ExternalDocs, HeaderDocs, RequestBodyDocs, ResponseDocs,
-	TypeSchema,
+	EndpointDocs, ExamplesFn, ExtensionsFn, ExternalDocs, HeaderDocs, ParameterDocs,
+	ParameterLocation, ParameterShape, RequestBodyDocs, ResponseDocs, TypeSchema,
 };
 
 pub use auth_protection::{

@@ -13,6 +13,7 @@ Guide to the OpenAPI document Reinhardt generates from the routes an application
 - [Serving the Document](#serving-the-document)
 - [Writing the Document to a File](#writing-the-document-to-a-file)
 - [Request Body Schemas](#request-body-schemas)
+- [Operation Parameters](#operation-parameters)
 - [Inferred Summaries and Operation IDs](#inferred-summaries-and-operation-ids)
 - [Declaring Operation Details](#declaring-operation-details)
 - [Declaring Responses](#declaring-responses)
@@ -120,6 +121,47 @@ A payload type without `ToSchema` is still documented, with a placeholder
 schema. Document generation logs one warning that lists every such route and
 type. To turn the warning into an error, require schemas in the
 [document configuration](#document-configuration).
+
+## Operation Parameters
+
+Path, query, header, and cookie parameters are documented from the handler's
+extractors:
+
+| Extractor | Documented parameters |
+|---|---|
+| none | One path parameter per placeholder of the mounted path, `{id}` or `{<int:id>}` |
+| `Path<T>` | The last placeholder, typed by `T` |
+| `Path<(A, B)>` | The placeholders in order, typed by `A` and `B` |
+| `PathStruct<T>` | The placeholders named after `T`'s fields |
+| `Query<T>` | One query parameter per field of `T` |
+| `HeaderStruct<T>` / `CookieStruct<T>` | One header or cookie per field of `T`, using its serde name |
+| `HeaderNamed<N, T>` / `CookieNamed<N, T>` | One header or cookie named `N::NAME` |
+| `Header<T>` / `Cookie<T>` | none, because the wire name is not in the signature |
+
+Field schemas, doc comments, and `#[derive(Schema)]` constraints carry over,
+and `Option` fields and values are not required. As with request bodies, a type
+without `ToSchema` is listed in the generation warning: it documents no
+parameters, or a string for a path placeholder.
+
+A `#[param(...)]` attribute documents a single parameter read by `Path<T>`,
+`HeaderNamed<N, T>`, or `CookieNamed<N, T>`:
+
+```rust
+#[get("/threads/{id}/", name = "thread-detail")]
+pub async fn thread_detail(
+    #[param(description = "Thread id", example = 42)] Path(id): Path<u64>,
+    #[param(description = "Bearer token", deprecated)] auth: HeaderNamed<Authorization, String>,
+    Query(page): Query<Page>,
+) -> ViewResult<Response> {
+    Ok(Response::ok())
+}
+```
+
+The keys are `description`, `example`, `examples(("name", value), ...)`,
+`deprecated`, and `include_in_schema = false`. Path parameters are always
+documented. To describe the fields of `Query<T>` and the other struct
+extractors, use doc comments and `#[derive(Schema)]` field attributes on `T`;
+`#[param]` on them is a compile error.
 
 ## Inferred Summaries and Operation IDs
 
