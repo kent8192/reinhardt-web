@@ -234,3 +234,90 @@ async fn target_zero_unapplies_recorded_run_rust_migration() {
 	// Assert
 	assert!(applied_names(&database_url).await.is_empty());
 }
+
+/// Write `myapp/0002_plain.rs`, an ordinary migration that follows `0001_seed`.
+fn write_follow_up_migration(migrations_dir: &Path) {
+	std::fs::write(
+		migrations_dir.join("myapp").join("0002_plain.rs"),
+		"use reinhardt::db::migrations::prelude::*;\n\
+		 pub(super) fn migration() -> Migration {\n\
+		 \tMigration {\n\
+		 \t\tapp_label: \"myapp\".to_string(),\n\
+		 \t\tname: \"0002_plain\".to_string(),\n\
+		 \t\toperations: vec![],\n\
+		 \t\tdependencies: vec![(\"myapp\".to_string(), \"0001_seed\".to_string())],\n\
+		 \t\tatomic: true,\n\
+		 \t\treplaces: vec![],\n\
+		 \t\tinitial: None,\n\
+		 \t\tstate_only: false,\n\
+		 \t\tdatabase_only: false,\n\
+		 \t\tswappable_dependencies: vec![],\n\
+		 \t\toptional_dependencies: vec![],\n\
+		 \t}\n\
+		 }\n",
+	)
+	.expect("write follow-up migration file");
+}
+
+/// A database where an earlier release recorded `0001_seed` although its
+/// RunRust never ran, with the ordinary `0002_plain` still pending.
+async fn arrange_recorded_run_rust_with_pending_follow_up() -> (TempDir, PathBuf, String) {
+	let (tempdir, migrations_dir, database_url) = arrange_run_rust_migration();
+	write_follow_up_migration(&migrations_dir);
+	let recorder = recorder(&database_url).await;
+	recorder
+		.ensure_schema_table()
+		.await
+		.expect("create migration recorder table");
+	recorder
+		.record_applied("myapp", "0001_seed")
+		.await
+		.expect("record applied migration");
+	(tempdir, migrations_dir, database_url)
+}
+
+#[tokio::test]
+async fn migrate_applies_follow_up_after_recorded_run_rust_migration() {
+	// Arrange
+	let (_tempdir, migrations_dir, database_url) =
+		arrange_recorded_run_rust_with_pending_follow_up().await;
+
+	// Act
+	MigrateCommand
+		.execute(&migration_context(
+			&migrations_dir,
+			&database_url,
+			None,
+			false,
+			false,
+		))
+		.await
+		.expect("an applied RunRust migration must not block later migrations");
+
+	// Assert
+	let mut applied = applied_names(&database_url).await;
+	applied.sort();
+	assert_eq!(applied, vec!["0001_seed", "0002_plain"]);
+}
+
+#[tokio::test]
+async fn plan_succeeds_after_recorded_run_rust_migration() {
+	// Arrange
+	let (_tempdir, migrations_dir, database_url) =
+		arrange_recorded_run_rust_with_pending_follow_up().await;
+
+	// Act
+	MigrateCommand
+		.execute(&migration_context(
+			&migrations_dir,
+			&database_url,
+			None,
+			true,
+			false,
+		))
+		.await
+		.expect("an applied RunRust migration must not fail the plan");
+
+	// Assert
+	assert_eq!(applied_names(&database_url).await, vec!["0001_seed"]);
+}
