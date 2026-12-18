@@ -34,6 +34,10 @@ pub enum DatabaseErrorKind {
 	Unsupported,
 	/// A database query failed for a reason not covered by a more specific kind.
 	Query,
+	/// An ORM event listener refused the write, link change, or commit that was
+	/// about to happen. The refused operation did not take place; the
+	/// listener's error is retained as the source.
+	Vetoed,
 }
 
 /// Structured database failure retained by the framework error boundary.

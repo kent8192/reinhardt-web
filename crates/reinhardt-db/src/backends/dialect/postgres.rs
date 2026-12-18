@@ -834,6 +834,12 @@ impl PostgresBackend {
 
 #[async_trait]
 impl TransactionExecutor for PgTransactionExecutor {
+	fn event_hooks(
+		&self,
+	) -> Option<std::sync::Arc<dyn crate::backends::events::ConnectionEventHooks>> {
+		None
+	}
+
 	fn fetch_stream_generated<'a>(
 		&'a mut self,
 		built: (String, reinhardt_query::Values),

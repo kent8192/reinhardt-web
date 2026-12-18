@@ -28,7 +28,7 @@ enum SignalNameInner {
 /// use reinhardt_core::signals::SignalName;
 ///
 /// // Use built-in signal names
-/// let signal_name = SignalName::PRE_SAVE;
+/// let signal_name = SignalName::REQUEST_STARTED;
 ///
 /// // Create custom signal names
 /// let custom = SignalName::custom("my_custom_signal");
@@ -37,21 +37,7 @@ enum SignalNameInner {
 pub struct SignalName(SignalNameInner);
 
 impl SignalName {
-	// Model signals
-	/// Signal sent before saving a model instance
-	pub const PRE_SAVE: Self = Self(SignalNameInner::Static("pre_save"));
-	/// Signal sent after saving a model instance
-	pub const POST_SAVE: Self = Self(SignalNameInner::Static("post_save"));
-	/// Signal sent before deleting a model instance
-	pub const PRE_DELETE: Self = Self(SignalNameInner::Static("pre_delete"));
-	/// Signal sent after deleting a model instance
-	pub const POST_DELETE: Self = Self(SignalNameInner::Static("post_delete"));
-	/// Signal sent at the beginning of a model's initialization
-	pub const PRE_INIT: Self = Self(SignalNameInner::Static("pre_init"));
-	/// Signal sent at the end of a model's initialization
-	pub const POST_INIT: Self = Self(SignalNameInner::Static("post_init"));
-	/// Signal sent when many-to-many relationships change
-	pub const M2M_CHANGED: Self = Self(SignalNameInner::Static("m2m_changed"));
+	// Model class signals
 	/// Signal sent when a model class is prepared
 	pub const CLASS_PREPARED: Self = Self(SignalNameInner::Static("class_prepared"));
 
@@ -72,20 +58,6 @@ impl SignalName {
 	// Management signals
 	/// Signal sent when a configuration setting is changed
 	pub const SETTING_CHANGED: Self = Self(SignalNameInner::Static("setting_changed"));
-
-	// Database signals
-	/// Signal sent before a database insert operation
-	pub const DB_BEFORE_INSERT: Self = Self(SignalNameInner::Static("db_before_insert"));
-	/// Signal sent after a database insert operation
-	pub const DB_AFTER_INSERT: Self = Self(SignalNameInner::Static("db_after_insert"));
-	/// Signal sent before a database update operation
-	pub const DB_BEFORE_UPDATE: Self = Self(SignalNameInner::Static("db_before_update"));
-	/// Signal sent after a database update operation
-	pub const DB_AFTER_UPDATE: Self = Self(SignalNameInner::Static("db_after_update"));
-	/// Signal sent before a database delete operation
-	pub const DB_BEFORE_DELETE: Self = Self(SignalNameInner::Static("db_before_delete"));
-	/// Signal sent after a database delete operation
-	pub const DB_AFTER_DELETE: Self = Self(SignalNameInner::Static("db_after_delete"));
 
 	/// Create a custom signal name without validation
 	///
@@ -124,7 +96,7 @@ impl SignalName {
 	/// assert!(SignalName::custom_validated("MySignal").is_err());
 	///
 	/// // Invalid: reserved name
-	/// assert!(SignalName::custom_validated("pre_save").is_err());
+	/// assert!(SignalName::custom_validated("request_started").is_err());
 	/// ```
 	///
 	/// # Errors
@@ -141,13 +113,6 @@ impl SignalName {
 	/// for custom signals.
 	pub fn reserved_names() -> &'static [&'static str] {
 		&[
-			"pre_save",
-			"post_save",
-			"pre_delete",
-			"post_delete",
-			"pre_init",
-			"post_init",
-			"m2m_changed",
 			"class_prepared",
 			"pre_migrate",
 			"post_migrate",
@@ -155,12 +120,6 @@ impl SignalName {
 			"request_finished",
 			"got_request_exception",
 			"setting_changed",
-			"db_before_insert",
-			"db_after_insert",
-			"db_before_update",
-			"db_after_update",
-			"db_before_delete",
-			"db_after_delete",
 		]
 	}
 
@@ -325,13 +284,13 @@ mod tests {
 	#[rstest]
 	fn test_signal_name_static_constant() {
 		// Arrange
-		let name = SignalName::PRE_SAVE;
+		let name = SignalName::REQUEST_STARTED;
 
 		// Act
 		let str_repr = name.as_str();
 
 		// Assert
-		assert_eq!(str_repr, "pre_save");
+		assert_eq!(str_repr, "request_started");
 	}
 
 	#[rstest]
@@ -399,11 +358,11 @@ mod tests {
 	#[rstest]
 	fn test_signal_name_display() {
 		// Arrange
-		let static_name = SignalName::PRE_SAVE;
+		let static_name = SignalName::REQUEST_STARTED;
 		let owned_name = SignalName::from_string("dynamic_signal");
 
 		// Act & Assert
-		assert_eq!(format!("{}", static_name), "pre_save");
+		assert_eq!(format!("{}", static_name), "request_started");
 		assert_eq!(format!("{}", owned_name), "dynamic_signal");
 	}
 

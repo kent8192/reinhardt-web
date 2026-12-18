@@ -31,8 +31,11 @@
 //! - [`CustomManager::before_delete`] — invoked before `delete`
 //! - [`CustomManager::before_bulk_update`] — invoked before `bulk_update`
 //!
-//! Returning `Err(_)` from any hook vetoes the operation, mirroring the event
-//! veto behavior already present on `Model::save`/`Model::delete`.
+//! Returning `Err(_)` from a hook refuses the operation before any write event
+//! is dispatched. Every single-instance write made through `Model::save`,
+//! `Model::delete`, `QuerySet::create`, or a `Session` flush goes through the
+//! model's manager, so these hooks run for all of them, in the order manager
+//! hook, `before_*` write event, SQL, `after_*` write event.
 //!
 //! # Quick Start
 //!
@@ -220,9 +223,9 @@ pub enum CreateWithConnOutcome<M> {
 ///
 /// # Hooks
 ///
-/// Hook methods allow custom implementations to validate, mutate, or veto
-/// operations before they reach the database. The default implementations are
-/// no-ops returning `Ok(())`.
+/// Hook methods allow custom implementations to validate, mutate, or refuse
+/// operations before they reach the database and before any write event is
+/// dispatched. The default implementations are no-ops returning `Ok(())`.
 ///
 /// # Bounds
 ///
@@ -539,7 +542,7 @@ pub trait CustomManager: Sized + Send + Sync {
 		pk: <Self::Model as Model>::PrimaryKey,
 	) -> impl Future<Output = reinhardt_core::exception::Result<()>> + Send + 'a
 	where
-		E: OrmExecutor + 'a,
+		E: OrmExecutor + ?Sized + 'a,
 	{
 		async move {
 			let manager = Manager::<Self::Model>::new();
@@ -590,6 +593,12 @@ pub trait CustomManager: Sized + Send + Sync {
 	///
 	/// The default implementation returns an empty result before acquiring the
 	/// global connection when `models` is empty.
+	///
+	/// # Write events
+	///
+	/// A bulk insert is a set write and sends no write events. Create the
+	/// instances one at a time, for example with [`Self::create`], when write-event
+	/// listeners must see each row.
 	fn bulk_create<'a>(
 		&'a self,
 		models: Vec<Self::Model>,
@@ -618,6 +627,12 @@ pub trait CustomManager: Sized + Send + Sync {
 	}
 
 	/// Bulk-insert multiple records through a caller-owned executor.
+	///
+	/// # Write events
+	///
+	/// A bulk insert is a set write and sends no write events. Create the
+	/// instances one at a time, for example with [`Self::create_with_conn`], when write-event
+	/// listeners must see each row.
 	fn bulk_create_with_conn<'a, E>(
 		&'a self,
 		conn: &'a mut E,
@@ -643,6 +658,12 @@ pub trait CustomManager: Sized + Send + Sync {
 	/// acquiring the global connection. It then executes through [`Manager::bulk_update_with_conn`]
 	/// with that connection, so a veto never opens a database connection and the hook runs exactly
 	/// once.
+	///
+	/// # Write events
+	///
+	/// A bulk update is a set write and sends no write events. Update the
+	/// instances one at a time, for example with [`Self::update`], when write-event
+	/// listeners must see each row.
 	fn bulk_update<'a>(
 		&'a self,
 		models: Vec<Self::Model>,
@@ -670,6 +691,12 @@ pub trait CustomManager: Sized + Send + Sync {
 	///
 	/// The default implementation skips empty input and runs [`Self::before_bulk_update`] exactly
 	/// once before it executes through the supplied executor.
+	///
+	/// # Write events
+	///
+	/// A bulk update is a set write and sends no write events. Update the
+	/// instances one at a time, for example with [`Self::update_with_conn`], when write-event
+	/// listeners must see each row.
 	fn bulk_update_with_conn<'a, E>(
 		&'a self,
 		conn: &'a mut E,
@@ -766,8 +793,8 @@ pub trait CustomManager: Sized + Send + Sync {
 	// Hooks — default to no-op
 	// =========================================================================
 
-	/// Hook invoked before a `create` or `update`. Returning `Err(_)` vetoes
-	/// the write.
+	/// Hook invoked before a `create` or `update`. Returning `Err(_)` refuses
+	/// the write before its `before_*` write event is dispatched.
 	fn before_save(&self, _model: &mut Self::Model) -> reinhardt_core::exception::Result<()> {
 		Ok(())
 	}
@@ -792,14 +819,16 @@ pub trait CustomManager: Sized + Send + Sync {
 		Ok(())
 	}
 
-	/// Hook invoked before a `delete`. Returning `Err(_)` vetoes the delete.
+	/// Hook invoked before a `delete`. Returning `Err(_)` refuses the delete
+	/// before its `before_delete` write event is dispatched.
 	fn before_delete(&self, _model: &Self::Model) -> reinhardt_core::exception::Result<()> {
 		Ok(())
 	}
 
-	/// Hook invoked before a `bulk_update`. Returning `Err(_)` vetoes the
+	/// Hook invoked before a `bulk_update`. Returning `Err(_)` refuses the
 	/// entire batch; mutating `models` in place lets implementations rewrite
-	/// records before the update is built.
+	/// records before the update is built. A bulk update is a set write and
+	/// emits no write events.
 	fn before_bulk_update(
 		&self,
 		_models: &mut [Self::Model],
@@ -822,6 +851,20 @@ impl<M: Model> CustomManager for Manager<M> {
 		Manager::new()
 	}
 
+	// The default manager's hooks do nothing, so its writes skip the model
+	// clone and the delete pre-read that the hook-running defaults need.
+
+	fn create_with_conn<'a, E>(
+		&'a self,
+		conn: &'a mut E,
+		model: &'a Self::Model,
+	) -> impl Future<Output = reinhardt_core::exception::Result<Self::Model>> + Send + 'a
+	where
+		E: OrmExecutor + ?Sized + 'a,
+	{
+		Manager::create_with_conn(self, conn, model)
+	}
+
 	fn create_with_conn_outcome<'a, E>(
 		&'a self,
 		conn: &'a mut E,
@@ -831,6 +874,28 @@ impl<M: Model> CustomManager for Manager<M> {
 		E: OrmExecutor + ?Sized + 'a,
 	{
 		Manager::create_with_conn_outcome(self, conn, model)
+	}
+
+	fn update_with_conn<'a, E>(
+		&'a self,
+		conn: &'a mut E,
+		model: &'a Self::Model,
+	) -> impl Future<Output = reinhardt_core::exception::Result<Self::Model>> + Send + 'a
+	where
+		E: OrmExecutor + ?Sized + 'a,
+	{
+		Manager::update_with_conn(self, conn, model)
+	}
+
+	fn delete_with_conn<'a, E>(
+		&'a self,
+		conn: &'a mut E,
+		pk: <Self::Model as Model>::PrimaryKey,
+	) -> impl Future<Output = reinhardt_core::exception::Result<()>> + Send + 'a
+	where
+		E: OrmExecutor + ?Sized + 'a,
+	{
+		Manager::delete_with_conn(self, conn, pk)
 	}
 }
 

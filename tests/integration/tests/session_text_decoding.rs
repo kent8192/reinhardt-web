@@ -1,16 +1,17 @@
-//! Session text hydration preserves SQLx Any text and byte representations.
+//! Session text hydration preserves complete text and rejects invalid UTF-8.
 #![cfg(not(all(target_family = "wasm", target_os = "unknown")))]
 
+use reinhardt_db::orm::connection::{BackendsConnection, DatabaseConnectionLease};
 use reinhardt_db::orm::fields::{BigIntegerField, CharField, Field, TextField};
 use reinhardt_db::orm::inspection::FieldInfo;
-use reinhardt_db::orm::query_types::DbBackend;
 use reinhardt_db::orm::session::{Session, SessionError};
-use reinhardt_db::orm::{FieldSelector, Manager, Model, QuerySet};
+use reinhardt_db::orm::{
+	DatabaseBackend, DatabaseConnection, FieldCodecError, FieldSelector, Manager, Model, QuerySet,
+	QueryValue,
+};
 use reinhardt_test::fixtures::{mysql_container, postgres_container};
 use rstest::{fixture, rstest};
 use serde::{Deserialize, Serialize};
-use serial_test::serial;
-use sqlx::{AnyPool, Row, any::AnyPoolOptions};
 use std::sync::Arc;
 use testcontainers::{ContainerAsync, GenericImage};
 
@@ -71,9 +72,21 @@ impl Model for TextRecord {
 }
 
 struct TextDatabase {
-	pool: Arc<AnyPool>,
+	connection: DatabaseConnection,
+	_lease: DatabaseConnectionLease,
 	// Keep the container alive until all test-owned connections are dropped.
 	_container: ContainerAsync<GenericImage>,
+}
+
+impl TextDatabase {
+	fn new(owner: BackendsConnection, container: ContainerAsync<GenericImage>) -> Self {
+		let lease = DatabaseConnectionLease::register(owner).unwrap();
+		Self {
+			connection: lease.handle(),
+			_lease: lease,
+			_container: container,
+		}
+	}
 }
 
 #[fixture]
@@ -86,36 +99,30 @@ async fn mysql_text_database(
 	),
 ) -> TextDatabase {
 	let (container, _native_pool, _port, url) = mysql_container.await;
-	sqlx::any::install_default_drivers();
-	let pool = Arc::new(
-		AnyPoolOptions::new()
-			.max_connections(1)
-			.connect(&url)
-			.await
-			.expect("Connect one-connection MySQL Any pool"),
-	);
-	sqlx::query(
-		"CREATE TABLE session_text_decoding (
+	let owner = BackendsConnection::connect_mysql(&url)
+		.await
+		.expect("Connect MySQL ORM connection");
+	let database = TextDatabase::new(owner, container);
+	database
+		.connection
+		.execute(
+			"CREATE TABLE session_text_decoding (
 			id BIGINT PRIMARY KEY,
 			stored_name LONGTEXT NOT NULL,
 			note TEXT NULL
 		) CHARACTER SET utf8mb4",
-	)
-	.execute(pool.as_ref())
-	.await
-	.expect("Create isolated text table");
-	TextDatabase {
-		pool,
-		_container: container,
-	}
+			Vec::new(),
+		)
+		.await
+		.expect("Create isolated text table");
+	database
 }
 
 #[rstest]
-#[serial(sqlx_drivers)]
 #[tokio::test]
 async fn mysql_session_reads_complete_text(#[future] mysql_text_database: TextDatabase) {
 	let database = mysql_text_database.await;
-	exercise_session_reads(database.pool.clone(), DbBackend::Mysql).await;
+	exercise_session_reads(&database.connection).await;
 }
 
 #[fixture]
@@ -123,32 +130,29 @@ async fn postgres_text_database(
 	#[future] postgres_container: (ContainerAsync<GenericImage>, Arc<sqlx::PgPool>, u16, String),
 ) -> TextDatabase {
 	let (container, _native_pool, _port, url) = postgres_container.await;
-	sqlx::any::install_default_drivers();
-	let pool = Arc::new(
-		AnyPoolOptions::new()
-			.max_connections(1)
-			.connect(&url)
-			.await
-			.unwrap(),
-	);
-	sqlx::query("CREATE TABLE session_text_decoding (id BIGINT PRIMARY KEY, stored_name TEXT NOT NULL, note TEXT NULL)")
-		.execute(pool.as_ref()).await.unwrap();
-	TextDatabase {
-		pool,
-		_container: container,
-	}
+	let owner = BackendsConnection::connect_postgres(&url).await.unwrap();
+	let database = TextDatabase::new(owner, container);
+	database
+		.connection
+		.execute(
+			"CREATE TABLE session_text_decoding (id BIGINT PRIMARY KEY, stored_name TEXT NOT NULL, note TEXT NULL)",
+			Vec::new(),
+		)
+		.await
+		.unwrap();
+	database
 }
 
 #[rstest]
-#[serial(sqlx_drivers)]
 #[tokio::test]
 async fn postgres_session_reads_complete_text(#[future] postgres_text_database: TextDatabase) {
 	let database = postgres_text_database.await;
-	exercise_session_reads(database.pool.clone(), DbBackend::Postgres).await;
+	exercise_session_reads(&database.connection).await;
 }
 
-async fn exercise_session_reads(pool: Arc<AnyPool>, backend: DbBackend) {
-	// Arrange: independent bytes-to-UTF-8 controls also protect against truncation.
+async fn exercise_session_reads(connection: &DatabaseConnection) {
+	// Arrange: raw-query controls protect against truncation before the Session reads.
+	let backend = connection.backend();
 	let names = [
 		"stored' ? $55 日本語 🦀".to_owned(),
 		"長い文章' ? $55 🦀".repeat(12_000),
@@ -162,44 +166,36 @@ async fn exercise_session_reads(pool: Arc<AnyPool>, backend: DbBackend) {
 			1 => None,
 			_ => Some(String::new()),
 		};
-		sqlx::query(match backend {
-			DbBackend::Postgres => {
-				"INSERT INTO session_text_decoding (id, stored_name, note) VALUES ($1, $2, $3)"
-			}
-			_ => "INSERT INTO session_text_decoding (id, stored_name, note) VALUES (?, ?, ?)",
-		})
-		.bind(id)
-		.bind(&name)
-		.bind(&note)
-		.execute(pool.as_ref())
-		.await
-		.unwrap();
-		let row = sqlx::query(match backend {
-			DbBackend::Postgres => {
-				"SELECT stored_name, note FROM session_text_decoding WHERE id = $1"
-			}
-			_ => "SELECT stored_name, note FROM session_text_decoding WHERE id = ?",
-		})
-		.bind(id)
-		.fetch_one(pool.as_ref())
-		.await
-		.unwrap();
-		if backend == DbBackend::Mysql {
-			let bytes: Vec<u8> = row.try_get("stored_name").unwrap();
-			assert_eq!(String::from_utf8(bytes).unwrap(), name);
-			assert!(row.try_get::<String, _>("stored_name").is_err());
-			let note_bytes: Option<Vec<u8>> = row.try_get("note").unwrap();
-			assert_eq!(
-				note_bytes.map(|bytes| String::from_utf8(bytes).unwrap()),
-				note
-			);
-		} else {
-			assert_eq!(row.try_get::<String, _>("stored_name").unwrap(), name);
-			assert_eq!(row.try_get::<Option<String>, _>("note").unwrap(), note);
-		}
+		let (insert, select) = match backend {
+			DatabaseBackend::Postgres => (
+				"INSERT INTO session_text_decoding (id, stored_name, note) VALUES ($1, $2, $3)",
+				"SELECT stored_name, note FROM session_text_decoding WHERE id = $1",
+			),
+			_ => (
+				"INSERT INTO session_text_decoding (id, stored_name, note) VALUES (?, ?, ?)",
+				"SELECT stored_name, note FROM session_text_decoding WHERE id = ?",
+			),
+		};
+		connection
+			.execute(
+				insert,
+				vec![
+					QueryValue::Int(id),
+					QueryValue::String(name.clone()),
+					note.clone().map_or(QueryValue::Null, QueryValue::String),
+				],
+			)
+			.await
+			.unwrap();
+		let row = connection
+			.query_one(select, vec![QueryValue::Int(id)])
+			.await
+			.unwrap();
+		assert_eq!(row.get::<String>("stored_name"), Some(name.clone()));
+		assert_eq!(row.get::<Option<String>>("note"), Some(note.clone()));
 		expected.push(TextRecord { id, name, note });
 	}
-	let mut session = Session::new(pool.clone(), backend).await.unwrap();
+	let mut session = Session::new(*connection);
 
 	// Act
 	let mut listed = session.list(&QuerySet::<TextRecord>::new()).await.unwrap();
@@ -222,26 +218,28 @@ async fn exercise_session_reads(pool: Arc<AnyPool>, backend: DbBackend) {
 }
 
 #[rstest]
-#[serial(sqlx_drivers)]
 #[tokio::test]
 async fn session_rejects_invalid_utf8_with_field_context(
 	#[future] mysql_text_database: TextDatabase,
 ) {
 	// Arrange: BLOB input models the byte representation without server conversion.
 	let database = mysql_text_database.await;
-	sqlx::query("ALTER TABLE session_text_decoding MODIFY stored_name BLOB NOT NULL")
-		.execute(database.pool.as_ref())
+	let connection = &database.connection;
+	connection
+		.execute(
+			"ALTER TABLE session_text_decoding MODIFY stored_name BLOB NOT NULL",
+			Vec::new(),
+		)
 		.await
 		.unwrap();
-	sqlx::query("INSERT INTO session_text_decoding (id, stored_name) VALUES (?, ?)")
-		.bind(1_i64)
-		.bind(vec![0xff_u8, 0xfe])
-		.execute(database.pool.as_ref())
+	connection
+		.execute(
+			"INSERT INTO session_text_decoding (id, stored_name) VALUES (?, ?)",
+			vec![QueryValue::Int(1), QueryValue::Bytes(vec![0xff, 0xfe])],
+		)
 		.await
 		.unwrap();
-	let mut session = Session::new(database.pool.clone(), DbBackend::Mysql)
-		.await
-		.unwrap();
+	let mut session = Session::new(*connection);
 
 	// Act
 	let list_error = session
@@ -250,17 +248,16 @@ async fn session_rejects_invalid_utf8_with_field_context(
 		.unwrap_err();
 	let get_error = session.get::<TextRecord>(1).await.unwrap_err();
 
-	// Assert
+	// Assert: bytes that are not UTF-8 never hydrate a text field lossily.
 	for error in [list_error, get_error] {
-		let SessionError::SerializationError(message) = error else {
-			panic!("Expected a text serialization error: {error}");
+		let SessionError::FieldCodec(FieldCodecError::Serialization(message)) = &error else {
+			panic!("Expected a text decoding error: {error}");
 		};
 		assert!(
-			message.contains("table `session_text_decoding`"),
+			message.starts_with(
+				"table `session_text_decoding`, field `name`, column `stored_name`: invalid UTF-8"
+			),
 			"{message}"
 		);
-		assert!(message.contains("field `name`"), "{message}");
-		assert!(message.contains("column `stored_name`"), "{message}");
-		assert!(message.contains("invalid UTF-8"), "{message}");
 	}
 }

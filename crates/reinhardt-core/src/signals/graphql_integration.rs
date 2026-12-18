@@ -14,15 +14,15 @@
 //! # #[tokio::main]
 //! # async fn main() {
 //! # struct User;
-//! # fn post_save() -> Signal<User> {
-//! #     Signal::new(SignalName::custom("post_save"))
+//! # fn user_updated() -> Signal<User> {
+//! #     Signal::new(SignalName::custom("user_updated"))
 //! # }
 //! // Create a GraphQL subscription bridge
 //! let bridge = GraphQLSubscriptionBridge::new();
 //!
 //! // Connect a signal to a GraphQL subscription
 //! bridge.connect_signal(
-//!     post_save(),
+//!     user_updated(),
 //!     "userUpdated",
 //!     |_user| SubscriptionEvent::new("userUpdated", ())
 //! ).await;
@@ -244,14 +244,14 @@ impl GraphQLSubscriptionBridge {
 	/// # use serde::{Serialize, Deserialize};
 	/// # #[derive(Debug, Clone, Serialize, Deserialize)]
 	/// # struct User { id: Option<i64> }
-	/// # fn post_save() -> Signal<User> {
-	/// #     Signal::new(SignalName::custom("post_save"))
+	/// # fn user_registered() -> Signal<User> {
+	/// #     Signal::new(SignalName::custom("user_registered"))
 	/// # }
 	/// let bridge = GraphQLSubscriptionBridge::new();
 	/// bridge.connect_signal(
-	///     post_save(),
-	///     "userSaved",
-	///     |_user| SubscriptionEvent::new("userSaved", ())
+	///     user_registered(),
+	///     "userRegistered",
+	///     |_user| SubscriptionEvent::new("userRegistered", ())
 	/// ).await;
 	/// # }
 	/// ```

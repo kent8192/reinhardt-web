@@ -2204,7 +2204,6 @@ where
 	backend_annotations: Vec<super::postgres_features::BackendAnnotation>,
 	typed_annotations: Vec<StoredExpression>,
 	typed_havings: Vec<StoredExpression>,
-	manager: Option<std::sync::Arc<super::manager::Manager<T>>>,
 	limit: Option<usize>,
 	offset: Option<usize>,
 	ctes: super::cte::CTECollection,
@@ -2251,7 +2250,6 @@ where
 			backend_annotations: Vec::new(),
 			typed_annotations: Vec::new(),
 			typed_havings: Vec::new(),
-			manager: None,
 			limit: None,
 			offset: None,
 			ctes: super::cte::CTECollection::new(),
@@ -3618,46 +3616,6 @@ where
 		Ok(values)
 	}
 
-	/// Sets the manager and returns self for chaining.
-	pub fn with_manager(manager: std::sync::Arc<super::manager::Manager<T>>) -> Self {
-		Self {
-			_phantom: std::marker::PhantomData,
-			filters: SmallVec::new(),
-			filter_conditions: SmallVec::new(),
-			select_related_fields: Vec::new(),
-			typed_select_related: Vec::new(),
-			prefetch_related_fields: Vec::new(),
-			typed_prefetch_related: Vec::new(),
-			relation_joins: RelationJoinGraph::new(T::table_name()),
-			order_by_fields: Vec::new(),
-			order_by_expressions: Vec::new(),
-			distinct_enabled: false,
-			selected_fields: None,
-			selected_expressions: Vec::new(),
-			deferred_fields: Vec::new(),
-			annotations: Vec::new(),
-			backend_annotations: Vec::new(),
-			typed_annotations: Vec::new(),
-			typed_havings: Vec::new(),
-			manager: Some(manager),
-			limit: None,
-			offset: None,
-			ctes: super::cte::CTECollection::new(),
-			lateral_joins: super::lateral_join::LateralJoins::new(),
-			joins: Vec::new(),
-			group_by_fields: Vec::new(),
-			group_by_expressions: Vec::new(),
-			subquery_conditions: Vec::new(),
-			from_alias: None,
-			empty_result: false,
-			from_subquery_sql: None,
-			from_subquery_statement: None,
-			from_subquery_model_shaped: None,
-			from_subquery_model_type: None,
-			select_for_update: None,
-		}
-	}
-
 	/// Configures this queryset to lock selected rows until transaction completion.
 	///
 	/// The returned typestate builder prevents combining `NOWAIT` and
@@ -4052,7 +4010,6 @@ where
 			backend_annotations: Vec::new(),
 			typed_annotations: Vec::new(),
 			typed_havings: Vec::new(),
-			manager: None,
 			limit: None,
 			offset: None,
 			ctes: super::cte::CTECollection::new(),
@@ -8838,7 +8795,7 @@ where
 	pub async fn all_with_db<E>(&self, conn: &mut E) -> reinhardt_core::exception::Result<Vec<T>>
 	where
 		T: serde::de::DeserializeOwned,
-		E: OrmExecutor,
+		E: OrmExecutor + ?Sized,
 	{
 		if self.empty_result {
 			return Ok(Vec::new());
@@ -9362,7 +9319,7 @@ where
 	) -> reinhardt_core::exception::Result<Option<T>>
 	where
 		T: serde::de::DeserializeOwned,
-		E: OrmExecutor,
+		E: OrmExecutor + ?Sized,
 	{
 		if self.empty_result {
 			return Ok(None);
@@ -9642,13 +9599,11 @@ where
 		T: super::Model + Clone,
 		E: OrmExecutor,
 	{
-		match &self.manager {
-			Some(manager) => manager.create_with_conn(conn, &object).await,
-			None => {
-				let manager = super::manager::Manager::<T>::new();
-				manager.create_with_conn(conn, &object).await
-			}
-		}
+		use super::custom_manager::CustomManager;
+
+		// Every single-instance write goes through the model's manager so its
+		// hooks run before the write events.
+		T::objects().create_with_conn(conn, &object).await
 	}
 
 	/// Generate UPDATE statement using reinhardt-query
@@ -9727,6 +9682,13 @@ where
 	///
 	/// The generated `UPDATE` preserves every filter, composite condition, and
 	/// subquery predicate already attached to the `QuerySet`.
+	///
+	/// # Write events
+	///
+	/// An update through a queryset is a set write and sends no write events.
+	/// Update the instances one at a time with the model's manager, for example
+	/// with [`Manager::update`](super::manager::Manager::update), when
+	/// write-event listeners must see each row.
 	pub async fn update_fields<I, A>(self, values: I) -> reinhardt_core::exception::Result<u64>
 	where
 		I: IntoIterator<Item = A>,
@@ -9740,6 +9702,13 @@ where
 	}
 
 	/// Update fields using an explicit database connection.
+	///
+	/// # Write events
+	///
+	/// An update through a queryset is a set write and sends no write events.
+	/// Update the instances one at a time with the model's manager, for example
+	/// with [`Manager::update`](super::manager::Manager::update), when
+	/// write-event listeners must see each row.
 	pub async fn update_fields_with_conn<E, I, A>(
 		&self,
 		conn: &mut E,
@@ -10117,6 +10086,14 @@ where
 	///
 	/// The generated `DELETE` preserves every supported predicate attached to
 	/// the queryset and returns the affected row count to the caller.
+	///
+	/// # Write events
+	///
+	/// A delete through a queryset is a set write and sends no write events.
+	/// Unlike Django's `QuerySet.delete()`, it sends no delete event for each
+	/// matched row either. Delete the instances one at a time with the model's
+	/// manager, for example with [`Manager::delete`](super::manager::Manager::delete),
+	/// when write-event listeners must see each row.
 	pub async fn delete_with_conn<E>(&self, conn: &mut E) -> reinhardt_core::exception::Result<u64>
 	where
 		E: OrmExecutor,
@@ -12229,6 +12206,20 @@ mod tests {
 	#[cfg(feature = "pgvector")]
 	#[async_trait::async_trait]
 	impl crate::orm::OrmExecutor for PgvectorUpdateErrorExecutor {
+		fn event_scope(&self) -> Option<crate::orm::events::EventScope> {
+			None
+		}
+
+		async fn begin_write_unit(
+			&mut self,
+		) -> reinhardt_core::exception::Result<Box<dyn crate::orm::write_unit::WriteUnit + '_>> {
+			Err(reinhardt_core::exception::DatabaseError::new(
+				reinhardt_core::exception::DatabaseErrorKind::Unsupported,
+				"test executor does not open write units",
+			)
+			.into())
+		}
+
 		fn backend(&self) -> DatabaseBackend {
 			DatabaseBackend::Postgres
 		}
@@ -12278,6 +12269,12 @@ mod tests {
 	#[cfg(feature = "pgvector")]
 	#[async_trait::async_trait]
 	impl crate::orm::connection::TransactionExecutor for SourcedErrorTransactionExecutor {
+		fn event_hooks(
+			&self,
+		) -> Option<std::sync::Arc<dyn crate::backends::events::ConnectionEventHooks>> {
+			None
+		}
+
 		fn supports_pgvector_error_hints(&self) -> bool {
 			true
 		}
@@ -12333,6 +12330,20 @@ mod tests {
 	#[cfg(feature = "pgvector")]
 	#[async_trait::async_trait]
 	impl crate::orm::OrmExecutor for RecordingExecutor {
+		fn event_scope(&self) -> Option<crate::orm::events::EventScope> {
+			None
+		}
+
+		async fn begin_write_unit(
+			&mut self,
+		) -> reinhardt_core::exception::Result<Box<dyn crate::orm::write_unit::WriteUnit + '_>> {
+			Err(reinhardt_core::exception::DatabaseError::new(
+				reinhardt_core::exception::DatabaseErrorKind::Unsupported,
+				"test executor does not open write units",
+			)
+			.into())
+		}
+
 		fn backend(&self) -> DatabaseBackend {
 			self.backend
 		}
@@ -12422,6 +12433,12 @@ mod tests {
 	#[cfg(feature = "pgvector")]
 	#[async_trait::async_trait]
 	impl crate::orm::connection::TransactionExecutor for RecordingExecutor {
+		fn event_hooks(
+			&self,
+		) -> Option<std::sync::Arc<dyn crate::backends::events::ConnectionEventHooks>> {
+			None
+		}
+
 		fn backend(&self) -> crate::backends::types::DatabaseType {
 			match self.backend {
 				DatabaseBackend::Postgres => crate::backends::types::DatabaseType::Postgres,
@@ -13596,6 +13613,20 @@ mod tests {
 
 	#[async_trait::async_trait]
 	impl crate::orm::OrmExecutor for ExplainRecordingExecutor {
+		fn event_scope(&self) -> Option<crate::orm::events::EventScope> {
+			None
+		}
+
+		async fn begin_write_unit(
+			&mut self,
+		) -> reinhardt_core::exception::Result<Box<dyn crate::orm::write_unit::WriteUnit + '_>> {
+			Err(reinhardt_core::exception::DatabaseError::new(
+				reinhardt_core::exception::DatabaseErrorKind::Unsupported,
+				"test executor does not open write units",
+			)
+			.into())
+		}
+
 		fn backend(&self) -> DatabaseBackend {
 			self.backend
 		}
@@ -13645,6 +13676,12 @@ mod tests {
 
 	#[async_trait::async_trait]
 	impl crate::orm::TransactionExecutor for ExplainTransactionExecutor {
+		fn event_hooks(
+			&self,
+		) -> Option<std::sync::Arc<dyn crate::backends::events::ConnectionEventHooks>> {
+			None
+		}
+
 		fn backend(&self) -> crate::backends::types::DatabaseType {
 			crate::backends::types::DatabaseType::Postgres
 		}
@@ -14827,27 +14864,6 @@ mod tests {
 	}
 
 	#[tokio::test]
-	async fn test_queryset_create_with_manager() {
-		// Test QuerySet::create() with explicit manager
-		let manager = std::sync::Arc::new(TestUser::objects());
-		let queryset = QuerySet::with_manager(manager);
-
-		let user = TestUser {
-			id: None,
-			username: "testuser".to_string(),
-			email: "test@example.com".to_string(),
-		};
-
-		// Note: This will fail without a real database connection
-		// In actual integration tests, we would set up a test database
-		let result = queryset.create(user).await;
-
-		// In unit tests, we expect this to fail due to no database
-		// In integration tests with TestContainers, this would succeed
-		assert!(result.is_err() || result.is_ok());
-	}
-
-	#[tokio::test]
 	async fn test_queryset_create_without_manager() {
 		// Test QuerySet::create() fallback without manager
 		let queryset = QuerySet::<TestUser>::new();
@@ -14863,44 +14879,6 @@ mod tests {
 
 		// In unit tests, we expect this to fail due to no database
 		assert!(result.is_err() || result.is_ok());
-	}
-
-	#[test]
-	fn test_queryset_with_manager() {
-		let manager = std::sync::Arc::new(TestUser::objects());
-		let queryset = QuerySet::with_manager(manager.clone());
-
-		// Verify manager is set
-		assert!(queryset.manager.is_some());
-	}
-
-	#[test]
-	fn test_queryset_filter_preserves_manager() {
-		let manager = std::sync::Arc::new(TestUser::objects());
-		let queryset = QuerySet::with_manager(manager);
-
-		let filter = Filter::new(
-			"username".to_string(),
-			FilterOperator::Eq,
-			FilterValue::String("alice".to_string()),
-		);
-
-		let filtered = queryset.filter(filter);
-
-		// Verify manager is preserved after filter
-		assert!(filtered.manager.is_some());
-	}
-
-	#[test]
-	fn test_queryset_select_related_preserves_manager() {
-		let manager = std::sync::Arc::new(TestUser::objects());
-		let queryset = QuerySet::with_manager(manager);
-
-		let selected = queryset.select_related(["profile", "posts"]);
-
-		// Verify manager is preserved after select_related
-		assert!(selected.manager.is_some());
-		assert_eq!(selected.select_related_fields, vec!["profile", "posts"]);
 	}
 
 	#[test]
@@ -14933,21 +14911,6 @@ mod tests {
 	#[should_panic(expected = "invalid relation path passed to select_related")]
 	fn test_string_select_related_rejects_invalid_path() {
 		let _ = QuerySet::<TestUser>::new().select_related(["missing__field"]);
-	}
-
-	#[test]
-	fn test_queryset_prefetch_related_preserves_manager() {
-		let manager = std::sync::Arc::new(TestUser::objects());
-		let queryset = QuerySet::with_manager(manager);
-
-		let prefetched = queryset.prefetch_related(["comments", "likes"]);
-
-		// Verify manager is preserved after prefetch_related
-		assert!(prefetched.manager.is_some());
-		assert_eq!(
-			prefetched.prefetch_related_fields,
-			vec!["comments", "likes"]
-		);
 	}
 
 	#[tokio::test]

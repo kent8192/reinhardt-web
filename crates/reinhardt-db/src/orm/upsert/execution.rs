@@ -1,5 +1,15 @@
+//! Statement execution for typed upserts.
+//!
+//! On a table with write-event listeners each INSERT and UPDATE an upsert runs
+//! sends its write events through the connection's registry, after
+//! [`CustomManager::before_upsert_write`] and inside a write unit. Events follow
+//! the SQL actually run: finding an existing row, or matching one whose values
+//! do not change, writes nothing and sends nothing, and an INSERT that loses a
+//! race to a concurrent writer sends `before_insert` without `after_insert`.
+
 use crate::orm::connection::{DatabaseBackend, OrmExecutor, Row};
 use crate::orm::custom_manager::CustomManager;
+use crate::orm::events::{ListenedWrite, WriteEvent, model_values, primary_key_value};
 use crate::orm::field_codec::{DatabaseValue, FieldCodecError};
 use crate::orm::fields::FieldKwarg;
 use crate::orm::manager::decode_model_row;
@@ -10,7 +20,9 @@ use crate::orm::upsert::assignment::{
 };
 use crate::orm::upsert::plan::UpsertPlan;
 use crate::orm::upsert::sql;
+use crate::orm::write_unit::finish_write_unit;
 use reinhardt_core::exception::{DatabaseErrorKind, Error, Result};
+use serde_json::Value as JsonValue;
 use std::collections::{BTreeMap, HashSet};
 
 pub(crate) async fn execute_get_or_create<C, E>(
@@ -44,7 +56,38 @@ where
 	}))?;
 	validate_writable_create_assignments::<C::Model>(&plan.create)?;
 
-	let insert = sql::insert(&plan, backend)?;
+	let Some(write) = ListenedWrite::begin(&*executor, C::Model::table_name())? else {
+		return insert_for_get_or_create(&plan, executor).await;
+	};
+	let mut unit = executor.begin_write_unit().await?;
+	let result = insert_listened_for_get_or_create(&write, &plan, &mut *unit).await;
+	finish_write_unit(unit, write.table(), result).await
+}
+
+/// Runs a `get_or_create` INSERT and its write events inside a write unit.
+async fn insert_listened_for_get_or_create<M: Model>(
+	write: &ListenedWrite,
+	plan: &UpsertPlan<M>,
+	unit: &mut dyn OrmExecutor,
+) -> Result<(M, bool)> {
+	dispatch_before_insert(write, plan, unit).await?;
+	let (model, created) = insert_for_get_or_create(plan, unit).await?;
+	// An INSERT that lost a race wrote nothing, so it sends no after event.
+	if created {
+		dispatch_stored(write, StoredWrite::Insert, &model, unit).await?;
+	}
+	Ok((model, created))
+}
+
+/// Runs a `get_or_create` INSERT and returns the row together with whether
+/// this INSERT created it.
+async fn insert_for_get_or_create<M, E>(plan: &UpsertPlan<M>, executor: &mut E) -> Result<(M, bool)>
+where
+	M: Model,
+	E: OrmExecutor + ?Sized,
+{
+	let backend = executor.backend();
+	let insert = sql::insert(plan, backend)?;
 	if matches!(backend, DatabaseBackend::Postgres | DatabaseBackend::Sqlite) {
 		let insert_rows = if backend == DatabaseBackend::Postgres {
 			match executor
@@ -53,7 +96,7 @@ where
 			{
 				Ok(rows) => rows,
 				Err(error) if error.database_kind() == Some(DatabaseErrorKind::UniqueViolation) => {
-					return reload_lookup(&plan, executor, false, Some(error)).await;
+					return reload_lookup(plan, executor, false, Some(error)).await;
 				}
 				Err(error) => return Err(error),
 			}
@@ -64,7 +107,7 @@ where
 		};
 		return match decode_lookup_rows(insert_rows)? {
 			Some(model) => Ok((model, true)),
-			None => reload_lookup(&plan, executor, false, None).await,
+			None => reload_lookup(plan, executor, false, None).await,
 		};
 	}
 
@@ -80,23 +123,84 @@ where
 				}
 			};
 			if backend == DatabaseBackend::MySql
-				&& mysql_last_insert_id_targets_primary_key::<C::Model>()
+				&& mysql_last_insert_id_targets_primary_key::<M>()
 				&& let Some(last_insert_id) = result.last_insert_id
 			{
-				return reload_generated_mysql_primary_key::<C::Model, _>(last_insert_id, executor)
+				return reload_generated_mysql_primary_key::<M, _>(last_insert_id, executor)
 					.await
 					.map(|model| (model, created));
 			}
-			reload_lookup(&plan, executor, created, None).await
+			reload_lookup(plan, executor, created, None).await
 		}
 		Err(error)
 			if backend == DatabaseBackend::MySql
 				&& error.database_kind() == Some(DatabaseErrorKind::UniqueViolation) =>
 		{
-			reload_lookup(&plan, executor, false, Some(error)).await
+			reload_lookup(plan, executor, false, Some(error)).await
 		}
 		Err(error) => Err(error),
 	}
+}
+
+/// Sends `before_insert` with the values an upsert INSERT writes, keyed by
+/// field name.
+async fn dispatch_before_insert<M: Model>(
+	write: &ListenedWrite,
+	plan: &UpsertPlan<M>,
+	executor: &mut dyn OrmExecutor,
+) -> Result<()> {
+	let primary_key_field = M::composite_primary_key()
+		.is_none()
+		.then(M::primary_key_field);
+	let mut values = serde_json::Map::new();
+	let mut primary_key = None;
+	for assignment in &plan.create {
+		if primary_key_field == Some(assignment.logical_name) {
+			primary_key = Some(
+				assignment
+					.value
+					.clone()
+					.into_json_value()
+					.map_err(field_codec_error)?,
+			);
+		}
+		let value = M::decode_database_field(assignment.logical_name, assignment.value.clone())
+			.map_err(field_codec_error)?;
+		values.insert(assignment.logical_name.to_owned(), value);
+	}
+	write
+		.dispatch(
+			WriteEvent::BeforeInsert(&JsonValue::Object(values)),
+			primary_key.as_ref(),
+			executor,
+		)
+		.await
+}
+
+/// The kind of write an after event completes.
+#[derive(Clone, Copy)]
+enum StoredWrite {
+	Insert,
+	Update,
+}
+
+/// Sends the after event of a write with the row as stored.
+async fn dispatch_stored<M: Model>(
+	write: &ListenedWrite,
+	kind: StoredWrite,
+	stored: &M,
+	executor: &mut dyn OrmExecutor,
+) -> Result<()> {
+	let values = model_values(stored)?;
+	let primary_key = stored
+		.primary_key()
+		.map(|primary_key| primary_key_value::<M>(&primary_key))
+		.transpose()?;
+	let event = match kind {
+		StoredWrite::Insert => WriteEvent::AfterInsert(&values),
+		StoredWrite::Update => WriteEvent::AfterUpdate(&values),
+	};
+	write.dispatch(event, primary_key.as_ref(), executor).await
 }
 
 async fn reload_generated_mysql_primary_key<M, E>(
@@ -185,7 +289,7 @@ fn decode_lookup_rows<M: crate::orm::model::Model>(rows: Vec<Row>) -> Result<Opt
 
 pub(crate) async fn execute_update_or_create<C>(
 	manager: &C,
-	mut plan: UpsertPlan<C::Model>,
+	plan: UpsertPlan<C::Model>,
 	transaction: &mut AtomicTransaction,
 ) -> Result<(C::Model, bool)>
 where
@@ -198,8 +302,37 @@ where
 		)
 		.into());
 	}
-	if let Some(locked) = load_locked(&plan, transaction).await? {
-		return update_locked(manager, &plan, locked, transaction).await;
+	let Some(write) = ListenedWrite::begin(&*transaction, C::Model::table_name())? else {
+		return update_or_create_rows(manager, plan, transaction, None).await;
+	};
+	let mut unit = transaction.begin_write_unit().await?;
+	let result = update_or_create_rows(manager, plan, &mut *unit, Some(&write)).await;
+	finish_write_unit(unit, write.table(), result).await
+}
+
+/// How an upsert INSERT ended.
+enum InsertAttempt<M> {
+	/// The INSERT wrote this row.
+	Inserted(M),
+	/// A concurrent writer inserted the row first; this is that row, locked.
+	LostRace(M),
+}
+
+/// Locks and updates the row matching the lookup, or inserts it.
+///
+/// With `write`, a write unit is open on `executor` and every INSERT or
+/// UPDATE sends its write events.
+async fn update_or_create_rows<C>(
+	manager: &C,
+	mut plan: UpsertPlan<C::Model>,
+	executor: &mut dyn OrmExecutor,
+	write: Option<&ListenedWrite>,
+) -> Result<(C::Model, bool)>
+where
+	C: CustomManager,
+{
+	if let Some(locked) = load_locked(&plan, executor).await? {
+		return update_locked(manager, &plan, locked, executor, write).await;
 	}
 
 	manager.before_upsert_write(&mut UpsertWrite::Create(UpsertCreate {
@@ -207,60 +340,75 @@ where
 		values: &mut plan.create,
 	}))?;
 	validate_writable_create_assignments::<C::Model>(&plan.create)?;
-	let backend = transaction.backend();
-	let insert = sql::insert(&plan, backend)?;
+	if let Some(write) = write {
+		dispatch_before_insert(write, &plan, executor).await?;
+	}
+	match insert_for_update_or_create(&plan, executor).await? {
+		InsertAttempt::Inserted(model) => {
+			if let Some(write) = write {
+				dispatch_stored(write, StoredWrite::Insert, &model, executor).await?;
+			}
+			Ok((model, true))
+		}
+		InsertAttempt::LostRace(winner) => {
+			// The INSERT wrote nothing, so its before event gets no after event;
+			// updating the winning row is a write of its own.
+			let update_write = write.map(ListenedWrite::next_write);
+			update_locked(manager, &plan, winner, executor, update_write.as_ref()).await
+		}
+	}
+}
+
+/// Runs an `update_or_create` INSERT.
+async fn insert_for_update_or_create<M: Model>(
+	plan: &UpsertPlan<M>,
+	executor: &mut dyn OrmExecutor,
+) -> Result<InsertAttempt<M>> {
+	let backend = executor.backend();
+	let insert = sql::insert(plan, backend)?;
 	if matches!(backend, DatabaseBackend::Postgres | DatabaseBackend::Sqlite) {
 		let insert_rows = if backend == DatabaseBackend::Postgres {
-			fetch_postgres_insert_in_savepoint(transaction, insert).await
+			executor
+				.fetch_all_generated_in_savepoint(insert.into_parts(), None)
+				.await
 		} else {
-			transaction
+			executor
 				.fetch_all_generated(insert.into_parts(), None)
 				.await
 		};
-		return resolve_returning_insert(manager, &plan, transaction, insert_rows).await;
+		return resolve_returning_insert(plan, executor, insert_rows).await;
 	}
 
-	match transaction
-		.execute_generated(insert.into_parts(), None)
-		.await
-	{
+	match executor.execute_generated(insert.into_parts(), None).await {
 		Ok(result) => {
-			let created = match result.rows_affected {
-				1 => true,
-				_ => {
-					return Err(Error::Conflict(format!(
-						"update_or_create INSERT affected {} rows for {backend:?}; expected one",
-						result.rows_affected
-					)));
-				}
-			};
+			if result.rows_affected != 1 {
+				return Err(Error::Conflict(format!(
+					"update_or_create INSERT affected {} rows for {backend:?}; expected one",
+					result.rows_affected
+				)));
+			}
 			if backend == DatabaseBackend::MySql
-				&& mysql_last_insert_id_targets_primary_key::<C::Model>()
+				&& mysql_last_insert_id_targets_primary_key::<M>()
 				&& let Some(last_insert_id) = result.last_insert_id
 			{
-				let model =
-					reload_generated_mysql_primary_key::<C::Model, _>(last_insert_id, transaction)
-						.await?;
-				return Ok((model, created));
+				return reload_generated_mysql_primary_key::<M, _>(last_insert_id, executor)
+					.await
+					.map(InsertAttempt::Inserted);
 			}
-			let Some(model) = load_locked(&plan, transaction).await? else {
-				return Err(Error::Conflict(
+			match load_locked(plan, executor).await? {
+				Some(model) => Ok(InsertAttempt::Inserted(model)),
+				None => Err(Error::Conflict(
 					"update_or_create write completed without exactly one row matching the full lookup"
 						.to_owned(),
-				));
-			};
-			if created {
-				Ok((model, true))
-			} else {
-				update_locked(manager, &plan, model, transaction).await
+				)),
 			}
 		}
 		Err(error)
 			if matches!(backend, DatabaseBackend::MySql | DatabaseBackend::Postgres)
 				&& error.database_kind() == Some(DatabaseErrorKind::UniqueViolation) =>
 		{
-			match load_locked(&plan, transaction).await? {
-				Some(model) => update_locked(manager, &plan, model, transaction).await,
+			match load_locked(plan, executor).await? {
+				Some(model) => Ok(InsertAttempt::LostRace(model)),
 				None => Err(error),
 			}
 		}
@@ -268,20 +416,16 @@ where
 	}
 }
 
-async fn resolve_returning_insert<C>(
-	manager: &C,
-	plan: &UpsertPlan<C::Model>,
-	transaction: &mut AtomicTransaction,
+async fn resolve_returning_insert<M: Model>(
+	plan: &UpsertPlan<M>,
+	executor: &mut dyn OrmExecutor,
 	insert_rows: Result<Vec<Row>>,
-) -> Result<(C::Model, bool)>
-where
-	C: CustomManager,
-{
+) -> Result<InsertAttempt<M>> {
 	match insert_rows {
 		Ok(rows) => match decode_update_lookup_rows(rows)? {
-			Some(model) => Ok((model, true)),
-			None => match load_locked(plan, transaction).await? {
-				Some(model) => update_locked(manager, plan, model, transaction).await,
+			Some(model) => Ok(InsertAttempt::Inserted(model)),
+			None => match load_locked(plan, executor).await? {
+				Some(model) => Ok(InsertAttempt::LostRace(model)),
 				None => Err(Error::Conflict(
 					"update_or_create INSERT completed without a returned row or a race winner"
 						.to_owned(),
@@ -289,11 +433,11 @@ where
 			},
 		},
 		Err(error)
-			if transaction.backend() == DatabaseBackend::Postgres
+			if executor.backend() == DatabaseBackend::Postgres
 				&& error.database_kind() == Some(DatabaseErrorKind::UniqueViolation) =>
 		{
-			match load_locked(plan, transaction).await? {
-				Some(model) => update_locked(manager, plan, model, transaction).await,
+			match load_locked(plan, executor).await? {
+				Some(model) => Ok(InsertAttempt::LostRace(model)),
 				None => Err(error),
 			}
 		}
@@ -301,21 +445,13 @@ where
 	}
 }
 
-async fn fetch_postgres_insert_in_savepoint(
-	transaction: &mut AtomicTransaction,
-	insert: sql::BoundSql,
-) -> Result<Vec<Row>> {
-	transaction
-		.fetch_all_generated_in_savepoint(insert.into_parts(), None)
-		.await
-}
-
-async fn load_locked<M: Model>(
-	plan: &UpsertPlan<M>,
-	transaction: &mut AtomicTransaction,
-) -> Result<Option<M>> {
-	let select = sql::select_by_lookup(plan, transaction.backend(), true)?;
-	let rows = transaction
+async fn load_locked<M, E>(plan: &UpsertPlan<M>, executor: &mut E) -> Result<Option<M>>
+where
+	M: Model,
+	E: OrmExecutor + ?Sized,
+{
+	let select = sql::select_by_lookup(plan, executor.backend(), true)?;
+	let rows = executor
 		.fetch_all_generated(select.into_parts(), None)
 		.await?;
 	decode_update_lookup_rows(rows)
@@ -331,11 +467,17 @@ fn decode_update_lookup_rows<M: Model>(rows: Vec<Row>) -> Result<Option<M>> {
 	}
 }
 
+/// Applies the update assignments and the manager hook to a locked row and
+/// writes the fields that changed.
+///
+/// With `write`, a write unit is open on `executor` and a write that runs
+/// sends `before_update` and `after_update`.
 async fn update_locked<C>(
 	manager: &C,
 	plan: &UpsertPlan<C::Model>,
 	locked: C::Model,
-	transaction: &mut AtomicTransaction,
+	executor: &mut dyn OrmExecutor,
+	write: Option<&ListenedWrite>,
 ) -> Result<(C::Model, bool)>
 where
 	C: CustomManager,
@@ -365,26 +507,41 @@ where
 	if values.is_empty() {
 		return Ok((candidate, false));
 	}
-	let update = sql::update_values_by_primary_key(&locked, &values, transaction.backend())?;
-	let result = if transaction.backend() == DatabaseBackend::Postgres {
-		transaction
+	let backend = executor.backend();
+	let update = sql::update_values_by_primary_key(&locked, &values, backend)?;
+	if let Some(write) = write {
+		let candidate_values = model_values(&candidate)?;
+		let primary_key = locked
+			.primary_key()
+			.map(|primary_key| primary_key_value::<C::Model>(&primary_key))
+			.transpose()?;
+		write
+			.dispatch(
+				WriteEvent::BeforeUpdate(&candidate_values),
+				primary_key.as_ref(),
+				executor,
+			)
+			.await?;
+	}
+	let result = if backend == DatabaseBackend::Postgres {
+		executor
 			.execute_generated_in_savepoint(update.into_parts(), None)
 			.await?
 	} else {
-		transaction
+		executor
 			.execute_generated(update.into_parts(), None)
 			.await?
 	};
 	if result.rows_affected != 1
-		&& !(transaction.backend() == DatabaseBackend::MySql && result.rows_affected == 0)
+		&& !(backend == DatabaseBackend::MySql && result.rows_affected == 0)
 	{
 		return Err(Error::Conflict(format!(
 			"update_or_create UPDATE affected {} rows; expected one",
 			result.rows_affected
 		)));
 	}
-	let select = sql::select_by_primary_key(&candidate, transaction.backend(), true)?;
-	let rows = transaction
+	let select = sql::select_by_primary_key(&candidate, backend, true)?;
+	let rows = executor
 		.fetch_all_generated(select.into_parts(), None)
 		.await?;
 	let Some(reloaded) = decode_update_lookup_rows(rows)? else {
@@ -393,6 +550,9 @@ where
 				.to_owned(),
 		));
 	};
+	if let Some(write) = write {
+		dispatch_stored(write, StoredWrite::Update, &reloaded, executor).await?;
+	}
 	Ok((reloaded, false))
 }
 
@@ -1005,6 +1165,12 @@ mod tests {
 
 	#[async_trait]
 	impl TransactionExecutor for Recorder {
+		fn event_hooks(
+			&self,
+		) -> Option<std::sync::Arc<dyn crate::backends::events::ConnectionEventHooks>> {
+			None
+		}
+
 		fn backend(&self) -> DatabaseType {
 			self.backend
 		}

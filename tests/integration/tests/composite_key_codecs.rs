@@ -4,7 +4,7 @@ use reinhardt::db::backends::DatabaseConnection as BackendsConnection;
 use reinhardt::db::orm::composite_pk::PkValue;
 use reinhardt::db::orm::{
 	DatabaseConnectionLease, DatabaseField, DatabaseValue, FieldCodecContext, FieldCodecError,
-	FileField, Model, QuerySet, query_types::DbBackend,
+	FileField, Model, QuerySet,
 };
 use reinhardt::{ModelEnum, model};
 use reinhardt_http::Request;
@@ -15,7 +15,7 @@ use reinhardt_test::fixtures::postgres_container;
 use reinhardt_views::viewsets::ModelViewSetHandler;
 use rstest::rstest;
 use serde::{Deserialize, Serialize};
-use std::sync::{Arc, Once};
+use std::sync::Arc;
 use testcontainers::{ContainerAsync, GenericImage};
 use uuid::Uuid;
 
@@ -297,12 +297,9 @@ async fn binary_composite_key_display_round_trips_through_database_viewset(
 		.execute(pool.as_ref())
 		.await
 		.unwrap();
-	static INSTALL_DRIVERS: Once = Once::new();
-	INSTALL_DRIVERS.call_once(sqlx::any::install_default_drivers);
-	let any_pool = Arc::new(sqlx::AnyPool::connect(&url).await.unwrap());
-	let handler = ModelViewSetHandler::<BinaryRevision>::new()
-		.with_pool(any_pool)
-		.with_db_backend(DbBackend::Postgres);
+	let owner = BackendsConnection::connect_postgres(&url).await.unwrap();
+	let lease = DatabaseConnectionLease::register(owner).unwrap();
+	let handler = ModelViewSetHandler::<BinaryRevision>::new().with_connection(lease.handle());
 	let request = Request::builder()
 		.method(http::Method::GET)
 		.uri("/binary_revisions/")
