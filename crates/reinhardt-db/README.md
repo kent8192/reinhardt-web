@@ -161,7 +161,8 @@ operation and dependency order and applying later flag values last. Adding
 operations does not add recursive frames to the migration builder parser.
 
 On Unix and Windows, `FilesystemRepository` reads and duplicate checks resolve
-literal relative `include_str!` paths in `RunSQL.sql` and `RunSQL.reverse_sql`,
+literal relative `include_str!` paths in `RunSQL.sql`, `RunSQL.reverse_sql`, and
+row security policy `with_using(..)` / `with_check(..)` expressions,
 using the migration file's directory and the configured migration root as
 `FilesystemSource` does. Assets must remain inside that root. Deploy the SQL
 files alongside their migration sources; saving a later migration preserves
@@ -1783,6 +1784,72 @@ exhaustive `Operation` matches. Direct `CreateExtension` struct literals must
 also supply `if_not_exists` (true preserves the previous creation behavior).
 Existing JSON without that field defaults to true. To retain automatic cleanup,
 choose false only for extensions whose creation belongs to the migration.
+
+### PostgreSQL Row Security
+
+`Operation::RowSecurity` carries a `RowSecurityOperation`: `CreatePolicy`,
+`AlterPolicy { old, new }`, `DropPolicy`, and `SetTableRowSecurity`, which
+enables, disables, forces, or stops forcing row security on a table. They are
+PostgreSQL only; planning them for MySQL, SQLite, or CockroachDB returns
+`UnsupportedBackendFeature`.
+
+```rust
+use reinhardt_db::migrations::{
+    Operation, PolicyCommand, PolicyKind, PolicyRole, RowSecurityOperation,
+    RowSecurityPolicy,
+};
+
+let operations = vec![
+    Operation::RowSecurity {
+        operation: RowSecurityOperation::CreatePolicy {
+            definition: RowSecurityPolicy::new(
+                "documents",
+                "tenant_isolation",
+                PolicyKind::Permissive,
+                PolicyCommand::All,
+                vec![PolicyRole::role("app_server")],
+            )
+            .with_using("tenant_id = current_setting('app.tenant_id')::int")
+            .with_check("tenant_id = current_setting('app.tenant_id')::int"),
+        },
+    },
+    Operation::RowSecurity {
+        operation: RowSecurityOperation::SetTableRowSecurity {
+            table: "documents".to_string(),
+            enabled: Some(true),
+            forced: Some(true),
+        },
+    },
+];
+```
+
+Policy expressions are SQL text rendered verbatim inside parentheses, so they
+may come from `include_str!` SQL assets. Validation enforces PostgreSQL's
+rules before any SQL runs:
+
+- Every policy lists its roles. `PolicyRole::Public` stands for every role and
+  cannot be combined with named roles; a role may appear once.
+- A policy needs a using or a check expression. `INSERT` policies take only a
+  check expression; `SELECT` and `DELETE` policies take only a using expression.
+- `AlterPolicy` changes roles and expressions. It cannot rename or move a
+  policy, change its kind or command, or add or remove an expression, because
+  `ALTER POLICY` keeps an omitted expression; drop and recreate the policy for
+  those changes.
+
+Each operation reverses exactly: `CreatePolicy` and `DropPolicy` swap,
+`AlterPolicy` restores `old`, and `SetTableRowSecurity` restores every flag it
+names. The project state records policies and table flags, and migration
+validation rejects a policy that already exists, a recorded definition that
+does not match, and a flag already in the requested state. A `database_only`
+migration is validated against that state but does not change it.
+
+PostgreSQL rewrites policy expressions when a column or table is renamed, which
+would leave the recorded text stale. `RenameColumn`, `RenameTable`, and
+`MoveModel` therefore fail when a recorded policy expression names the column
+or table, including subqueries in policies on other tables: drop the policy,
+rename, and create the policy again. `DropTable` forgets the table's policies
+and flags, as PostgreSQL drops them with the table. Rolling back a `DropTable`
+recreates the table without them; recreate them in a later migration.
 
 ### Connection Pooling
 

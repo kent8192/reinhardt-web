@@ -48,6 +48,12 @@ pub enum QueryBuildError {
 		/// The invalid target or action combination.
 		reason: &'static str,
 	},
+	/// A CREATE POLICY, ALTER POLICY, or DROP POLICY statement is invalid.
+	#[error("invalid row security policy statement: {reason}")]
+	InvalidPolicyStatement {
+		/// Why the statement was rejected.
+		reason: String,
+	},
 }
 
 /// A pgvector feature found through structural query inspection.
@@ -1091,6 +1097,9 @@ pub(crate) fn validate_alter_table_for_backend(
 			AlterTableOperation::DropIdentity { .. } if backend != "PostgreSQL" => {
 				return Err(unsupported("PostgreSQL identity columns", backend));
 			}
+			operation if operation.is_row_level_security() && backend != "PostgreSQL" => {
+				return Err(unsupported("PostgreSQL row security", backend));
+			}
 			AlterTableOperation::AddConstraint(constraint) => {
 				validate_table_constraint(constraint, backend)?;
 			}
@@ -1146,6 +1155,48 @@ fn validate_postgres_column_type_dimensions(
 		ColumnType::Array(element_type) => validate_postgres_column_type_dimensions(element_type),
 		_ => Ok(()),
 	}
+}
+
+/// Row security policies are rendered for PostgreSQL only.
+///
+/// CockroachDB accepts the syntax from 25.2, newer than the supported baseline.
+fn validate_policy_backend(backend: &'static str) -> Result<(), QueryBuildError> {
+	if backend == "PostgreSQL" {
+		Ok(())
+	} else {
+		Err(unsupported("row security policies", backend))
+	}
+}
+
+fn invalid_policy_statement(reason: String) -> QueryBuildError {
+	QueryBuildError::InvalidPolicyStatement { reason }
+}
+
+/// Validate a CREATE POLICY statement and the backend's support for it.
+pub(crate) fn validate_create_policy_for_backend(
+	statement: &crate::query::CreatePolicyStatement,
+	backend: &'static str,
+) -> Result<(), QueryBuildError> {
+	validate_policy_backend(backend)?;
+	statement.validate().map_err(invalid_policy_statement)
+}
+
+/// Validate an ALTER POLICY statement and the backend's support for it.
+pub(crate) fn validate_alter_policy_for_backend(
+	statement: &crate::query::AlterPolicyStatement,
+	backend: &'static str,
+) -> Result<(), QueryBuildError> {
+	validate_policy_backend(backend)?;
+	statement.validate().map_err(invalid_policy_statement)
+}
+
+/// Validate a DROP POLICY statement and the backend's support for it.
+pub(crate) fn validate_drop_policy_for_backend(
+	statement: &crate::query::DropPolicyStatement,
+	backend: &'static str,
+) -> Result<(), QueryBuildError> {
+	validate_policy_backend(backend)?;
+	statement.validate().map_err(invalid_policy_statement)
 }
 
 fn unsupported(feature: &'static str, backend: &'static str) -> QueryBuildError {

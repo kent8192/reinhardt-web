@@ -1,0 +1,649 @@
+//! Row security policy and table row security tests
+//!
+//! Rendering and checked-build tests run without a database. The PostgreSQL
+//! tests apply the generated statements, read them back from `pg_policies` and
+//! `pg_class`, and check that the policies filter rows for a non-owner role.
+
+use std::sync::Arc;
+
+use rstest::rstest;
+
+use reinhardt_query::QueryBuildError;
+use reinhardt_query::prelude::*;
+
+mod common;
+use common::{PgContainer, postgres_ddl, unique_table_name};
+
+fn invalid(reason: &str) -> QueryBuildError {
+	QueryBuildError::InvalidPolicyStatement {
+		reason: reason.to_string(),
+	}
+}
+
+fn unsupported(feature: &'static str, backend: &'static str) -> QueryBuildError {
+	QueryBuildError::UnsupportedBackendFeature { feature, backend }
+}
+
+fn tenant_policy() -> CreatePolicyStatement {
+	let mut stmt = Query::create_policy();
+	stmt.name("tenant_isolation")
+		.on_table("documents")
+		.kind(PolicyKind::Restrictive)
+		.command(PolicyCommand::Update)
+		.roles([
+			PolicyRole::role("app_server"),
+			PolicyRole::role("app_worker"),
+		])
+		.using(Expr::cust(
+			"tenant_id = current_setting('app.tenant_id')::int",
+		))
+		.with_check(Expr::col("tenant_id").gt(0));
+	stmt
+}
+
+// =============================================================================
+// Rendering
+// =============================================================================
+
+#[rstest]
+fn postgres_renders_every_create_policy_clause_inline() {
+	// Arrange
+	let stmt = tenant_policy();
+
+	// Act
+	let (sql, values) = PostgresQueryBuilder::new()
+		.build_create_policy_checked(&stmt)
+		.unwrap();
+
+	// Assert
+	assert_eq!(
+		sql,
+		r#"CREATE POLICY "tenant_isolation" ON "documents" AS RESTRICTIVE FOR UPDATE TO "app_server", "app_worker" USING (tenant_id = current_setting('app.tenant_id')::int) WITH CHECK ("tenant_id" > 0)"#
+	);
+	assert!(values.is_empty());
+}
+
+#[rstest]
+fn postgres_renders_minimal_create_policy_with_server_defaults() {
+	// Arrange
+	let mut stmt = Query::create_policy();
+	stmt.name("visible")
+		.on_table("notes")
+		.using(Expr::cust("true"));
+
+	// Act
+	let (sql, values) = PostgresQueryBuilder::new().build_create_policy(&stmt);
+
+	// Assert
+	assert_eq!(sql, r#"CREATE POLICY "visible" ON "notes" USING (true)"#);
+	assert!(values.is_empty());
+}
+
+#[rstest]
+#[case::jsonb_question_mark(
+	"data ? 'tenant' AND (data->>'tenant')::int = 1",
+	r#"CREATE POLICY "p" ON "t" USING (data ? 'tenant' AND (data->>'tenant')::int = 1)"#
+)]
+#[case::trailing_line_comment(
+	"owner = current_user -- only the owner",
+	"CREATE POLICY \"p\" ON \"t\" USING (owner = current_user -- only the owner\n)"
+)]
+fn postgres_renders_custom_policy_sql_verbatim(#[case] expression: &str, #[case] expected: &str) {
+	// Arrange
+	let mut stmt = Query::create_policy();
+	stmt.name("p").on_table("t").using(Expr::cust(expression));
+
+	// Act
+	let (sql, values) = PostgresQueryBuilder::new().build_create_policy(&stmt);
+
+	// Assert
+	assert_eq!(sql, expected);
+	assert!(values.is_empty());
+}
+
+#[rstest]
+fn postgres_inlines_values_in_policy_expressions() {
+	// Arrange
+	let mut stmt = Query::create_policy();
+	stmt.name("p")
+		.on_table("t")
+		.command(PolicyCommand::Insert)
+		.role(PolicyRole::Public)
+		.with_check(Expr::col("label").eq("it's"));
+
+	// Act
+	let (sql, values) = PostgresQueryBuilder::new().build_create_policy(&stmt);
+
+	// Assert
+	assert_eq!(
+		sql,
+		r#"CREATE POLICY "p" ON "t" FOR INSERT TO PUBLIC WITH CHECK ("label" = 'it''s')"#
+	);
+	assert!(values.is_empty());
+}
+
+#[rstest]
+fn statement_to_string_matches_the_postgres_build() {
+	// Arrange
+	let stmt = tenant_policy();
+
+	// Act
+	let rendered = stmt.to_string(PostgresQueryBuilder::new());
+
+	// Assert
+	assert_eq!(
+		rendered,
+		PostgresQueryBuilder::new().build_create_policy(&stmt).0
+	);
+}
+
+#[rstest]
+fn postgres_renders_alter_policy_replacements() {
+	// Arrange
+	let mut stmt = Query::alter_policy();
+	stmt.name("tenant_isolation")
+		.on_table("documents")
+		.role(PolicyRole::role("app_server"))
+		.using(Expr::cust("tenant_id IS NOT NULL"))
+		.with_check(Expr::cust("tenant_id > 0"));
+
+	// Act
+	let (sql, values) = PostgresQueryBuilder::new()
+		.build_alter_policy_checked(&stmt)
+		.unwrap();
+
+	// Assert
+	assert_eq!(
+		sql,
+		r#"ALTER POLICY "tenant_isolation" ON "documents" TO "app_server" USING (tenant_id IS NOT NULL) WITH CHECK (tenant_id > 0)"#
+	);
+	assert!(values.is_empty());
+}
+
+#[rstest]
+#[case::plain(false, false, false, r#"DROP POLICY "p" ON "t""#)]
+#[case::if_exists_cascade(true, true, false, r#"DROP POLICY IF EXISTS "p" ON "t" CASCADE"#)]
+#[case::restrict(false, false, true, r#"DROP POLICY "p" ON "t" RESTRICT"#)]
+fn postgres_renders_drop_policy_options(
+	#[case] if_exists: bool,
+	#[case] cascade: bool,
+	#[case] restrict: bool,
+	#[case] expected: &str,
+) {
+	// Arrange
+	let mut stmt = Query::drop_policy();
+	stmt.name("p").on_table("t");
+	if if_exists {
+		stmt.if_exists();
+	}
+	if cascade {
+		stmt.cascade();
+	}
+	if restrict {
+		stmt.restrict();
+	}
+
+	// Act
+	let (sql, values) = PostgresQueryBuilder::new()
+		.build_drop_policy_checked(&stmt)
+		.unwrap();
+
+	// Assert
+	assert_eq!(sql, expected);
+	assert!(values.is_empty());
+}
+
+#[rstest]
+#[case::enable(
+	AlterTableStatement::enable_row_level_security,
+	"ENABLE ROW LEVEL SECURITY"
+)]
+#[case::disable(
+	AlterTableStatement::disable_row_level_security,
+	"DISABLE ROW LEVEL SECURITY"
+)]
+#[case::force(
+	AlterTableStatement::force_row_level_security,
+	"FORCE ROW LEVEL SECURITY"
+)]
+#[case::no_force(
+	AlterTableStatement::no_force_row_level_security,
+	"NO FORCE ROW LEVEL SECURITY"
+)]
+fn postgres_renders_table_row_security_changes(
+	#[case] change: fn(&mut AlterTableStatement) -> &mut AlterTableStatement,
+	#[case] clause: &str,
+) {
+	// Arrange
+	let mut stmt = Query::alter_table();
+	stmt.table("documents");
+	change(&mut stmt);
+
+	// Act
+	let (sql, values) = PostgresQueryBuilder::new()
+		.build_alter_table_checked(&stmt)
+		.unwrap();
+
+	// Assert
+	assert_eq!(sql, format!(r#"ALTER TABLE "documents" {clause}"#));
+	assert!(values.is_empty());
+}
+
+#[rstest]
+fn cockroachdb_unchecked_build_delegates_to_the_postgres_renderer() {
+	// Arrange
+	let stmt = tenant_policy();
+
+	// Act
+	let cockroach = CockroachDBQueryBuilder::new().build_create_policy(&stmt);
+
+	// Assert
+	assert_eq!(
+		cockroach,
+		PostgresQueryBuilder::new().build_create_policy(&stmt)
+	);
+}
+
+// =============================================================================
+// Checked builds
+// =============================================================================
+
+#[rstest]
+#[case::using_for_insert(
+	PolicyCommand::Insert,
+	true,
+	false,
+	"only a check expression is allowed for INSERT"
+)]
+#[case::check_for_select(
+	PolicyCommand::Select,
+	false,
+	true,
+	"a check expression cannot be applied to SELECT or DELETE"
+)]
+#[case::check_for_delete(
+	PolicyCommand::Delete,
+	false,
+	true,
+	"a check expression cannot be applied to SELECT or DELETE"
+)]
+fn postgres_checked_create_policy_rejects_clauses_the_command_forbids(
+	#[case] command: PolicyCommand,
+	#[case] using: bool,
+	#[case] check: bool,
+	#[case] reason: &str,
+) {
+	// Arrange
+	let mut stmt = Query::create_policy();
+	stmt.name("p").on_table("t").command(command);
+	if using {
+		stmt.using(Expr::cust("true"));
+	}
+	if check {
+		stmt.with_check(Expr::cust("true"));
+	}
+
+	// Act
+	let result = PostgresQueryBuilder::new().build_create_policy_checked(&stmt);
+
+	// Assert
+	assert_eq!(result, Err(invalid(reason)));
+}
+
+#[rstest]
+fn postgres_checked_create_policy_rejects_public_with_named_roles() {
+	// Arrange
+	let mut stmt = Query::create_policy();
+	stmt.name("p")
+		.on_table("t")
+		.roles([PolicyRole::Public, PolicyRole::role("app")])
+		.using(Expr::cust("true"));
+
+	// Act
+	let result = PostgresQueryBuilder::new().build_create_policy_checked(&stmt);
+
+	// Assert
+	assert_eq!(
+		result,
+		Err(invalid("PUBLIC cannot be combined with named roles"))
+	);
+}
+
+#[rstest]
+fn postgres_checked_alter_policy_requires_a_change() {
+	// Arrange
+	let mut stmt = Query::alter_policy();
+	stmt.name("p").on_table("t");
+
+	// Act
+	let result = PostgresQueryBuilder::new().build_alter_policy_checked(&stmt);
+
+	// Assert
+	assert_eq!(
+		result,
+		Err(invalid(
+			"ALTER POLICY needs roles, a using expression, or a check expression"
+		))
+	);
+}
+
+#[rstest]
+fn postgres_checked_drop_policy_requires_a_table() {
+	// Arrange
+	let mut stmt = Query::drop_policy();
+	stmt.name("p");
+
+	// Act
+	let result = PostgresQueryBuilder::new().build_drop_policy_checked(&stmt);
+
+	// Assert
+	assert_eq!(result, Err(invalid("policy table is required")));
+}
+
+/// Checked results for every row security builder of one non-PostgreSQL backend.
+fn checked_row_security_results(backend: &str) -> Vec<Result<(), QueryBuildError>> {
+	let create = tenant_policy();
+	let mut alter = Query::alter_policy();
+	alter
+		.name("tenant_isolation")
+		.on_table("documents")
+		.role(PolicyRole::Public);
+	let mut drop = Query::drop_policy();
+	drop.name("tenant_isolation").on_table("documents");
+	let mut table = Query::alter_table();
+	table.table("documents").enable_row_level_security();
+	let results = match backend {
+		"CockroachDB" => {
+			let builder = CockroachDBQueryBuilder::new();
+			[
+				builder.build_create_policy_checked(&create),
+				builder.build_alter_policy_checked(&alter),
+				builder.build_drop_policy_checked(&drop),
+				builder.build_alter_table_checked(&table),
+			]
+		}
+		"MySQL" => {
+			let builder = MySqlQueryBuilder::new();
+			[
+				builder.build_create_policy_checked(&create),
+				builder.build_alter_policy_checked(&alter),
+				builder.build_drop_policy_checked(&drop),
+				builder.build_alter_table_checked(&table),
+			]
+		}
+		"SQLite" => {
+			let builder = SqliteQueryBuilder::new();
+			[
+				builder.build_create_policy_checked(&create),
+				builder.build_alter_policy_checked(&alter),
+				builder.build_drop_policy_checked(&drop),
+				builder.build_alter_table_checked(&table),
+			]
+		}
+		other => panic!("unexpected backend {other}"),
+	};
+	results
+		.into_iter()
+		.map(|result| result.map(|_| ()))
+		.collect()
+}
+
+#[rstest]
+#[case::cockroachdb("CockroachDB")]
+#[case::mysql("MySQL")]
+#[case::sqlite("SQLite")]
+fn non_postgres_checked_builds_reject_row_security(#[case] backend: &'static str) {
+	// Act
+	let results = checked_row_security_results(backend);
+
+	// Assert
+	assert_eq!(
+		results,
+		vec![
+			Err(unsupported("row security policies", backend)),
+			Err(unsupported("row security policies", backend)),
+			Err(unsupported("row security policies", backend)),
+			Err(unsupported("PostgreSQL row security", backend)),
+		]
+	);
+}
+
+#[rstest]
+#[should_panic(expected = "MySQL does not support row security policies")]
+fn mysql_unchecked_create_policy_panics() {
+	// Arrange
+	let stmt = tenant_policy();
+
+	// Act
+	let _ = MySqlQueryBuilder::new().build_create_policy(&stmt);
+}
+
+#[rstest]
+#[should_panic(expected = "SQLite does not support row security")]
+fn sqlite_unchecked_row_security_change_panics() {
+	// Arrange
+	let mut stmt = Query::alter_table();
+	stmt.table("documents").force_row_level_security();
+
+	// Act
+	let _ = SqliteQueryBuilder::new().build_alter_table(&stmt);
+}
+
+// =============================================================================
+// PostgreSQL execution
+// =============================================================================
+
+async fn execute(connection: &mut sqlx::PgConnection, sql: &str) {
+	sqlx::query(sql)
+		.execute(&mut *connection)
+		.await
+		.unwrap_or_else(|error| panic!("failed to execute `{sql}`: {error}"));
+}
+
+/// `pg_policies` columns: permissive, roles, cmd, qual, with_check.
+type PolicyColumns = (String, Vec<String>, String, Option<String>, Option<String>);
+
+#[derive(Debug, PartialEq)]
+struct PolicyRow {
+	permissive: String,
+	roles: Vec<String>,
+	cmd: String,
+	qual: Option<String>,
+	with_check: Option<String>,
+}
+
+async fn policy_row(pool: &sqlx::PgPool, table: &str, name: &str) -> Option<PolicyRow> {
+	let row: Option<PolicyColumns> = sqlx::query_as(
+		"SELECT permissive, roles::text[], cmd, qual, with_check \
+			 FROM pg_policies WHERE tablename = $1 AND policyname = $2",
+	)
+	.bind(table)
+	.bind(name)
+	.fetch_optional(pool)
+	.await
+	.unwrap();
+	row.map(|(permissive, roles, cmd, qual, with_check)| PolicyRow {
+		permissive,
+		roles,
+		cmd,
+		qual,
+		with_check,
+	})
+}
+
+#[rstest]
+#[tokio::test]
+async fn postgres_policy_lifecycle_is_recorded_in_pg_policies(
+	#[future] postgres_ddl: (PgContainer, Arc<sqlx::PgPool>, u16, String),
+) {
+	// Arrange
+	let (_container, pool, _port, _url) = postgres_ddl.await;
+	let mut connection = pool.acquire().await.unwrap();
+	let table = unique_table_name("documents");
+	let role = unique_table_name("app_server");
+	execute(
+		&mut connection,
+		&format!(r#"CREATE TABLE "{table}" (id integer, tenant_id integer)"#),
+	)
+	.await;
+	execute(&mut connection, &format!(r#"CREATE ROLE "{role}""#)).await;
+	let builder = PostgresQueryBuilder::new();
+	let mut create = Query::create_policy();
+	create
+		.name("tenant_isolation")
+		.on_table(table.clone())
+		.kind(PolicyKind::Restrictive)
+		.command(PolicyCommand::Update)
+		.role(PolicyRole::role(role.clone()))
+		.using(Expr::cust("tenant_id = 1"))
+		.with_check(Expr::col("tenant_id").gt(0));
+	let mut alter = Query::alter_policy();
+	alter
+		.name("tenant_isolation")
+		.on_table(table.clone())
+		.role(PolicyRole::Public)
+		.using(Expr::cust("tenant_id = 2"));
+	let mut drop = Query::drop_policy();
+	drop.name("tenant_isolation").on_table(table.clone());
+
+	// Act
+	execute(
+		&mut connection,
+		&builder.build_create_policy_checked(&create).unwrap().0,
+	)
+	.await;
+	let created = policy_row(&pool, &table, "tenant_isolation").await;
+	execute(
+		&mut connection,
+		&builder.build_alter_policy_checked(&alter).unwrap().0,
+	)
+	.await;
+	let altered = policy_row(&pool, &table, "tenant_isolation").await;
+	execute(
+		&mut connection,
+		&builder.build_drop_policy_checked(&drop).unwrap().0,
+	)
+	.await;
+	let dropped = policy_row(&pool, &table, "tenant_isolation").await;
+
+	// Assert
+	assert_eq!(
+		created,
+		Some(PolicyRow {
+			permissive: "RESTRICTIVE".to_string(),
+			roles: vec![role.clone()],
+			cmd: "UPDATE".to_string(),
+			qual: Some("(tenant_id = 1)".to_string()),
+			with_check: Some("(tenant_id > 0)".to_string()),
+		})
+	);
+	assert_eq!(
+		altered,
+		Some(PolicyRow {
+			permissive: "RESTRICTIVE".to_string(),
+			roles: vec!["public".to_string()],
+			cmd: "UPDATE".to_string(),
+			qual: Some("(tenant_id = 2)".to_string()),
+			with_check: Some("(tenant_id > 0)".to_string()),
+		})
+	);
+	assert_eq!(dropped, None);
+}
+
+#[rstest]
+#[tokio::test]
+async fn postgres_row_security_filters_rows_for_roles_and_forced_owners(
+	#[future] postgres_ddl: (PgContainer, Arc<sqlx::PgPool>, u16, String),
+) {
+	// Arrange
+	let (_container, pool, _port, _url) = postgres_ddl.await;
+	let mut owner = pool.acquire().await.unwrap();
+	let table = unique_table_name("documents");
+	let role = unique_table_name("app_server");
+	let owner_role = unique_table_name("table_owner");
+	execute(&mut owner, &format!(r#"CREATE ROLE "{role}""#)).await;
+	execute(&mut owner, &format!(r#"CREATE ROLE "{owner_role}""#)).await;
+	execute(
+		&mut owner,
+		&format!(r#"CREATE TABLE "{table}" (id integer, tenant_id integer)"#),
+	)
+	.await;
+	execute(
+		&mut owner,
+		&format!(r#"INSERT INTO "{table}" VALUES (1, 1), (2, 1), (3, 2)"#),
+	)
+	.await;
+	execute(
+		&mut owner,
+		&format!(r#"ALTER TABLE "{table}" OWNER TO "{owner_role}""#),
+	)
+	.await;
+	execute(
+		&mut owner,
+		&format!(r#"GRANT SELECT ON "{table}" TO "{role}""#),
+	)
+	.await;
+	let builder = PostgresQueryBuilder::new();
+	let mut policy = Query::create_policy();
+	policy
+		.name("tenant_one")
+		.on_table(table.clone())
+		.command(PolicyCommand::Select)
+		.roles([
+			PolicyRole::role(role.clone()),
+			PolicyRole::role(owner_role.clone()),
+		])
+		.using(Expr::col("tenant_id").eq(1));
+	let mut enable = Query::alter_table();
+	enable.table(table.clone()).enable_row_level_security();
+	let mut force = Query::alter_table();
+	force.table(table.clone()).force_row_level_security();
+	let count_sql = format!(r#"SELECT count(*) FROM "{table}""#);
+
+	// Act
+	execute(
+		&mut owner,
+		&builder.build_create_policy_checked(&policy).unwrap().0,
+	)
+	.await;
+	execute(
+		&mut owner,
+		&builder.build_alter_table_checked(&enable).unwrap().0,
+	)
+	.await;
+	execute(&mut owner, &format!(r#"SET ROLE "{role}""#)).await;
+	let role_rows: i64 = sqlx::query_scalar(&count_sql)
+		.fetch_one(&mut *owner)
+		.await
+		.unwrap();
+	execute(&mut owner, &format!(r#"SET ROLE "{owner_role}""#)).await;
+	let owner_rows_before_force: i64 = sqlx::query_scalar(&count_sql)
+		.fetch_one(&mut *owner)
+		.await
+		.unwrap();
+	execute(&mut owner, "RESET ROLE").await;
+	execute(
+		&mut owner,
+		&builder.build_alter_table_checked(&force).unwrap().0,
+	)
+	.await;
+	execute(&mut owner, &format!(r#"SET ROLE "{owner_role}""#)).await;
+	let owner_rows_after_force: i64 = sqlx::query_scalar(&count_sql)
+		.fetch_one(&mut *owner)
+		.await
+		.unwrap();
+	execute(&mut owner, "RESET ROLE").await;
+	let flags: (bool, bool) = sqlx::query_as(
+		"SELECT relrowsecurity, relforcerowsecurity FROM pg_class WHERE relname = $1",
+	)
+	.bind(&table)
+	.fetch_one(&mut *owner)
+	.await
+	.unwrap();
+
+	// Assert
+	assert_eq!(role_rows, 2);
+	assert_eq!(owner_rows_before_force, 3);
+	assert_eq!(owner_rows_after_force, 2);
+	assert_eq!(flags, (true, true));
+}

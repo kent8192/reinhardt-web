@@ -256,6 +256,33 @@ impl MySqlQueryBuilder {
 		Ok(self.build_alter_table(stmt))
 	}
 
+	/// Return [`crate::QueryBuildError::UnsupportedBackendFeature`]: MySQL has no row security policies.
+	pub fn build_create_policy_checked(
+		&self,
+		stmt: &crate::query::CreatePolicyStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		crate::error::validate_create_policy_for_backend(stmt, "MySQL")?;
+		Ok(self.build_create_policy(stmt))
+	}
+
+	/// Return [`crate::QueryBuildError::UnsupportedBackendFeature`]: MySQL has no row security policies.
+	pub fn build_alter_policy_checked(
+		&self,
+		stmt: &crate::query::AlterPolicyStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		crate::error::validate_alter_policy_for_backend(stmt, "MySQL")?;
+		Ok(self.build_alter_policy(stmt))
+	}
+
+	/// Return [`crate::QueryBuildError::UnsupportedBackendFeature`]: MySQL has no row security policies.
+	pub fn build_drop_policy_checked(
+		&self,
+		stmt: &crate::query::DropPolicyStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		crate::error::validate_drop_policy_for_backend(stmt, "MySQL")?;
+		Ok(self.build_drop_policy(stmt))
+	}
+
 	/// Escape an identifier for MySQL
 	///
 	/// MySQL uses backticks for identifiers.
@@ -1907,6 +1934,12 @@ impl QueryBuilder for MySqlQueryBuilder {
 				| AlterTableOperation::DropIdentity { .. } => {
 					panic!("mysql does not support PostgreSQL identity operations");
 				}
+				AlterTableOperation::EnableRowLevelSecurity
+				| AlterTableOperation::DisableRowLevelSecurity
+				| AlterTableOperation::ForceRowLevelSecurity
+				| AlterTableOperation::NoForceRowLevelSecurity => {
+					panic!("MySQL does not support row security");
+				}
 				AlterTableOperation::RenameTable(new_name) => {
 					writer.push("RENAME TO");
 					writer.push_space();
@@ -2258,6 +2291,18 @@ impl QueryBuilder for MySqlQueryBuilder {
 		}
 
 		writer.finish()
+	}
+
+	fn build_create_policy(&self, _stmt: &crate::query::CreatePolicyStatement) -> (String, Values) {
+		panic!("MySQL does not support row security policies");
+	}
+
+	fn build_alter_policy(&self, _stmt: &crate::query::AlterPolicyStatement) -> (String, Values) {
+		panic!("MySQL does not support row security policies");
+	}
+
+	fn build_drop_policy(&self, _stmt: &crate::query::DropPolicyStatement) -> (String, Values) {
+		panic!("MySQL does not support row security policies");
 	}
 
 	fn build_drop_trigger(&self, stmt: &DropTriggerStatement) -> (String, Values) {

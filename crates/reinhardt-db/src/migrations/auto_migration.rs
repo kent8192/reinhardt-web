@@ -224,6 +224,9 @@ impl AutoMigrationGenerator {
 				Operation::Identity { operation } => Some(Operation::Identity {
 					operation: operation.reverse(),
 				}),
+				Operation::RowSecurity { operation } => Some(Operation::RowSecurity {
+					operation: operation.reverse(),
+				}),
 				// Table operations
 				Operation::CreateTable { name, .. } => {
 					Some(Operation::DropTable { name: name.clone() })

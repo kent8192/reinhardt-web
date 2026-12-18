@@ -27805,35 +27805,12 @@
       ]
     },
     {
-      "id": "crates/reinhardt-db/src/migrations/ast_parser.rs::parse_single_operation_strict::sql-asset-reference#1",
-      "path": "crates/reinhardt-db/src/migrations/ast_parser.rs",
-      "symbol": "parse_single_operation_strict",
-      "kind": "sql-asset-reference",
-      "line": 956,
-      "fingerprint": "ae8ae798c937634f66e362479a47d2e64cd32d7c0095204926799dcb56bd6983",
-      "conditions": [],
-      "test_only": false,
-      "category": "schema",
-      "ownership": "framework",
-      "status": "pending",
-      "operation": "schema",
-      "representation": "review-required",
-      "feature_reachability": [
-        "review-required"
-      ],
-      "rationale": "Runtime candidate introduced by target-branch integration; caller ownership, inherited feature reachability and typed representation remain an explicit slice-review obligation.",
-      "backends": [
-        "review-required"
-      ],
-      "evidence": []
-    },
-    {
       "id": "crates/reinhardt-db/src/migrations/ast_parser.rs::parse_single_operation_strict::sql-literal#1",
       "path": "crates/reinhardt-db/src/migrations/ast_parser.rs",
       "symbol": "parse_single_operation_strict",
       "kind": "sql-literal",
-      "line": 992,
-      "fingerprint": "82939df5b5c1934eb61313b54e0f3b11cded09e01351d07ecb6d20957e615d1f",
+      "line": 1001,
+      "fingerprint": "ad36f94ab808ad47c96308f8ebd65b1e0900f45f8bed330412fe95541dce0068",
       "conditions": [],
       "test_only": false,
       "category": "schema",
@@ -27849,7 +27826,8 @@
         "not-applicable"
       ],
       "evidence": [
-        "Manual source and caller-flow review: Reviewed candidates are Rust constructor/method/enum labels and diagnostics in the syn migration parser; caller source is parsed into metadata, not executed here."
+        "Manual source and caller-flow review: Reviewed candidates are Rust constructor/method/enum labels and diagnostics in the syn migration parser; caller source is parsed into metadata, not executed here.",
+        "Fingerprint refreshed for #6770: the enclosing function gained row security operation code; this candidate's SQL is unchanged."
       ]
     },
     {
@@ -27857,8 +27835,8 @@
       "path": "crates/reinhardt-db/src/migrations/ast_parser.rs",
       "symbol": "parse_single_operation_strict",
       "kind": "sql-literal",
-      "line": 997,
-      "fingerprint": "82939df5b5c1934eb61313b54e0f3b11cded09e01351d07ecb6d20957e615d1f",
+      "line": 1006,
+      "fingerprint": "ad36f94ab808ad47c96308f8ebd65b1e0900f45f8bed330412fe95541dce0068",
       "conditions": [],
       "test_only": false,
       "category": "schema",
@@ -27874,7 +27852,8 @@
         "not-applicable"
       ],
       "evidence": [
-        "Manual source and caller-flow review: Reviewed candidates are Rust constructor/method/enum labels and diagnostics in the syn migration parser; caller source is parsed into metadata, not executed here."
+        "Manual source and caller-flow review: Reviewed candidates are Rust constructor/method/enum labels and diagnostics in the syn migration parser; caller source is parsed into metadata, not executed here.",
+        "Fingerprint refreshed for #6770: the enclosing function gained row security operation code; this candidate's SQL is unchanged."
       ]
     },
     {
@@ -27900,6 +27879,240 @@
       ],
       "evidence": [
         "Manual source and caller-flow review: Reviewed candidates are Rust constructor/method/enum labels and diagnostics in the syn migration parser; caller source is parsed into metadata, not executed here."
+      ]
+    },
+    {
+      "id": "crates/reinhardt-db/src/migrations/ast_parser/row_security.rs::parse_policy::sql-literal#1",
+      "path": "crates/reinhardt-db/src/migrations/ast_parser/row_security.rs",
+      "symbol": "parse_policy",
+      "kind": "sql-literal",
+      "line": 127,
+      "fingerprint": "b71597cbe2a584e477d56ede61dc85301bad14fa0590e5a9fd7780fc33ed97a9",
+      "conditions": [],
+      "test_only": false,
+      "category": "dml",
+      "ownership": "non-sql",
+      "status": "excluded",
+      "operation": "not-executed",
+      "representation": "not-executed",
+      "feature_reachability": [
+        "reinhardt-db/migrations"
+      ],
+      "rationale": "Reviewed candidates are Rust constructor/method/enum labels and diagnostics in the syn migration parser; caller source is parsed into metadata, not executed here.",
+      "backends": [
+        "not-applicable"
+      ],
+      "evidence": [
+        "Manual source and caller-flow review: Reviewed candidates are Rust constructor/method/enum labels and diagnostics in the syn migration parser; caller source is parsed into metadata, not executed here.",
+        "Classified for #6770 with the reviewed entries of the same component: the candidate is a SQL keyword label or rendered fragment of the same kind, reviewed in the enclosing source."
+      ]
+    },
+    {
+      "id": "crates/reinhardt-db/src/migrations/ast_parser/row_security.rs::parse_policy::sql-literal#2",
+      "path": "crates/reinhardt-db/src/migrations/ast_parser/row_security.rs",
+      "symbol": "parse_policy",
+      "kind": "sql-literal",
+      "line": 128,
+      "fingerprint": "a3377b523cb9ccece00ada2106683596bc5c742538ecbebdb37358890a37c704",
+      "conditions": [],
+      "test_only": false,
+      "category": "dml",
+      "ownership": "non-sql",
+      "status": "excluded",
+      "operation": "not-executed",
+      "representation": "not-executed",
+      "feature_reachability": [
+        "reinhardt-db/migrations"
+      ],
+      "rationale": "Reviewed candidates are Rust constructor/method/enum labels and diagnostics in the syn migration parser; caller source is parsed into metadata, not executed here.",
+      "backends": [
+        "not-applicable"
+      ],
+      "evidence": [
+        "Manual source and caller-flow review: Reviewed candidates are Rust constructor/method/enum labels and diagnostics in the syn migration parser; caller source is parsed into metadata, not executed here.",
+        "Classified for #6770 with the reviewed entries of the same component: the candidate is a SQL keyword label or rendered fragment of the same kind, reviewed in the enclosing source."
+      ]
+    },
+    {
+      "id": "crates/reinhardt-db/src/migrations/ast_parser/row_security.rs::policy_command::sql-literal#1",
+      "path": "crates/reinhardt-db/src/migrations/ast_parser/row_security.rs",
+      "symbol": "policy_command",
+      "kind": "sql-literal",
+      "line": 91,
+      "fingerprint": "1e1f91ecf5c82fc79ccae79c1ef6900fe24d3ccfeb046434960698d76b6e3539",
+      "conditions": [],
+      "test_only": false,
+      "category": "dml",
+      "ownership": "non-sql",
+      "status": "excluded",
+      "operation": "not-executed",
+      "representation": "not-executed",
+      "feature_reachability": [
+        "reinhardt-db/migrations"
+      ],
+      "rationale": "Reviewed candidates are Rust constructor/method/enum labels and diagnostics in the syn migration parser; caller source is parsed into metadata, not executed here.",
+      "backends": [
+        "not-applicable"
+      ],
+      "evidence": [
+        "Manual source and caller-flow review: Reviewed candidates are Rust constructor/method/enum labels and diagnostics in the syn migration parser; caller source is parsed into metadata, not executed here.",
+        "Classified for #6770 with the reviewed entries of the same component: the candidate is a SQL keyword label or rendered fragment of the same kind, reviewed in the enclosing source."
+      ]
+    },
+    {
+      "id": "crates/reinhardt-db/src/migrations/ast_parser/row_security.rs::policy_command::sql-literal#2",
+      "path": "crates/reinhardt-db/src/migrations/ast_parser/row_security.rs",
+      "symbol": "policy_command",
+      "kind": "sql-literal",
+      "line": 91,
+      "fingerprint": "7e2f58a6eeece171efd17ec5e82eced0f549e7ec5394fb39b734bd8ad7f05aff",
+      "conditions": [],
+      "test_only": false,
+      "category": "dml",
+      "ownership": "non-sql",
+      "status": "excluded",
+      "operation": "not-executed",
+      "representation": "not-executed",
+      "feature_reachability": [
+        "reinhardt-db/migrations"
+      ],
+      "rationale": "Reviewed candidates are Rust constructor/method/enum labels and diagnostics in the syn migration parser; caller source is parsed into metadata, not executed here.",
+      "backends": [
+        "not-applicable"
+      ],
+      "evidence": [
+        "Manual source and caller-flow review: Reviewed candidates are Rust constructor/method/enum labels and diagnostics in the syn migration parser; caller source is parsed into metadata, not executed here.",
+        "Classified for #6770 with the reviewed entries of the same component: the candidate is a SQL keyword label or rendered fragment of the same kind, reviewed in the enclosing source."
+      ]
+    },
+    {
+      "id": "crates/reinhardt-db/src/migrations/ast_parser/row_security.rs::policy_command::sql-literal#3",
+      "path": "crates/reinhardt-db/src/migrations/ast_parser/row_security.rs",
+      "symbol": "policy_command",
+      "kind": "sql-literal",
+      "line": 91,
+      "fingerprint": "9590ab8f918b866b5a8f51766390606409c10114b213a002d04e67a0b72a7838",
+      "conditions": [],
+      "test_only": false,
+      "category": "dml",
+      "ownership": "non-sql",
+      "status": "excluded",
+      "operation": "not-executed",
+      "representation": "not-executed",
+      "feature_reachability": [
+        "reinhardt-db/migrations"
+      ],
+      "rationale": "Reviewed candidates are Rust constructor/method/enum labels and diagnostics in the syn migration parser; caller source is parsed into metadata, not executed here.",
+      "backends": [
+        "not-applicable"
+      ],
+      "evidence": [
+        "Manual source and caller-flow review: Reviewed candidates are Rust constructor/method/enum labels and diagnostics in the syn migration parser; caller source is parsed into metadata, not executed here.",
+        "Classified for #6770 with the reviewed entries of the same component: the candidate is a SQL keyword label or rendered fragment of the same kind, reviewed in the enclosing source."
+      ]
+    },
+    {
+      "id": "crates/reinhardt-db/src/migrations/ast_parser/row_security.rs::policy_command::sql-literal#4",
+      "path": "crates/reinhardt-db/src/migrations/ast_parser/row_security.rs",
+      "symbol": "policy_command",
+      "kind": "sql-literal",
+      "line": 91,
+      "fingerprint": "b4f71c19b7259fad593e116f6445d5e3177c90770c0aa231b93f4baa66d210ca",
+      "conditions": [],
+      "test_only": false,
+      "category": "dml",
+      "ownership": "non-sql",
+      "status": "excluded",
+      "operation": "not-executed",
+      "representation": "not-executed",
+      "feature_reachability": [
+        "reinhardt-db/migrations"
+      ],
+      "rationale": "Reviewed candidates are Rust constructor/method/enum labels and diagnostics in the syn migration parser; caller source is parsed into metadata, not executed here.",
+      "backends": [
+        "not-applicable"
+      ],
+      "evidence": [
+        "Manual source and caller-flow review: Reviewed candidates are Rust constructor/method/enum labels and diagnostics in the syn migration parser; caller source is parsed into metadata, not executed here.",
+        "Classified for #6770 with the reviewed entries of the same component: the candidate is a SQL keyword label or rendered fragment of the same kind, reviewed in the enclosing source."
+      ]
+    },
+    {
+      "id": "crates/reinhardt-db/src/migrations/ast_parser/row_security.rs::policy_command::sql-literal#5",
+      "path": "crates/reinhardt-db/src/migrations/ast_parser/row_security.rs",
+      "symbol": "policy_command",
+      "kind": "sql-literal",
+      "line": 94,
+      "fingerprint": "1e1f91ecf5c82fc79ccae79c1ef6900fe24d3ccfeb046434960698d76b6e3539",
+      "conditions": [],
+      "test_only": false,
+      "category": "dml",
+      "ownership": "non-sql",
+      "status": "excluded",
+      "operation": "not-executed",
+      "representation": "not-executed",
+      "feature_reachability": [
+        "reinhardt-db/migrations"
+      ],
+      "rationale": "Reviewed candidates are Rust constructor/method/enum labels and diagnostics in the syn migration parser; caller source is parsed into metadata, not executed here.",
+      "backends": [
+        "not-applicable"
+      ],
+      "evidence": [
+        "Manual source and caller-flow review: Reviewed candidates are Rust constructor/method/enum labels and diagnostics in the syn migration parser; caller source is parsed into metadata, not executed here.",
+        "Classified for #6770 with the reviewed entries of the same component: the candidate is a SQL keyword label or rendered fragment of the same kind, reviewed in the enclosing source."
+      ]
+    },
+    {
+      "id": "crates/reinhardt-db/src/migrations/ast_parser/row_security.rs::policy_command::sql-literal#6",
+      "path": "crates/reinhardt-db/src/migrations/ast_parser/row_security.rs",
+      "symbol": "policy_command",
+      "kind": "sql-literal",
+      "line": 95,
+      "fingerprint": "7e2f58a6eeece171efd17ec5e82eced0f549e7ec5394fb39b734bd8ad7f05aff",
+      "conditions": [],
+      "test_only": false,
+      "category": "dml",
+      "ownership": "non-sql",
+      "status": "excluded",
+      "operation": "not-executed",
+      "representation": "not-executed",
+      "feature_reachability": [
+        "reinhardt-db/migrations"
+      ],
+      "rationale": "Reviewed candidates are Rust constructor/method/enum labels and diagnostics in the syn migration parser; caller source is parsed into metadata, not executed here.",
+      "backends": [
+        "not-applicable"
+      ],
+      "evidence": [
+        "Manual source and caller-flow review: Reviewed candidates are Rust constructor/method/enum labels and diagnostics in the syn migration parser; caller source is parsed into metadata, not executed here.",
+        "Classified for #6770 with the reviewed entries of the same component: the candidate is a SQL keyword label or rendered fragment of the same kind, reviewed in the enclosing source."
+      ]
+    },
+    {
+      "id": "crates/reinhardt-db/src/migrations/ast_parser/row_security.rs::policy_command::sql-literal#7",
+      "path": "crates/reinhardt-db/src/migrations/ast_parser/row_security.rs",
+      "symbol": "policy_command",
+      "kind": "sql-literal",
+      "line": 96,
+      "fingerprint": "9590ab8f918b866b5a8f51766390606409c10114b213a002d04e67a0b72a7838",
+      "conditions": [],
+      "test_only": false,
+      "category": "dml",
+      "ownership": "non-sql",
+      "status": "excluded",
+      "operation": "not-executed",
+      "representation": "not-executed",
+      "feature_reachability": [
+        "reinhardt-db/migrations"
+      ],
+      "rationale": "Reviewed candidates are Rust constructor/method/enum labels and diagnostics in the syn migration parser; caller source is parsed into metadata, not executed here.",
+      "backends": [
+        "not-applicable"
+      ],
+      "evidence": [
+        "Manual source and caller-flow review: Reviewed candidates are Rust constructor/method/enum labels and diagnostics in the syn migration parser; caller source is parsed into metadata, not executed here.",
+        "Classified for #6770 with the reviewed entries of the same component: the candidate is a SQL keyword label or rendered fragment of the same kind, reviewed in the enclosing source."
       ]
     },
     {
@@ -31444,8 +31657,8 @@
       "path": "crates/reinhardt-db/src/migrations/operations.rs",
       "symbol": "Operation as MigrationOperation::describe",
       "kind": "macro-sql-literal",
-      "line": 8146,
-      "fingerprint": "de19c6ac7e069a8c65e39536299c1ff577583eb062f7bf48bde4e13d8d38709c",
+      "line": 8255,
+      "fingerprint": "19f30f7744386e6fab1459f157ebd14e795d04e46e4b564c2e82b6ce58fa845a",
       "conditions": [],
       "test_only": false,
       "category": "schema",
@@ -31467,8 +31680,8 @@
       "path": "crates/reinhardt-db/src/migrations/operations.rs",
       "symbol": "Operation as MigrationOperation::describe",
       "kind": "macro-sql-literal",
-      "line": 8192,
-      "fingerprint": "0082f529d2f401ce349c3954650a6d97d8bc73146cc88c84ec56bae007754726",
+      "line": 8301,
+      "fingerprint": "69f42ea927fd461c6321637376c2cee8bd5115ae5bbf878d8256547bb8a8819d",
       "conditions": [],
       "test_only": false,
       "category": "schema",
@@ -31490,8 +31703,8 @@
       "path": "crates/reinhardt-db/src/migrations/operations.rs",
       "symbol": "Operation as MigrationOperation::describe",
       "kind": "macro-sql-literal",
-      "line": 8195,
-      "fingerprint": "6d0dac7b84d65686324990d7299e5e8f2c50bbe3a3d98442b3066b4b1e0a95c2",
+      "line": 8304,
+      "fingerprint": "85f3bce81d2b9fc0daf05670972503c4dee897ca62d63a2c1af9b9563168f0ff",
       "conditions": [],
       "test_only": false,
       "category": "schema",
@@ -31513,8 +31726,8 @@
       "path": "crates/reinhardt-db/src/migrations/operations.rs",
       "symbol": "Operation as MigrationOperation::describe",
       "kind": "macro-sql-literal",
-      "line": 8197,
-      "fingerprint": "93546d0b49f99fe2af196ef4a5ca0284e44bda4a18971809ed496191a7a8eeb7",
+      "line": 8306,
+      "fingerprint": "f144af699dac43d80cdfdbf066c178978429d265d58f59bbc02cf5afa4b4d9e9",
       "conditions": [],
       "test_only": false,
       "category": "schema",
@@ -31536,8 +31749,8 @@
       "path": "crates/reinhardt-db/src/migrations/operations.rs",
       "symbol": "Operation as MigrationOperation::describe",
       "kind": "macro-sql-literal",
-      "line": 8216,
-      "fingerprint": "b856025a83c82dad659805566013cd9c05fd0143fe1fbb401b01af8b29946f07",
+      "line": 8325,
+      "fingerprint": "fc9a1e7c0340c95fa8683d0f01919304eacbd29214fd60537ee39e7400f20e41",
       "conditions": [],
       "test_only": false,
       "category": "control",
@@ -31559,8 +31772,8 @@
       "path": "crates/reinhardt-db/src/migrations/operations.rs",
       "symbol": "Operation as MigrationOperation::describe",
       "kind": "macro-sql-literal",
-      "line": 8220,
-      "fingerprint": "3c66806135757b60d4a5a849b4974ab6541259bcecbc913913fadb9d6ee8110e",
+      "line": 8329,
+      "fingerprint": "e56119123b6ff0839e4dc85633316aad758d21d56f20ef5ba45fc8797f090d42",
       "conditions": [],
       "test_only": false,
       "category": "schema",
@@ -31582,8 +31795,8 @@
       "path": "crates/reinhardt-db/src/migrations/operations.rs",
       "symbol": "Operation as MigrationOperation::describe",
       "kind": "macro-sql-literal",
-      "line": 8223,
-      "fingerprint": "36558a284e890a7eb3053b685b20d322630a0d853fbb8250205eb17fe4ded822",
+      "line": 8332,
+      "fingerprint": "8142afef91f21816edede71e9ce1b5fe077c1223106a91c8d058457e5a7f2c5d",
       "conditions": [],
       "test_only": false,
       "category": "schema",
@@ -31605,8 +31818,8 @@
       "path": "crates/reinhardt-db/src/migrations/operations.rs",
       "symbol": "Operation as MigrationOperation::describe",
       "kind": "macro-sql-literal",
-      "line": 8228,
-      "fingerprint": "c4784069b73e56073e7411b4ea651822609d73e107a796053466ffe8f2483c9b",
+      "line": 8337,
+      "fingerprint": "00e63a8aaaf1dd8d5dae086888b22756c11c5867b53c7c6596183bef063cab7d",
       "conditions": [],
       "test_only": false,
       "category": "schema",
@@ -31628,8 +31841,8 @@
       "path": "crates/reinhardt-db/src/migrations/operations.rs",
       "symbol": "Operation as MigrationOperation::describe",
       "kind": "macro-sql-literal",
-      "line": 8239,
-      "fingerprint": "836f36a2d19092c6d10131f958d435244d40e712044a41dd6aa6ca07695436c0",
+      "line": 8348,
+      "fingerprint": "41e5b588e02a71e0c455b1a57b78b73d9726685c2115a10964366aac00614b87",
       "conditions": [],
       "test_only": false,
       "category": "schema",
@@ -31651,8 +31864,8 @@
       "path": "crates/reinhardt-db/src/migrations/operations.rs",
       "symbol": "Operation as MigrationOperation::describe",
       "kind": "macro-sql-literal",
-      "line": 8240,
-      "fingerprint": "a6edb1383b5120b4ec6810f76acca1033480a0a104423d818c14180aade42740",
+      "line": 8349,
+      "fingerprint": "16bd6b2cb7d8f6fbfac5ecf144ccc8b4e00e244cc22890d4d5d2d42bfeab93d3",
       "conditions": [],
       "test_only": false,
       "category": "schema",
@@ -31674,8 +31887,8 @@
       "path": "crates/reinhardt-db/src/migrations/operations.rs",
       "symbol": "Operation as MigrationOperation::describe",
       "kind": "macro-sql-literal",
-      "line": 8241,
-      "fingerprint": "0158c78fc147e9676e25dfca3ab9a308e9f73a8f2c65e46da48fc036aeacf5d3",
+      "line": 8350,
+      "fingerprint": "858548057ee8eef61c93edf935723d85dc35d966c64872cfeed8650b354b2a05",
       "conditions": [],
       "test_only": false,
       "category": "schema",
@@ -31697,8 +31910,8 @@
       "path": "crates/reinhardt-db/src/migrations/operations.rs",
       "symbol": "Operation as MigrationOperation::describe",
       "kind": "macro-sql-literal",
-      "line": 8147,
-      "fingerprint": "404e67bf11295454330deeb74f19047557d51df2ffebb5f6858c18469f7355a8",
+      "line": 8256,
+      "fingerprint": "2def65c2f2676e5364c428bcdb83660ef59a66a4f28ac57a2c974658f70d36aa",
       "conditions": [],
       "test_only": false,
       "category": "schema",
@@ -31720,8 +31933,8 @@
       "path": "crates/reinhardt-db/src/migrations/operations.rs",
       "symbol": "Operation as MigrationOperation::describe",
       "kind": "macro-sql-literal",
-      "line": 8242,
-      "fingerprint": "fbe1509cbaeb895837d03aec8ff4661661a14488f640951810ce48b745fb1fea",
+      "line": 8351,
+      "fingerprint": "ca3d8952995d8f950ff6cd9b5534639c0d1f6cf145113aee0a78bc74b0d1ec35",
       "conditions": [],
       "test_only": false,
       "category": "schema",
@@ -31743,8 +31956,8 @@
       "path": "crates/reinhardt-db/src/migrations/operations.rs",
       "symbol": "Operation as MigrationOperation::describe",
       "kind": "macro-sql-literal",
-      "line": 8255,
-      "fingerprint": "e7286554a47d2e3ef4a6b939a41b563fa9ba357a03ac05264b3f9100d88143ea",
+      "line": 8364,
+      "fingerprint": "3cceeab8e53e34f6f949fc3575c958a077990133eea8081db6d07046ea293ac2",
       "conditions": [],
       "test_only": false,
       "category": "control",
@@ -31766,8 +31979,8 @@
       "path": "crates/reinhardt-db/src/migrations/operations.rs",
       "symbol": "Operation as MigrationOperation::describe",
       "kind": "macro-sql-literal",
-      "line": 8257,
-      "fingerprint": "b427cb2945849a7a120486eb1ec9963241c843b88ebfc3e7503af3b196a64bc8",
+      "line": 8366,
+      "fingerprint": "53eed585d22d26206394cda63ac597c386681bdd284f66bb434680d1c11b3cce",
       "conditions": [],
       "test_only": false,
       "category": "schema",
@@ -31789,8 +32002,8 @@
       "path": "crates/reinhardt-db/src/migrations/operations.rs",
       "symbol": "Operation as MigrationOperation::describe",
       "kind": "macro-sql-literal",
-      "line": 8152,
-      "fingerprint": "b56948d49986614e9b2fa700365b314c563c97e54daa53a7eae027a5bf65a282",
+      "line": 8261,
+      "fingerprint": "47557ebe1d5109d7a74f35d5ee7467b7c5f30c8c2d59c3a57ba9e1ca39b2d82e",
       "conditions": [],
       "test_only": false,
       "category": "schema",
@@ -31812,8 +32025,8 @@
       "path": "crates/reinhardt-db/src/migrations/operations.rs",
       "symbol": "Operation as MigrationOperation::describe",
       "kind": "macro-sql-literal",
-      "line": 8155,
-      "fingerprint": "2d62fa0645da67e1638c3ef0d98566c5a3d9132f7ff1bb6a662f78fa0b3c26be",
+      "line": 8264,
+      "fingerprint": "b8c3a395dd272ea4e2a9e467d520e4642dffac28b05836a142a9c54b0f5f87a9",
       "conditions": [],
       "test_only": false,
       "category": "schema",
@@ -31835,8 +32048,8 @@
       "path": "crates/reinhardt-db/src/migrations/operations.rs",
       "symbol": "Operation as MigrationOperation::describe",
       "kind": "macro-sql-literal",
-      "line": 8175,
-      "fingerprint": "845375b5ae7fa640eb1cf087cfc780061c1891150caae389e6a94b0362f76de2",
+      "line": 8284,
+      "fingerprint": "7959f4b9c476a778e48cd01832137ecdfdda3f14f951614319a18c1fdcabf817",
       "conditions": [],
       "test_only": false,
       "category": "schema",
@@ -31858,8 +32071,8 @@
       "path": "crates/reinhardt-db/src/migrations/operations.rs",
       "symbol": "Operation as MigrationOperation::describe",
       "kind": "macro-sql-literal",
-      "line": 8177,
-      "fingerprint": "845375b5ae7fa640eb1cf087cfc780061c1891150caae389e6a94b0362f76de2",
+      "line": 8286,
+      "fingerprint": "7959f4b9c476a778e48cd01832137ecdfdda3f14f951614319a18c1fdcabf817",
       "conditions": [],
       "test_only": false,
       "category": "schema",
@@ -31881,8 +32094,8 @@
       "path": "crates/reinhardt-db/src/migrations/operations.rs",
       "symbol": "Operation as MigrationOperation::describe",
       "kind": "macro-sql-literal",
-      "line": 8183,
-      "fingerprint": "d4e684bca8fc2d09f0aba1661a5de0df79c58488f140fb1e8b129c5e826f2b07",
+      "line": 8292,
+      "fingerprint": "be0dc863a6006effd7df9b828b339ea526316aaaf78b2afe3e2990d0dea11c46",
       "conditions": [],
       "test_only": false,
       "category": "schema",
@@ -31904,8 +32117,8 @@
       "path": "crates/reinhardt-db/src/migrations/operations.rs",
       "symbol": "Operation as MigrationOperation::describe",
       "kind": "macro-sql-literal",
-      "line": 8185,
-      "fingerprint": "0082f529d2f401ce349c3954650a6d97d8bc73146cc88c84ec56bae007754726",
+      "line": 8294,
+      "fingerprint": "69f42ea927fd461c6321637376c2cee8bd5115ae5bbf878d8256547bb8a8819d",
       "conditions": [],
       "test_only": false,
       "category": "schema",
@@ -31927,8 +32140,8 @@
       "path": "crates/reinhardt-db/src/migrations/operations.rs",
       "symbol": "Operation as MigrationOperation::describe",
       "kind": "macro-sql-literal",
-      "line": 8190,
-      "fingerprint": "d4e684bca8fc2d09f0aba1661a5de0df79c58488f140fb1e8b129c5e826f2b07",
+      "line": 8299,
+      "fingerprint": "be0dc863a6006effd7df9b828b339ea526316aaaf78b2afe3e2990d0dea11c46",
       "conditions": [],
       "test_only": false,
       "category": "schema",
@@ -31950,8 +32163,8 @@
       "path": "crates/reinhardt-db/src/migrations/operations.rs",
       "symbol": "Operation as MigrationOperation::migration_name_fragment",
       "kind": "macro-sql-literal",
-      "line": 8019,
-      "fingerprint": "9c5a4c38ab23941ef6eec9dfb56a8768888601d4eff6aae9b5e56782510b6222",
+      "line": 8127,
+      "fingerprint": "4a82c8a00277af5baa065c9a837e18b965ef1ffe90af8c76b89b8472b4dadd1c",
       "conditions": [],
       "test_only": false,
       "category": "dml",
@@ -31973,8 +32186,8 @@
       "path": "crates/reinhardt-db/src/migrations/operations.rs",
       "symbol": "Operation as MigrationOperation::migration_name_fragment",
       "kind": "macro-sql-literal",
-      "line": 8085,
-      "fingerprint": "508fdc62a8a023dd8a1c8c88899cee5d94bcbebca1a024ac2f7b7b8f2a7795fe",
+      "line": 8193,
+      "fingerprint": "9b5ecc9becc9996dbb87adb7b0d786a2a46e57c04974563d08a3e5defb1b215e",
       "conditions": [],
       "test_only": false,
       "category": "schema",
@@ -31996,8 +32209,8 @@
       "path": "crates/reinhardt-db/src/migrations/operations.rs",
       "symbol": "Operation as MigrationOperation::migration_name_fragment",
       "kind": "macro-sql-literal",
-      "line": 8090,
-      "fingerprint": "fd05083dd4c16fbb7cd1c815b8fb73b6c8c843092187a10609e86cf01b924147",
+      "line": 8198,
+      "fingerprint": "0856f716b7415f91d5408b494c0b0be4ae00039a29076d69ce9a54d1a4e4acff",
       "conditions": [],
       "test_only": false,
       "category": "schema",
@@ -32019,8 +32232,8 @@
       "path": "crates/reinhardt-db/src/migrations/operations.rs",
       "symbol": "Operation as MigrationOperation::migration_name_fragment",
       "kind": "macro-sql-literal",
-      "line": 8093,
-      "fingerprint": "19026c304ed609eab2a9257b227a0ce2dd56496b2180a5044fab48cc8e802130",
+      "line": 8201,
+      "fingerprint": "f471535dfa04eeb2bf930859084d6a04c904ceae8f9d69fa9cd2b8f15427bde9",
       "conditions": [],
       "test_only": false,
       "category": "schema",
@@ -32042,8 +32255,8 @@
       "path": "crates/reinhardt-db/src/migrations/operations.rs",
       "symbol": "Operation as MigrationOperation::migration_name_fragment",
       "kind": "macro-sql-literal",
-      "line": 8096,
-      "fingerprint": "d88ddc5c89a5debf31c9228cb6131cce8261638b6bda2d9830ee1fe29f3804f8",
+      "line": 8204,
+      "fingerprint": "45be77d7dc2fce56b210257a1e37d287d24ac4b30117bf5da213bee8b3c9b46b",
       "conditions": [],
       "test_only": false,
       "category": "schema",
@@ -32065,8 +32278,8 @@
       "path": "crates/reinhardt-db/src/migrations/operations.rs",
       "symbol": "Operation as MigrationOperation::migration_name_fragment",
       "kind": "macro-sql-literal",
-      "line": 8099,
-      "fingerprint": "0a4c0a50637f9465cd93d56966afa76d731399b56b536741d4bb26be7d36b630",
+      "line": 8207,
+      "fingerprint": "3f0133bc995cbce0d3c020a3499995ef36126a73005876258e5895a4654d3849",
       "conditions": [],
       "test_only": false,
       "category": "schema",
@@ -32088,8 +32301,8 @@
       "path": "crates/reinhardt-db/src/migrations/operations.rs",
       "symbol": "Operation as MigrationOperation::migration_name_fragment",
       "kind": "macro-sql-literal",
-      "line": 8117,
-      "fingerprint": "0c25f2e8c799f15a9d4f483787349cda4644946ca8f2c2f9319b1ace4bb81148",
+      "line": 8225,
+      "fingerprint": "72c48de98f0e6802ecffc48862c9433e4f5c42a444468b6fa42ba93c868874c1",
       "conditions": [],
       "test_only": false,
       "category": "schema",
@@ -32111,8 +32324,8 @@
       "path": "crates/reinhardt-db/src/migrations/operations.rs",
       "symbol": "Operation as MigrationOperation::migration_name_fragment",
       "kind": "macro-sql-literal",
-      "line": 8120,
-      "fingerprint": "4c95186ca71a221a61f9e536ef5d632d80006763a645818ae2c11e817778c679",
+      "line": 8228,
+      "fingerprint": "d7c6561918ff627785b013a1a28e6b7d340e0a7e8f11c044b0616a38ab3e62a9",
       "conditions": [],
       "test_only": false,
       "category": "schema",
@@ -32134,8 +32347,8 @@
       "path": "crates/reinhardt-db/src/migrations/operations.rs",
       "symbol": "Operation as MigrationOperation::migration_name_fragment",
       "kind": "macro-sql-literal",
-      "line": 8123,
-      "fingerprint": "a0b1a0c0e7f2c91aaf529c1cf7e4f4ae433679dfedf3ee7a36f78bd9d5d9a67d",
+      "line": 8231,
+      "fingerprint": "2d90b336afa9395761efa218224a2311b9dc472294c0ca829f23e7e4c9ac553b",
       "conditions": [],
       "test_only": false,
       "category": "schema",
@@ -32157,8 +32370,8 @@
       "path": "crates/reinhardt-db/src/migrations/operations.rs",
       "symbol": "Operation as MigrationOperation::migration_name_fragment",
       "kind": "macro-sql-literal",
-      "line": 8126,
-      "fingerprint": "bb6e5e649087f323be19ce692d7e1ba1c996a5dc69251c5772b9eeddb9bf4e9e",
+      "line": 8234,
+      "fingerprint": "63d061fb2c9932e2d5f0be68b0860c01e0cc5d448bf233a1c3092cc19ea85acb",
       "conditions": [],
       "test_only": false,
       "category": "schema",
@@ -32180,8 +32393,8 @@
       "path": "crates/reinhardt-db/src/migrations/operations.rs",
       "symbol": "Operation as MigrationOperation::migration_name_fragment",
       "kind": "macro-sql-literal",
-      "line": 8132,
-      "fingerprint": "1e7e8715b07cdb58302479ad033e141cd000ff51361a568c4002e3c4d9834875",
+      "line": 8240,
+      "fingerprint": "c38c0b9af20090962b9b4aaff9154b807eba3836228553279df4155c1fb1cc09",
       "conditions": [],
       "test_only": false,
       "category": "control",
@@ -32203,8 +32416,8 @@
       "path": "crates/reinhardt-db/src/migrations/operations.rs",
       "symbol": "Operation as MigrationOperation::migration_name_fragment",
       "kind": "macro-sql-literal",
-      "line": 8031,
-      "fingerprint": "c76d77d645807a088fcd68a61a2ecb2c144ec691422f64b3b656b2ed360c72b7",
+      "line": 8139,
+      "fingerprint": "d90bd40ed14862b027a91a66a4883dad971449443416bede63b4739cda5c8e74",
       "conditions": [],
       "test_only": false,
       "category": "schema",
@@ -32226,8 +32439,8 @@
       "path": "crates/reinhardt-db/src/migrations/operations.rs",
       "symbol": "Operation as MigrationOperation::migration_name_fragment",
       "kind": "macro-sql-literal",
-      "line": 8048,
-      "fingerprint": "2c159f94f7558849b1836415f53b72eac865728c524b7aa1f5c8ef97d46ce193",
+      "line": 8156,
+      "fingerprint": "9df7b848ca8fd940f710bc5d4e8330ad5eac8f7bb44a15d06e01e6fbc6b13cea",
       "conditions": [],
       "test_only": false,
       "category": "schema",
@@ -32249,8 +32462,8 @@
       "path": "crates/reinhardt-db/src/migrations/operations.rs",
       "symbol": "Operation as MigrationOperation::migration_name_fragment",
       "kind": "macro-sql-literal",
-      "line": 8062,
-      "fingerprint": "2c159f94f7558849b1836415f53b72eac865728c524b7aa1f5c8ef97d46ce193",
+      "line": 8170,
+      "fingerprint": "9df7b848ca8fd940f710bc5d4e8330ad5eac8f7bb44a15d06e01e6fbc6b13cea",
       "conditions": [],
       "test_only": false,
       "category": "schema",
@@ -32272,8 +32485,8 @@
       "path": "crates/reinhardt-db/src/migrations/operations.rs",
       "symbol": "Operation as MigrationOperation::migration_name_fragment",
       "kind": "macro-sql-literal",
-      "line": 8069,
-      "fingerprint": "1f4cf0141382d3fd071641208ca73ccdc652622a68f89325bd62035b1bd81364",
+      "line": 8177,
+      "fingerprint": "4e87ad39ff0e83ba6dbe90f4411ff58c5414a8921fd7dc23683a4eb71ffa8b17",
       "conditions": [],
       "test_only": false,
       "category": "schema",
@@ -32295,8 +32508,8 @@
       "path": "crates/reinhardt-db/src/migrations/operations.rs",
       "symbol": "Operation as MigrationOperation::migration_name_fragment",
       "kind": "macro-sql-literal",
-      "line": 8071,
-      "fingerprint": "fe01d4ba90941b8e3b63042a79c448a347b1dcc01db619d8d73906750cbcd66f",
+      "line": 8179,
+      "fingerprint": "32f8139e28d7f5f518cd20a1cdf80c7a848b13acb182dd29969854096d3fa94d",
       "conditions": [],
       "test_only": false,
       "category": "schema",
@@ -32318,8 +32531,8 @@
       "path": "crates/reinhardt-db/src/migrations/operations.rs",
       "symbol": "Operation as MigrationOperation::migration_name_fragment",
       "kind": "macro-sql-literal",
-      "line": 8076,
-      "fingerprint": "1f4cf0141382d3fd071641208ca73ccdc652622a68f89325bd62035b1bd81364",
+      "line": 8184,
+      "fingerprint": "4e87ad39ff0e83ba6dbe90f4411ff58c5414a8921fd7dc23683a4eb71ffa8b17",
       "conditions": [],
       "test_only": false,
       "category": "schema",
@@ -32341,8 +32554,8 @@
       "path": "crates/reinhardt-db/src/migrations/operations.rs",
       "symbol": "Operation as MigrationOperation::migration_name_fragment",
       "kind": "macro-sql-literal",
-      "line": 8078,
-      "fingerprint": "fe01d4ba90941b8e3b63042a79c448a347b1dcc01db619d8d73906750cbcd66f",
+      "line": 8186,
+      "fingerprint": "32f8139e28d7f5f518cd20a1cdf80c7a848b13acb182dd29969854096d3fa94d",
       "conditions": [],
       "test_only": false,
       "category": "schema",
@@ -32364,8 +32577,8 @@
       "path": "crates/reinhardt-db/src/migrations/operations.rs",
       "symbol": "Operation as MigrationOperation::migration_name_fragment",
       "kind": "macro-sql-literal",
-      "line": 8082,
-      "fingerprint": "508fdc62a8a023dd8a1c8c88899cee5d94bcbebca1a024ac2f7b7b8f2a7795fe",
+      "line": 8190,
+      "fingerprint": "9b5ecc9becc9996dbb87adb7b0d786a2a46e57c04974563d08a3e5defb1b215e",
       "conditions": [],
       "test_only": false,
       "category": "schema",
@@ -32525,8 +32738,8 @@
       "path": "crates/reinhardt-db/src/migrations/operations.rs",
       "symbol": "Operation::to_reverse_sql",
       "kind": "macro-sql-literal",
-      "line": 4705,
-      "fingerprint": "603e225fa342ef8bd51a9ecb4f2d968d71de41857ba024ef566d4b3551835792",
+      "line": 4742,
+      "fingerprint": "d564e6c60134f3c942ec79b6709f9af11a6ca2fa4d5edf715ca78b1db16298a8",
       "conditions": [],
       "test_only": false,
       "category": "schema",
@@ -32548,8 +32761,8 @@
       "path": "crates/reinhardt-db/src/migrations/operations.rs",
       "symbol": "Operation::to_reverse_sql",
       "kind": "macro-sql-literal",
-      "line": 4832,
-      "fingerprint": "963679f8005a58455fae0b63b472afdc62aed77a8de43573426093ad8930e171",
+      "line": 4869,
+      "fingerprint": "51fe199652207a11239935e752b5c1abad4492bcecfd48646479418894d2f063",
       "conditions": [],
       "test_only": false,
       "category": "schema",
@@ -32571,8 +32784,8 @@
       "path": "crates/reinhardt-db/src/migrations/operations.rs",
       "symbol": "Operation::to_reverse_sql",
       "kind": "macro-sql-literal",
-      "line": 4880,
-      "fingerprint": "8e7f3d696bebe890fa7328fa82f651f813e98c0658ea69202ae9963d09525241",
+      "line": 4917,
+      "fingerprint": "f9879b0d40304e0d86b0f5526544623380ea9c0e7f357bd4fc9637652faa7cac",
       "conditions": [],
       "test_only": false,
       "category": "schema",
@@ -32594,8 +32807,8 @@
       "path": "crates/reinhardt-db/src/migrations/operations.rs",
       "symbol": "Operation::to_reverse_sql",
       "kind": "macro-sql-literal",
-      "line": 4950,
-      "fingerprint": "f08d6291499da3fbd7607f2e7da36105784336bd7a71caecd633c4b7b6a8b003",
+      "line": 4987,
+      "fingerprint": "9f356200b7957403596ad7e86bef9894e0f1f85782b60fd8f2039d8ef9d682f8",
       "conditions": [],
       "test_only": false,
       "category": "schema",
@@ -32617,8 +32830,8 @@
       "path": "crates/reinhardt-db/src/migrations/operations.rs",
       "symbol": "Operation::to_reverse_sql",
       "kind": "macro-sql-literal",
-      "line": 4957,
-      "fingerprint": "17395588fb473d72f40c6a32ee6fe8a165f59b5286c45d29455b58b72102024c",
+      "line": 4994,
+      "fingerprint": "dec99b848c1435749b340d4ba2b52463e75c2bf0fb59becb28c64e81c8309bcb",
       "conditions": [],
       "test_only": false,
       "category": "schema",
@@ -32640,8 +32853,8 @@
       "path": "crates/reinhardt-db/src/migrations/operations.rs",
       "symbol": "Operation::to_reverse_sql",
       "kind": "macro-sql-literal",
-      "line": 4963,
-      "fingerprint": "850906915dbf334e21a6662193281d123a402fec9c3955ff51337cbb3c1a2d8b",
+      "line": 5000,
+      "fingerprint": "2c2f01d2299fbfcd968e9691509f836bab25732679d15909c4318ea36374af50",
       "conditions": [],
       "test_only": false,
       "category": "schema",
@@ -32663,8 +32876,8 @@
       "path": "crates/reinhardt-db/src/migrations/operations.rs",
       "symbol": "Operation::to_reverse_sql",
       "kind": "macro-sql-literal",
-      "line": 4971,
-      "fingerprint": "2d0671be8087ade8bb0e9598933c6ea2eea340481af27bd102a5089b422d5969",
+      "line": 5008,
+      "fingerprint": "0f0772f765d7cfc3ad039fcda2e78aff270ecb4c2fcdf3c5fe8039e3d5e4324a",
       "conditions": [],
       "test_only": false,
       "category": "schema",
@@ -32686,8 +32899,8 @@
       "path": "crates/reinhardt-db/src/migrations/operations.rs",
       "symbol": "Operation::to_reverse_sql",
       "kind": "macro-sql-literal",
-      "line": 4984,
-      "fingerprint": "8768829d95759f00def6373b1e7c375bef86253036d795af53c0e18997822bd6",
+      "line": 5021,
+      "fingerprint": "3bc4456926120fc0535b41892ef316d3459b1b8a48f9eef079ffc6c0a06f4d79",
       "conditions": [],
       "test_only": false,
       "category": "schema",
@@ -32709,8 +32922,8 @@
       "path": "crates/reinhardt-db/src/migrations/operations.rs",
       "symbol": "Operation::to_reverse_sql",
       "kind": "macro-sql-literal",
-      "line": 4998,
-      "fingerprint": "35bb05309cb4a4119ecd5c0bf2ffd12221d747fad8d272bd76fcb28227c53d56",
+      "line": 5035,
+      "fingerprint": "9d3a48781acedc8d922e5c9ee624cce1f367ea074bf5f7080ce12871aa4eaa1d",
       "conditions": [],
       "test_only": false,
       "category": "control",
@@ -32732,8 +32945,8 @@
       "path": "crates/reinhardt-db/src/migrations/operations.rs",
       "symbol": "Operation::to_reverse_sql",
       "kind": "macro-sql-literal",
-      "line": 5000,
-      "fingerprint": "397b0425511967b1606f2c8928a7e4592165a315928290190cee043fee6cb85c",
+      "line": 5037,
+      "fingerprint": "dcc356f0ad851ff26383f873658f5ae2d9ba1cabb7b732fb953b0c49c3f4509c",
       "conditions": [],
       "test_only": false,
       "category": "control",
@@ -32755,8 +32968,8 @@
       "path": "crates/reinhardt-db/src/migrations/operations.rs",
       "symbol": "Operation::to_reverse_sql",
       "kind": "macro-sql-literal",
-      "line": 5005,
-      "fingerprint": "a84ed3cb6841d185b00bd40b61910361831a5f92907d0c4564dce37ed3121283",
+      "line": 5042,
+      "fingerprint": "ba64ab5ddf2580ea933cf32520d6fcafe9d7c75fd92ca5535ed179441ef958c0",
       "conditions": [],
       "test_only": false,
       "category": "schema",
@@ -32778,8 +32991,8 @@
       "path": "crates/reinhardt-db/src/migrations/operations.rs",
       "symbol": "Operation::to_reverse_sql",
       "kind": "macro-sql-literal",
-      "line": 4709,
-      "fingerprint": "9109986c83796beda56d7301f198295791cfde7d19652bc8c77a989836fa6c55",
+      "line": 4746,
+      "fingerprint": "d98625269a19c2253a3d6b44e6755fc1c98e20f8543bf385e30a393b251bde4d",
       "conditions": [],
       "test_only": false,
       "category": "schema",
@@ -32801,8 +33014,8 @@
       "path": "crates/reinhardt-db/src/migrations/operations.rs",
       "symbol": "Operation::to_reverse_sql",
       "kind": "macro-sql-literal",
-      "line": 5046,
-      "fingerprint": "fc6165738bb46629f57c9c7d2f294d0392989d5503aae5838d968fac9da69ad8",
+      "line": 5083,
+      "fingerprint": "f0ef2e3893b81b87f4737a67dede6b242cf13a32fcde62b569577a1e8c037825",
       "conditions": [],
       "test_only": false,
       "category": "schema",
@@ -32824,8 +33037,8 @@
       "path": "crates/reinhardt-db/src/migrations/operations.rs",
       "symbol": "Operation::to_reverse_sql",
       "kind": "macro-sql-literal",
-      "line": 5104,
-      "fingerprint": "532d5e704324d93adc2730a3e867b02826b08aee29370740e402018d1cc85bea",
+      "line": 5141,
+      "fingerprint": "17c6699480b4fc62f08a578dd50e692274311bc5980728714f83420f5e43c8fb",
       "conditions": [],
       "test_only": false,
       "category": "schema",
@@ -32847,8 +33060,8 @@
       "path": "crates/reinhardt-db/src/migrations/operations.rs",
       "symbol": "Operation::to_reverse_sql",
       "kind": "macro-sql-literal",
-      "line": 5146,
-      "fingerprint": "987e7c15017d36edfed1104655cf123c034b0fb33774df1bd666a7fd67fe2514",
+      "line": 5183,
+      "fingerprint": "f539dea950f64570e5ae45c24dd9467f0985be3493da621fdcf02a37ba9b8282",
       "conditions": [],
       "test_only": false,
       "category": "schema",
@@ -32870,8 +33083,8 @@
       "path": "crates/reinhardt-db/src/migrations/operations.rs",
       "symbol": "Operation::to_reverse_sql",
       "kind": "macro-sql-literal",
-      "line": 5202,
-      "fingerprint": "a29b1189c923e3648dcfdd76d7c1440a2977119bb27b9f9d53b3ae5ff20de117",
+      "line": 5239,
+      "fingerprint": "e8cafe1df414c9c1588d84617fe2f899c9b071764aebdac2badaf4ad5df06791",
       "conditions": [],
       "test_only": false,
       "category": "schema",
@@ -32893,8 +33106,8 @@
       "path": "crates/reinhardt-db/src/migrations/operations.rs",
       "symbol": "Operation::to_reverse_sql",
       "kind": "macro-sql-literal",
-      "line": 4724,
-      "fingerprint": "6fc84d3742bff362ca5a22ab264eee9216d1196c0b1e1061150f46cbb6aac087",
+      "line": 4761,
+      "fingerprint": "aef730746b2d8badad8b03cac6e2db9a20184995080336cc9e2eb4f0c67d5bb2",
       "conditions": [],
       "test_only": false,
       "category": "schema",
@@ -32916,8 +33129,8 @@
       "path": "crates/reinhardt-db/src/migrations/operations.rs",
       "symbol": "Operation::to_reverse_sql",
       "kind": "macro-sql-literal",
-      "line": 4733,
-      "fingerprint": "93f10c683b48100fc23a005f8567488b8a64a063e35017da8d345593d3ae7d20",
+      "line": 4770,
+      "fingerprint": "ac5898b419931a996899a679e08b0f5684fc66e2b96a2af6976e86b6a03f600a",
       "conditions": [],
       "test_only": false,
       "category": "schema",
@@ -32939,8 +33152,8 @@
       "path": "crates/reinhardt-db/src/migrations/operations.rs",
       "symbol": "Operation::to_reverse_sql",
       "kind": "macro-sql-literal",
-      "line": 4758,
-      "fingerprint": "e9c39cc6cd74b24369f7aea4025ec0cca1e527d36ce499060652ff1f2ef6f794",
+      "line": 4795,
+      "fingerprint": "1e4edcf650f0c067e07a9de4fa778055881d9de891344e00e47b26763364d3ca",
       "conditions": [],
       "test_only": false,
       "category": "schema",
@@ -32962,8 +33175,8 @@
       "path": "crates/reinhardt-db/src/migrations/operations.rs",
       "symbol": "Operation::to_reverse_sql",
       "kind": "macro-sql-literal",
-      "line": 4764,
-      "fingerprint": "280ed4c4956b0d56a46054d5967cbd1fc1aa0e241c316f26ca75d967ce938018",
+      "line": 4801,
+      "fingerprint": "d54dbfbe3c141f1c56a4ea2eb081db6edec289be2edbf7b8a5b002284cda6a66",
       "conditions": [],
       "test_only": false,
       "category": "schema",
@@ -32985,8 +33198,8 @@
       "path": "crates/reinhardt-db/src/migrations/operations.rs",
       "symbol": "Operation::to_reverse_sql",
       "kind": "macro-sql-literal",
-      "line": 4774,
-      "fingerprint": "e9c39cc6cd74b24369f7aea4025ec0cca1e527d36ce499060652ff1f2ef6f794",
+      "line": 4811,
+      "fingerprint": "1e4edcf650f0c067e07a9de4fa778055881d9de891344e00e47b26763364d3ca",
       "conditions": [],
       "test_only": false,
       "category": "schema",
@@ -33008,8 +33221,8 @@
       "path": "crates/reinhardt-db/src/migrations/operations.rs",
       "symbol": "Operation::to_reverse_sql",
       "kind": "macro-sql-literal",
-      "line": 4779,
-      "fingerprint": "280ed4c4956b0d56a46054d5967cbd1fc1aa0e241c316f26ca75d967ce938018",
+      "line": 4816,
+      "fingerprint": "d54dbfbe3c141f1c56a4ea2eb081db6edec289be2edbf7b8a5b002284cda6a66",
       "conditions": [],
       "test_only": false,
       "category": "schema",
@@ -33031,8 +33244,8 @@
       "path": "crates/reinhardt-db/src/migrations/operations.rs",
       "symbol": "Operation::to_reverse_sql",
       "kind": "macro-sql-literal",
-      "line": 4826,
-      "fingerprint": "963679f8005a58455fae0b63b472afdc62aed77a8de43573426093ad8930e171",
+      "line": 4863,
+      "fingerprint": "51fe199652207a11239935e752b5c1abad4492bcecfd48646479418894d2f063",
       "conditions": [],
       "test_only": false,
       "category": "schema",
@@ -33054,8 +33267,8 @@
       "path": "crates/reinhardt-db/src/migrations/operations.rs",
       "symbol": "Operation::to_reverse_sql",
       "kind": "possible-inline-render",
-      "line": 4687,
-      "fingerprint": "7d716338e1c35fdb869d2159bd28dbd04ac443ba2f19abb57ffdc700c180cb20",
+      "line": 4724,
+      "fingerprint": "5090dff34212c86780e8e57b18d638b6dea1b869ba9395be39d48198a994cdef",
       "conditions": [],
       "test_only": false,
       "category": "review-required",
@@ -33077,8 +33290,8 @@
       "path": "crates/reinhardt-db/src/migrations/operations.rs",
       "symbol": "Operation::to_reverse_sql",
       "kind": "possible-inline-render",
-      "line": 5191,
-      "fingerprint": "5923ab20424bff903f4fd23ecb3aca27ac97ff9c62837246121a6eed777954cf",
+      "line": 5228,
+      "fingerprint": "8c34b59bcffa579327fd6b9464bbbc6c45fae0392f8a817e9df7fec9ba4402ab",
       "conditions": [],
       "test_only": false,
       "category": "review-required",
@@ -33100,8 +33313,8 @@
       "path": "crates/reinhardt-db/src/migrations/operations.rs",
       "symbol": "Operation::to_reverse_sql",
       "kind": "sql-literal",
-      "line": 4935,
-      "fingerprint": "d92f24cd5694fc6249e40e86ab5e097f0f62432a2362b32eefccf828f55a722c",
+      "line": 4972,
+      "fingerprint": "1c348b258b4a777a0e2de3c50fa3f20d0f3a7192153e2ed981ee87ae9896512e",
       "conditions": [],
       "test_only": false,
       "category": "control",
@@ -33123,8 +33336,8 @@
       "path": "crates/reinhardt-db/src/migrations/operations.rs",
       "symbol": "Operation::to_reverse_sql",
       "kind": "sql-literal",
-      "line": 4937,
-      "fingerprint": "1cf991a343e7492c867fcad9df0024698e2880e04e63316747ac4ff9348e8814",
+      "line": 4974,
+      "fingerprint": "66553f83fae76ab4484effe9435a18b079220e4fde50d02a9d9e91b5796fbef5",
       "conditions": [],
       "test_only": false,
       "category": "schema",
@@ -33146,8 +33359,8 @@
       "path": "crates/reinhardt-db/src/migrations/operations.rs",
       "symbol": "Operation::to_reverse_sql",
       "kind": "sql-literal",
-      "line": 5002,
-      "fingerprint": "3f1f367bfa6d5910fc035e3496955c969af017ac9fb5abcfbfa340897e42276e",
+      "line": 5039,
+      "fingerprint": "f5dd6b1b81c57a48eaea1d728a0daf874d657abbf0d12de2cf0c38ca3687bd6e",
       "conditions": [],
       "test_only": false,
       "category": "schema",
@@ -33169,8 +33382,8 @@
       "path": "crates/reinhardt-db/src/migrations/operations.rs",
       "symbol": "Operation::to_sql",
       "kind": "macro-sql-literal",
-      "line": 3265,
-      "fingerprint": "53820bf4288536186f1806c2567cd1540c481badadf73d2117e3b8c834765d11",
+      "line": 3274,
+      "fingerprint": "9e656185832d15665a0cb1c23ad39202cdb736d03cb54df3be0e2c70b1cd0b26",
       "conditions": [],
       "test_only": false,
       "category": "schema",
@@ -33192,8 +33405,8 @@
       "path": "crates/reinhardt-db/src/migrations/operations.rs",
       "symbol": "Operation::to_sql",
       "kind": "macro-sql-literal",
-      "line": 3438,
-      "fingerprint": "fe1c1eae81763e753f46c43f522a1fbfb6aae0d7a7bf175d3255a058237ba075",
+      "line": 3447,
+      "fingerprint": "11e93af06f39dae626cec02e21f7a81474d3d7dd08c92574e136f9787af549ee",
       "conditions": [],
       "test_only": false,
       "category": "schema",
@@ -33215,8 +33428,8 @@
       "path": "crates/reinhardt-db/src/migrations/operations.rs",
       "symbol": "Operation::to_sql",
       "kind": "macro-sql-literal",
-      "line": 3441,
-      "fingerprint": "5a6ad78adcc12ebc59c24bef5bcca55469d96a1dde9ea12e01a3268737deef0f",
+      "line": 3450,
+      "fingerprint": "a96b7b9c47b930abd7276bdf7b1fe087bb3b39a4475585219a981be4c65e7ee5",
       "conditions": [],
       "test_only": false,
       "category": "control",
@@ -33238,8 +33451,8 @@
       "path": "crates/reinhardt-db/src/migrations/operations.rs",
       "symbol": "Operation::to_sql",
       "kind": "macro-sql-literal",
-      "line": 3441,
-      "fingerprint": "31c193314e7f943db9126d5df5c58e7c31b08de9af514546fe90a4178e508dd4",
+      "line": 3450,
+      "fingerprint": "6b1202161fb5a4f5729629908b3636b2042d1ba5dc8019dc88b1b16acb55388f",
       "conditions": [],
       "test_only": false,
       "category": "schema",
@@ -33261,8 +33474,8 @@
       "path": "crates/reinhardt-db/src/migrations/operations.rs",
       "symbol": "Operation::to_sql",
       "kind": "macro-sql-literal",
-      "line": 3452,
-      "fingerprint": "edba4bf4b5dfdf2df92030f97c479d6748bfb3dab03c3774b47c30c1a53edd3c",
+      "line": 3461,
+      "fingerprint": "23c312c16e37a45aac6443a9a60a2166d124b3c2b1e82c5c8285e88b71a6c794",
       "conditions": [],
       "test_only": false,
       "category": "schema",
@@ -33284,8 +33497,8 @@
       "path": "crates/reinhardt-db/src/migrations/operations.rs",
       "symbol": "Operation::to_sql",
       "kind": "macro-sql-literal",
-      "line": 3481,
-      "fingerprint": "eb005cf3afeaf56b9acc85ea0b2c60ba27fd04c48e559734c6cb843a911174aa",
+      "line": 3490,
+      "fingerprint": "ee335a50ec196b2b659a9ae108ec7a7d7b4fdc02704cd89edd2ccbdb2b381814",
       "conditions": [],
       "test_only": false,
       "category": "schema",
@@ -33307,8 +33520,8 @@
       "path": "crates/reinhardt-db/src/migrations/operations.rs",
       "symbol": "Operation::to_sql",
       "kind": "macro-sql-literal",
-      "line": 3489,
-      "fingerprint": "b0671248f293a487cf04a5b33c7c23ea94e5b349f33127fe2705c7e0991860f1",
+      "line": 3498,
+      "fingerprint": "9e7d787471c451692e644b6d12679be68a571626cd84a137dd48b7c705b4d2af",
       "conditions": [],
       "test_only": false,
       "category": "schema",
@@ -33330,8 +33543,8 @@
       "path": "crates/reinhardt-db/src/migrations/operations.rs",
       "symbol": "Operation::to_sql",
       "kind": "macro-sql-literal",
-      "line": 3508,
-      "fingerprint": "d1d19f17968e503cfcb3fceec6797469fde04c3a4a316c81230631e73abd6235",
+      "line": 3517,
+      "fingerprint": "a302ab551d98800c8bd968aabe0f3ff9a72b4adb65283bf9d3ba1f028fb2af00",
       "conditions": [],
       "test_only": false,
       "category": "schema",
@@ -33353,8 +33566,8 @@
       "path": "crates/reinhardt-db/src/migrations/operations.rs",
       "symbol": "Operation::to_sql",
       "kind": "macro-sql-literal",
-      "line": 3514,
-      "fingerprint": "d1d19f17968e503cfcb3fceec6797469fde04c3a4a316c81230631e73abd6235",
+      "line": 3523,
+      "fingerprint": "a302ab551d98800c8bd968aabe0f3ff9a72b4adb65283bf9d3ba1f028fb2af00",
       "conditions": [],
       "test_only": false,
       "category": "schema",
@@ -33376,8 +33589,8 @@
       "path": "crates/reinhardt-db/src/migrations/operations.rs",
       "symbol": "Operation::to_sql",
       "kind": "macro-sql-literal",
-      "line": 3526,
-      "fingerprint": "5d84c16c42350fba38aeb1a8118f0d47624da6c4bbaa3337da578380bead8368",
+      "line": 3535,
+      "fingerprint": "e823dcb55a950e0b24cfb92b36f2b240fbb8bdf9fda03c5c38554537f4a31d79",
       "conditions": [],
       "test_only": false,
       "category": "schema",
@@ -33399,8 +33612,8 @@
       "path": "crates/reinhardt-db/src/migrations/operations.rs",
       "symbol": "Operation::to_sql",
       "kind": "macro-sql-literal",
-      "line": 3532,
-      "fingerprint": "5d84c16c42350fba38aeb1a8118f0d47624da6c4bbaa3337da578380bead8368",
+      "line": 3541,
+      "fingerprint": "e823dcb55a950e0b24cfb92b36f2b240fbb8bdf9fda03c5c38554537f4a31d79",
       "conditions": [],
       "test_only": false,
       "category": "schema",
@@ -33422,8 +33635,8 @@
       "path": "crates/reinhardt-db/src/migrations/operations.rs",
       "symbol": "Operation::to_sql",
       "kind": "macro-sql-literal",
-      "line": 3306,
-      "fingerprint": "f7ff22b70f7a554093b31e2f2146cf49f6fc96f2aa0499ff68f4ba31bcfa1ef3",
+      "line": 3315,
+      "fingerprint": "72c8a69e45c2a62fdffe6e8f1625b348c48171930326edce4c925e352544cb9a",
       "conditions": [],
       "test_only": false,
       "category": "schema",
@@ -33445,8 +33658,8 @@
       "path": "crates/reinhardt-db/src/migrations/operations.rs",
       "symbol": "Operation::to_sql",
       "kind": "macro-sql-literal",
-      "line": 3657,
-      "fingerprint": "469035078d99f53ec6c6c1f5c3e052b2747fd2456df66b96d3d6802ed69be09c",
+      "line": 3666,
+      "fingerprint": "622143c2a68b261f890f20c321309a2c32dfe44106ff7ed0a4e4618f6c8edce7",
       "conditions": [],
       "test_only": false,
       "category": "schema",
@@ -33468,8 +33681,8 @@
       "path": "crates/reinhardt-db/src/migrations/operations.rs",
       "symbol": "Operation::to_sql",
       "kind": "macro-sql-literal",
-      "line": 3666,
-      "fingerprint": "ff4ca22d2d6775d12dfd676bdc7bad2d7810e0a273559beda7da8264edfba42d",
+      "line": 3675,
+      "fingerprint": "8c3580fe902e708e684d34bf220a3cb6b8b59baca515efb2251df5532e1ed6c0",
       "conditions": [],
       "test_only": false,
       "category": "schema",
@@ -33491,8 +33704,8 @@
       "path": "crates/reinhardt-db/src/migrations/operations.rs",
       "symbol": "Operation::to_sql",
       "kind": "macro-sql-literal",
-      "line": 3675,
-      "fingerprint": "fef5ad8c046423db8cc95d30616cf65478d55a20e27976af9d49c1958cd72031",
+      "line": 3684,
+      "fingerprint": "c48b5afe2f8707b08eca8db7fe725715bb4f28d5abf54ea830817e0f7a113a34",
       "conditions": [],
       "test_only": false,
       "category": "schema",
@@ -33514,8 +33727,8 @@
       "path": "crates/reinhardt-db/src/migrations/operations.rs",
       "symbol": "Operation::to_sql",
       "kind": "macro-sql-literal",
-      "line": 3747,
-      "fingerprint": "3a1d0612eae9c6055c21fb36782295a4508ded9125746f4febed15a5d699af84",
+      "line": 3756,
+      "fingerprint": "8b363d55ba815d0711835a03bff9d1e3b5c1da02268e821ac3654eff5588a591",
       "conditions": [],
       "test_only": false,
       "category": "schema",
@@ -33537,8 +33750,8 @@
       "path": "crates/reinhardt-db/src/migrations/operations.rs",
       "symbol": "Operation::to_sql",
       "kind": "macro-sql-literal",
-      "line": 3754,
-      "fingerprint": "c9d394a9bc684d12766dbdd874485f2b7b3b3e7533efd80531398bd2f383d016",
+      "line": 3763,
+      "fingerprint": "dd95f9178ce8c41ce77db11f2978517221a404eb48bb5000ac43f9ff4661e4a9",
       "conditions": [],
       "test_only": false,
       "category": "schema",
@@ -33560,8 +33773,8 @@
       "path": "crates/reinhardt-db/src/migrations/operations.rs",
       "symbol": "Operation::to_sql",
       "kind": "macro-sql-literal",
-      "line": 3762,
-      "fingerprint": "3a1d0612eae9c6055c21fb36782295a4508ded9125746f4febed15a5d699af84",
+      "line": 3771,
+      "fingerprint": "8b363d55ba815d0711835a03bff9d1e3b5c1da02268e821ac3654eff5588a591",
       "conditions": [],
       "test_only": false,
       "category": "schema",
@@ -33583,8 +33796,8 @@
       "path": "crates/reinhardt-db/src/migrations/operations.rs",
       "symbol": "Operation::to_sql",
       "kind": "macro-sql-literal",
-      "line": 3768,
-      "fingerprint": "c9d394a9bc684d12766dbdd874485f2b7b3b3e7533efd80531398bd2f383d016",
+      "line": 3777,
+      "fingerprint": "dd95f9178ce8c41ce77db11f2978517221a404eb48bb5000ac43f9ff4661e4a9",
       "conditions": [],
       "test_only": false,
       "category": "schema",
@@ -33606,8 +33819,8 @@
       "path": "crates/reinhardt-db/src/migrations/operations.rs",
       "symbol": "Operation::to_sql",
       "kind": "macro-sql-literal",
-      "line": 3782,
-      "fingerprint": "ab4a9571aee08f6edc034785ca996e7c50befbebcc335204912211d4739b87aa",
+      "line": 3791,
+      "fingerprint": "2a246b2158efccb0e4a36406082e5fbc2f04008aeb06658479382d4dcc790b93",
       "conditions": [],
       "test_only": false,
       "category": "schema",
@@ -33629,8 +33842,8 @@
       "path": "crates/reinhardt-db/src/migrations/operations.rs",
       "symbol": "Operation::to_sql",
       "kind": "macro-sql-literal",
-      "line": 3788,
-      "fingerprint": "6e2f0a757d8b11d6e14dd4afe3609afae144bb802371739226324a464a244db1",
+      "line": 3797,
+      "fingerprint": "e6b6c02648803432990f9b66a6a5bf15ed3fb41ecbed20133175c640b71a4c7b",
       "conditions": [],
       "test_only": false,
       "category": "schema",
@@ -33652,8 +33865,8 @@
       "path": "crates/reinhardt-db/src/migrations/operations.rs",
       "symbol": "Operation::to_sql",
       "kind": "macro-sql-literal",
-      "line": 3796,
-      "fingerprint": "3a151801b5d430727bc7c46e37ee8a8b052e623b6845a43557ba4367194a11ff",
+      "line": 3805,
+      "fingerprint": "b84b891c314fdef12fcf6c2258ddc961db6661ac039cab97a7456fd1fa8b3cbc",
       "conditions": [],
       "test_only": false,
       "category": "schema",
@@ -33675,8 +33888,8 @@
       "path": "crates/reinhardt-db/src/migrations/operations.rs",
       "symbol": "Operation::to_sql",
       "kind": "macro-sql-literal",
-      "line": 3324,
-      "fingerprint": "e8ae508b6a7f2c8c0b29391f266074cca6428f2ffe2d916aa4201da70c81e2e6",
+      "line": 3333,
+      "fingerprint": "0e6a9241be2d70a7374a939746fb7042ba0b5d6e17789c73b2918d2c599c03c5",
       "conditions": [],
       "test_only": false,
       "category": "schema",
@@ -33698,8 +33911,8 @@
       "path": "crates/reinhardt-db/src/migrations/operations.rs",
       "symbol": "Operation::to_sql",
       "kind": "macro-sql-literal",
-      "line": 3802,
-      "fingerprint": "427655b16830e2c5d11ae0d1d01d69c515517e1b26c4fc06ee525e8a0ad1ec17",
+      "line": 3811,
+      "fingerprint": "40c8cba350c9f979d5fda9a11b05e2c91dbe16624ce0eaac153824401cd6cdbd",
       "conditions": [],
       "test_only": false,
       "category": "schema",
@@ -33721,8 +33934,8 @@
       "path": "crates/reinhardt-db/src/migrations/operations.rs",
       "symbol": "Operation::to_sql",
       "kind": "macro-sql-literal",
-      "line": 3822,
-      "fingerprint": "bb18485a98c14cff897f2138ed412de2448d62443cbbc89ba486d08a8e2c8126",
+      "line": 3831,
+      "fingerprint": "5ba8df24cef40f933ce19f42c1b5a347fc3bea3257364ce8f2dfe56d1dac2d54",
       "conditions": [],
       "test_only": false,
       "category": "schema",
@@ -33744,8 +33957,8 @@
       "path": "crates/reinhardt-db/src/migrations/operations.rs",
       "symbol": "Operation::to_sql",
       "kind": "macro-sql-literal",
-      "line": 3847,
-      "fingerprint": "3d84e8a715ff56585b58c75afd594a0617ef5007a887166a0834f7a140f75b67",
+      "line": 3856,
+      "fingerprint": "72ce13b3bc8dd70f5370fb94a1e9ac7baea18b468f656b005f4aa98c67f5d564",
       "conditions": [],
       "test_only": false,
       "category": "schema",
@@ -33767,8 +33980,8 @@
       "path": "crates/reinhardt-db/src/migrations/operations.rs",
       "symbol": "Operation::to_sql",
       "kind": "macro-sql-literal",
-      "line": 3858,
-      "fingerprint": "78994c3f4eeee782a17fe9e3a3db5fabdd4a9748dd8af193ec52bcc07af4bd10",
+      "line": 3867,
+      "fingerprint": "6fd7b5102ab326314ad2afee4981a53a3a96b3d0c487b5bf61904e68256d8bd4",
       "conditions": [],
       "test_only": false,
       "category": "schema",
@@ -33790,8 +34003,8 @@
       "path": "crates/reinhardt-db/src/migrations/operations.rs",
       "symbol": "Operation::to_sql",
       "kind": "macro-sql-literal",
-      "line": 3877,
-      "fingerprint": "b0671248f293a487cf04a5b33c7c23ea94e5b349f33127fe2705c7e0991860f1",
+      "line": 3886,
+      "fingerprint": "9e7d787471c451692e644b6d12679be68a571626cd84a137dd48b7c705b4d2af",
       "conditions": [],
       "test_only": false,
       "category": "schema",
@@ -33813,8 +34026,8 @@
       "path": "crates/reinhardt-db/src/migrations/operations.rs",
       "symbol": "Operation::to_sql",
       "kind": "macro-sql-literal",
-      "line": 3904,
-      "fingerprint": "f17028e8314681a16d4f9f9df3a7ab25ff1e80b2fe648ea75809dc8ab442cb27",
+      "line": 3913,
+      "fingerprint": "ef16e225a481145cefb29e0a457a3082d4004075550a5c6f3acf5294fa9f646b",
       "conditions": [],
       "test_only": false,
       "category": "schema",
@@ -33836,8 +34049,8 @@
       "path": "crates/reinhardt-db/src/migrations/operations.rs",
       "symbol": "Operation::to_sql",
       "kind": "macro-sql-literal",
-      "line": 3917,
-      "fingerprint": "a45d2c63b03837a7461f0a977e056ff8bd5344ec9cbe4f2f511fd4b4f71aa5c6",
+      "line": 3926,
+      "fingerprint": "4b6de7f5de3d9a69d9b545ef467a475f5666d470649521cd34b385735ce0549d",
       "conditions": [],
       "test_only": false,
       "category": "schema",
@@ -33859,8 +34072,8 @@
       "path": "crates/reinhardt-db/src/migrations/operations.rs",
       "symbol": "Operation::to_sql",
       "kind": "macro-sql-literal",
-      "line": 3936,
-      "fingerprint": "a6f035627e3998d30305462b30b52683ebe4931cdc8ca1f3e6e1f33773e886d6",
+      "line": 3945,
+      "fingerprint": "e1e360b91ea1b25cb983058ca0aa633546ada4477a79847ae517b294055eb903",
       "conditions": [],
       "test_only": false,
       "category": "schema",
@@ -33882,8 +34095,8 @@
       "path": "crates/reinhardt-db/src/migrations/operations.rs",
       "symbol": "Operation::to_sql",
       "kind": "macro-sql-literal",
-      "line": 3947,
-      "fingerprint": "de42fb6e22d51f127a5b912e8ea248e459d3fa240290777106c3dff371b0536b",
+      "line": 3956,
+      "fingerprint": "3d3c762d231c3e36587babe5a9d9ec795cefc54deeb4cf9dae99b5f160e22790",
       "conditions": [],
       "test_only": false,
       "category": "schema",
@@ -33905,8 +34118,8 @@
       "path": "crates/reinhardt-db/src/migrations/operations.rs",
       "symbol": "Operation::to_sql",
       "kind": "macro-sql-literal",
-      "line": 3343,
-      "fingerprint": "218f3c8b9ac6b113ebdf40ec6c270dbaa8b2092787aa6121958f3569c96fb6e5",
+      "line": 3352,
+      "fingerprint": "df327bba2872ea1fc9e65f9fb9703fa374fdeab96ffee6d0e448ed5df1b088ae",
       "conditions": [],
       "test_only": false,
       "category": "schema",
@@ -33928,8 +34141,8 @@
       "path": "crates/reinhardt-db/src/migrations/operations.rs",
       "symbol": "Operation::to_sql",
       "kind": "macro-sql-literal",
-      "line": 3372,
-      "fingerprint": "58f767dc8486ef71475f4d73e69506ddac79373c09ed71ae1316c77391761a26",
+      "line": 3381,
+      "fingerprint": "e1afce917f0fd66bc72cd09c6409dc78d5620f3bd48edcc419bce21421e0f169",
       "conditions": [],
       "test_only": false,
       "category": "schema",
@@ -33951,8 +34164,8 @@
       "path": "crates/reinhardt-db/src/migrations/operations.rs",
       "symbol": "Operation::to_sql",
       "kind": "macro-sql-literal",
-      "line": 3378,
-      "fingerprint": "eb42fba681a5fbd50010b13ce9c2db0d010b9e7d35ed552b1dc9ff5a58d825f3",
+      "line": 3387,
+      "fingerprint": "c330f31ab56f76218e5d23656ce123c42ecdd00842f87deb5188c3544010a595",
       "conditions": [],
       "test_only": false,
       "category": "schema",
@@ -33974,8 +34187,8 @@
       "path": "crates/reinhardt-db/src/migrations/operations.rs",
       "symbol": "Operation::to_sql",
       "kind": "macro-sql-literal",
-      "line": 3387,
-      "fingerprint": "379a2b9373e3b0298b261a8275e1b7158bf5c02dd280d1038d92b8f292c23c1e",
+      "line": 3396,
+      "fingerprint": "e7852fa5f3332ac0290c5bef6ad0be01a6790b097320dcfc55aa8ddca2778daf",
       "conditions": [],
       "test_only": false,
       "category": "schema",
@@ -33997,8 +34210,8 @@
       "path": "crates/reinhardt-db/src/migrations/operations.rs",
       "symbol": "Operation::to_sql",
       "kind": "macro-sql-literal",
-      "line": 3395,
-      "fingerprint": "379a2b9373e3b0298b261a8275e1b7158bf5c02dd280d1038d92b8f292c23c1e",
+      "line": 3404,
+      "fingerprint": "e7852fa5f3332ac0290c5bef6ad0be01a6790b097320dcfc55aa8ddca2778daf",
       "conditions": [],
       "test_only": false,
       "category": "schema",
@@ -34020,8 +34233,8 @@
       "path": "crates/reinhardt-db/src/migrations/operations.rs",
       "symbol": "Operation::to_sql",
       "kind": "macro-sql-literal",
-      "line": 3415,
-      "fingerprint": "70095e20e3a77ee8b0ea2ab08f0908eae333181b613cc74fc51cbdd5e4b76b31",
+      "line": 3424,
+      "fingerprint": "f5d6575b05442da5a200c2691381473d921ff62c5668e5b3325a7439ae3f3633",
       "conditions": [],
       "test_only": false,
       "category": "schema",
@@ -34043,8 +34256,8 @@
       "path": "crates/reinhardt-db/src/migrations/operations.rs",
       "symbol": "Operation::to_sql",
       "kind": "possible-inline-render",
-      "line": 3216,
-      "fingerprint": "c85e5d670e5a74fa8bc8e7730112802a0eae4883cb44cb21729ecefb6520cf3e",
+      "line": 3224,
+      "fingerprint": "2a04d1c1425744bb6368ccc4861affce8bbf532644c2a381b54e4760272f150b",
       "conditions": [],
       "test_only": false,
       "category": "review-required",
@@ -34066,8 +34279,8 @@
       "path": "crates/reinhardt-db/src/migrations/operations.rs",
       "symbol": "Operation::to_sql",
       "kind": "possible-inline-render",
-      "line": 3217,
-      "fingerprint": "c85e5d670e5a74fa8bc8e7730112802a0eae4883cb44cb21729ecefb6520cf3e",
+      "line": 3225,
+      "fingerprint": "2a04d1c1425744bb6368ccc4861affce8bbf532644c2a381b54e4760272f150b",
       "conditions": [],
       "test_only": false,
       "category": "review-required",
@@ -34089,8 +34302,8 @@
       "path": "crates/reinhardt-db/src/migrations/operations.rs",
       "symbol": "Operation::to_sql",
       "kind": "possible-inline-render",
-      "line": 3282,
-      "fingerprint": "182dfe1459dd468bd581c4362a1cc6b5945a8b309e7fabd9de84d074d7d01d03",
+      "line": 3226,
+      "fingerprint": "2a04d1c1425744bb6368ccc4861affce8bbf532644c2a381b54e4760272f150b",
       "conditions": [],
       "test_only": false,
       "category": "review-required",
@@ -34112,8 +34325,8 @@
       "path": "crates/reinhardt-db/src/migrations/operations.rs",
       "symbol": "Operation::to_sql",
       "kind": "possible-inline-render",
-      "line": 3726,
-      "fingerprint": "e4ae907344b7fffb0b6fb75918e81876d567c418be23db7c4e0f15547608d747",
+      "line": 3291,
+      "fingerprint": "48c8fecf94bb9dbc895b6dc479c323d007962705e6c2bbfe2058502af17e939d",
       "conditions": [],
       "test_only": false,
       "category": "review-required",
@@ -34131,12 +34344,35 @@
       "evidence": []
     },
     {
+      "id": "crates/reinhardt-db/src/migrations/operations.rs::Operation::to_sql::possible-inline-render#5",
+      "path": "crates/reinhardt-db/src/migrations/operations.rs",
+      "symbol": "Operation::to_sql",
+      "kind": "possible-inline-render",
+      "line": 3735,
+      "fingerprint": "966d3bfd285e2f7a43e2ed5f80f6e5ea6539bbb86039a9209be82c54e47a1fb7",
+      "conditions": [],
+      "test_only": false,
+      "category": "review-required",
+      "ownership": "framework",
+      "status": "pending",
+      "operation": "review-required",
+      "representation": "review-required",
+      "feature_reachability": [
+        "review-required"
+      ],
+      "rationale": "Conservative runtime candidate; caller ownership, inherited feature reachability and SQL representation require slice review.",
+      "backends": [
+        "review-required"
+      ],
+      "evidence": []
+    },
+    {
       "id": "crates/reinhardt-db/src/migrations/operations.rs::Operation::to_statement::macro-sql-literal#1",
       "path": "crates/reinhardt-db/src/migrations/operations.rs",
       "symbol": "Operation::to_statement",
       "kind": "macro-sql-literal",
-      "line": 7340,
-      "fingerprint": "7c6dea8c4bad778d1b1c623326a915dc86b7d63be8205ac3a79fb03b1b4ca6a4",
+      "line": 7384,
+      "fingerprint": "f320c18e1b12d17cf74ec8c9ae75f13d5b8a238d12219e7ac4f62b60f6c57fcf",
       "conditions": [],
       "test_only": false,
       "category": "schema",
@@ -34158,8 +34394,8 @@
       "path": "crates/reinhardt-db/src/migrations/operations.rs",
       "symbol": "Operation::to_statement",
       "kind": "macro-sql-literal",
-      "line": 7595,
-      "fingerprint": "58e5c01871e8f6e0a5998f2fb8e2496d1ddcc8354a9abbcd3cd251b2af78fb57",
+      "line": 7639,
+      "fingerprint": "93171e8f30e68169096ef7f1313c473b61bc8adb0cc92d2753067ce34d58a6f6",
       "conditions": [],
       "test_only": false,
       "category": "schema",
@@ -34181,8 +34417,8 @@
       "path": "crates/reinhardt-db/src/migrations/operations.rs",
       "symbol": "Operation::to_statement",
       "kind": "macro-sql-literal",
-      "line": 7630,
-      "fingerprint": "03cadbc3f8e32a5da5d27d0b5bcf1ebc87aebfe858e34ff6df791b3c407e5f55",
+      "line": 7674,
+      "fingerprint": "d0eb374d97bf6daed64f15a73d11f6ae4bbd3731c77cb15a36b1deffedfb79f6",
       "conditions": [],
       "test_only": false,
       "category": "dml",
@@ -34204,8 +34440,8 @@
       "path": "crates/reinhardt-db/src/migrations/operations.rs",
       "symbol": "Operation::to_statement",
       "kind": "macro-sql-literal",
-      "line": 7358,
-      "fingerprint": "c8f9145cdb101730e40d8a104b485fb1cf81fc264c30b2af0151d7c321c0ac80",
+      "line": 7402,
+      "fingerprint": "b1763d25a169a66ab4102c04a04f6887f64ae6581cfcbf8df0a786ab9d28fac3",
       "conditions": [],
       "test_only": false,
       "category": "schema",
@@ -34227,8 +34463,8 @@
       "path": "crates/reinhardt-db/src/migrations/operations.rs",
       "symbol": "Operation::to_statement",
       "kind": "macro-sql-literal",
-      "line": 7374,
-      "fingerprint": "83bf6c21cbdfe06ea6ec9a9ce5af728fa9466aea4bd4ae97ae2b3fc674cd9528",
+      "line": 7418,
+      "fingerprint": "787bca0a2acd36a082d748331e69561a4c9b8908d3d90fe4398dc00ddcd75820",
       "conditions": [],
       "test_only": false,
       "category": "schema",
@@ -34250,8 +34486,8 @@
       "path": "crates/reinhardt-db/src/migrations/operations.rs",
       "symbol": "Operation::to_statement",
       "kind": "macro-sql-literal",
-      "line": 7459,
-      "fingerprint": "0b15614600fa5f14347779fbb6d73ec465850dc1ac404b16cd36099211473c9d",
+      "line": 7503,
+      "fingerprint": "04172179251c9eaaf4873d1643d776f803e246f523ff420858636b0e0d88df52",
       "conditions": [],
       "test_only": false,
       "category": "schema",
@@ -34273,8 +34509,8 @@
       "path": "crates/reinhardt-db/src/migrations/operations.rs",
       "symbol": "Operation::to_statement",
       "kind": "macro-sql-literal",
-      "line": 7464,
-      "fingerprint": "e4aa6b5d3b52dce1967fb6b81df13ef5f0d81edd1f1c55cf6a3a486cd29c2af0",
+      "line": 7508,
+      "fingerprint": "dfa1a42a6f39b2c48ba6c1f16ea259ea987af9b5a8de627ff6db4b8925767ee3",
       "conditions": [],
       "test_only": false,
       "category": "schema",
@@ -34296,8 +34532,8 @@
       "path": "crates/reinhardt-db/src/migrations/operations.rs",
       "symbol": "Operation::to_statement",
       "kind": "macro-sql-literal",
-      "line": 7479,
-      "fingerprint": "e709d91385c3ef0b51f6f6f337e43ff06c327f567b435593d2f2dba2094bd4e0",
+      "line": 7523,
+      "fingerprint": "7cc9cdc9dcade32603f1018a80a2931cfd654b425a622921e929e0ed41be4005",
       "conditions": [],
       "test_only": false,
       "category": "schema",
@@ -34319,8 +34555,8 @@
       "path": "crates/reinhardt-db/src/migrations/operations.rs",
       "symbol": "Operation::to_statement",
       "kind": "macro-sql-literal",
-      "line": 7560,
-      "fingerprint": "fbbd1eaaaff102fb775e4cab4d757694eb6cc94f1a9e6382dd2c47cfb37bc899",
+      "line": 7604,
+      "fingerprint": "40a0356a6e8564fc7a0ed2228c55b8f6ac50ec08617e5f250c3e15ac8e70dcf8",
       "conditions": [],
       "test_only": false,
       "category": "schema",
@@ -34342,8 +34578,8 @@
       "path": "crates/reinhardt-db/src/migrations/operations.rs",
       "symbol": "Operation::to_statement",
       "kind": "macro-sql-literal",
-      "line": 7562,
-      "fingerprint": "425075e0e8a303c78fce3305776586ce93427361d9f86f10a8dd6652eef1ca87",
+      "line": 7606,
+      "fingerprint": "e9b7353783433128151695786eeef2114ba9f3616b376d89c50219983ab3945f",
       "conditions": [],
       "test_only": false,
       "category": "schema",
@@ -34365,8 +34601,8 @@
       "path": "crates/reinhardt-db/src/migrations/operations.rs",
       "symbol": "Operation::to_statement",
       "kind": "macro-sql-literal",
-      "line": 7575,
-      "fingerprint": "4ddde717d73c51636eff63fd0e5e8e22d673c8ad8ed3860a1c484a12c4cafd6d",
+      "line": 7619,
+      "fingerprint": "4dbca6c48282bf855c5620dbf2d60ad4e2ed454341ea8ee22deb7adcc4fd64e3",
       "conditions": [],
       "test_only": false,
       "category": "schema",
@@ -34388,8 +34624,8 @@
       "path": "crates/reinhardt-db/src/migrations/operations.rs",
       "symbol": "Operation::to_statement",
       "kind": "possible-inline-render",
-      "line": 7603,
-      "fingerprint": "232cd7366574489e24cc2ceab70e4097109657eb2daeed01c3db7b048433651b",
+      "line": 7647,
+      "fingerprint": "bb71c6af152511980ca232ed766462254ebba522911c8a1f8986ef4afb493874",
       "conditions": [],
       "test_only": false,
       "category": "review-required",
@@ -36866,6 +37102,259 @@
       "ownership": "framework",
       "status": "pending",
       "operation": "dml",
+      "representation": "review-required",
+      "feature_reachability": [
+        "review-required"
+      ],
+      "rationale": "Conservative runtime candidate; caller ownership, inherited feature reachability and SQL representation require slice review.",
+      "backends": [
+        "review-required"
+      ],
+      "evidence": []
+    },
+    {
+      "id": "crates/reinhardt-db/src/migrations/row_security.rs::PolicyCommand::sql::sql-literal#1",
+      "path": "crates/reinhardt-db/src/migrations/row_security.rs",
+      "symbol": "PolicyCommand::sql",
+      "kind": "sql-literal",
+      "line": 125,
+      "fingerprint": "322dd45be219eea4738a3fbca4c607d84c89549c7d3b2279746640c743649afd",
+      "conditions": [],
+      "test_only": false,
+      "category": "dml",
+      "ownership": "framework",
+      "status": "pending",
+      "operation": "dml",
+      "representation": "review-required",
+      "feature_reachability": [
+        "review-required"
+      ],
+      "rationale": "Conservative runtime candidate; caller ownership, inherited feature reachability and SQL representation require slice review.",
+      "backends": [
+        "review-required"
+      ],
+      "evidence": []
+    },
+    {
+      "id": "crates/reinhardt-db/src/migrations/row_security.rs::PolicyCommand::sql::sql-literal#2",
+      "path": "crates/reinhardt-db/src/migrations/row_security.rs",
+      "symbol": "PolicyCommand::sql",
+      "kind": "sql-literal",
+      "line": 126,
+      "fingerprint": "d0736518561dade5ac00b38960f32b1cd68c532cce644aa5c79b1f298566dce8",
+      "conditions": [],
+      "test_only": false,
+      "category": "dml",
+      "ownership": "framework",
+      "status": "pending",
+      "operation": "dml",
+      "representation": "review-required",
+      "feature_reachability": [
+        "review-required"
+      ],
+      "rationale": "Conservative runtime candidate; caller ownership, inherited feature reachability and SQL representation require slice review.",
+      "backends": [
+        "review-required"
+      ],
+      "evidence": []
+    },
+    {
+      "id": "crates/reinhardt-db/src/migrations/row_security.rs::PolicyCommand::sql::sql-literal#3",
+      "path": "crates/reinhardt-db/src/migrations/row_security.rs",
+      "symbol": "PolicyCommand::sql",
+      "kind": "sql-literal",
+      "line": 127,
+      "fingerprint": "860a7c34c8339c978f9a483c3b4c084fd44719a3e4d52fdb828a39337ffc70c2",
+      "conditions": [],
+      "test_only": false,
+      "category": "dml",
+      "ownership": "framework",
+      "status": "pending",
+      "operation": "dml",
+      "representation": "review-required",
+      "feature_reachability": [
+        "review-required"
+      ],
+      "rationale": "Conservative runtime candidate; caller ownership, inherited feature reachability and SQL representation require slice review.",
+      "backends": [
+        "review-required"
+      ],
+      "evidence": []
+    },
+    {
+      "id": "crates/reinhardt-db/src/migrations/row_security.rs::PolicyCommand::sql::sql-literal#4",
+      "path": "crates/reinhardt-db/src/migrations/row_security.rs",
+      "symbol": "PolicyCommand::sql",
+      "kind": "sql-literal",
+      "line": 128,
+      "fingerprint": "087767d1a638551a73a72819da97979fa7340c9b94b8fb86fcd225a1f5e20561",
+      "conditions": [],
+      "test_only": false,
+      "category": "dml",
+      "ownership": "framework",
+      "status": "pending",
+      "operation": "dml",
+      "representation": "review-required",
+      "feature_reachability": [
+        "review-required"
+      ],
+      "rationale": "Conservative runtime candidate; caller ownership, inherited feature reachability and SQL representation require slice review.",
+      "backends": [
+        "review-required"
+      ],
+      "evidence": []
+    },
+    {
+      "id": "crates/reinhardt-db/src/migrations/row_security.rs::RowSecurityPolicy::alter_sql::custom-fragment#1",
+      "path": "crates/reinhardt-db/src/migrations/row_security.rs",
+      "symbol": "RowSecurityPolicy::alter_sql",
+      "kind": "custom-fragment",
+      "line": 314,
+      "fingerprint": "0d71d7d9e60c5bcda4d5315ac1a0c52472a3ad22910241654c0c49c74ba089e7",
+      "conditions": [],
+      "test_only": false,
+      "category": "review-required",
+      "ownership": "framework",
+      "status": "pending",
+      "operation": "review-required",
+      "representation": "review-required",
+      "feature_reachability": [
+        "review-required"
+      ],
+      "rationale": "Conservative runtime candidate; caller ownership, inherited feature reachability and SQL representation require slice review.",
+      "backends": [
+        "review-required"
+      ],
+      "evidence": []
+    },
+    {
+      "id": "crates/reinhardt-db/src/migrations/row_security.rs::RowSecurityPolicy::alter_sql::custom-fragment#2",
+      "path": "crates/reinhardt-db/src/migrations/row_security.rs",
+      "symbol": "RowSecurityPolicy::alter_sql",
+      "kind": "custom-fragment",
+      "line": 317,
+      "fingerprint": "fe66caf2807d1b6b7acab42e8cea005ddf7e4553e175b3051ea4203ccba4c75f",
+      "conditions": [],
+      "test_only": false,
+      "category": "review-required",
+      "ownership": "framework",
+      "status": "pending",
+      "operation": "review-required",
+      "representation": "review-required",
+      "feature_reachability": [
+        "review-required"
+      ],
+      "rationale": "Conservative runtime candidate; caller ownership, inherited feature reachability and SQL representation require slice review.",
+      "backends": [
+        "review-required"
+      ],
+      "evidence": []
+    },
+    {
+      "id": "crates/reinhardt-db/src/migrations/row_security.rs::RowSecurityPolicy::create_sql::custom-fragment#1",
+      "path": "crates/reinhardt-db/src/migrations/row_security.rs",
+      "symbol": "RowSecurityPolicy::create_sql",
+      "kind": "custom-fragment",
+      "line": 296,
+      "fingerprint": "159cbc72f06aec6d5bd9f0c6496d0484681d552d6b9e8204b6d4844affed2598",
+      "conditions": [],
+      "test_only": false,
+      "category": "review-required",
+      "ownership": "framework",
+      "status": "pending",
+      "operation": "review-required",
+      "representation": "review-required",
+      "feature_reachability": [
+        "review-required"
+      ],
+      "rationale": "Conservative runtime candidate; caller ownership, inherited feature reachability and SQL representation require slice review.",
+      "backends": [
+        "review-required"
+      ],
+      "evidence": []
+    },
+    {
+      "id": "crates/reinhardt-db/src/migrations/row_security.rs::RowSecurityPolicy::create_sql::custom-fragment#2",
+      "path": "crates/reinhardt-db/src/migrations/row_security.rs",
+      "symbol": "RowSecurityPolicy::create_sql",
+      "kind": "custom-fragment",
+      "line": 299,
+      "fingerprint": "d615e292f72c2a81f9c67876725f2c2396650b40ef0fdf86a1e0f6436a283ece",
+      "conditions": [],
+      "test_only": false,
+      "category": "review-required",
+      "ownership": "framework",
+      "status": "pending",
+      "operation": "review-required",
+      "representation": "review-required",
+      "feature_reachability": [
+        "review-required"
+      ],
+      "rationale": "Conservative runtime candidate; caller ownership, inherited feature reachability and SQL representation require slice review.",
+      "backends": [
+        "review-required"
+      ],
+      "evidence": []
+    },
+    {
+      "id": "crates/reinhardt-db/src/migrations/row_security.rs::RowSecurityPolicy::create_sql::execution-wrapper#1",
+      "path": "crates/reinhardt-db/src/migrations/row_security.rs",
+      "symbol": "RowSecurityPolicy::create_sql",
+      "kind": "execution-wrapper",
+      "line": 292,
+      "fingerprint": "c734c2f675b147c8eb59a8c8c18733ac86e288d7b61c1997a1fd1749ef6d0556",
+      "conditions": [],
+      "test_only": false,
+      "category": "review-required",
+      "ownership": "framework",
+      "status": "pending",
+      "operation": "review-required",
+      "representation": "review-required",
+      "feature_reachability": [
+        "review-required"
+      ],
+      "rationale": "Conservative runtime candidate; caller ownership, inherited feature reachability and SQL representation require slice review.",
+      "backends": [
+        "review-required"
+      ],
+      "evidence": []
+    },
+    {
+      "id": "crates/reinhardt-db/src/migrations/row_security.rs::RowSecurityPolicy::create_sql::execution-wrapper#2",
+      "path": "crates/reinhardt-db/src/migrations/row_security.rs",
+      "symbol": "RowSecurityPolicy::create_sql",
+      "kind": "execution-wrapper",
+      "line": 293,
+      "fingerprint": "0a95fc31b096659bf2b78346ea012dfe4dc1e247b968f7fd23d1b8db84707a72",
+      "conditions": [],
+      "test_only": false,
+      "category": "review-required",
+      "ownership": "framework",
+      "status": "pending",
+      "operation": "review-required",
+      "representation": "review-required",
+      "feature_reachability": [
+        "review-required"
+      ],
+      "rationale": "Conservative runtime candidate; caller ownership, inherited feature reachability and SQL representation require slice review.",
+      "backends": [
+        "review-required"
+      ],
+      "evidence": []
+    },
+    {
+      "id": "crates/reinhardt-db/src/migrations/row_security.rs::RowSecurityPolicy::drop_sql::possible-inline-render#1",
+      "path": "crates/reinhardt-db/src/migrations/row_security.rs",
+      "symbol": "RowSecurityPolicy::drop_sql",
+      "kind": "possible-inline-render",
+      "line": 327,
+      "fingerprint": "d97d640729f015a61559c80b3d2cd841b500c8ec0f849663cf72be59d947b968",
+      "conditions": [],
+      "test_only": false,
+      "category": "review-required",
+      "ownership": "framework",
+      "status": "pending",
+      "operation": "review-required",
       "representation": "review-required",
       "feature_reachability": [
         "review-required"
@@ -54534,8 +55023,8 @@
       "path": "crates/reinhardt-query/src/backend/mysql.rs",
       "symbol": "MySqlQueryBuilder as QueryBuilder::build_alter_table",
       "kind": "sql-literal",
-      "line": 1570,
-      "fingerprint": "19a16728d233c27ca4ffa079736831abe317a4f90049a25b1e16371ef0ebae69",
+      "line": 1833,
+      "fingerprint": "545a212ee032ef4177b1825a315c62b116616c6b2dfec3abe9630adfbbb44ed6",
       "conditions": [],
       "test_only": false,
       "category": "schema",
@@ -54552,7 +55041,8 @@
       ],
       "evidence": [
         "Reviewed reinhardt-query dependency/renderer boundary; query unit and executable rustdoc coverage.",
-        "Re-reviewed after the main forward merge (#6887): NOT NULL is rendered only for `not_null == Some(true)`; rendering stays executor-independent."
+        "Re-reviewed after the main forward merge (#6887): NOT NULL is rendered only for `not_null == Some(true)`; rendering stays executor-independent.",
+        "Fingerprint refreshed for #6770: the enclosing function gained row security operation code; this candidate's SQL is unchanged."
       ]
     },
     {
@@ -54560,8 +55050,8 @@
       "path": "crates/reinhardt-query/src/backend/mysql.rs",
       "symbol": "MySqlQueryBuilder as QueryBuilder::build_alter_table",
       "kind": "sql-literal",
-      "line": 1616,
-      "fingerprint": "9079253fc7e64e325efd088f1c91dede8c451ec302af17d747ef773f7875cc1f",
+      "line": 1879,
+      "fingerprint": "88236287683bc1307af3322da051cdb3852972dfc285b532c320e8fee0698151",
       "conditions": [],
       "test_only": false,
       "category": "schema",
@@ -54578,7 +55068,8 @@
       ],
       "evidence": [
         "Reviewed reinhardt-query dependency/renderer boundary; query unit and executable rustdoc coverage.",
-        "Re-reviewed after the main forward merge (#6887): NOT NULL is rendered only for `not_null == Some(true)`; rendering stays executor-independent."
+        "Re-reviewed after the main forward merge (#6887): NOT NULL is rendered only for `not_null == Some(true)`; rendering stays executor-independent.",
+        "Fingerprint refreshed for #6770: the enclosing function gained row security operation code; this candidate's SQL is unchanged."
       ]
     },
     {
@@ -54586,8 +55077,8 @@
       "path": "crates/reinhardt-query/src/backend/mysql.rs",
       "symbol": "MySqlQueryBuilder as QueryBuilder::build_alter_table",
       "kind": "sql-literal",
-      "line": 1621,
-      "fingerprint": "3b23853d6a7b10fdfe9092045e79dc2cb98558d4dacb0ed5a53f472b962b8c2e",
+      "line": 1884,
+      "fingerprint": "1e2729d8ec4cbd704b30d0498d81354ca759c78888643f96b1f39ceb366e64ab",
       "conditions": [],
       "test_only": false,
       "category": "schema",
@@ -54604,7 +55095,8 @@
       ],
       "evidence": [
         "Reviewed reinhardt-query dependency/renderer boundary; query unit and executable rustdoc coverage.",
-        "Re-reviewed after the main forward merge (#6887): NOT NULL is rendered only for `not_null == Some(true)`; rendering stays executor-independent."
+        "Re-reviewed after the main forward merge (#6887): NOT NULL is rendered only for `not_null == Some(true)`; rendering stays executor-independent.",
+        "Fingerprint refreshed for #6770: the enclosing function gained row security operation code; this candidate's SQL is unchanged."
       ]
     },
     {
@@ -54612,8 +55104,8 @@
       "path": "crates/reinhardt-query/src/backend/mysql.rs",
       "symbol": "MySqlQueryBuilder as QueryBuilder::build_alter_table",
       "kind": "sql-literal",
-      "line": 1661,
-      "fingerprint": "96afbdf428d7917c9674e11cb58fe0b2d91930dac40ac2ae336cf1b0c8f71009",
+      "line": 1924,
+      "fingerprint": "2ca9134a4c7200599cae2f32ae16ca7719300a2d9f6b19bd6ec8e92febf3ad77",
       "conditions": [],
       "test_only": false,
       "category": "schema",
@@ -54630,7 +55122,8 @@
       ],
       "evidence": [
         "Reviewed reinhardt-query dependency/renderer boundary; query unit and executable rustdoc coverage.",
-        "Re-reviewed after the main forward merge (#6887): NOT NULL is rendered only for `not_null == Some(true)`; rendering stays executor-independent."
+        "Re-reviewed after the main forward merge (#6887): NOT NULL is rendered only for `not_null == Some(true)`; rendering stays executor-independent.",
+        "Fingerprint refreshed for #6770: the enclosing function gained row security operation code; this candidate's SQL is unchanged."
       ]
     },
     {
@@ -57688,12 +58181,38 @@
       ]
     },
     {
+      "id": "crates/reinhardt-query/src/backend/postgres.rs::PostgresQueryBuilder::build_alter_policy_with_writer::sql-literal#1",
+      "path": "crates/reinhardt-query/src/backend/postgres.rs",
+      "symbol": "PostgresQueryBuilder::build_alter_policy_with_writer",
+      "kind": "sql-literal",
+      "line": 2818,
+      "fingerprint": "5fad7b88b57bd1026787cffdf501bcb868481895b771587c82fd4526d8fe8770",
+      "conditions": [],
+      "test_only": false,
+      "category": "schema",
+      "ownership": "renderer",
+      "status": "excluded",
+      "operation": "not-executed",
+      "representation": "not-executed",
+      "feature_reachability": [
+        "native and wasm; query feature selections"
+      ],
+      "rationale": "Executor-independent query rendering and caller-requested raw/inlined SQL capabilities; no runtime database execution.",
+      "backends": [
+        "renderer-selected"
+      ],
+      "evidence": [
+        "Reviewed reinhardt-query dependency/renderer boundary; query unit and executable rustdoc coverage.",
+        "Classified for #6770 with the reviewed entries of the same component: the candidate is a SQL keyword label or rendered fragment of the same kind, reviewed in the enclosing source."
+      ]
+    },
+    {
       "id": "crates/reinhardt-query/src/backend/postgres.rs::PostgresQueryBuilder::build_alter_table_with_mode::macro-sql-literal#1",
       "path": "crates/reinhardt-query/src/backend/postgres.rs",
       "symbol": "PostgresQueryBuilder::build_alter_table_with_mode",
       "kind": "macro-sql-literal",
-      "line": 2408,
-      "fingerprint": "e6368912cb690d9ccf78bfc3f88a78e3b8970c4f2ba282570289eed3b1a323a9",
+      "line": 2673,
+      "fingerprint": "4f33dbbc090acb351dab5eab6e13f7d60918249927fd31fa929e29636482b867",
       "conditions": [],
       "test_only": false,
       "category": "control",
@@ -57711,7 +58230,8 @@
       "evidence": [
         "crates/reinhardt-query/src/backend",
         "crates/reinhardt-query/tests",
-        "Renamed from build_alter_table_with_writer by the main forward merge (#6887); the PostgreSQL renderer can now separate ALTER TABLE actions into statements for CockroachDB batches and still only renders typed AST nodes."
+        "Renamed from build_alter_table_with_writer by the main forward merge (#6887); the PostgreSQL renderer can now separate ALTER TABLE actions into statements for CockroachDB batches and still only renders typed AST nodes.",
+        "Fingerprint refreshed for #6770: the enclosing function gained row security operation code; this candidate's SQL is unchanged."
       ]
     },
     {
@@ -57719,8 +58239,8 @@
       "path": "crates/reinhardt-query/src/backend/postgres.rs",
       "symbol": "PostgresQueryBuilder::build_alter_table_with_mode",
       "kind": "macro-sql-literal",
-      "line": 2419,
-      "fingerprint": "0c3518f067dabf3aec22dcb7ef1cf0f4d799e938e9c70f6406c463efc6ff4563",
+      "line": 2684,
+      "fingerprint": "4c4f9ae856ac7802f091fa2dd868056f2e1d7f344009856e54f1deeac222130a",
       "conditions": [],
       "test_only": false,
       "category": "control",
@@ -57738,7 +58258,8 @@
       "evidence": [
         "crates/reinhardt-query/src/backend",
         "crates/reinhardt-query/tests",
-        "Renamed from build_alter_table_with_writer by the main forward merge (#6887); the PostgreSQL renderer can now separate ALTER TABLE actions into statements for CockroachDB batches and still only renders typed AST nodes."
+        "Renamed from build_alter_table_with_writer by the main forward merge (#6887); the PostgreSQL renderer can now separate ALTER TABLE actions into statements for CockroachDB batches and still only renders typed AST nodes.",
+        "Fingerprint refreshed for #6770: the enclosing function gained row security operation code; this candidate's SQL is unchanged."
       ]
     },
     {
@@ -57746,8 +58267,8 @@
       "path": "crates/reinhardt-query/src/backend/postgres.rs",
       "symbol": "PostgresQueryBuilder::build_alter_table_with_mode",
       "kind": "macro-sql-literal",
-      "line": 2426,
-      "fingerprint": "aade0a171473f94c5bffc5f3bace8e26003bb54e7c16fc0b1c4ca11eff79de43",
+      "line": 2691,
+      "fingerprint": "8d9deb5d69e917f21fab2a114eb62eaac2c7266cb23b6d9b8f04d6296d8e4321",
       "conditions": [],
       "test_only": false,
       "category": "control",
@@ -57765,7 +58286,8 @@
       "evidence": [
         "crates/reinhardt-query/src/backend",
         "crates/reinhardt-query/tests",
-        "Renamed from build_alter_table_with_writer by the main forward merge (#6887); the PostgreSQL renderer can now separate ALTER TABLE actions into statements for CockroachDB batches and still only renders typed AST nodes."
+        "Renamed from build_alter_table_with_writer by the main forward merge (#6887); the PostgreSQL renderer can now separate ALTER TABLE actions into statements for CockroachDB batches and still only renders typed AST nodes.",
+        "Fingerprint refreshed for #6770: the enclosing function gained row security operation code; this candidate's SQL is unchanged."
       ]
     },
     {
@@ -57773,8 +58295,8 @@
       "path": "crates/reinhardt-query/src/backend/postgres.rs",
       "symbol": "PostgresQueryBuilder::build_alter_table_with_mode",
       "kind": "macro-sql-literal",
-      "line": 2427,
-      "fingerprint": "c1a3be50a51f2d20507441a09710de71254820957712dc24361c6dd6c19e950c",
+      "line": 2692,
+      "fingerprint": "d8b74e5aeb06476d7aee81814188973828ba10aabd1c9d2be4c17402b94a0bca",
       "conditions": [],
       "test_only": false,
       "category": "control",
@@ -57792,7 +58314,8 @@
       "evidence": [
         "crates/reinhardt-query/src/backend",
         "crates/reinhardt-query/tests",
-        "Renamed from build_alter_table_with_writer by the main forward merge (#6887); the PostgreSQL renderer can now separate ALTER TABLE actions into statements for CockroachDB batches and still only renders typed AST nodes."
+        "Renamed from build_alter_table_with_writer by the main forward merge (#6887); the PostgreSQL renderer can now separate ALTER TABLE actions into statements for CockroachDB batches and still only renders typed AST nodes.",
+        "Fingerprint refreshed for #6770: the enclosing function gained row security operation code; this candidate's SQL is unchanged."
       ]
     },
     {
@@ -57800,8 +58323,8 @@
       "path": "crates/reinhardt-query/src/backend/postgres.rs",
       "symbol": "PostgresQueryBuilder::build_alter_table_with_mode",
       "kind": "macro-sql-literal",
-      "line": 2432,
-      "fingerprint": "cae7b68c1399671eea44b699a02f5a6b01941873cb8aa45a49b6b354b19f3929",
+      "line": 2697,
+      "fingerprint": "213467a47ee33b467c8edc5702cfcc1218f7eb1b11fabde97b85bd33e5653827",
       "conditions": [],
       "test_only": false,
       "category": "control",
@@ -57819,7 +58342,8 @@
       "evidence": [
         "crates/reinhardt-query/src/backend",
         "crates/reinhardt-query/tests",
-        "Renamed from build_alter_table_with_writer by the main forward merge (#6887); the PostgreSQL renderer can now separate ALTER TABLE actions into statements for CockroachDB batches and still only renders typed AST nodes."
+        "Renamed from build_alter_table_with_writer by the main forward merge (#6887); the PostgreSQL renderer can now separate ALTER TABLE actions into statements for CockroachDB batches and still only renders typed AST nodes.",
+        "Fingerprint refreshed for #6770: the enclosing function gained row security operation code; this candidate's SQL is unchanged."
       ]
     },
     {
@@ -57827,8 +58351,8 @@
       "path": "crates/reinhardt-query/src/backend/postgres.rs",
       "symbol": "PostgresQueryBuilder::build_alter_table_with_mode",
       "kind": "macro-sql-literal",
-      "line": 2435,
-      "fingerprint": "dfa792d532883d356d12aa9d241c8c5ae5d5a0ea272fa2ee7a887b3bf941dbc8",
+      "line": 2700,
+      "fingerprint": "67911183c4f28123635ca2eed7355537dbc1a2107ed2810574e2a69acfebecaf",
       "conditions": [],
       "test_only": false,
       "category": "control",
@@ -57846,7 +58370,8 @@
       "evidence": [
         "crates/reinhardt-query/src/backend",
         "crates/reinhardt-query/tests",
-        "Renamed from build_alter_table_with_writer by the main forward merge (#6887); the PostgreSQL renderer can now separate ALTER TABLE actions into statements for CockroachDB batches and still only renders typed AST nodes."
+        "Renamed from build_alter_table_with_writer by the main forward merge (#6887); the PostgreSQL renderer can now separate ALTER TABLE actions into statements for CockroachDB batches and still only renders typed AST nodes.",
+        "Fingerprint refreshed for #6770: the enclosing function gained row security operation code; this candidate's SQL is unchanged."
       ]
     },
     {
@@ -57854,8 +58379,8 @@
       "path": "crates/reinhardt-query/src/backend/postgres.rs",
       "symbol": "PostgresQueryBuilder::build_alter_table_with_mode",
       "kind": "sql-literal",
-      "line": 2282,
-      "fingerprint": "77b976d376313570280ad136e0a3b2f18a81346f47b5b734e9b6d45835f332a4",
+      "line": 2547,
+      "fingerprint": "1f9f2f2ab2b9b7609f5a9c8e0f8ad452c895f2cbfc24b8b4c14775f1d755f67a",
       "conditions": [],
       "test_only": false,
       "category": "schema",
@@ -57873,7 +58398,8 @@
       "evidence": [
         "crates/reinhardt-query/src/backend",
         "crates/reinhardt-query/tests",
-        "Renamed from build_alter_table_with_writer by the main forward merge (#6887); the PostgreSQL renderer can now separate ALTER TABLE actions into statements for CockroachDB batches and still only renders typed AST nodes."
+        "Renamed from build_alter_table_with_writer by the main forward merge (#6887); the PostgreSQL renderer can now separate ALTER TABLE actions into statements for CockroachDB batches and still only renders typed AST nodes.",
+        "Fingerprint refreshed for #6770: the enclosing function gained row security operation code; this candidate's SQL is unchanged."
       ]
     },
     {
@@ -57881,8 +58407,8 @@
       "path": "crates/reinhardt-query/src/backend/postgres.rs",
       "symbol": "PostgresQueryBuilder::build_alter_table_with_mode",
       "kind": "sql-literal",
-      "line": 2438,
-      "fingerprint": "4c8ff65d524c72e07f7c33613f15bfd8b3ff13eab4c0905aacff14f8a492dfb5",
+      "line": 2703,
+      "fingerprint": "023525a2f0db289698e1c91de5bd19ef22509be325b4755eeaea74d2f716b7ab",
       "conditions": [],
       "test_only": false,
       "category": "control",
@@ -57900,7 +58426,8 @@
       "evidence": [
         "crates/reinhardt-query/src/backend",
         "crates/reinhardt-query/tests",
-        "Renamed from build_alter_table_with_writer by the main forward merge (#6887); the PostgreSQL renderer can now separate ALTER TABLE actions into statements for CockroachDB batches and still only renders typed AST nodes."
+        "Renamed from build_alter_table_with_writer by the main forward merge (#6887); the PostgreSQL renderer can now separate ALTER TABLE actions into statements for CockroachDB batches and still only renders typed AST nodes.",
+        "Fingerprint refreshed for #6770: the enclosing function gained row security operation code; this candidate's SQL is unchanged."
       ]
     },
     {
@@ -57908,8 +58435,8 @@
       "path": "crates/reinhardt-query/src/backend/postgres.rs",
       "symbol": "PostgresQueryBuilder::build_alter_table_with_mode",
       "kind": "sql-literal",
-      "line": 2438,
-      "fingerprint": "d3236fcb41925ffce64f65f7be4daed289de04528ad9220dc5e157fa4ee8a2d6",
+      "line": 2703,
+      "fingerprint": "c05484ae162fc1c8576666970b94c8fab5b1911236a0f92dca346c7181fa9583",
       "conditions": [],
       "test_only": false,
       "category": "control",
@@ -57927,7 +58454,8 @@
       "evidence": [
         "crates/reinhardt-query/src/backend",
         "crates/reinhardt-query/tests",
-        "Renamed from build_alter_table_with_writer by the main forward merge (#6887); the PostgreSQL renderer can now separate ALTER TABLE actions into statements for CockroachDB batches and still only renders typed AST nodes."
+        "Renamed from build_alter_table_with_writer by the main forward merge (#6887); the PostgreSQL renderer can now separate ALTER TABLE actions into statements for CockroachDB batches and still only renders typed AST nodes.",
+        "Fingerprint refreshed for #6770: the enclosing function gained row security operation code; this candidate's SQL is unchanged."
       ]
     },
     {
@@ -57935,8 +58463,8 @@
       "path": "crates/reinhardt-query/src/backend/postgres.rs",
       "symbol": "PostgresQueryBuilder::build_alter_table_with_mode",
       "kind": "sql-literal",
-      "line": 2442,
-      "fingerprint": "054cdf854881915033d7353e2801321ef5593f8eba42564db38bfc88030c272e",
+      "line": 2707,
+      "fingerprint": "addbdb06bd4d12b5c51bd06f3647686f82e69c8b1d82973dcaeb4ad2e61e58d3",
       "conditions": [],
       "test_only": false,
       "category": "schema",
@@ -57954,7 +58482,8 @@
       "evidence": [
         "crates/reinhardt-query/src/backend",
         "crates/reinhardt-query/tests",
-        "Renamed from build_alter_table_with_writer by the main forward merge (#6887); the PostgreSQL renderer can now separate ALTER TABLE actions into statements for CockroachDB batches and still only renders typed AST nodes."
+        "Renamed from build_alter_table_with_writer by the main forward merge (#6887); the PostgreSQL renderer can now separate ALTER TABLE actions into statements for CockroachDB batches and still only renders typed AST nodes.",
+        "Fingerprint refreshed for #6770: the enclosing function gained row security operation code; this candidate's SQL is unchanged."
       ]
     },
     {
@@ -57962,8 +58491,8 @@
       "path": "crates/reinhardt-query/src/backend/postgres.rs",
       "symbol": "PostgresQueryBuilder::build_alter_table_with_mode",
       "kind": "sql-literal",
-      "line": 2444,
-      "fingerprint": "467029da9f9cc99a627ac36f2b87cf56fc4eb99b65f99c11b31cd613ac587ecc",
+      "line": 2709,
+      "fingerprint": "399f05a1207a71b254d08dde616ea8b5a978afd44921853eca2dad8b5e8e921e",
       "conditions": [],
       "test_only": false,
       "category": "schema",
@@ -57981,7 +58510,8 @@
       "evidence": [
         "crates/reinhardt-query/src/backend",
         "crates/reinhardt-query/tests",
-        "Renamed from build_alter_table_with_writer by the main forward merge (#6887); the PostgreSQL renderer can now separate ALTER TABLE actions into statements for CockroachDB batches and still only renders typed AST nodes."
+        "Renamed from build_alter_table_with_writer by the main forward merge (#6887); the PostgreSQL renderer can now separate ALTER TABLE actions into statements for CockroachDB batches and still only renders typed AST nodes.",
+        "Fingerprint refreshed for #6770: the enclosing function gained row security operation code; this candidate's SQL is unchanged."
       ]
     },
     {
@@ -57989,8 +58519,8 @@
       "path": "crates/reinhardt-query/src/backend/postgres.rs",
       "symbol": "PostgresQueryBuilder::build_alter_table_with_mode",
       "kind": "sql-literal",
-      "line": 2451,
-      "fingerprint": "569a1609482e193353ba5338b2f3525151d086124d7df7a0c71baba7483f7a47",
+      "line": 2716,
+      "fingerprint": "d0a5be9327cdef6b059bef462349a4389cba984a0a245071d4455a30b625738b",
       "conditions": [],
       "test_only": false,
       "category": "schema",
@@ -58008,7 +58538,8 @@
       "evidence": [
         "crates/reinhardt-query/src/backend",
         "crates/reinhardt-query/tests",
-        "Renamed from build_alter_table_with_writer by the main forward merge (#6887); the PostgreSQL renderer can now separate ALTER TABLE actions into statements for CockroachDB batches and still only renders typed AST nodes."
+        "Renamed from build_alter_table_with_writer by the main forward merge (#6887); the PostgreSQL renderer can now separate ALTER TABLE actions into statements for CockroachDB batches and still only renders typed AST nodes.",
+        "Fingerprint refreshed for #6770: the enclosing function gained row security operation code; this candidate's SQL is unchanged."
       ]
     },
     {
@@ -58016,8 +58547,8 @@
       "path": "crates/reinhardt-query/src/backend/postgres.rs",
       "symbol": "PostgresQueryBuilder::build_alter_table_with_mode",
       "kind": "sql-literal",
-      "line": 2336,
-      "fingerprint": "8e60f5965e4f99904f3b7d043817d2eb32c9742a126a680567ac5ca109df7c66",
+      "line": 2601,
+      "fingerprint": "fb5c6d49b8562af79e4f30e37941330ac2cf2f531af0cd4da5f067e8ea962432",
       "conditions": [],
       "test_only": false,
       "category": "schema",
@@ -58035,7 +58566,8 @@
       "evidence": [
         "crates/reinhardt-query/src/backend",
         "crates/reinhardt-query/tests",
-        "Renamed from build_alter_table_with_writer by the main forward merge (#6887); the PostgreSQL renderer can now separate ALTER TABLE actions into statements for CockroachDB batches and still only renders typed AST nodes."
+        "Renamed from build_alter_table_with_writer by the main forward merge (#6887); the PostgreSQL renderer can now separate ALTER TABLE actions into statements for CockroachDB batches and still only renders typed AST nodes.",
+        "Fingerprint refreshed for #6770: the enclosing function gained row security operation code; this candidate's SQL is unchanged."
       ]
     },
     {
@@ -58043,8 +58575,8 @@
       "path": "crates/reinhardt-query/src/backend/postgres.rs",
       "symbol": "PostgresQueryBuilder::build_alter_table_with_mode",
       "kind": "sql-literal",
-      "line": 2368,
-      "fingerprint": "054cdf854881915033d7353e2801321ef5593f8eba42564db38bfc88030c272e",
+      "line": 2633,
+      "fingerprint": "addbdb06bd4d12b5c51bd06f3647686f82e69c8b1d82973dcaeb4ad2e61e58d3",
       "conditions": [],
       "test_only": false,
       "category": "schema",
@@ -58062,7 +58594,8 @@
       "evidence": [
         "crates/reinhardt-query/src/backend",
         "crates/reinhardt-query/tests",
-        "Renamed from build_alter_table_with_writer by the main forward merge (#6887); the PostgreSQL renderer can now separate ALTER TABLE actions into statements for CockroachDB batches and still only renders typed AST nodes."
+        "Renamed from build_alter_table_with_writer by the main forward merge (#6887); the PostgreSQL renderer can now separate ALTER TABLE actions into statements for CockroachDB batches and still only renders typed AST nodes.",
+        "Fingerprint refreshed for #6770: the enclosing function gained row security operation code; this candidate's SQL is unchanged."
       ]
     },
     {
@@ -58070,8 +58603,8 @@
       "path": "crates/reinhardt-query/src/backend/postgres.rs",
       "symbol": "PostgresQueryBuilder::build_alter_table_with_mode",
       "kind": "sql-literal",
-      "line": 2386,
-      "fingerprint": "dc9fb2176067c37ce5bd8afa825d304eefa8c44fc266f3af6e0ca2083bc27ca8",
+      "line": 2651,
+      "fingerprint": "3893a5d728f2f875f100783fb353da29867d5364333092678097b5e4e735434f",
       "conditions": [],
       "test_only": false,
       "category": "control",
@@ -58089,7 +58622,8 @@
       "evidence": [
         "crates/reinhardt-query/src/backend",
         "crates/reinhardt-query/tests",
-        "Renamed from build_alter_table_with_writer by the main forward merge (#6887); the PostgreSQL renderer can now separate ALTER TABLE actions into statements for CockroachDB batches and still only renders typed AST nodes."
+        "Renamed from build_alter_table_with_writer by the main forward merge (#6887); the PostgreSQL renderer can now separate ALTER TABLE actions into statements for CockroachDB batches and still only renders typed AST nodes.",
+        "Fingerprint refreshed for #6770: the enclosing function gained row security operation code; this candidate's SQL is unchanged."
       ]
     },
     {
@@ -58097,8 +58631,8 @@
       "path": "crates/reinhardt-query/src/backend/postgres.rs",
       "symbol": "PostgresQueryBuilder::build_alter_table_with_mode",
       "kind": "sql-literal",
-      "line": 2388,
-      "fingerprint": "f7598ceb9810a5920885fb9a501c24dcb49a3b219ba2cf4574a7e0810f772970",
+      "line": 2653,
+      "fingerprint": "2a0f0b0c3e2d821fe32dfe05fc5f5cd8cc78fe92a224bd906bbc8c77cfec9893",
       "conditions": [],
       "test_only": false,
       "category": "schema",
@@ -58116,7 +58650,8 @@
       "evidence": [
         "crates/reinhardt-query/src/backend",
         "crates/reinhardt-query/tests",
-        "Renamed from build_alter_table_with_writer by the main forward merge (#6887); the PostgreSQL renderer can now separate ALTER TABLE actions into statements for CockroachDB batches and still only renders typed AST nodes."
+        "Renamed from build_alter_table_with_writer by the main forward merge (#6887); the PostgreSQL renderer can now separate ALTER TABLE actions into statements for CockroachDB batches and still only renders typed AST nodes.",
+        "Fingerprint refreshed for #6770: the enclosing function gained row security operation code; this candidate's SQL is unchanged."
       ]
     },
     {
@@ -58124,8 +58659,8 @@
       "path": "crates/reinhardt-query/src/backend/postgres.rs",
       "symbol": "PostgresQueryBuilder::build_alter_table_with_mode",
       "kind": "sql-literal",
-      "line": 2395,
-      "fingerprint": "adf71e5ddb18192aca10afa7945d6f7301545e77c9dad085a660700b5e6ba37e",
+      "line": 2660,
+      "fingerprint": "ba90767bd128935de54afdba56d0f005b0b5d779250e21633f5f3a1a959deeb1",
       "conditions": [],
       "test_only": false,
       "category": "control",
@@ -58143,7 +58678,8 @@
       "evidence": [
         "crates/reinhardt-query/src/backend",
         "crates/reinhardt-query/tests",
-        "Renamed from build_alter_table_with_writer by the main forward merge (#6887); the PostgreSQL renderer can now separate ALTER TABLE actions into statements for CockroachDB batches and still only renders typed AST nodes."
+        "Renamed from build_alter_table_with_writer by the main forward merge (#6887); the PostgreSQL renderer can now separate ALTER TABLE actions into statements for CockroachDB batches and still only renders typed AST nodes.",
+        "Fingerprint refreshed for #6770: the enclosing function gained row security operation code; this candidate's SQL is unchanged."
       ]
     },
     {
@@ -58151,8 +58687,8 @@
       "path": "crates/reinhardt-query/src/backend/postgres.rs",
       "symbol": "PostgresQueryBuilder::build_alter_table_with_mode",
       "kind": "sql-literal",
-      "line": 2400,
-      "fingerprint": "054cdf854881915033d7353e2801321ef5593f8eba42564db38bfc88030c272e",
+      "line": 2665,
+      "fingerprint": "addbdb06bd4d12b5c51bd06f3647686f82e69c8b1d82973dcaeb4ad2e61e58d3",
       "conditions": [],
       "test_only": false,
       "category": "schema",
@@ -58170,7 +58706,8 @@
       "evidence": [
         "crates/reinhardt-query/src/backend",
         "crates/reinhardt-query/tests",
-        "Renamed from build_alter_table_with_writer by the main forward merge (#6887); the PostgreSQL renderer can now separate ALTER TABLE actions into statements for CockroachDB batches and still only renders typed AST nodes."
+        "Renamed from build_alter_table_with_writer by the main forward merge (#6887); the PostgreSQL renderer can now separate ALTER TABLE actions into statements for CockroachDB batches and still only renders typed AST nodes.",
+        "Fingerprint refreshed for #6770: the enclosing function gained row security operation code; this candidate's SQL is unchanged."
       ]
     },
     {
@@ -58178,8 +58715,8 @@
       "path": "crates/reinhardt-query/src/backend/postgres.rs",
       "symbol": "PostgresQueryBuilder::build_alter_table_with_mode",
       "kind": "sql-literal",
-      "line": 2410,
-      "fingerprint": "054cdf854881915033d7353e2801321ef5593f8eba42564db38bfc88030c272e",
+      "line": 2675,
+      "fingerprint": "addbdb06bd4d12b5c51bd06f3647686f82e69c8b1d82973dcaeb4ad2e61e58d3",
       "conditions": [],
       "test_only": false,
       "category": "schema",
@@ -58197,7 +58734,8 @@
       "evidence": [
         "crates/reinhardt-query/src/backend",
         "crates/reinhardt-query/tests",
-        "Renamed from build_alter_table_with_writer by the main forward merge (#6887); the PostgreSQL renderer can now separate ALTER TABLE actions into statements for CockroachDB batches and still only renders typed AST nodes."
+        "Renamed from build_alter_table_with_writer by the main forward merge (#6887); the PostgreSQL renderer can now separate ALTER TABLE actions into statements for CockroachDB batches and still only renders typed AST nodes.",
+        "Fingerprint refreshed for #6770: the enclosing function gained row security operation code; this candidate's SQL is unchanged."
       ]
     },
     {
@@ -58205,8 +58743,8 @@
       "path": "crates/reinhardt-query/src/backend/postgres.rs",
       "symbol": "PostgresQueryBuilder::build_alter_table_with_mode",
       "kind": "sql-literal",
-      "line": 2412,
-      "fingerprint": "4440d061fe9f7784e1dd9d3d4f2b6951b478c149a8abfa369a2a4d32dee07fe6",
+      "line": 2677,
+      "fingerprint": "755f8d1da4e27f8cf71784a1dd0fb4e480a06f71111adf61631cbb27cffbd722",
       "conditions": [],
       "test_only": false,
       "category": "control",
@@ -58224,7 +58762,8 @@
       "evidence": [
         "crates/reinhardt-query/src/backend",
         "crates/reinhardt-query/tests",
-        "Renamed from build_alter_table_with_writer by the main forward merge (#6887); the PostgreSQL renderer can now separate ALTER TABLE actions into statements for CockroachDB batches and still only renders typed AST nodes."
+        "Renamed from build_alter_table_with_writer by the main forward merge (#6887); the PostgreSQL renderer can now separate ALTER TABLE actions into statements for CockroachDB batches and still only renders typed AST nodes.",
+        "Fingerprint refreshed for #6770: the enclosing function gained row security operation code; this candidate's SQL is unchanged."
       ]
     },
     {
@@ -58375,6 +58914,32 @@
       ],
       "evidence": [
         "Reviewed reinhardt-query dependency/renderer boundary; query unit and executable rustdoc coverage."
+      ]
+    },
+    {
+      "id": "crates/reinhardt-query/src/backend/postgres.rs::PostgresQueryBuilder::build_create_policy_with_writer::sql-literal#1",
+      "path": "crates/reinhardt-query/src/backend/postgres.rs",
+      "symbol": "PostgresQueryBuilder::build_create_policy_with_writer",
+      "kind": "sql-literal",
+      "line": 2794,
+      "fingerprint": "50371528c51aa4d170bc72cfd548a70adc52008d4eeafd268b002c9b6bad7f47",
+      "conditions": [],
+      "test_only": false,
+      "category": "schema",
+      "ownership": "renderer",
+      "status": "excluded",
+      "operation": "not-executed",
+      "representation": "not-executed",
+      "feature_reachability": [
+        "native and wasm; query feature selections"
+      ],
+      "rationale": "Executor-independent query rendering and caller-requested raw/inlined SQL capabilities; no runtime database execution.",
+      "backends": [
+        "renderer-selected"
+      ],
+      "evidence": [
+        "Reviewed reinhardt-query dependency/renderer boundary; query unit and executable rustdoc coverage.",
+        "Classified for #6770 with the reviewed entries of the same component: the candidate is a SQL keyword label or rendered fragment of the same kind, reviewed in the enclosing source."
       ]
     },
     {
@@ -58550,6 +59115,32 @@
       ],
       "evidence": [
         "Reviewed reinhardt-query dependency/renderer boundary; query unit and executable rustdoc coverage."
+      ]
+    },
+    {
+      "id": "crates/reinhardt-query/src/backend/postgres.rs::PostgresQueryBuilder::build_drop_policy_with_writer::sql-literal#1",
+      "path": "crates/reinhardt-query/src/backend/postgres.rs",
+      "symbol": "PostgresQueryBuilder::build_drop_policy_with_writer",
+      "kind": "sql-literal",
+      "line": 2834,
+      "fingerprint": "fb87bf24303466744a4ae6430a80f8e260623f84f30ac08b98e1bb6e348edefb",
+      "conditions": [],
+      "test_only": false,
+      "category": "schema",
+      "ownership": "renderer",
+      "status": "excluded",
+      "operation": "not-executed",
+      "representation": "not-executed",
+      "feature_reachability": [
+        "native and wasm; query feature selections"
+      ],
+      "rationale": "Executor-independent query rendering and caller-requested raw/inlined SQL capabilities; no runtime database execution.",
+      "backends": [
+        "renderer-selected"
+      ],
+      "evidence": [
+        "Reviewed reinhardt-query dependency/renderer boundary; query unit and executable rustdoc coverage.",
+        "Classified for #6770 with the reviewed entries of the same component: the candidate is a SQL keyword label or rendered fragment of the same kind, reviewed in the enclosing source."
       ]
     },
     {
@@ -58754,12 +59345,38 @@
       ]
     },
     {
+      "id": "crates/reinhardt-query/src/backend/postgres.rs::PostgresQueryBuilder::write_policy_body::sql-literal#1",
+      "path": "crates/reinhardt-query/src/backend/postgres.rs",
+      "symbol": "PostgresQueryBuilder::write_policy_body",
+      "kind": "sql-literal",
+      "line": 2784,
+      "fingerprint": "97ad39d9d25cf096685b73a279b666911d3a7e77ed4fa0fb8f59a84b04a6b789",
+      "conditions": [],
+      "test_only": false,
+      "category": "dml",
+      "ownership": "renderer",
+      "status": "excluded",
+      "operation": "not-executed",
+      "representation": "not-executed",
+      "feature_reachability": [
+        "native and wasm; query feature selections"
+      ],
+      "rationale": "Executor-independent query rendering and caller-requested raw/inlined SQL capabilities; no runtime database execution.",
+      "backends": [
+        "renderer-selected"
+      ],
+      "evidence": [
+        "Reviewed reinhardt-query dependency/renderer boundary; query unit and executable rustdoc coverage.",
+        "Classified for #6770 with the reviewed entries of the same component: the candidate is a SQL keyword label or rendered fragment of the same kind, reviewed in the enclosing source."
+      ]
+    },
+    {
       "id": "crates/reinhardt-query/src/backend/sqlite.rs::SqliteQueryBuilder as QueryBuilder::build_alter_table::sql-literal#1",
       "path": "crates/reinhardt-query/src/backend/sqlite.rs",
       "symbol": "SqliteQueryBuilder as QueryBuilder::build_alter_table",
       "kind": "sql-literal",
-      "line": 1497,
-      "fingerprint": "e9b632e9775dad321c7ad1b9e3431673516af12e70cd449e2be61381f684e981",
+      "line": 1850,
+      "fingerprint": "aaba8514b102b4d65953537572f22a15e825274b8057bf50c3a8f4733e917b0b",
       "conditions": [],
       "test_only": false,
       "category": "schema",
@@ -58776,7 +59393,8 @@
       ],
       "evidence": [
         "Reviewed reinhardt-query dependency/renderer boundary; query unit and executable rustdoc coverage.",
-        "Re-reviewed after the main forward merge (#6887): NOT NULL is rendered only for `not_null == Some(true)`; rendering stays executor-independent."
+        "Re-reviewed after the main forward merge (#6887): NOT NULL is rendered only for `not_null == Some(true)`; rendering stays executor-independent.",
+        "Fingerprint refreshed for #6770: the enclosing function gained row security operation code; this candidate's SQL is unchanged."
       ]
     },
     {
@@ -58784,8 +59402,8 @@
       "path": "crates/reinhardt-query/src/backend/sqlite.rs",
       "symbol": "SqliteQueryBuilder as QueryBuilder::build_alter_table",
       "kind": "sql-literal",
-      "line": 1539,
-      "fingerprint": "9b73a44f68da4c4d0472324c0ee5049473d9181492cbbe1ca1d298c4501e5f30",
+      "line": 1892,
+      "fingerprint": "4525e76b7c7ca75120c18ddbf0e72cc2b0bec5727f3ae1c906313c56d8ee7cba",
       "conditions": [],
       "test_only": false,
       "category": "schema",
@@ -58802,7 +59420,8 @@
       ],
       "evidence": [
         "Reviewed reinhardt-query dependency/renderer boundary; query unit and executable rustdoc coverage.",
-        "Re-reviewed after the main forward merge (#6887): NOT NULL is rendered only for `not_null == Some(true)`; rendering stays executor-independent."
+        "Re-reviewed after the main forward merge (#6887): NOT NULL is rendered only for `not_null == Some(true)`; rendering stays executor-independent.",
+        "Fingerprint refreshed for #6770: the enclosing function gained row security operation code; this candidate's SQL is unchanged."
       ]
     },
     {
@@ -60283,6 +60902,136 @@
       ],
       "evidence": [
         "Reviewed reinhardt-query dependency/renderer boundary; query unit and executable rustdoc coverage."
+      ]
+    },
+    {
+      "id": "crates/reinhardt-query/src/query/policy.rs::AlterPolicyStatement::validate::sql-literal#1",
+      "path": "crates/reinhardt-query/src/query/policy.rs",
+      "symbol": "AlterPolicyStatement::validate",
+      "kind": "sql-literal",
+      "line": 344,
+      "fingerprint": "6f9cf0ef3b513bac2c9415b7cc725f97099c55364e0059799f24a3b7d0b868af",
+      "conditions": [],
+      "test_only": false,
+      "category": "schema",
+      "ownership": "renderer",
+      "status": "excluded",
+      "operation": "not-executed",
+      "representation": "not-executed",
+      "feature_reachability": [
+        "native and wasm; query feature selections"
+      ],
+      "rationale": "Executor-independent query rendering and caller-requested raw/inlined SQL capabilities; no runtime database execution.",
+      "backends": [
+        "renderer-selected"
+      ],
+      "evidence": [
+        "Reviewed reinhardt-query dependency/renderer boundary; query unit and executable rustdoc coverage.",
+        "Classified for #6770 with the reviewed entries of the same component: the candidate is a SQL keyword label or rendered fragment of the same kind, reviewed in the enclosing source."
+      ]
+    },
+    {
+      "id": "crates/reinhardt-query/src/query/policy.rs::PolicyCommand::as_sql::sql-literal#1",
+      "path": "crates/reinhardt-query/src/query/policy.rs",
+      "symbol": "PolicyCommand::as_sql",
+      "kind": "sql-literal",
+      "line": 66,
+      "fingerprint": "322dd45be219eea4738a3fbca4c607d84c89549c7d3b2279746640c743649afd",
+      "conditions": [],
+      "test_only": false,
+      "category": "dml",
+      "ownership": "renderer",
+      "status": "excluded",
+      "operation": "not-executed",
+      "representation": "not-executed",
+      "feature_reachability": [
+        "native and wasm; query feature selections"
+      ],
+      "rationale": "Executor-independent query rendering and caller-requested raw/inlined SQL capabilities; no runtime database execution.",
+      "backends": [
+        "renderer-selected"
+      ],
+      "evidence": [
+        "Reviewed reinhardt-query dependency/renderer boundary; query unit and executable rustdoc coverage.",
+        "Classified for #6770 with the reviewed entries of the same component: the candidate is a SQL keyword label or rendered fragment of the same kind, reviewed in the enclosing source."
+      ]
+    },
+    {
+      "id": "crates/reinhardt-query/src/query/policy.rs::PolicyCommand::as_sql::sql-literal#2",
+      "path": "crates/reinhardt-query/src/query/policy.rs",
+      "symbol": "PolicyCommand::as_sql",
+      "kind": "sql-literal",
+      "line": 67,
+      "fingerprint": "d0736518561dade5ac00b38960f32b1cd68c532cce644aa5c79b1f298566dce8",
+      "conditions": [],
+      "test_only": false,
+      "category": "dml",
+      "ownership": "renderer",
+      "status": "excluded",
+      "operation": "not-executed",
+      "representation": "not-executed",
+      "feature_reachability": [
+        "native and wasm; query feature selections"
+      ],
+      "rationale": "Executor-independent query rendering and caller-requested raw/inlined SQL capabilities; no runtime database execution.",
+      "backends": [
+        "renderer-selected"
+      ],
+      "evidence": [
+        "Reviewed reinhardt-query dependency/renderer boundary; query unit and executable rustdoc coverage.",
+        "Classified for #6770 with the reviewed entries of the same component: the candidate is a SQL keyword label or rendered fragment of the same kind, reviewed in the enclosing source."
+      ]
+    },
+    {
+      "id": "crates/reinhardt-query/src/query/policy.rs::PolicyCommand::as_sql::sql-literal#3",
+      "path": "crates/reinhardt-query/src/query/policy.rs",
+      "symbol": "PolicyCommand::as_sql",
+      "kind": "sql-literal",
+      "line": 68,
+      "fingerprint": "860a7c34c8339c978f9a483c3b4c084fd44719a3e4d52fdb828a39337ffc70c2",
+      "conditions": [],
+      "test_only": false,
+      "category": "dml",
+      "ownership": "renderer",
+      "status": "excluded",
+      "operation": "not-executed",
+      "representation": "not-executed",
+      "feature_reachability": [
+        "native and wasm; query feature selections"
+      ],
+      "rationale": "Executor-independent query rendering and caller-requested raw/inlined SQL capabilities; no runtime database execution.",
+      "backends": [
+        "renderer-selected"
+      ],
+      "evidence": [
+        "Reviewed reinhardt-query dependency/renderer boundary; query unit and executable rustdoc coverage.",
+        "Classified for #6770 with the reviewed entries of the same component: the candidate is a SQL keyword label or rendered fragment of the same kind, reviewed in the enclosing source."
+      ]
+    },
+    {
+      "id": "crates/reinhardt-query/src/query/policy.rs::PolicyCommand::as_sql::sql-literal#4",
+      "path": "crates/reinhardt-query/src/query/policy.rs",
+      "symbol": "PolicyCommand::as_sql",
+      "kind": "sql-literal",
+      "line": 69,
+      "fingerprint": "087767d1a638551a73a72819da97979fa7340c9b94b8fb86fcd225a1f5e20561",
+      "conditions": [],
+      "test_only": false,
+      "category": "dml",
+      "ownership": "renderer",
+      "status": "excluded",
+      "operation": "not-executed",
+      "representation": "not-executed",
+      "feature_reachability": [
+        "native and wasm; query feature selections"
+      ],
+      "rationale": "Executor-independent query rendering and caller-requested raw/inlined SQL capabilities; no runtime database execution.",
+      "backends": [
+        "renderer-selected"
+      ],
+      "evidence": [
+        "Reviewed reinhardt-query dependency/renderer boundary; query unit and executable rustdoc coverage.",
+        "Classified for #6770 with the reviewed entries of the same component: the candidate is a SQL keyword label or rendered fragment of the same kind, reviewed in the enclosing source."
       ]
     },
     {
