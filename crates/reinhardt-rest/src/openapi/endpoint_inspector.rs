@@ -145,6 +145,7 @@ impl EndpointInspector {
 		let Some(RequestBodyDocs {
 			content_type,
 			schema,
+			..
 		}) = endpoint.docs.and_then(|docs| docs.request_body)
 		else {
 			return (None, None);
@@ -367,33 +368,24 @@ mod tests {
 
 	struct Undocumented;
 
-	static FIRST_DOCS: EndpointDocs = EndpointDocs {
-		request_body: Some(RequestBodyDocs {
-			content_type: "application/json",
-			schema: Some(crate::__reinhardt_endpoint_schema!(first::Payload)),
-		}),
-	};
+	static FIRST_DOCS: EndpointDocs = EndpointDocs::EMPTY.with_request_body(RequestBodyDocs::new(
+		"application/json",
+		Some(crate::__reinhardt_endpoint_schema!(first::Payload)),
+	));
 
-	static SECOND_DOCS: EndpointDocs = EndpointDocs {
-		request_body: Some(RequestBodyDocs {
-			content_type: "application/json",
-			schema: Some(crate::__reinhardt_endpoint_schema!(second::Payload)),
-		}),
-	};
+	static SECOND_DOCS: EndpointDocs = EndpointDocs::EMPTY.with_request_body(RequestBodyDocs::new(
+		"application/json",
+		Some(crate::__reinhardt_endpoint_schema!(second::Payload)),
+	));
 
-	static UNDOCUMENTED_DOCS: EndpointDocs = EndpointDocs {
-		request_body: Some(RequestBodyDocs {
-			content_type: "application/x-www-form-urlencoded",
-			schema: Some(crate::__reinhardt_endpoint_schema!(Vec<Undocumented>)),
-		}),
-	};
+	static UNDOCUMENTED_DOCS: EndpointDocs =
+		EndpointDocs::EMPTY.with_request_body(RequestBodyDocs::new(
+			"application/x-www-form-urlencoded",
+			Some(crate::__reinhardt_endpoint_schema!(Vec<Undocumented>)),
+		));
 
-	static MULTIPART_DOCS: EndpointDocs = EndpointDocs {
-		request_body: Some(RequestBodyDocs {
-			content_type: "multipart/form-data",
-			schema: None,
-		}),
-	};
+	static MULTIPART_DOCS: EndpointDocs =
+		EndpointDocs::EMPTY.with_request_body(RequestBodyDocs::new("multipart/form-data", None));
 
 	fn endpoint(
 		method: &str,

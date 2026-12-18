@@ -327,20 +327,18 @@ fn endpoint_docs_method(
 				None => quote! { ::core::option::Option::None },
 			};
 			quote! {
-				::core::option::Option::Some(#core_crate::endpoint::RequestBodyDocs {
-					content_type: #content_type,
-					schema: #schema,
-				})
+				.with_request_body(#core_crate::endpoint::RequestBodyDocs::new(#content_type, #schema))
 			}
 		}
-		None => quote! { ::core::option::Option::None },
+		None => quote! {},
 	};
 
+	// `EndpointDocs` is `#[non_exhaustive]`; the `const` builders keep the
+	// generated code compiling when it gains fields.
 	quote! {
 		fn docs() -> &'static #core_crate::endpoint::EndpointDocs {
-			static DOCS: #core_crate::endpoint::EndpointDocs = #core_crate::endpoint::EndpointDocs {
-				request_body: #request_body,
-			};
+			static DOCS: #core_crate::endpoint::EndpointDocs =
+				#core_crate::endpoint::EndpointDocs::EMPTY #request_body;
 			&DOCS
 		}
 	}

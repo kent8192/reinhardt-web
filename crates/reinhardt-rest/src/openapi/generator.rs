@@ -701,12 +701,11 @@ mod tests {
 
 		struct Undocumented;
 
-		static UNDOCUMENTED_BODY: EndpointDocs = EndpointDocs {
-			request_body: Some(RequestBodyDocs {
-				content_type: "application/json",
-				schema: Some(crate::__reinhardt_endpoint_schema!(Undocumented)),
-			}),
-		};
+		static UNDOCUMENTED_BODY: EndpointDocs =
+			EndpointDocs::EMPTY.with_request_body(RequestBodyDocs::new(
+				"application/json",
+				Some(crate::__reinhardt_endpoint_schema!(Undocumented)),
+			));
 
 		fn endpoint(
 			method: &str,

@@ -20,25 +20,22 @@ use std::fmt;
 /// Documentation declared or derived for one documented operation.
 ///
 /// HTTP method macros generate a `static` value of this type for each
-/// handler. Construct values outside the macros with struct update syntax
-/// from [`EndpointDocs::EMPTY`] so that new fields do not break them:
+/// handler. Build values with the `const` builder methods, starting from
+/// [`EndpointDocs::EMPTY`]; the type is `#[non_exhaustive]` so that new
+/// documentation fields are not breaking changes:
 ///
 /// ```rust
 /// use reinhardt_core::endpoint::{EndpointDocs, RequestBodyDocs};
 ///
-/// static DOCS: EndpointDocs = EndpointDocs {
-///     request_body: Some(RequestBodyDocs {
-///         content_type: "multipart/form-data",
-///         schema: None,
-///     }),
-///     ..EndpointDocs::EMPTY
-/// };
+/// static DOCS: EndpointDocs =
+///     EndpointDocs::EMPTY.with_request_body(RequestBodyDocs::new("multipart/form-data", None));
 ///
 /// assert_eq!(
 ///     DOCS.request_body.as_ref().map(|body| body.content_type),
 ///     Some("multipart/form-data"),
 /// );
 /// ```
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug)]
 pub struct EndpointDocs {
 	/// The request body the handler extracts, if any.
@@ -48,6 +45,12 @@ pub struct EndpointDocs {
 impl EndpointDocs {
 	/// Documentation with no declared or derived values.
 	pub const EMPTY: Self = Self { request_body: None };
+
+	/// Set the request body.
+	pub const fn with_request_body(mut self, request_body: RequestBodyDocs) -> Self {
+		self.request_body = Some(request_body);
+		self
+	}
 }
 
 impl Default for EndpointDocs {
@@ -57,6 +60,7 @@ impl Default for EndpointDocs {
 }
 
 /// The request body of a documented operation.
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug)]
 pub struct RequestBodyDocs {
 	/// Media type of the body, such as `application/json`.
@@ -68,6 +72,16 @@ pub struct RequestBodyDocs {
 	/// [`TypeSchema`] whose schema is unavailable means the payload type
 	/// does not implement the OpenAPI schema trait.
 	pub schema: Option<TypeSchema>,
+}
+
+impl RequestBodyDocs {
+	/// Create request body documentation.
+	pub const fn new(content_type: &'static str, schema: Option<TypeSchema>) -> Self {
+		Self {
+			content_type,
+			schema,
+		}
+	}
 }
 
 /// A lazily produced schema for one Rust type.
