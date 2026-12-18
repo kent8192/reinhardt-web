@@ -722,13 +722,13 @@ impl DatabaseConnection {
 	async fn begin_atomic(&self) -> Result<AtomicTransaction> {
 		let owner = self.resolve()?;
 		let executor = owner.begin().await?;
-		Ok(AtomicTransaction::new(executor))
+		Ok(AtomicTransaction::new(executor).on_database(owner.atomic_scope_database()))
 	}
 
 	async fn begin_atomic_write(&self) -> Result<AtomicTransaction> {
 		let owner = self.resolve()?;
 		let executor = owner.begin_write().await?;
-		Ok(AtomicTransaction::new_write(executor))
+		Ok(AtomicTransaction::new_write(executor).on_database(owner.atomic_scope_database()))
 	}
 
 	async fn begin_atomic_with_isolation(
@@ -739,13 +739,24 @@ impl DatabaseConnection {
 		let executor = owner
 			.begin_with_isolation(level.to_backends_level())
 			.await?;
-		Ok(AtomicTransaction::new(executor))
+		Ok(AtomicTransaction::new(executor).on_database(owner.atomic_scope_database()))
 	}
 
 	/// Runs a closure inside one dedicated transaction connection.
 	///
 	/// Successful callbacks commit the transaction. Callback errors roll it back,
 	/// while a rollback failure takes precedence over the callback error.
+	///
+	/// The closure is an atomic scope. Work that should join the transaction
+	/// must go through the transaction it receives, for example the
+	/// `*_with_conn(transaction, ..)` forms. Work in the same task that reaches
+	/// this database through the pool instead, such as `Manager::create` or a
+	/// handle captured before this call, is a transaction escape: it is not
+	/// rolled back with the transaction and can wait on the transaction's own
+	/// locks. Escapes are handled by the process-wide
+	/// [`TransactionEscapePolicy`](crate::backends::TransactionEscapePolicy),
+	/// which logs them by default; wrap deliberate out-of-transaction work in
+	/// [`independent`](crate::backends::independent).
 	pub async fn atomic<F, T, E>(&self, f: F) -> std::result::Result<T, E>
 	where
 		F: for<'txn> std::ops::AsyncFnOnce(
