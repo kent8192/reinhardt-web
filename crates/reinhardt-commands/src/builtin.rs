@@ -199,9 +199,8 @@ impl BaseCommand for MigrateCommand {
 				.iter()
 				.any(reinhardt_db::migrations::Migration::contains_run_rust)
 			{
-				let recorder = reinhardt_db::migrations::DatabaseMigrationRecorder::new(
-					connection.clone(),
-				);
+				let recorder =
+					reinhardt_db::migrations::DatabaseMigrationRecorder::new(connection.clone());
 				let applied = probe_applied_migrations(&connection, &recorder).await?;
 				for warning in unexecuted_run_rust_warnings(&all_migrations, &applied) {
 					ctx.warning(&warning);
@@ -1349,7 +1348,9 @@ pub(crate) async fn execute_makemigrations_with_state(
 
 			// Special operations
 			Operation::RunSQL { .. } => "Execute custom SQL".to_string(),
-			Operation::RunRust { .. } => "Execute custom Rust code".to_string(),
+			// RunRust is deprecated but stays handled until its removal in 0.4.0.
+			#[allow(deprecated)]
+			Operation::RunRust { .. } => "Run Rust code (unsupported: never executes)".to_string(),
 
 			// Other operations
 			_ => format!("{:?}", operation),
@@ -5065,6 +5066,7 @@ mod tests {
 
 	#[test]
 	#[cfg(feature = "migrations")]
+	#[allow(deprecated)] // Exercises the deprecated RunRust variant on purpose.
 	fn unexecuted_run_rust_warnings_cover_only_applied_run_rust_migrations() {
 		use reinhardt_db::migrations::{Migration, Operation, recorder::MigrationRecord};
 

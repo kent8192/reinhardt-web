@@ -128,6 +128,8 @@ pub use plan::{MigrationPlan, TransactionMode};
 pub use auto_migration::{
 	AutoMigrationError, AutoMigrationGenerator, AutoMigrationResult, ValidationResult,
 };
+// Keeps the deprecated RunCode importable until its removal in 0.4.0.
+#[allow(deprecated)]
 pub use operations::{
 	AddField, AlterField, CreateCollation, CreateExtension, CreateModel, DeleteModel,
 	DropExtension, FieldDefinition, MoveModel, RemoveField, RenameField, RenameModel, RunCode,

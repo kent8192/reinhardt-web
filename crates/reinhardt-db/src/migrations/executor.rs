@@ -505,7 +505,10 @@ impl DatabaseMigrationExecutor {
 		let project_state = super::ProjectState::default();
 
 		for operation in migration.operations.iter().rev() {
-			if matches!(operation, Operation::RunRust { .. }) {
+			// Detects the deprecated RunRust to skip it as an unexecuted operation.
+			#[allow(deprecated)]
+			let unexecuted = matches!(operation, Operation::RunRust { .. });
+			if unexecuted {
 				tracing::warn!(
 					"Migration '{}' contains RunRust, an unexecuted operation: its code never ran, \
 					 so there is nothing to reverse",

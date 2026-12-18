@@ -226,6 +226,8 @@ impl Migration {
 	/// Migration files are parsed, not compiled, so `RunRust` code never runs.
 	/// Hidden because it exists only until `RunRust` is removed (#6964).
 	#[doc(hidden)]
+	// Detects the deprecated RunRust in order to reject it.
+	#[allow(deprecated)]
 	pub fn contains_run_rust(&self) -> bool {
 		self.operations
 			.iter()
