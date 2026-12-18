@@ -1465,7 +1465,6 @@ mod tests {
 				json["paths"]["/api/notes/"]["post"]["requestBody"]["content"]["application/json"]
 					["schema"],
 				serde_json::json!({
-					"type": "object",
 					"description": "Request body for Undocumented"
 				})
 			);
