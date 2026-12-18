@@ -131,22 +131,6 @@ async fn sanity_metrics_default_config() {
 	assert_eq!(response.status.as_u16(), 200);
 }
 
-/// Tests that RequestIdConfig::default creates valid config.
-#[tokio::test]
-async fn sanity_request_id_default_config() {
-	use reinhardt_middleware::request_id::{RequestIdConfig, RequestIdMiddleware};
-
-	let config = RequestIdConfig::default();
-	let middleware = Arc::new(RequestIdMiddleware::new(config));
-	let handler = Arc::new(ConfigurableTestHandler::always_success());
-
-	let request = create_test_request("GET", "/");
-	let response = middleware.process(request, handler).await.unwrap();
-
-	assert_eq!(response.status.as_u16(), 200);
-	assert!(response.headers.contains_key("x-request-id"));
-}
-
 /// Tests that TracingConfig::default creates valid config.
 #[tokio::test]
 async fn sanity_tracing_default_config() {
@@ -385,9 +369,9 @@ async fn sanity_middleware_thread_safe() {
 /// Tests concurrent access to middleware.
 #[tokio::test]
 async fn sanity_middleware_concurrent_access() {
-	use reinhardt_middleware::request_id::{RequestIdConfig, RequestIdMiddleware};
+	use reinhardt_middleware::metrics::{MetricsConfig, MetricsMiddleware};
 
-	let middleware = Arc::new(RequestIdMiddleware::new(RequestIdConfig::default()));
+	let middleware = Arc::new(MetricsMiddleware::new(MetricsConfig::default()));
 	let handler = Arc::new(ConfigurableTestHandler::always_success());
 
 	let mut handles = vec![];
@@ -404,7 +388,6 @@ async fn sanity_middleware_concurrent_access() {
 	for handle in handles {
 		let response = handle.await.unwrap();
 		assert_eq!(response.status.as_u16(), 200);
-		assert!(response.headers.contains_key("x-request-id"));
 	}
 }
 

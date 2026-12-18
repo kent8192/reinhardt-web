@@ -12,7 +12,7 @@
 //! - Security headers stack (CSP + XFrame + CORS)
 //! - Login throttling (RateLimit + Logging)
 //! - Content delivery with compression (GZip + Brotli + ETag)
-//! - Request tracing workflow (RequestId + Tracing + Metrics)
+//! - Request tracing workflow (Tracing + Metrics)
 
 // The deprecated `CorsConfig` is exercised here during the compatibility window.
 #![allow(deprecated)]
@@ -527,46 +527,16 @@ async fn use_case_brotli_compression() {
 /// Scenario: Track request through multiple services
 ///
 /// Flow:
-/// 1. RequestId generates unique ID
-/// 2. Tracing propagates context
-/// 3. Metrics records timing
+/// 1. Tracing propagates context
+/// 2. Metrics records timing
 #[tokio::test]
 async fn use_case_request_tracing_workflow() {
 	use reinhardt_middleware::metrics::{MetricsConfig, MetricsMiddleware};
-	use reinhardt_middleware::request_id::{RequestIdConfig, RequestIdMiddleware};
 	use reinhardt_middleware::tracing::TracingMiddleware;
 
 	let handler = Arc::new(ConfigurableTestHandler::always_success());
 
-	// Step 1: Generate request ID
-	let request_id = Arc::new(RequestIdMiddleware::new(RequestIdConfig::default()));
-	let id_request = create_test_request("GET", "/api/trace");
-	let id_response = request_id
-		.process(id_request, handler.clone())
-		.await
-		.unwrap();
-
-	assert_eq!(id_response.status.as_u16(), 200);
-	assert!(
-		id_response.headers.contains_key("x-request-id"),
-		"X-Request-Id should be set"
-	);
-
-	let generated_id = id_response
-		.headers
-		.get("x-request-id")
-		.map(|v| v.to_str().unwrap().to_string())
-		.unwrap();
-
-	// Verify UUID format (36 chars with 4 dashes)
-	assert_eq!(generated_id.len(), 36, "Request ID should be UUID format");
-	assert_eq!(
-		generated_id.chars().filter(|c| *c == '-').count(),
-		4,
-		"UUID should have 4 dashes"
-	);
-
-	// Step 2: Tracing middleware
+	// Step 1: Tracing middleware
 	let tracing = Arc::new(TracingMiddleware::default());
 	let trace_request = create_test_request("GET", "/api/trace");
 	let trace_response = tracing
@@ -575,7 +545,7 @@ async fn use_case_request_tracing_workflow() {
 		.unwrap();
 	assert_eq!(trace_response.status.as_u16(), 200);
 
-	// Step 3: Metrics collection
+	// Step 2: Metrics collection
 	let metrics = Arc::new(MetricsMiddleware::new(MetricsConfig::default()));
 	let metrics_request = create_test_request("GET", "/api/trace");
 	let metrics_response = metrics

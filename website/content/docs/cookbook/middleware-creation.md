@@ -212,17 +212,18 @@ impl Middleware for RateLimiter {
 
 ### Recommended Order
 
-Middleware execution order matters. A typical recommended order:
+Middleware execution order matters. The server assigns the request id before
+any middleware runs, so middleware can read it with `request.request_id()`.
+A typical recommended order:
 
-1. `RequestIdMiddleware` - Generate request ID first
-2. `LoggingMiddleware` - Log all requests
-3. `TracingMiddleware` - Start tracing span
-4. `SecurityMiddleware` - Apply security headers
-5. `CorsMiddleware` - Handle CORS preflight
-6. `SessionMiddleware` - Load session
-7. `AuthenticationMiddleware` - Authenticate user
-8. `CsrfMiddleware` - Validate CSRF token
-9. `RateLimitMiddleware` - Apply rate limits
+1. `LoggingMiddleware` - Log all requests
+2. `TracingMiddleware` - Start tracing span
+3. `SecurityMiddleware` - Apply security headers
+4. `CorsMiddleware` - Handle CORS preflight
+5. `SessionMiddleware` - Load session
+6. `AuthenticationMiddleware` - Authenticate user
+7. `CsrfMiddleware` - Validate CSRF token
+8. `RateLimitMiddleware` - Apply rate limits
 10. Application handlers
 
 ```rust
@@ -279,7 +280,6 @@ Reinhardt includes 30+ built-in middleware components.
 | `LoggingMiddleware` | Request/response logging |
 | `TracingMiddleware` | Distributed tracing |
 | `MetricsMiddleware` | Performance metrics collection |
-| `RequestIdMiddleware` | Unique request ID generation |
 
 ### Rate Limiting
 

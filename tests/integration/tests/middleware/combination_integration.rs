@@ -431,45 +431,6 @@ async fn test_metrics_middleware_collection() {
 }
 
 // =============================================================================
-// RequestId Middleware
-// =============================================================================
-
-/// Tests RequestId middleware generates unique IDs.
-#[tokio::test]
-async fn test_request_id_uniqueness() {
-	use reinhardt_middleware::request_id::{RequestIdConfig, RequestIdMiddleware};
-
-	let config = RequestIdConfig::default();
-	let request_id = Arc::new(RequestIdMiddleware::new(config));
-	let handler = Arc::new(TestHandler::success());
-
-	let mut ids = Vec::new();
-
-	// Send multiple requests
-	for _ in 0..10 {
-		let request = create_test_request("GET", "/");
-		let response = request_id.process(request, handler.clone()).await.unwrap();
-
-		let id = response
-			.headers
-			.get("X-Request-Id")
-			.map(|v| v.to_str().unwrap().to_string());
-
-		if let Some(id) = id {
-			ids.push(id);
-		}
-	}
-
-	// All IDs should be unique
-	let unique_ids: std::collections::HashSet<_> = ids.iter().collect();
-	assert_eq!(
-		ids.len(),
-		unique_ids.len(),
-		"All request IDs should be unique"
-	);
-}
-
-// =============================================================================
 // CORS Middleware
 // =============================================================================
 
