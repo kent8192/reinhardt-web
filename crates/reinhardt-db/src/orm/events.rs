@@ -819,11 +819,6 @@ impl EventScope {
 		&self.registry
 	}
 
-	/// Returns how many write units enclose the current write.
-	pub(crate) fn depth(&self) -> usize {
-		self.depth
-	}
-
 	/// Returns the scope of a write unit opened inside this scope.
 	pub(crate) fn nested(&self) -> Self {
 		Self::new(self.registry.clone(), self.depth + 1)

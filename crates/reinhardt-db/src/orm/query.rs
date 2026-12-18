@@ -8795,7 +8795,7 @@ where
 	pub async fn all_with_db<E>(&self, conn: &mut E) -> reinhardt_core::exception::Result<Vec<T>>
 	where
 		T: serde::de::DeserializeOwned,
-		E: OrmExecutor,
+		E: OrmExecutor + ?Sized,
 	{
 		if self.empty_result {
 			return Ok(Vec::new());
@@ -9319,7 +9319,7 @@ where
 	) -> reinhardt_core::exception::Result<Option<T>>
 	where
 		T: serde::de::DeserializeOwned,
-		E: OrmExecutor,
+		E: OrmExecutor + ?Sized,
 	{
 		if self.empty_result {
 			return Ok(None);

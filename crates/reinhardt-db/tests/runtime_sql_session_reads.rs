@@ -432,6 +432,7 @@ async fn exercise_reads(connection: DatabaseConnection) {
 	assert_joined_case_matches(&session).await;
 	if backend == DatabaseBackend::Sqlite {
 		assert_sqlite_decimal_flush_is_rejected(&connection, expected).await;
+		exercise_sqlite_writes(&connection).await;
 	} else {
 		exercise_writes(&connection, expected).await;
 	}
@@ -456,7 +457,7 @@ async fn assert_sqlite_decimal_flush_is_rejected(
 
 	// Assert
 	assert!(
-		matches!(&error, SessionError::FlushError(message) if message.contains("cannot encode Decimal")),
+		matches!(&error, SessionError::Database { message, .. } if message.contains("cannot encode Decimal")),
 		"unexpected flush error: {error:?}"
 	);
 	assert!(
@@ -466,6 +467,77 @@ async fn assert_sqlite_decimal_flush_is_rejected(
 			.unwrap()
 			.is_empty()
 	);
+}
+
+/// Runs the session's writes in one SQLite transaction on the Decimal-free
+/// `MappedKey`, whose logical primary key differs from the stored one.
+async fn exercise_sqlite_writes(connection: &DatabaseConnection) {
+	// Arrange
+	let mut writer = Session::new(*connection);
+	let reader = Session::new(*connection);
+	let inserted = MappedKey {
+		id: 107,
+		name: "insert' $50 ? %_\\雪".into(),
+	};
+	let outcome: Result<(), Error> = connection
+		.atomic(async |transaction| {
+			// Act / Assert: a separate reader in the same transaction sees every write.
+			writer.add_new(inserted.clone()).await.unwrap();
+			writer.flush_with_connection(transaction).await.unwrap();
+			assert_eq!(
+				reader
+					.list_with_connection(&mapped(107), transaction)
+					.await
+					.unwrap(),
+				vec![inserted.clone()]
+			);
+			let updated = MappedKey {
+				name: "update' $70 ?".into(),
+				..inserted.clone()
+			};
+			writer.add(updated.clone()).await.unwrap();
+			writer.flush_with_connection(transaction).await.unwrap();
+			assert_eq!(
+				reader
+					.list_with_connection(&mapped(107), transaction)
+					.await
+					.unwrap(),
+				vec![updated.clone()]
+			);
+			writer.delete(updated).await.unwrap();
+			writer.flush_with_connection(transaction).await.unwrap();
+			assert!(
+				reader
+					.list_with_connection(&mapped(107), transaction)
+					.await
+					.unwrap()
+					.is_empty()
+			);
+			writer
+				.add_new(MappedKey {
+					id: 108,
+					name: "rolled back".into(),
+				})
+				.await
+				.unwrap();
+			writer.flush_with_connection(transaction).await.unwrap();
+			Err(Error::Internal(ROLLBACK_REQUESTED.into()))
+		})
+		.await;
+	assert!(
+		matches!(&outcome, Err(Error::Internal(message)) if message == ROLLBACK_REQUESTED),
+		"unexpected transaction outcome: {outcome:?}"
+	);
+	assert!(reader.list(&mapped(108)).await.unwrap().is_empty());
+}
+
+fn mapped(id: i64) -> reinhardt_db::orm::QuerySet<MappedKey> {
+	use reinhardt_db::orm::query::{Filter, FilterOperator, FilterValue};
+	reinhardt_db::orm::QuerySet::new().filter(Filter::new(
+		"id",
+		FilterOperator::Eq,
+		FilterValue::Integer(id),
+	))
 }
 
 fn keyed(id: i64) -> reinhardt_db::orm::QuerySet<Record> {

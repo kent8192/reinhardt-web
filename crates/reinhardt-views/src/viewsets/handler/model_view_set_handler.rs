@@ -11,6 +11,7 @@ use reinhardt_db::orm::model::filter_value_from_field;
 use reinhardt_db::orm::{
 	AtomicTransaction, CustomManager, DatabaseBackend, DatabaseConnection, Filter, FilterCondition,
 	FilterOperator, FilterValue, IsolationLevel, Model, OrmExecutor, QuerySet, Session,
+	SessionError,
 };
 use reinhardt_http::{AuthState, Request, Response};
 use reinhardt_rest::filters::FilterBackend;
@@ -434,6 +435,17 @@ fn map_scope_order_by_name<T: Model>(
 		format!("{qualifier}.{physical_name}")
 	};
 	*field_name = format!("{prefix}{mapped_name}{suffix}");
+}
+
+/// Keeps the classification of a failed flush, such as a unique violation or
+/// a listener veto, so that the response status reflects it.
+fn map_flush_error(error: SessionError) -> ViewError {
+	match error {
+		SessionError::Database { kind, message } => {
+			ViewError::Database(reinhardt_core::exception::DatabaseError::new(kind, message))
+		}
+		error => ViewError::DatabaseError(format!("Failed to flush: {error}")),
+	}
 }
 
 fn map_serializer_error(error: reinhardt_core::serializers::SerializerError) -> ViewError {
@@ -1618,10 +1630,7 @@ where
 				.await
 				.map_err(|e| ViewError::DatabaseError(format!("Failed to add object: {}", e)))?;
 			// Flush changes to database (generates and executes INSERT)
-			session
-				.flush()
-				.await
-				.map_err(|e| ViewError::DatabaseError(format!("Failed to flush: {}", e)))?;
+			session.flush().await.map_err(map_flush_error)?;
 
 			// Get the generated ID from the session
 			let generated_id = session.get_generated_ids().first().map(|(_, id)| *id);
@@ -1780,7 +1789,7 @@ where
 					session
 						.flush_with_connection(transaction)
 						.await
-						.map_err(|e| ViewError::DatabaseError(format!("Failed to flush: {}", e)))?;
+						.map_err(map_flush_error)?;
 					Ok(response_body)
 				})
 				.await?;
@@ -1881,7 +1890,7 @@ where
 				session
 					.flush_with_connection(transaction)
 					.await
-					.map_err(|e| ViewError::DatabaseError(format!("Failed to flush: {}", e)))?;
+					.map_err(map_flush_error)?;
 				Ok(())
 			})
 			.await?;

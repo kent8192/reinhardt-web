@@ -18,25 +18,29 @@
 //! that connection, or through a caller-owned [`OrmExecutor`] passed to the
 //! `*_with_connection` methods, so a read and the flush that follows it can
 //! share one transaction. Rows are decoded from the backend's native values.
+//!
+//! A flush writes each tracked object through its model's manager,
+//! [`Model::objects`], so manager hooks and write events run exactly as they
+//! do for [`Model::save`] and [`Model::delete`]. Flush listeners registered on
+//! the connection observe the flush as a whole.
 
 use crate::backends::types::{DatabaseType, RowLockCapabilities};
-use crate::orm::FieldCodecError;
 use crate::orm::connection::{DatabaseBackend, DatabaseConnection, OrmExecutor, QueryRow};
+use crate::orm::custom_manager::{CreateWithConnOutcome, CustomManager};
+use crate::orm::events::FlushId;
 use crate::orm::field_codec::database_value_to_query_value;
-use crate::orm::inspection::FieldInfo;
-use crate::orm::manager::{
-	build_delete_sql_checked, build_insert_sql_checked, build_select_sql_checked,
-	build_update_sql_checked, model_query_value,
-};
+use crate::orm::manager::{build_select_sql_checked, primary_key_is_unset};
 use crate::orm::model::Model;
 use crate::orm::query::{OrmQuery, QuerySet};
-use reinhardt_query::value::Value as RValue;
+use crate::orm::{DatabaseValue, FieldCodecError};
+use reinhardt_core::exception::{DatabaseError, DatabaseErrorKind, Error};
 use reinhardt_query::{
 	Alias, ColumnRef, Expr, ExprTrait, LockType, Query as RQuery, SelectStatement,
 };
-use serde_json::Value;
-use std::any::TypeId;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::any::Any;
+use std::collections::{HashMap, VecDeque};
+use std::future::Future;
+use std::pin::Pin;
 
 /// Session error types
 #[non_exhaustive]
@@ -54,6 +58,28 @@ pub enum SessionError {
 	InvalidState(String),
 	/// Flush operation error
 	FlushError(String),
+	/// A flush write or flush listener failed with a classified database error.
+	///
+	/// A listener veto is reported with [`DatabaseErrorKind::Vetoed`].
+	Database {
+		/// Driver-independent classification of the failure.
+		kind: DatabaseErrorKind,
+		/// Description of the failure.
+		message: String,
+	},
+}
+
+impl SessionError {
+	/// Converts the failure of a flush write or flush listener.
+	fn from_flush(error: Error) -> Self {
+		match error {
+			Error::Database(error) => Self::Database {
+				kind: error.kind(),
+				message: error.to_string(),
+			},
+			error => Self::FlushError(error.to_string()),
+		}
+	}
 }
 
 impl std::fmt::Display for SessionError {
@@ -65,6 +91,7 @@ impl std::fmt::Display for SessionError {
 			Self::FieldCodec(error) => write!(f, "Field codec error: {}", error),
 			Self::InvalidState(msg) => write!(f, "Invalid state: {}", msg),
 			Self::FlushError(msg) => write!(f, "Flush error: {}", msg),
+			Self::Database { message, .. } => write!(f, "Database error: {}", message),
 		}
 	}
 }
@@ -84,47 +111,164 @@ impl From<FieldCodecError> for SessionError {
 	}
 }
 
-/// Identity map entry storing tracked objects
-struct IdentityEntry {
-	/// The serialized object data
-	data: Value,
-	/// Canonical database field data used by type-erased flush processing.
-	database_data: BTreeMap<String, crate::orm::DatabaseValue>,
-	/// Type ID for runtime type checking
-	type_id: TypeId,
-	/// Model field metadata used by type-erased flush processing
-	field_metadata: Vec<FieldInfo>,
-	/// Rust model field name for the primary key.
-	primary_key_field: String,
-	/// Resolved database column name for the primary key.
-	primary_key_column: String,
-	/// Physical columns and typed values that identify the tracked row.
-	primary_key_filters: Vec<(String, crate::orm::DatabaseValue)>,
-	/// Nullable JSON fields whose model value is `None` and must be written as SQL NULL.
-	sql_null_json_fields: HashSet<String>,
-	/// Database-generated columns that must be omitted from INSERT/UPDATE writes.
-	generated_fields: HashSet<String>,
-	/// Whether the object must be inserted even when it has an assigned primary key.
-	is_new: bool,
-	/// Whether the object has been modified
-	// Allow dead_code: dirty tracking flag set internally, read by future flush/commit logic
-	#[allow(dead_code)]
-	is_dirty: bool,
+/// Future of a write that a tracked model runs through its manager.
+type WriteFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
+
+/// The result of inserting a tracked model.
+enum InsertOutcome {
+	/// The row was inserted; holds the model as stored.
+	Inserted(Box<dyn TrackedModel>),
+	/// Nothing was inserted.
+	NotInserted(Error),
+	/// The row was inserted, but reloading it failed.
+	InsertedNotLoaded(Error),
+}
+
+/// A model the session tracks, with its type erased so that one identity map
+/// holds every model type.
+///
+/// Writes go through the model's manager, [`Model::objects`], so manager hooks
+/// and write events run as they do for [`Model::save`] and [`Model::delete`].
+trait TrackedModel: Send + Sync {
+	/// Returns the model for downcasting to its concrete type.
+	fn as_any(&self) -> &dyn Any;
+
+	/// Returns the identity-map key, or `None` while the primary key is unassigned.
+	fn identity_key(&self) -> Option<String>;
+
+	/// Returns the primary key when it is stored as a 32- or 64-bit integer.
+	fn integer_primary_key(&self) -> Option<i64>;
+
+	/// Inserts the model and returns it as stored.
+	fn insert<'a>(&'a self, executor: &'a mut dyn OrmExecutor) -> WriteFuture<'a, InsertOutcome>;
+
+	/// Updates the model's row and returns the model as stored.
+	fn update<'a>(
+		&'a self,
+		executor: &'a mut dyn OrmExecutor,
+	) -> WriteFuture<'a, reinhardt_core::exception::Result<Box<dyn TrackedModel>>>;
+
+	/// Deletes the model's row.
+	fn delete<'a>(
+		&'a self,
+		executor: &'a mut dyn OrmExecutor,
+	) -> WriteFuture<'a, reinhardt_core::exception::Result<()>>;
+}
+
+struct Tracked<T>(T);
+
+impl<T: Model + 'static> TrackedModel for Tracked<T> {
+	fn as_any(&self) -> &dyn Any {
+		&self.0
+	}
+
+	fn identity_key(&self) -> Option<String> {
+		self.0
+			.primary_key()
+			.filter(|primary_key| !primary_key_is_unset::<T>(primary_key))
+			.map(|primary_key| identity_key::<T>(&primary_key))
+	}
+
+	fn integer_primary_key(&self) -> Option<i64> {
+		let primary_key = self.0.primary_key()?;
+		match T::primary_key_database_value(&primary_key).ok()? {
+			DatabaseValue::I32(value) => Some(i64::from(value)),
+			DatabaseValue::I64(value) => Some(value),
+			_ => None,
+		}
+	}
+
+	fn insert<'a>(&'a self, executor: &'a mut dyn OrmExecutor) -> WriteFuture<'a, InsertOutcome> {
+		Box::pin(async move {
+			let manager = T::objects();
+			match manager.create_with_conn_outcome(executor, &self.0).await {
+				CreateWithConnOutcome::Created(stored) => {
+					InsertOutcome::Inserted(Box::new(Tracked(stored)))
+				}
+				CreateWithConnOutcome::FailedBeforeInsert(error) => {
+					InsertOutcome::NotInserted(error)
+				}
+				CreateWithConnOutcome::FailedAfterInsert(error) => {
+					InsertOutcome::InsertedNotLoaded(error)
+				}
+			}
+		})
+	}
+
+	fn update<'a>(
+		&'a self,
+		executor: &'a mut dyn OrmExecutor,
+	) -> WriteFuture<'a, reinhardt_core::exception::Result<Box<dyn TrackedModel>>> {
+		Box::pin(async move {
+			let manager = T::objects();
+			let stored = manager.update_with_conn(executor, &self.0).await?;
+			Ok(Box::new(Tracked(stored)) as Box<dyn TrackedModel>)
+		})
+	}
+
+	fn delete<'a>(
+		&'a self,
+		executor: &'a mut dyn OrmExecutor,
+	) -> WriteFuture<'a, reinhardt_core::exception::Result<()>> {
+		Box::pin(async move {
+			let primary_key = self.0.primary_key().ok_or_else(|| {
+				Error::from(DatabaseError::new(
+					DatabaseErrorKind::Query,
+					"Cannot delete model without primary key",
+				))
+			})?;
+			let manager = T::objects();
+			manager.delete_with_conn(executor, primary_key).await
+		})
+	}
+}
+
+/// Returns the identity-map key of the `T` row with `primary_key`.
+fn identity_key<T: Model>(primary_key: &T::PrimaryKey) -> String {
+	format!("{}:{}", T::table_name(), primary_key)
+}
+
+/// A tracked model that the next flush inserts or updates.
+#[derive(Clone)]
+struct PendingWrite {
+	/// Identity-map key of the model.
+	key: String,
+	/// Table of the model.
+	table: &'static str,
+	/// How the next flush writes the model.
+	kind: PendingWriteKind,
+}
+
+#[derive(Clone, Copy)]
+enum PendingWriteKind {
+	/// Insert a new row; `generated_primary_key` is set when the database
+	/// assigns the primary key.
+	Insert { generated_primary_key: bool },
+	/// Update the existing row.
+	Update,
+}
+
+/// A model whose row the next flush deletes.
+struct PendingDelete {
+	/// Identity-map key of the model.
+	key: String,
+	model: Box<dyn TrackedModel>,
+}
+
+/// How a failed flush write leaves its model.
+enum WriteFailure {
+	/// The model stays pending, so the next flush retries the write.
+	Pending(SessionError),
+	/// The row may have been written, so the model is no longer tracked.
+	Untracked(SessionError),
 }
 
 /// SQLAlchemy-style ORM session with identity map and unit of work.
 ///
 /// A session tracks objects and writes them with [`Self::flush`], but it does
-/// not own a database transaction. Use [`super::DatabaseConnection::atomic`]
-/// for atomic ORM operations and discard or recreate a session when tracked
-/// state must be abandoned.
-#[derive(Clone)]
-struct PendingDelete {
-	table_name: &'static str,
-	primary_key_filters: Vec<(String, crate::orm::DatabaseValue)>,
-}
-
-/// SQLAlchemy-style ORM session with identity map and unit of work
+/// not own a database transaction. Use [`DatabaseConnection::atomic`] with
+/// [`Self::flush_with_connection`] for atomic writes, and discard or recreate
+/// a session when tracked state must be abandoned.
 ///
 /// # Examples
 ///
@@ -143,12 +287,12 @@ struct PendingDelete {
 pub struct Session {
 	/// Connection the session reads and flushes through by default.
 	connection: DatabaseConnection,
-	/// Identity map: tracks objects by type and primary key
-	identity_map: HashMap<String, IdentityEntry>,
-	/// Set of object keys that have been modified
-	dirty_objects: HashSet<String>,
-	/// Objects marked for deletion with canonical primary-key carriers.
-	deleted_objects: HashMap<String, PendingDelete>,
+	/// Identity map: tracked models by table and primary key.
+	identity_map: HashMap<String, Box<dyn TrackedModel>>,
+	/// Models to insert or update, in the order they were added.
+	pending_writes: VecDeque<PendingWrite>,
+	/// Models to delete, in the order they were deleted.
+	pending_deletes: VecDeque<PendingDelete>,
 	/// Whether session is closed
 	is_closed: bool,
 	/// Counter for generating temporary keys for new objects
@@ -176,8 +320,8 @@ impl Session {
 		Self {
 			connection,
 			identity_map: HashMap::new(),
-			dirty_objects: HashSet::new(),
-			deleted_objects: HashMap::new(),
+			pending_writes: VecDeque::new(),
+			pending_deletes: VecDeque::new(),
 			is_closed: false,
 			new_object_counter: 0,
 			last_generated_ids: Vec::new(),
@@ -188,6 +332,8 @@ impl Session {
 	///
 	/// Objects with a primary key will be tracked for UPDATE operations.
 	/// Objects without a primary key (None) will be tracked for INSERT operations.
+	/// The object's fields are encoded here, so a field codec error is returned
+	/// before the object is tracked.
 	///
 	/// # Examples
 	///
@@ -234,11 +380,9 @@ impl Session {
 	/// # }
 	/// ```
 	pub async fn add<T: Model + 'static>(&mut self, obj: T) -> Result<(), SessionError> {
-		let is_new = obj.primary_key().is_none()
-			|| (T::primary_key_uses_zero_sentinel()
-				&& obj
-					.primary_key()
-					.is_some_and(|primary_key| primary_key.to_string() == "0"));
+		let is_new = obj
+			.primary_key()
+			.is_none_or(|primary_key| primary_key_is_unset::<T>(&primary_key));
 		self.add_with_state(obj, is_new).await
 	}
 
@@ -253,67 +397,36 @@ impl Session {
 		is_new: bool,
 	) -> Result<(), SessionError> {
 		self.check_closed()?;
-		let has_generated_primary_key = T::primary_key_uses_zero_sentinel()
-			&& obj
-				.primary_key()
-				.is_some_and(|primary_key| primary_key.to_string() == "0");
+		obj.encode_database_fields()?;
 
-		// Generate key based on whether object has a primary key
-		let key = match obj.primary_key().filter(|_| !has_generated_primary_key) {
-			Some(pk) => {
-				// Existing object with PK - use standard key format
-				format!("{}:{}", T::table_name(), pk)
+		let tracked = Tracked(obj);
+		let assigned_key = tracked.identity_key();
+		let kind = if is_new {
+			PendingWriteKind::Insert {
+				generated_primary_key: assigned_key.is_none(),
 			}
-			None => {
-				// New object without PK - use temporary key format
-				let counter = self.new_object_counter;
-				self.new_object_counter += 1;
-				format!("{}:__new__{}", T::table_name(), counter)
-			}
-		};
-
-		let data = serde_json::to_value(&obj)
-			.map_err(|e| SessionError::SerializationError(e.to_string()))?;
-		let database_data = encode_model_database_data(&obj)?;
-		let field_metadata = T::field_metadata();
-		let primary_key_filters = if obj.primary_key().is_some() && !has_generated_primary_key {
-			primary_key_filters_for_model::<T>(&field_metadata, &database_data)?
 		} else {
-			Vec::new()
+			PendingWriteKind::Update
 		};
-		let primary_key_field = T::primary_key_field().to_string();
-		let primary_key_column = primary_key_field_info(&field_metadata, T::primary_key_field())
-			.and_then(|field| field.db_column.clone())
-			.unwrap_or_else(|| primary_key_field.clone());
-		let sql_null_json_fields = field_metadata
-			.iter()
-			.filter(|field| {
-				field.nullable && is_structured_field(field) && obj.field_is_none(&field.name)
-			})
-			.map(|field| field.name.clone())
-			.collect();
+		let key = assigned_key.unwrap_or_else(|| {
+			let counter = self.new_object_counter;
+			self.new_object_counter += 1;
+			format!("{}:__new__{}", T::table_name(), counter)
+		});
 
-		self.identity_map.insert(
-			key.clone(),
-			IdentityEntry {
-				data,
-				database_data,
-				type_id: TypeId::of::<T>(),
-				field_metadata,
-				primary_key_field,
-				primary_key_column,
-				primary_key_filters,
-				sql_null_json_fields,
-				generated_fields: T::generated_field_names()
-					.iter()
-					.map(|field| (*field).to_string())
-					.collect(),
-				is_new,
-				is_dirty: true,
-			},
-		);
-
-		self.dirty_objects.insert(key);
+		self.identity_map.insert(key.clone(), Box::new(tracked));
+		match self
+			.pending_writes
+			.iter_mut()
+			.find(|pending| pending.key == key)
+		{
+			Some(pending) => pending.kind = kind,
+			None => self.pending_writes.push_back(PendingWrite {
+				key,
+				table: T::table_name(),
+				kind,
+			}),
+		}
 
 		Ok(())
 	}
@@ -321,7 +434,7 @@ impl Session {
 	/// Get an object by primary key
 	///
 	/// On an identity-map miss, the logical key is encoded with
-	/// [`Model::primary_key_database_value`] and bound as a query parameter.
+	/// [`Model::primary_key_database_values`] and bound as query parameters.
 	/// Codec errors are returned before database access; identity-map entries
 	/// remain keyed by the logical key.
 	///
@@ -369,49 +482,35 @@ impl Session {
 	) -> Result<Option<T>, SessionError> {
 		self.check_closed()?;
 
-		let key = format!("{}:{}", T::table_name(), id);
+		let key = identity_key::<T>(&id);
 
 		// Check identity map first
-		if let Some(entry) = self.identity_map.get(&key) {
-			if entry.type_id != TypeId::of::<T>() {
-				return Err(SessionError::InvalidState(
-					"Type mismatch in identity map".to_string(),
-				));
-			}
-
-			let json_null_fields = json_null_fields_for_data(
-				&entry.data,
-				&entry.field_metadata,
-				&entry.sql_null_json_fields,
-			);
-			let obj: T =
-				super::json::deserialize_model_value(entry.data.clone(), &json_null_fields)
-					.map_err(|e| SessionError::SerializationError(e.to_string()))?;
-
-			return Ok(Some(obj));
+		if let Some(tracked) = self.identity_map.get(&key) {
+			return tracked
+				.as_any()
+				.downcast_ref::<T>()
+				.cloned()
+				.map(Some)
+				.ok_or_else(|| {
+					SessionError::InvalidState("Type mismatch in identity map".to_string())
+				});
 		}
 
-		// Query database if not in identity map
-		// Use field_metadata() to build the query and map results
-		let field_metadata = T::field_metadata();
-		if field_metadata.is_empty() {
-			// No field metadata available - model might not use derive(Model) macro
-			// Return None as we cannot query without field information
+		if T::field_metadata().is_empty() {
+			// Without field metadata, typically a model that does not use the
+			// model macro, a row cannot be decoded into the model.
 			return Ok(None);
 		}
 
-		let pk_field = primary_key_field_info(&field_metadata, T::primary_key_field());
-		let pk_column = pk_field
-			.and_then(|field| field.db_column.as_deref())
-			.unwrap_or_else(|| {
-				pk_field.map_or(T::primary_key_field(), |field| field.name.as_str())
-			});
 		let mut select_query = RQuery::select();
 		select_query
 			.column(ColumnRef::Asterisk)
 			.from(Alias::new(T::table_name()));
-		let primary_key = database_value_to_query_value(T::primary_key_database_value(&id)?);
-		select_query.and_where(Expr::col(Alias::new(pk_column)).eq(Expr::val(primary_key)));
+		for (column, value) in T::primary_key_database_values(&id)? {
+			select_query.and_where(
+				Expr::col(Alias::new(column)).eq(Expr::val(database_value_to_query_value(value))),
+			);
+		}
 
 		let mut connection = self.connection;
 		let built = build_select_sql_checked(
@@ -429,38 +528,12 @@ impl Session {
 		else {
 			return Ok(None);
 		};
-		let row = QueryRow::from_backend_row(row);
-		let obj: T = row.deserialize_model().map_err(SessionError::FieldCodec)?;
-		let sql_null_json_fields = sql_null_structured_fields(&row, &field_metadata);
+		let obj: T = QueryRow::from_backend_row(row)
+			.deserialize_model()
+			.map_err(SessionError::FieldCodec)?;
 
-		// Add to identity map
-		let obj_data = serde_json::to_value(&obj)
-			.map_err(|e| SessionError::SerializationError(e.to_string()))?;
-		let database_data = encode_model_database_data(&obj)?;
-		let primary_key_filters =
-			primary_key_filters_for_model::<T>(&field_metadata, &database_data)?;
-
-		self.identity_map.insert(
-			key.clone(),
-			IdentityEntry {
-				data: obj_data,
-				database_data,
-				type_id: TypeId::of::<T>(),
-				field_metadata: field_metadata.clone(),
-				primary_key_field: T::primary_key_field().to_string(),
-				primary_key_column: primary_key_field_info(&field_metadata, T::primary_key_field())
-					.and_then(|field| field.db_column.clone())
-					.unwrap_or_else(|| T::primary_key_field().to_string()),
-				primary_key_filters,
-				sql_null_json_fields,
-				generated_fields: T::generated_field_names()
-					.iter()
-					.map(|field| (*field).to_string())
-					.collect(),
-				is_new: false,
-				is_dirty: false,
-			},
-		);
+		self.identity_map
+			.insert(key, Box::new(Tracked(obj.clone())));
 
 		Ok(Some(obj))
 	}
@@ -740,6 +813,23 @@ impl Session {
 
 	/// Flush all pending changes to the database
 	///
+	/// Inserts and updates run first, in the order the objects were added,
+	/// then deletes, in the order they were requested. Each write goes through
+	/// the model's manager and is its own write unit, so a flush as a whole is
+	/// not atomic. When a write fails, the writes before it stay written and
+	/// the next flush does not repeat them; the failed write and the writes
+	/// after it stay pending. Use [`Self::flush_with_connection`] inside
+	/// [`DatabaseConnection::atomic`] to commit every write together.
+	///
+	/// An insert whose row was written but could not be reloaded, which can
+	/// happen on MySQL, is no longer tracked, and its error is returned.
+	///
+	/// Flush listeners receive `before_flush` before the first write and
+	/// `after_flush` after the last one. A `before_flush` error vetoes the
+	/// flush and is returned as [`SessionError::Database`] with
+	/// [`DatabaseErrorKind::Vetoed`]. A flush with nothing pending notifies
+	/// no listener.
+	///
 	/// # Examples
 	///
 	/// ```no_run
@@ -765,250 +855,111 @@ impl Session {
 	///
 	/// The executor may be a transaction, keeping the writes on the same
 	/// database transaction as a preceding [`Self::list_with_connection`].
+	/// See [`Self::flush`] for the order of the writes and how a failure
+	/// leaves them.
 	pub async fn flush_with_connection<E>(&mut self, connection: &mut E) -> Result<(), SessionError>
 	where
 		E: OrmExecutor,
 	{
 		self.check_closed()?;
-
-		// Clear any previously generated IDs
 		self.last_generated_ids.clear();
+		if self.pending_writes.is_empty() && self.pending_deletes.is_empty() {
+			return Ok(());
+		}
 
-		let backend = connection.backend();
-		let is_cockroachdb = connection.is_cockroachdb();
+		let executor: &mut dyn OrmExecutor = connection;
+		let flush_listeners = executor
+			.event_scope()
+			.map(|scope| scope.registry().clone())
+			.filter(|registry| registry.has_flush_listeners());
+		let flush_id = FlushId::now_v7();
+		if let Some(registry) = &flush_listeners {
+			registry
+				.dispatch_before_flush(flush_id, executor)
+				.await
+				.map_err(SessionError::from_flush)?;
+		}
 
-		// Process dirty objects (INSERT/UPDATE)
-		for key in &self.dirty_objects.clone() {
-			if let Some(entry) = self.identity_map.get(key) {
-				// Parse the identity key to get table name and primary key
-				let Some((table_name, _identity)) = key.split_once(':') else {
-					continue;
-				};
-				let primary_key_field = entry.primary_key_field.clone();
-				let primary_key_column = entry.primary_key_column.clone();
-
-				{
-					let obj = &entry.database_data;
-					if !entry.is_new {
-						// UPDATE existing record
-						let mut update_stmt =
-							RQuery::update().table(Alias::new(table_name)).to_owned();
-						let mut has_update_values = false;
-
-						// Set all columns except primary key and auto-managed datetime fields
-						for (col_name, col_value) in obj {
-							if col_name == &primary_key_field {
-								continue;
-							}
-							let field_info = find_field_info(&entry.field_metadata, col_name);
-							let column_name = flush_column_name(col_name, field_info);
-							if should_skip_flush_column(col_name, column_name, field_info) {
-								continue;
-							}
-							if entry.generated_fields.contains(col_name) {
-								continue;
-							}
-							// Skip null auto-managed datetime fields to let database defaults remain.
-							if matches!(col_value, crate::orm::DatabaseValue::Null)
-								&& is_auto_managed_datetime_column(col_name, column_name)
-							{
-								continue;
-							}
-							update_stmt.value(
-								Alias::new(column_name),
-								model_query_value(col_value.clone(), Some(backend))?,
-							);
-							has_update_values = true;
-						}
-
-						if !has_update_values {
-							continue;
-						}
-
-						// Add WHERE clauses for every primary-key component.
-						for (column, value) in &entry.primary_key_filters {
-							update_stmt.and_where(
-								Expr::col(Alias::new(column))
-									.eq(Expr::val(database_value_to_query_value(value.clone()))),
-							);
-						}
-
-						let built = build_update_sql_checked(&update_stmt, backend, is_cockroachdb)
-							.map_err(|error| SessionError::FlushError(error.to_string()))?;
-						execute_flush_statement(connection, built).await?;
-					} else {
-						// INSERT new record
-						let mut insert_stmt = RQuery::insert()
-							.into_table(Alias::new(table_name))
-							.to_owned();
-
-						let mut columns = Vec::new();
-						let mut values_vec: Vec<RValue> = Vec::new();
-
-						for (col_name, col_value) in obj {
-							let field_info = find_field_info(&entry.field_metadata, col_name);
-							let column_name = flush_column_name(col_name, field_info);
-							let is_assigned_primary_key = entry
-								.primary_key_filters
-								.iter()
-								.any(|(column, _)| column == column_name);
-							if (col_name == &primary_key_field
-								|| should_skip_flush_column(col_name, column_name, field_info))
-								&& !is_assigned_primary_key
-							{
-								continue;
-							}
-							if entry.generated_fields.contains(col_name) {
-								continue;
-							}
-							// Skip null datetime fields to let database DEFAULT apply
-							// (e.g., created_at, updated_at with DEFAULT CURRENT_TIMESTAMP)
-							if matches!(col_value, crate::orm::DatabaseValue::Null)
-								&& is_auto_managed_datetime_column(col_name, column_name)
-							{
-								continue;
-							}
-							columns.push(Alias::new(column_name));
-							values_vec.push(model_query_value(col_value.clone(), Some(backend))?);
-						}
-
-						if columns.is_empty() {
-							return Err(SessionError::FlushError(format!(
-								"Cannot insert {table_name} because no writable fields remain after filtering generated and defaulted columns"
-							)));
-						}
-
-						insert_stmt.columns(columns);
-						insert_stmt.values(values_vec).map_err(|e| {
-							SessionError::FlushError(format!(
-								"Failed to build INSERT values: {}",
-								e
-							))
-						})?;
-
-						// Add RETURNING clause for PostgreSQL to get generated ID
-						if backend == DatabaseBackend::Postgres {
-							insert_stmt.returning_col(Alias::new(&primary_key_column));
-						}
-
-						let built = build_insert_sql_checked(&insert_stmt, backend, is_cockroachdb)
-							.map_err(|error| SessionError::FlushError(error.to_string()))?;
-
-						// Execute and get generated ID if available
-						if backend == DatabaseBackend::Postgres {
-							let row = connection
-								.fetch_one_generated(built, None)
-								.await
-								.map_err(|error| SessionError::FlushError(error.to_string()))?;
-							// Extract the generated ID
-							let generated_id: i64 = QueryRow::from_backend_row(row)
-								.get(&primary_key_column)
-								.ok_or_else(|| {
-									SessionError::FlushError(format!(
-										"Failed to extract ID from column {primary_key_column}"
-									))
-								})?;
-
-							// Track the generated ID for retrieval after flush
-							self.last_generated_ids
-								.push((table_name.to_string(), generated_id));
-
-							// Update the identity map
-							self.update_identity_map_with_generated_id(
-								key,
-								table_name,
-								&primary_key_field,
-								generated_id,
-							)?;
-						} else {
-							execute_flush_statement(connection, built).await?;
-						}
-					}
+		while let Some(pending) = self.pending_writes.front().cloned() {
+			match self.flush_write(&pending, executor).await {
+				Ok(()) => {
+					self.pending_writes.pop_front();
+				}
+				Err(WriteFailure::Pending(error)) => return Err(error),
+				Err(WriteFailure::Untracked(error)) => {
+					self.pending_writes.pop_front();
+					return Err(error);
 				}
 			}
 		}
 
-		self.dirty_objects.clear();
-
-		// Process deleted objects (DELETE)
-		for (key, pending) in self.deleted_objects.clone() {
-			// Build DELETE statement
-			let mut delete_stmt = RQuery::delete()
-				.from_table(Alias::new(pending.table_name))
-				.to_owned();
-
-			for (column, value) in &pending.primary_key_filters {
-				delete_stmt.and_where(
-					Expr::col(Alias::new(column))
-						.eq(Expr::val(database_value_to_query_value(value.clone()))),
-				);
-			}
-
-			let built = build_delete_sql_checked(&delete_stmt, backend, is_cockroachdb)
-				.map_err(|error| SessionError::FlushError(error.to_string()))?;
-			execute_flush_statement(connection, built).await?;
-
-			// Remove from identity map
-			self.identity_map.remove(&key);
+		while let Some(pending) = self.pending_deletes.front() {
+			pending
+				.model
+				.delete(executor)
+				.await
+				.map_err(SessionError::from_flush)?;
+			self.identity_map.remove(&pending.key);
+			self.pending_deletes.pop_front();
 		}
 
-		self.deleted_objects.clear();
+		if let Some(registry) = &flush_listeners {
+			registry
+				.dispatch_after_flush(flush_id, executor)
+				.await
+				.map_err(SessionError::from_flush)?;
+		}
 
 		Ok(())
 	}
 
-	/// Update identity map with generated ID from RETURNING clause
-	///
-	/// This method is called after executing an INSERT with RETURNING clause
-	/// to update the identity map entry with the generated primary key value.
-	///
-	/// # Arguments
-	///
-	/// * `old_key` - The current identity key (e.g., "table_name:null")
-	/// * `table_name` - The name of the table
-	/// * `generated_id` - The generated primary key value from the database
-	fn update_identity_map_with_generated_id(
+	/// Inserts or updates one pending model and tracks it as stored.
+	async fn flush_write(
 		&mut self,
-		old_key: &str,
-		table_name: &str,
-		primary_key_field: &str,
-		generated_id: i64,
-	) -> Result<(), SessionError> {
-		if let Some(mut entry) = self.identity_map.remove(old_key) {
-			// JSON update
-			if let Some(obj) = entry.data.as_object_mut() {
-				obj.insert(
-					primary_key_field.to_string(),
-					serde_json::Value::from(generated_id),
-				);
-			}
-			entry.database_data.insert(
-				primary_key_field.to_string(),
-				crate::orm::DatabaseValue::I64(generated_id),
-			);
-			entry.primary_key_filters = vec![(
-				entry.primary_key_column.clone(),
-				crate::orm::DatabaseValue::I64(generated_id),
-			)];
+		pending: &PendingWrite,
+		executor: &mut dyn OrmExecutor,
+	) -> Result<(), WriteFailure> {
+		let Some(model) = self.identity_map.get(&pending.key) else {
+			return Err(WriteFailure::Untracked(SessionError::InvalidState(
+				format!("pending object {} is not in the identity map", pending.key),
+			)));
+		};
 
-			entry.is_new = false;
-			entry.is_dirty = false;
-			let new_key = format!("{}:{}", table_name, generated_id);
-			self.identity_map.insert(new_key, entry);
-			self.dirty_objects.remove(old_key);
+		let stored = match pending.kind {
+			PendingWriteKind::Insert {
+				generated_primary_key,
+			} => match model.insert(executor).await {
+				InsertOutcome::Inserted(stored) => {
+					if generated_primary_key && let Some(id) = stored.integer_primary_key() {
+						self.last_generated_ids.push((pending.table.to_owned(), id));
+					}
+					stored
+				}
+				InsertOutcome::NotInserted(error) => {
+					return Err(WriteFailure::Pending(SessionError::from_flush(error)));
+				}
+				InsertOutcome::InsertedNotLoaded(error) => {
+					self.identity_map.remove(&pending.key);
+					return Err(WriteFailure::Untracked(SessionError::from_flush(error)));
+				}
+			},
+			PendingWriteKind::Update => model
+				.update(executor)
+				.await
+				.map_err(|error| WriteFailure::Pending(SessionError::from_flush(error)))?,
+		};
 
-			Ok(())
-		} else {
-			Err(SessionError::InvalidState(
-				"Entry not found in identity map".to_string(),
-			))
-		}
+		self.identity_map.remove(&pending.key);
+		let key = stored.identity_key().unwrap_or_else(|| pending.key.clone());
+		self.identity_map.insert(key, stored);
+		Ok(())
 	}
 
 	/// Get the IDs generated during the last flush operation
 	///
-	/// Returns a slice of (table_name, generated_id) tuples for all objects
-	/// that were inserted with auto-generated primary keys during the last flush.
+	/// Returns a `(table_name, generated_id)` tuple for each object the last
+	/// flush inserted without an assigned primary key, when the database
+	/// stores that key as a 32- or 64-bit integer.
 	///
 	/// # Examples
 	///
@@ -1060,6 +1011,8 @@ impl Session {
 
 	/// Delete an object from the session
 	///
+	/// The next flush deletes the object's row through its model's manager.
+	///
 	/// # Examples
 	///
 	/// ```no_run
@@ -1105,24 +1058,19 @@ impl Session {
 		let pk = obj
 			.primary_key()
 			.ok_or_else(|| SessionError::InvalidState("Object has no primary key".to_string()))?;
+		T::primary_key_database_values(&pk)?;
 
-		let key = format!("{}:{}", T::table_name(), pk);
-		let field_metadata = T::field_metadata();
-		let database_data = obj.encode_database_fields()?;
-		let primary_key_filters =
-			primary_key_filters_for_model::<T>(&field_metadata, &database_data)?;
-
-		// Mark for deletion
-		self.deleted_objects.insert(
-			key.clone(),
-			PendingDelete {
-				table_name: T::table_name(),
-				primary_key_filters,
-			},
-		);
-
-		// Remove from dirty set if present
-		self.dirty_objects.remove(&key);
+		let key = identity_key::<T>(&pk);
+		self.pending_writes.retain(|pending| pending.key != key);
+		let model: Box<dyn TrackedModel> = Box::new(Tracked(obj));
+		match self
+			.pending_deletes
+			.iter_mut()
+			.find(|pending| pending.key == key)
+		{
+			Some(pending) => pending.model = model,
+			None => self.pending_deletes.push_back(PendingDelete { key, model }),
+		}
 
 		Ok(())
 	}
@@ -1156,7 +1104,7 @@ impl Session {
 		self.identity_map.len()
 	}
 
-	/// Get the number of dirty objects
+	/// Get the number of objects waiting to be inserted or updated
 	///
 	/// # Examples
 	///
@@ -1173,7 +1121,7 @@ impl Session {
 	/// # }
 	/// ```
 	pub fn dirty_count(&self) -> usize {
-		self.dirty_objects.len()
+		self.pending_writes.len()
 	}
 
 	/// Check if session is closed
@@ -1197,179 +1145,25 @@ impl Session {
 	}
 }
 
-/// Runs one flush statement through the flush executor.
-async fn execute_flush_statement<E>(
-	connection: &mut E,
-	built: (String, reinhardt_query::Values),
-) -> Result<(), SessionError>
-where
-	E: OrmExecutor + ?Sized,
-{
-	connection
-		.execute_generated(built, None)
-		.await
-		.map_err(|error| SessionError::FlushError(error.to_string()))?;
-	Ok(())
-}
-
-/// Returns the nullable structured fields that `row` holds as SQL `NULL`
-/// rather than as a JSON `null` value.
-fn sql_null_structured_fields(row: &QueryRow, field_metadata: &[FieldInfo]) -> HashSet<String> {
-	field_metadata
-		.iter()
-		.filter(|field| field.nullable && is_structured_field(field))
-		.filter(|field| {
-			let column = field.db_column_name();
-			matches!(row.get::<Value>(column), Some(Value::Null))
-				&& !row.json_null_fields().contains(column)
-		})
-		.map(|field| field.name.clone())
-		.collect()
-}
-
-fn find_field_info<'a>(field_metadata: &'a [FieldInfo], field_name: &str) -> Option<&'a FieldInfo> {
-	field_metadata.iter().find(|field| field.name == field_name)
-}
-
-fn primary_key_field_info<'a>(
-	field_metadata: &'a [FieldInfo],
-	model_primary_key_field: &str,
-) -> Option<&'a FieldInfo> {
-	field_metadata
-		.iter()
-		.find(|field| field.primary_key)
-		.or_else(|| find_field_info(field_metadata, model_primary_key_field))
-}
-
-fn encode_model_database_data<T: Model>(
-	model: &T,
-) -> Result<BTreeMap<String, crate::orm::DatabaseValue>, SessionError> {
-	model
-		.encode_database_fields()
-		.map_err(SessionError::FieldCodec)
-}
-
-fn primary_key_filters_for_model<T: Model>(
-	field_metadata: &[FieldInfo],
-	database_data: &BTreeMap<String, crate::orm::DatabaseValue>,
-) -> Result<Vec<(String, crate::orm::DatabaseValue)>, SessionError> {
-	let field_names = T::composite_primary_key()
-		.map(|key| key.fields().to_vec())
-		.unwrap_or_else(|| vec![T::primary_key_field().to_owned()]);
-
-	field_names
-		.into_iter()
-		.map(|field_name| {
-			let value = database_data
-				.get(&field_name)
-				.filter(|value| !matches!(value, crate::orm::DatabaseValue::Null))
-				.cloned()
-				.ok_or_else(|| {
-					SessionError::FieldCodec(FieldCodecError::Serialization(format!(
-						"encoded {} fields must contain a non-null primary key '{}'",
-						T::table_name(),
-						field_name
-					)))
-				})?;
-			let column =
-				flush_column_name(&field_name, find_field_info(field_metadata, &field_name))
-					.to_owned();
-			Ok((column, value))
-		})
-		.collect()
-}
-
-fn flush_column_name<'a>(field_name: &'a str, field_info: Option<&'a FieldInfo>) -> &'a str {
-	field_info
-		.and_then(|field| field.db_column.as_deref())
-		.unwrap_or(field_name)
-}
-
-fn should_skip_flush_column(
-	_field_name: &str,
-	_column_name: &str,
-	field_info: Option<&FieldInfo>,
-) -> bool {
-	field_info.map(|field| field.primary_key).unwrap_or(false)
-		|| field_info
-			.map(|field| {
-				field.attributes.contains_key("relation_managed")
-					&& !field.attributes.contains_key("fk_id_field")
-			})
-			.unwrap_or(false)
-}
-
-fn is_auto_managed_datetime_column(field_name: &str, column_name: &str) -> bool {
-	field_name == "created_at"
-		|| field_name == "updated_at"
-		|| field_name.ends_with("_date")
-		|| field_name.ends_with("_time")
-		|| field_name.ends_with("_at")
-		|| column_name == "created_at"
-		|| column_name == "updated_at"
-		|| column_name.ends_with("_date")
-		|| column_name.ends_with("_time")
-		|| column_name.ends_with("_at")
-}
-
-fn is_json_field_type(field_type: &str) -> bool {
-	super::json::is_json_field_type(field_type)
-}
-
-fn is_array_field(field: &FieldInfo) -> bool {
-	field.storage_kind != Some(crate::orm::DatabaseStorageKind::Bytes)
-		&& field.field_type.contains("ArrayField")
-}
-
-fn is_hstore_field(field: &FieldInfo) -> bool {
-	field.field_type.contains("HStoreField")
-}
-
-fn is_vector_field(field: &FieldInfo) -> bool {
-	field.field_type.contains("VectorField")
-}
-
-fn is_json_or_array_field(field: &FieldInfo) -> bool {
-	field.storage_kind != Some(crate::orm::DatabaseStorageKind::Bytes)
-		&& (is_json_field_type(&field.field_type) || is_array_field(field))
-}
-
-fn is_structured_field(field: &FieldInfo) -> bool {
-	is_json_or_array_field(field) || is_hstore_field(field) || is_vector_field(field)
-}
-
-fn json_null_fields_for_data(
-	data: &Value,
-	field_metadata: &[FieldInfo],
-	sql_null_json_fields: &HashSet<String>,
-) -> HashSet<String> {
-	let Some(values) = data.as_object() else {
-		return HashSet::new();
-	};
-	field_metadata
-		.iter()
-		.filter(|field| {
-			field.nullable
-				&& is_structured_field(field)
-				&& values.get(&field.name).map(Value::is_null).unwrap_or(false)
-				&& !sql_null_json_fields.contains(&field.name)
-		})
-		.map(|field| field.name.clone())
-		.collect()
-}
-
 #[cfg(test)]
 mod tests {
 	use super::*;
 	use crate::backends::types::QueryValue;
 	use crate::orm::Manager;
+	use crate::orm::events::{
+		FlushEventContext, FlushEventListener, WriteEventContext, WriteEventListener,
+	};
 	use crate::orm::fields::{BigIntegerField, CharField, Field, IntegerField};
+	use crate::orm::inspection::FieldInfo;
 	use crate::orm::json::Json;
 	use crate::orm::query::{Filter, FilterOperator, FilterValue};
 	use crate::orm::test_connection::TestConnection;
+	use async_trait::async_trait;
 	use rstest::*;
 	use serde::{Deserialize, Serialize};
+	use serde_json::Value;
 	use std::collections::HashMap;
+	use std::sync::{Arc, Mutex};
 
 	#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 	struct TestUser {
@@ -1995,6 +1789,182 @@ mod tests {
 		}
 	}
 
+	fn test_user(id: Option<i64>, name: &str) -> TestUser {
+		TestUser {
+			id,
+			name: name.to_owned(),
+			email: format!("{}@example.com", name.to_lowercase()),
+		}
+	}
+
+	/// A user whose manager prefixes the name on save and refuses to delete
+	/// rows named `keep`.
+	#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+	struct HookedUser {
+		id: Option<i64>,
+		name: String,
+		email: String,
+	}
+
+	#[derive(Default)]
+	struct HookedUserManager;
+
+	impl CustomManager for HookedUserManager {
+		type Model = HookedUser;
+
+		fn new() -> Self {
+			Self
+		}
+
+		fn before_save(&self, model: &mut HookedUser) -> reinhardt_core::exception::Result<()> {
+			model.name = format!("hooked-{}", model.name);
+			Ok(())
+		}
+
+		fn before_delete(&self, model: &HookedUser) -> reinhardt_core::exception::Result<()> {
+			if model.name == "keep" {
+				return Err(
+					DatabaseError::new(DatabaseErrorKind::Query, "rows named keep stay").into(),
+				);
+			}
+			Ok(())
+		}
+	}
+
+	impl Model for HookedUser {
+		type PrimaryKey = i64;
+		type Fields = TestUserFields;
+		type Objects = HookedUserManager;
+
+		fn table_name() -> &'static str {
+			"users"
+		}
+
+		fn primary_key(&self) -> Option<Self::PrimaryKey> {
+			self.id
+		}
+
+		fn set_primary_key(&mut self, value: Self::PrimaryKey) {
+			self.id = Some(value);
+		}
+
+		fn new_fields() -> Self::Fields {
+			TestUserFields
+		}
+
+		fn field_metadata() -> Vec<FieldInfo> {
+			TestUser::field_metadata()
+		}
+	}
+
+	type EventLog = Arc<Mutex<Vec<String>>>;
+
+	/// Records `TestUser` write events and vetoes the insert of the user named
+	/// in `veto` while it is set.
+	struct UserWrites {
+		log: EventLog,
+		veto: Arc<Mutex<Option<String>>>,
+	}
+
+	impl UserWrites {
+		fn new(log: EventLog) -> Self {
+			Self {
+				log,
+				veto: Arc::default(),
+			}
+		}
+	}
+
+	#[async_trait]
+	impl WriteEventListener for UserWrites {
+		async fn before_insert(
+			&self,
+			_context: &mut WriteEventContext<'_>,
+			values: &Value,
+		) -> reinhardt_core::exception::Result<()> {
+			let name = values["name"].as_str().unwrap_or_default();
+			if self.veto.lock().unwrap().as_deref() == Some(name) {
+				return Err(reinhardt_core::exception::Error::Validation(format!(
+					"{name} is not allowed"
+				)));
+			}
+			self.log
+				.lock()
+				.unwrap()
+				.push(format!("before_insert:{name}"));
+			Ok(())
+		}
+
+		async fn before_update(
+			&self,
+			_context: &mut WriteEventContext<'_>,
+			values: &Value,
+		) -> reinhardt_core::exception::Result<()> {
+			let name = values["name"].as_str().unwrap_or_default();
+			self.log
+				.lock()
+				.unwrap()
+				.push(format!("before_update:{name}"));
+			Ok(())
+		}
+
+		async fn before_delete(
+			&self,
+			context: &mut WriteEventContext<'_>,
+		) -> reinhardt_core::exception::Result<()> {
+			let primary_key = context.primary_key().map(Value::to_string);
+			self.log
+				.lock()
+				.unwrap()
+				.push(format!("before_delete:{}", primary_key.unwrap_or_default()));
+			Ok(())
+		}
+	}
+
+	/// Records flush events, and vetoes every flush when `veto` is set.
+	struct Flushes {
+		log: EventLog,
+		veto: bool,
+	}
+
+	#[async_trait]
+	impl FlushEventListener for Flushes {
+		async fn before_flush(
+			&self,
+			context: &mut FlushEventContext<'_>,
+		) -> reinhardt_core::exception::Result<()> {
+			if self.veto {
+				return Err(reinhardt_core::exception::Error::Validation(
+					"flushes are closed".to_owned(),
+				));
+			}
+			self.log
+				.lock()
+				.unwrap()
+				.push(format!("before_flush:{}", context.flush_id()));
+			Ok(())
+		}
+
+		async fn after_flush(
+			&self,
+			context: &mut FlushEventContext<'_>,
+		) -> reinhardt_core::exception::Result<()> {
+			self.log
+				.lock()
+				.unwrap()
+				.push(format!("after_flush:{}", context.flush_id()));
+			Ok(())
+		}
+	}
+
+	async fn user_names(connection: &TestConnection) -> Vec<String> {
+		query_rows(connection, "SELECT name FROM users ORDER BY id")
+			.await
+			.iter()
+			.map(|row| row.get::<String>("name").unwrap())
+			.collect()
+	}
+
 	/// Opens an isolated in-memory SQLite database and applies `schema`.
 	///
 	/// The returned connection owns the database; keep it alive for the test.
@@ -2028,6 +1998,8 @@ mod tests {
 
 	const USERS_TABLE: &str =
 		"CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT NOT NULL, email TEXT NOT NULL)";
+	const GENERATED_ONLY_USERS_TABLE: &str =
+		"CREATE TABLE generated_only_users (id INTEGER PRIMARY KEY, full_name TEXT NOT NULL)";
 	const WIDE_INTEGERS_TABLE: &str = "CREATE TABLE wide_integers (id INTEGER PRIMARY KEY, \
 		 name TEXT NOT NULL, optional_wide INTEGER, count INTEGER NOT NULL, optional_count INTEGER)";
 	const JSON_SCALAR_TABLE: &str = "CREATE TABLE json_scalar_models (id INTEGER PRIMARY KEY, \
@@ -2759,9 +2731,13 @@ mod tests {
 
 	#[rstest]
 	#[tokio::test]
-	async fn test_session_flush_generated_only_update_is_noop() {
-		// Arrange: no table, so any UPDATE statement would fail.
-		let connection = sqlite_database(&[]).await;
+	async fn update_without_writable_fields_tracks_the_stored_row() {
+		// Arrange: the generated column is never written, so the stored value wins.
+		let connection = sqlite_database(&[
+			GENERATED_ONLY_USERS_TABLE,
+			"INSERT INTO generated_only_users VALUES (7, 'Stored')",
+		])
+		.await;
 		let mut session = session_on(&connection);
 		session
 			.add(GeneratedOnlyUser {
@@ -2770,13 +2746,80 @@ mod tests {
 			})
 			.await
 			.unwrap();
-		assert_eq!(session.dirty_count(), 1);
 
 		// Act
 		session.flush().await.unwrap();
 
 		// Assert
 		assert_eq!(session.dirty_count(), 0);
+		let tracked: Option<GeneratedOnlyUser> = session.get(7).await.unwrap();
+		assert_eq!(
+			tracked,
+			Some(GeneratedOnlyUser {
+				id: Some(7),
+				full_name: "Stored".to_string(),
+			})
+		);
+	}
+
+	#[rstest]
+	#[tokio::test]
+	async fn update_of_a_missing_row_fails_and_stays_pending() {
+		// Arrange
+		let connection = sqlite_database(&[USERS_TABLE]).await;
+		let mut session = session_on(&connection);
+		session.add(test_user(Some(1), "Ghost")).await.unwrap();
+
+		// Act
+		let error = session
+			.flush()
+			.await
+			.expect_err("an update must match its row");
+
+		// Assert
+		assert!(matches!(error, SessionError::Database { .. }), "{error:?}");
+		assert_eq!(session.dirty_count(), 1);
+		assert!(
+			query_rows(&connection, "SELECT id FROM users")
+				.await
+				.is_empty()
+		);
+	}
+
+	#[rstest]
+	#[tokio::test]
+	async fn update_writes_null_to_timestamp_named_columns() {
+		// Arrange
+		let connection = sqlite_database(&[
+			JSON_SCALAR_TABLE,
+			"INSERT INTO json_scalar_models \
+			 (id, external_id, name_json, flag_json, optional_json, publish_date) \
+			 VALUES (1, 'external-1', '\"draft\"', 'true', NULL, '2026-07-01')",
+		])
+		.await;
+		let mut session = session_on(&connection);
+		session
+			.add(JsonScalarModel {
+				id: Some(1),
+				external_id: "external-1".to_string(),
+				name_json: Json::new("draft".to_string()),
+				flag_json: Json::new(true),
+				optional_json: None,
+				publish_date: None,
+			})
+			.await
+			.unwrap();
+
+		// Act
+		session.flush().await.unwrap();
+
+		// Assert
+		let rows = query_rows(
+			&connection,
+			"SELECT publish_date FROM json_scalar_models WHERE id = 1",
+		)
+		.await;
+		assert_eq!(rows[0].get::<Option<String>>("publish_date"), Some(None));
 	}
 
 	#[rstest]
@@ -2801,9 +2844,13 @@ mod tests {
 
 		// Assert
 		assert_eq!(
-			error.to_string(),
-			"Flush error: Cannot insert generated_only_users because no writable fields remain after filtering generated and defaulted columns"
+			error,
+			SessionError::Database {
+				kind: DatabaseErrorKind::Query,
+				message: "Cannot create generated_only_users because no writable fields remain after filtering generated and defaulted columns".to_owned(),
+			}
 		);
+		assert_eq!(session.dirty_count(), 1);
 	}
 
 	#[rstest]
@@ -2916,6 +2963,233 @@ mod tests {
 		assert_eq!(session.dirty_count(), 1);
 	}
 
+	#[rstest]
+	#[tokio::test]
+	async fn flush_writes_through_the_model_manager() {
+		// Arrange
+		let connection = sqlite_database(&[USERS_TABLE]).await;
+		let mut session = session_on(&connection);
+		session
+			.add(HookedUser {
+				id: None,
+				name: "Ivy".to_owned(),
+				email: "ivy@example.com".to_owned(),
+			})
+			.await
+			.unwrap();
+
+		// Act
+		session.flush().await.unwrap();
+
+		// Assert: the manager hook ran, and the session tracks the stored row
+		// even after the row is gone from the database.
+		assert_eq!(user_names(&connection).await, ["hooked-Ivy"]);
+		execute(&connection, "DELETE FROM users").await;
+		let tracked: Option<HookedUser> = session.get(1).await.unwrap();
+		assert_eq!(
+			tracked,
+			Some(HookedUser {
+				id: Some(1),
+				name: "hooked-Ivy".to_owned(),
+				email: "ivy@example.com".to_owned(),
+			})
+		);
+	}
+
+	#[rstest]
+	#[tokio::test]
+	async fn a_manager_refusing_a_delete_keeps_the_row() {
+		// Arrange
+		let connection = sqlite_database(&[
+			USERS_TABLE,
+			"INSERT INTO users VALUES (1, 'keep', 'keep@example.com')",
+		])
+		.await;
+		let mut session = session_on(&connection);
+		session
+			.delete(HookedUser {
+				id: Some(1),
+				name: "keep".to_owned(),
+				email: "keep@example.com".to_owned(),
+			})
+			.await
+			.unwrap();
+
+		// Act
+		let error = session
+			.flush()
+			.await
+			.expect_err("the manager refuses the delete");
+
+		// Assert
+		assert_eq!(
+			error,
+			SessionError::Database {
+				kind: DatabaseErrorKind::Query,
+				message: "rows named keep stay".to_owned(),
+			}
+		);
+		assert_eq!(user_names(&connection).await, ["keep"]);
+	}
+
+	#[rstest]
+	#[tokio::test]
+	async fn flush_runs_writes_in_request_order_inside_flush_events() {
+		// Arrange
+		let connection = sqlite_database(&[
+			USERS_TABLE,
+			"INSERT INTO users VALUES (1, 'Old', 'old@example.com')",
+			"INSERT INTO users VALUES (2, 'Gone', 'gone@example.com')",
+		])
+		.await;
+		let log = EventLog::default();
+		let registry = connection.event_registry().unwrap();
+		registry.register_write_listener::<TestUser>(UserWrites::new(log.clone()));
+		registry.register_flush_listener(Flushes {
+			log: log.clone(),
+			veto: false,
+		});
+		let mut session = session_on(&connection);
+		session.delete(test_user(Some(2), "Gone")).await.unwrap();
+		for name in ["Cy", "Ann", "Bo"] {
+			session.add(test_user(None, name)).await.unwrap();
+		}
+		session.add(test_user(Some(1), "New")).await.unwrap();
+
+		// Act
+		session.flush().await.unwrap();
+
+		// Assert: inserts and updates in the order they were added, then deletes.
+		let log = log.lock().unwrap().clone();
+		let flush_id = log[0]
+			.strip_prefix("before_flush:")
+			.expect("the flush starts with before_flush")
+			.to_owned();
+		assert_eq!(
+			log,
+			[
+				format!("before_flush:{flush_id}"),
+				"before_insert:Cy".to_owned(),
+				"before_insert:Ann".to_owned(),
+				"before_insert:Bo".to_owned(),
+				"before_update:New".to_owned(),
+				"before_delete:2".to_owned(),
+				format!("after_flush:{flush_id}"),
+			]
+		);
+		assert_eq!(user_names(&connection).await, ["New", "Cy", "Ann", "Bo"]);
+	}
+
+	#[rstest]
+	#[tokio::test]
+	async fn a_flush_with_nothing_pending_notifies_no_flush_listener() {
+		// Arrange
+		let connection = sqlite_database(&[]).await;
+		let log = EventLog::default();
+		connection
+			.event_registry()
+			.unwrap()
+			.register_flush_listener(Flushes {
+				log: log.clone(),
+				veto: false,
+			});
+		let mut session = session_on(&connection);
+
+		// Act
+		session.flush().await.unwrap();
+
+		// Assert
+		assert!(log.lock().unwrap().is_empty());
+	}
+
+	#[rstest]
+	#[tokio::test]
+	async fn a_before_flush_veto_writes_nothing() {
+		// Arrange
+		let connection = sqlite_database(&[USERS_TABLE]).await;
+		connection
+			.event_registry()
+			.unwrap()
+			.register_flush_listener(Flushes {
+				log: EventLog::default(),
+				veto: true,
+			});
+		let mut session = session_on(&connection);
+		session.add(test_user(None, "Dan")).await.unwrap();
+
+		// Act
+		let error = session.flush().await.expect_err("the flush is vetoed");
+
+		// Assert
+		assert!(
+			matches!(
+				error,
+				SessionError::Database {
+					kind: DatabaseErrorKind::Vetoed,
+					..
+				}
+			),
+			"{error:?}"
+		);
+		assert_eq!(session.dirty_count(), 1);
+		assert!(user_names(&connection).await.is_empty());
+	}
+
+	#[rstest]
+	#[tokio::test]
+	async fn a_vetoed_write_stays_pending_and_earlier_writes_are_not_repeated() {
+		// Arrange: the first flush writes Ann, then the listener vetoes Bo.
+		let connection = sqlite_database(&[USERS_TABLE]).await;
+		let listener = UserWrites::new(EventLog::default());
+		let veto = listener.veto.clone();
+		*veto.lock().unwrap() = Some("Bo".to_owned());
+		connection
+			.event_registry()
+			.unwrap()
+			.register_write_listener::<TestUser>(listener);
+		let mut session = session_on(&connection);
+		for name in ["Ann", "Bo"] {
+			session.add(test_user(None, name)).await.unwrap();
+		}
+		let error = session.flush().await.expect_err("Bo is vetoed");
+		assert!(
+			matches!(
+				error,
+				SessionError::Database {
+					kind: DatabaseErrorKind::Vetoed,
+					..
+				}
+			),
+			"{error:?}"
+		);
+		assert_eq!(session.dirty_count(), 1);
+		*veto.lock().unwrap() = None;
+
+		// Act
+		session.flush().await.unwrap();
+
+		// Assert
+		assert_eq!(session.dirty_count(), 0);
+		assert_eq!(user_names(&connection).await, ["Ann", "Bo"]);
+	}
+
+	#[rstest]
+	#[tokio::test]
+	async fn generated_ids_cover_only_database_assigned_keys() {
+		// Arrange
+		let connection = sqlite_database(&[USERS_TABLE]).await;
+		let mut session = session_on(&connection);
+		session.add(test_user(None, "Ann")).await.unwrap();
+		session.add_new(test_user(Some(10), "Bo")).await.unwrap();
+
+		// Act
+		session.flush().await.unwrap();
+
+		// Assert
+		assert_eq!(session.get_generated_ids(), [("users".to_owned(), 1)]);
+		assert_eq!(user_names(&connection).await, ["Ann", "Bo"]);
+	}
+
 	#[test]
 	fn test_session_error_database_error_display() {
 		let err = SessionError::DatabaseError("connection failed".to_string());
@@ -2951,66 +3225,6 @@ mod tests {
 		let err: Box<dyn std::error::Error> =
 			Box::new(SessionError::DatabaseError("test".to_string()));
 		assert_eq!(err.to_string(), "Database error: test");
-	}
-
-	#[test]
-	fn test_should_skip_flush_column_keeps_regular_id_suffix_fields() {
-		let field = test_field_info(
-			"external_id",
-			"reinhardt.orm.models.CharField",
-			false,
-			false,
-		);
-
-		assert!(!super::should_skip_flush_column(
-			"external_id",
-			"external_id",
-			Some(&field)
-		));
-	}
-
-	#[test]
-	fn test_should_skip_flush_column_skips_relation_managed_fields() {
-		let mut field = test_field_info(
-			"author_id",
-			"reinhardt.orm.models.IntegerField",
-			false,
-			false,
-		);
-		field.attributes.insert(
-			"relation_managed".to_string(),
-			crate::orm::fields::FieldKwarg::Bool(true),
-		);
-
-		assert!(super::should_skip_flush_column(
-			"author_id",
-			"author_id",
-			Some(&field)
-		));
-	}
-
-	#[test]
-	fn test_should_skip_flush_column_keeps_relation_id_storage_fields() {
-		let mut field = test_field_info(
-			"author_id",
-			"reinhardt.orm.models.IntegerField",
-			false,
-			false,
-		);
-		field.attributes.insert(
-			"relation_managed".to_string(),
-			crate::orm::fields::FieldKwarg::Bool(true),
-		);
-		field.attributes.insert(
-			"fk_id_field".to_string(),
-			crate::orm::fields::FieldKwarg::Bool(true),
-		);
-
-		assert!(!super::should_skip_flush_column(
-			"author_id",
-			"author_id",
-			Some(&field)
-		));
 	}
 
 	#[rstest]

@@ -542,7 +542,7 @@ pub trait CustomManager: Sized + Send + Sync {
 		pk: <Self::Model as Model>::PrimaryKey,
 	) -> impl Future<Output = reinhardt_core::exception::Result<()>> + Send + 'a
 	where
-		E: OrmExecutor + 'a,
+		E: OrmExecutor + ?Sized + 'a,
 	{
 		async move {
 			let manager = Manager::<Self::Model>::new();
@@ -869,7 +869,7 @@ impl<M: Model> CustomManager for Manager<M> {
 		pk: <Self::Model as Model>::PrimaryKey,
 	) -> impl Future<Output = reinhardt_core::exception::Result<()>> + Send + 'a
 	where
-		E: OrmExecutor + 'a,
+		E: OrmExecutor + ?Sized + 'a,
 	{
 		Manager::delete_with_conn(self, conn, pk)
 	}

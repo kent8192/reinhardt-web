@@ -7,7 +7,7 @@ use async_trait::async_trait;
 use reinhardt::db::backends::DatabaseConnection as BackendsConnection;
 use reinhardt::db::orm::events::{WriteEventContext, WriteEventListener};
 use reinhardt::db::orm::{
-	DatabaseBackend, DatabaseConnection, DatabaseConnectionLease, Manager, Model,
+	DatabaseBackend, DatabaseConnection, DatabaseConnectionLease, Manager, Model, Session,
 };
 use reinhardt::model;
 use reinhardt_query::prelude::{
@@ -224,12 +224,48 @@ impl WriteEventListener for DeletedKeys {
 	}
 }
 
+/// The API a composite-key delete goes through.
+#[derive(Clone, Copy)]
+enum DeleteVia {
+	Manager,
+	Model,
+	Session,
+}
+
+/// Deletes the row keyed `("t", "a")` through `via`.
+async fn delete_entry<M: Model + 'static>(
+	connection: &mut DatabaseConnection,
+	model: M,
+	primary_key: M::PrimaryKey,
+	via: DeleteVia,
+) -> Result<(), String> {
+	match via {
+		DeleteVia::Manager => Manager::<M>::new()
+			.delete_with_conn(connection, primary_key)
+			.await
+			.map_err(|error| error.to_string()),
+		DeleteVia::Model => model
+			.delete_with_conn(connection)
+			.await
+			.map_err(|error| error.to_string()),
+		DeleteVia::Session => {
+			let mut session = Session::new(*connection);
+			session
+				.delete(model)
+				.await
+				.map_err(|error| error.to_string())?;
+			session.flush().await.map_err(|error| error.to_string())
+		}
+	}
+}
+
 #[rstest]
-#[case::manager(false)]
-#[case::model(true)]
+#[case::manager(DeleteVia::Manager)]
+#[case::model(DeleteVia::Model)]
+#[case::session(DeleteVia::Session)]
 #[tokio::test]
 async fn sqlite_composite_delete_removes_only_the_keyed_row(
-	#[case] through_model: bool,
+	#[case] via: DeleteVia,
 	#[values(false, true)] aliased: bool,
 ) {
 	// Arrange
@@ -243,35 +279,18 @@ async fn sqlite_composite_delete_removes_only_the_keyed_row(
 	}
 
 	// Act
-	let deleted = match (aliased, through_model) {
-		(false, false) => {
-			Manager::<Entry>::new()
-				.delete_with_conn(
-					&mut connection,
-					EntryCompositePk::new("t".to_owned(), "a".to_owned()),
-				)
-				.await
-		}
-		(false, true) => {
-			let model = Entry::build().tenant("t").entry("a").body("old-a").finish();
-			model.delete_with_conn(&mut connection).await
-		}
-		(true, false) => {
-			Manager::<AliasedEntry>::new()
-				.delete_with_conn(
-					&mut connection,
-					AliasedEntryCompositePk::new("t".to_owned(), "a".to_owned()),
-				)
-				.await
-		}
-		(true, true) => {
-			let model = AliasedEntry::build()
-				.tenant_key("t")
-				.entry_key("a")
-				.body("old-a")
-				.finish();
-			model.delete_with_conn(&mut connection).await
-		}
+	let deleted = if aliased {
+		let model = AliasedEntry::build()
+			.tenant_key("t")
+			.entry_key("a")
+			.body("old-a")
+			.finish();
+		let primary_key = AliasedEntryCompositePk::new("t".to_owned(), "a".to_owned());
+		delete_entry(&mut connection, model, primary_key, via).await
+	} else {
+		let model = Entry::build().tenant("t").entry("a").body("old-a").finish();
+		let primary_key = EntryCompositePk::new("t".to_owned(), "a".to_owned());
+		delete_entry(&mut connection, model, primary_key, via).await
 	};
 
 	// Assert: neither sharing the tenant nor sharing the entry is enough to match.

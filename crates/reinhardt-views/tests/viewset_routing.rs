@@ -4,7 +4,12 @@
 
 use bytes::Bytes;
 use hyper::{HeaderMap, Method, StatusCode, Version};
+use reinhardt_core::exception::DatabaseErrorKind;
 use reinhardt_db::orm::connection::{BackendsConnection, DatabaseConnectionLease};
+use reinhardt_db::orm::events::{
+	TransactionEventContext, TransactionEventListener, TransactionId, WriteEventContext,
+	WriteEventListener,
+};
 use reinhardt_db::orm::{
 	CustomManager, FieldSelector, Filter, FilterOperator, FilterValue, Model, QuerySet,
 	inspection::FieldInfo,
@@ -22,6 +27,7 @@ use rstest::rstest;
 use serde::{Deserialize, Serialize};
 use serial_test::serial;
 use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
 
 // ---------------------------------------------------------------------------
 // Helper types
@@ -1035,6 +1041,117 @@ async fn model_viewset_dispatch_applies_manager_and_request_provider_scope() {
 		.await
 		.expect("SQLite scoped destroy should succeed without row locking");
 	assert_eq!(destroy_response.status, StatusCode::NO_CONTENT);
+}
+
+type EventLog = Arc<Mutex<Vec<&'static str>>>;
+
+/// Records transaction events and item updates, and vetoes renaming an item
+/// to `forbidden`.
+struct MutationEvents(EventLog);
+
+#[async_trait::async_trait]
+impl TransactionEventListener for MutationEvents {
+	async fn after_begin(
+		&self,
+		_context: &mut TransactionEventContext<'_>,
+	) -> reinhardt_core::exception::Result<()> {
+		self.0.lock().unwrap().push("begin");
+		Ok(())
+	}
+
+	async fn after_commit(
+		&self,
+		_transaction_id: TransactionId,
+	) -> reinhardt_core::exception::Result<()> {
+		self.0.lock().unwrap().push("commit");
+		Ok(())
+	}
+
+	async fn after_rollback(
+		&self,
+		_transaction_id: TransactionId,
+	) -> reinhardt_core::exception::Result<()> {
+		self.0.lock().unwrap().push("rollback");
+		Ok(())
+	}
+}
+
+#[async_trait::async_trait]
+impl WriteEventListener for MutationEvents {
+	async fn before_update(
+		&self,
+		_context: &mut WriteEventContext<'_>,
+		values: &serde_json::Value,
+	) -> reinhardt_core::exception::Result<()> {
+		if values["name"] == "forbidden" {
+			return Err(reinhardt_core::exception::Error::Validation(
+				"items cannot be named forbidden".to_owned(),
+			));
+		}
+		self.0.lock().unwrap().push("before_update");
+		Ok(())
+	}
+}
+
+#[rstest]
+#[serial(viewset_db)]
+#[tokio::test]
+async fn model_viewset_mutations_report_transaction_events_and_vetoes() {
+	// Arrange
+	let owner = BackendsConnection::connect("sqlite::memory:")
+		.await
+		.expect("SQLite connection should be available");
+	let lease = DatabaseConnectionLease::register(owner).expect("connection should register");
+	let connection = lease.handle();
+	for statement in [
+		"CREATE TABLE scoped_items (
+			id INTEGER PRIMARY KEY,
+			tenant_id INTEGER NOT NULL,
+			active BOOLEAN NOT NULL,
+			name TEXT NOT NULL
+		)",
+		"INSERT INTO scoped_items (id, tenant_id, active, name) VALUES (3, 2, 1, 'visible')",
+	] {
+		connection
+			.execute(statement, Vec::new())
+			.await
+			.expect("fixture statement should run");
+	}
+	let log = EventLog::default();
+	let registry = connection
+		.event_registry()
+		.expect("registered connections have an event registry");
+	registry.register_transaction_listener(MutationEvents(log.clone()));
+	registry.register_write_listener::<ScopedItem>(MutationEvents(log.clone()));
+	let viewset = ModelViewSet::<ScopedItem, JsonSerializer<ScopedItem>>::new("items")
+		.with_connection(connection)
+		.without_pagination();
+	let rename =
+		make_detail_request_with_body(Method::PATCH, "/items/3/", "3", r#"{"name":"renamed"}"#);
+	viewset
+		.dispatch(rename, Action::partial_update())
+		.await
+		.expect("the rename should commit");
+	let forbidden =
+		make_detail_request_with_body(Method::PATCH, "/items/3/", "3", r#"{"name":"forbidden"}"#);
+
+	// Act
+	let error = viewset
+		.dispatch(forbidden, Action::partial_update())
+		.await
+		.expect_err("the listener vetoes the rename");
+
+	// Assert: the veto keeps its kind and rolls back the handler's transaction.
+	assert_eq!(error.database_kind(), Some(DatabaseErrorKind::Vetoed));
+	assert_eq!(
+		*log.lock().unwrap(),
+		["begin", "before_update", "commit", "begin", "rollback"]
+	);
+	let stored = connection
+		.query_one("SELECT name FROM scoped_items WHERE id = 3", Vec::new())
+		.await
+		.expect("the item should remain");
+	assert_eq!(stored.get::<String>("name").as_deref(), Some("renamed"));
 }
 
 // ===========================================================================
