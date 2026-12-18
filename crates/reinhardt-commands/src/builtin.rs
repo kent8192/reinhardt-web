@@ -298,6 +298,7 @@ impl BaseCommand for MigrateCommand {
 					})
 					.collect();
 				let pending = dependency_ordered_migrations(pending)?;
+				ensure_executable(pending.iter().copied())?;
 				if pending.is_empty() {
 					ctx.info("[plan] No unapplied migrations.");
 					return Ok(());
@@ -818,6 +819,7 @@ async fn execute_migration_target_plan(
 			pending,
 		} => {
 			if is_plan {
+				ensure_executable(pending.iter())?;
 				ctx.info(&format!(
 					"[plan] Would apply {} migration(s) for app '{}' to reach target '{}':",
 					pending.len(),
@@ -925,6 +927,20 @@ fn dependency_ordered_migrations<'a>(
 			})
 		})
 		.collect()
+}
+
+/// Rejects a plan whose migrations would be recorded without running, as
+/// applying them would; `--fake` skips this because it never executes.
+#[cfg(feature = "migrations")]
+fn ensure_executable<'a>(
+	migrations: impl IntoIterator<Item = &'a reinhardt_db::migrations::Migration>,
+) -> CommandResult<()> {
+	for migration in migrations {
+		migration
+			.ensure_executable()
+			.map_err(|error| crate::CommandError::ExecutionError(error.to_string()))?;
+	}
+	Ok(())
 }
 
 /// Resolve the applied-migration set for a `--plan` preview without creating the
