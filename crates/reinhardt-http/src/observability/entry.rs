@@ -255,6 +255,11 @@ fn http_request_span(method: &Method, path: &str, request_id: &RequestId) -> Spa
 	)
 }
 
+/// The request span stored in request extensions; read it with
+/// [`Request::request_span`](crate::Request::request_span).
+#[derive(Debug, Clone)]
+pub(crate) struct RequestSpan(pub(crate) Span);
+
 /// The outcome of the entry step for one HTTP request.
 #[derive(Debug, Clone)]
 pub struct EnteredRequest {
@@ -292,6 +297,7 @@ impl EnteredRequest {
 	/// Attach the entry step's results to a request.
 	pub fn attach(&self, request: &crate::Request) {
 		request.extensions.insert(self.request_id.clone());
+		request.extensions.insert(RequestSpan(self.span.clone()));
 		if let Some(context) = &self.trace_context {
 			request.extensions.insert(context.clone());
 		}
