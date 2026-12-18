@@ -394,6 +394,46 @@ async fn trust_policy_refuses_untrusted_clients() {
 	assert_eq!(rejection, Some(MetadataDocumentRejection::NotTrusted));
 }
 
+/// Trusts every client until `deny` is set.
+#[derive(Default)]
+struct Switchable {
+	deny: std::sync::atomic::AtomicBool,
+}
+#[async_trait]
+impl ClientTrustPolicy for Switchable {
+	async fn trusts(&self, _: &ClientMetadataDocument) -> bool {
+		!self.deny.load(Ordering::SeqCst)
+	}
+}
+
+#[rstest]
+#[tokio::test]
+async fn trust_policy_applies_to_cached_documents() {
+	// Arrange: the first request caches the document for a minute.
+	let fetcher = FakeFetcher::serving(
+		document(serde_json::json!({})),
+		Some(Duration::from_secs(60)),
+	);
+	let trust = Arc::new(Switchable::default());
+	let mut policy = policy(fetcher.clone());
+	policy.trust_policy = Some(trust.clone());
+	let harness = harness_with(
+		Some(policy),
+		Arc::new(AllowAll),
+		Arc::new(MemoryOAuthStore::new()),
+	)
+	.await;
+	harness.begin(cimd_request(LOOPBACK)).await.unwrap();
+	trust.deny.store(true, Ordering::SeqCst);
+
+	// Act
+	let rejection = harness.rejection(cimd_request(LOOPBACK)).await;
+
+	// Assert
+	assert_eq!(rejection, Some(MetadataDocumentRejection::NotTrusted));
+	assert_eq!(fetcher.calls(), 1);
+}
+
 #[rstest]
 #[tokio::test]
 async fn per_host_fetch_limit_refuses_before_fetching() {
