@@ -2925,6 +2925,12 @@ impl<M: Model> Manager<M> {
 	///
 	/// Nonempty input with `batch_size: Some(0)` returns
 	/// [`reinhardt_core::exception::Error::Validation`] before accessing the database.
+	///
+	/// # Write events
+	///
+	/// A bulk insert is a set write and sends no write events. Create the
+	/// instances one at a time, for example with [`Self::create`], when write-event
+	/// listeners must see each row.
 	pub async fn bulk_create(
 		&self,
 		models: Vec<M>,
@@ -2949,6 +2955,12 @@ impl<M: Model> Manager<M> {
 	}
 
 	/// Bulk-insert models through a caller-owned executor.
+	///
+	/// # Write events
+	///
+	/// A bulk insert is a set write and sends no write events. Create the
+	/// instances one at a time, for example with [`Self::create_with_conn`], when write-event
+	/// listeners must see each row.
 	pub async fn bulk_create_with_conn<E>(
 		&self,
 		conn: &mut E,
@@ -3020,6 +3032,12 @@ impl<M: Model> Manager<M> {
 	///
 	/// Nonempty models and fields with `batch_size: Some(0)` return
 	/// [`reinhardt_core::exception::Error::Validation`] before accessing the database.
+	///
+	/// # Write events
+	///
+	/// A bulk update is a set write and sends no write events. Update the
+	/// instances one at a time, for example with [`Self::update`], when write-event
+	/// listeners must see each row.
 	pub async fn bulk_update(
 		&self,
 		models: Vec<M>,
@@ -3102,6 +3120,12 @@ impl<M: Model> Manager<M> {
 	}
 
 	/// Bulk-update models through a caller-owned executor.
+	///
+	/// # Write events
+	///
+	/// A bulk update is a set write and sends no write events. Update the
+	/// instances one at a time, for example with [`Self::update_with_conn`], when write-event
+	/// listeners must see each row.
 	pub async fn bulk_update_with_conn<E>(
 		&self,
 		conn: &mut E,

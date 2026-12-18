@@ -9682,6 +9682,13 @@ where
 	///
 	/// The generated `UPDATE` preserves every filter, composite condition, and
 	/// subquery predicate already attached to the `QuerySet`.
+	///
+	/// # Write events
+	///
+	/// An update through a queryset is a set write and sends no write events.
+	/// Update the instances one at a time with the model's manager, for example
+	/// with [`Manager::update`](super::manager::Manager::update), when
+	/// write-event listeners must see each row.
 	pub async fn update_fields<I, A>(self, values: I) -> reinhardt_core::exception::Result<u64>
 	where
 		I: IntoIterator<Item = A>,
@@ -9695,6 +9702,13 @@ where
 	}
 
 	/// Update fields using an explicit database connection.
+	///
+	/// # Write events
+	///
+	/// An update through a queryset is a set write and sends no write events.
+	/// Update the instances one at a time with the model's manager, for example
+	/// with [`Manager::update`](super::manager::Manager::update), when
+	/// write-event listeners must see each row.
 	pub async fn update_fields_with_conn<E, I, A>(
 		&self,
 		conn: &mut E,
@@ -10072,6 +10086,14 @@ where
 	///
 	/// The generated `DELETE` preserves every supported predicate attached to
 	/// the queryset and returns the affected row count to the caller.
+	///
+	/// # Write events
+	///
+	/// A delete through a queryset is a set write and sends no write events.
+	/// Unlike Django's `QuerySet.delete()`, it sends no delete event for each
+	/// matched row either. Delete the instances one at a time with the model's
+	/// manager, for example with [`Manager::delete`](super::manager::Manager::delete),
+	/// when write-event listeners must see each row.
 	pub async fn delete_with_conn<E>(&self, conn: &mut E) -> reinhardt_core::exception::Result<u64>
 	where
 		E: OrmExecutor,
