@@ -110,7 +110,8 @@ restriction such as local-only work still controls the delivery scope.
   require authorization independently of commit/push permission.
 - PRs follow [PR Guidelines](instructions/PR_GUIDELINE.md) and
   [.github/PULL_REQUEST_TEMPLATE.md](.github/PULL_REQUEST_TEMPLATE.md).
-  Draft-to-Ready uses PC-4a; CI completion is not required for that transition.
+  Mark a Draft PR Ready as soon as its implementation is complete, regardless of
+  CI results or status (PC-4a).
   Breaking PRs use `type!(scope): description` (or `type!: description`) and
   the `breaking-change` label.
 - Issues follow [Issue Guidelines](instructions/ISSUE_GUIDELINES.md) and the
