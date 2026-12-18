@@ -343,46 +343,6 @@ async fn test_metrics_middleware_collection() {
 }
 
 // =============================================================================
-// RequestId Middleware
-// =============================================================================
-
-/// Tests RequestId middleware generates unique IDs.
-#[tokio::test]
-async fn test_request_id_uniqueness() {
-	use reinhardt_middleware::request_id::{RequestIdConfig, RequestIdMiddleware};
-
-	let config = RequestIdConfig::default();
-	let request_id = Arc::new(RequestIdMiddleware::new(config));
-	let handler = Arc::new(ConfigurableTestHandler::always_success());
-
-	let mut ids = Vec::new();
-
-	// Send multiple requests
-	for _ in 0..10 {
-		let request = create_test_request("GET", "/");
-		let response = request_id.process(request, handler.clone()).await.unwrap();
-
-		// Check lowercase header name (http crate normalizes header names)
-		let id = response
-			.headers
-			.get("x-request-id")
-			.map(|v| v.to_str().unwrap().to_string());
-
-		if let Some(id) = id {
-			ids.push(id);
-		}
-	}
-
-	// All IDs should be unique
-	let unique_ids: std::collections::HashSet<_> = ids.iter().collect();
-	assert_eq!(
-		ids.len(),
-		unique_ids.len(),
-		"All request IDs should be unique"
-	);
-}
-
-// =============================================================================
 // CORS Middleware
 // =============================================================================
 
@@ -482,30 +442,6 @@ async fn test_full_security_pipeline() {
 // =============================================================================
 // Middleware Order Tests
 // =============================================================================
-
-/// Tests that middleware order affects response headers.
-#[tokio::test]
-async fn test_middleware_order_matters() {
-	use reinhardt_middleware::request_id::{RequestIdConfig, RequestIdMiddleware};
-	use reinhardt_middleware::tracing::{TracingConfig, TracingMiddleware};
-
-	let request_id = Arc::new(RequestIdMiddleware::new(RequestIdConfig::default()));
-	let tracing = Arc::new(TracingMiddleware::new(TracingConfig::default()));
-	let handler = Arc::new(ConfigurableTestHandler::always_success());
-
-	// Test Request ID middleware
-	let request = create_test_request("GET", "/");
-	let rid_response = request_id.process(request, handler.clone()).await.unwrap();
-	assert!(
-		rid_response.headers.contains_key("x-request-id"),
-		"Should have X-Request-Id header"
-	);
-
-	// Test Tracing middleware
-	let request = create_test_request("GET", "/");
-	let tracing_response = tracing.process(request, handler.clone()).await.unwrap();
-	assert_eq!(tracing_response.status.as_u16(), 200);
-}
 
 /// Tests concurrent middleware processing.
 #[tokio::test]

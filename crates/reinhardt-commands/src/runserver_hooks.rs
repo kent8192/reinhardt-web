@@ -11,6 +11,9 @@
 //!    hook may return the admission policy that the server applies before it
 //!    reads request bodies.
 //!
+//! [`RunserverHook::request_id_policy`] lets one hook choose the request id
+//! header and the validator for inbound request ids.
+//!
 //! With `--with-pages`, [`RunserverHook::static_response_headers`] also lets a
 //! hook attach response headers to the SPA shell and static asset responses.
 //!
@@ -279,6 +282,38 @@ pub trait RunserverHook: Send + Sync {
 	) -> Result<Option<Arc<dyn RequestAdmission>>, Box<dyn Error + Send + Sync>> {
 		let _ = ctx;
 		Ok(None)
+	}
+
+	/// Request id policy that `runserver` applies to every HTTP request.
+	///
+	/// The policy names the request id header and the validator for inbound
+	/// request ids. The server adopts an inbound id only when the peer is a
+	/// trusted upstream (`[core.security] trusted_upstreams`) and the value
+	/// passes the validator; otherwise it generates a UUIDv7.
+	///
+	/// Called once after every hook's [`RunserverHook::on_server_start`]. At
+	/// most one hook may return a policy; a conflict aborts startup. The
+	/// default implementation returns `None`, which keeps the `X-Request-Id`
+	/// header and the token validator.
+	///
+	/// # Examples
+	///
+	/// ```rust,ignore
+	/// use reinhardt::commands::RunserverHook;
+	/// use reinhardt::server::{RequestIdPolicy, RequestIdValidator};
+	///
+	/// #[reinhardt::hook(on = runserver)]
+	/// struct RequestIdHook;
+	///
+	/// #[async_trait]
+	/// impl RunserverHook for RequestIdHook {
+	///     fn request_id_policy(&self) -> Option<RequestIdPolicy> {
+	///         Some(RequestIdPolicy::new().with_validator(RequestIdValidator::uuid()))
+	///     }
+	/// }
+	/// ```
+	fn request_id_policy(&self) -> Option<reinhardt_server::RequestIdPolicy> {
+		None
 	}
 }
 

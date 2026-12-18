@@ -28,6 +28,7 @@ percent-encoding = "2.3"
 reinhardt-core = {workspace = true, features = ["exception"]}
 tracing = { workspace = true }
 uuid = { workspace = true }
+ipnet = "2.10"
 
 [dev-dependencies]
 tempfile = { workspace = true }

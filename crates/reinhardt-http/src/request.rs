@@ -3,54 +3,16 @@ mod methods;
 mod params;
 
 use crate::extensions::Extensions;
+use crate::observability::TrustedUpstreams;
 use crate::path_params::PathParams;
 use bytes::Bytes;
 use hyper::{HeaderMap, Method, Uri, Version};
 pub use params::QueryParams;
 #[cfg(feature = "parsers")]
 use reinhardt_core::parsers::parser::{ParsedData, Parser};
-use std::collections::HashSet;
-use std::net::{IpAddr, SocketAddr};
+use std::net::SocketAddr;
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
-
-/// Configuration for trusted proxy IPs.
-///
-/// Only proxy headers (X-Forwarded-For, X-Real-IP, X-Forwarded-Proto) from
-/// these IP addresses will be trusted. By default, no proxies are trusted
-/// and the actual connection information is used.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct TrustedProxies {
-	/// Set of trusted proxy IP addresses.
-	/// Only requests originating from these IPs will have their proxy headers honored.
-	trusted_ips: HashSet<IpAddr>,
-}
-
-impl TrustedProxies {
-	/// Create with no trusted proxies (default, most secure).
-	pub fn none() -> Self {
-		Self {
-			trusted_ips: HashSet::new(),
-		}
-	}
-
-	/// Create with a set of trusted proxy IPs.
-	pub fn new(ips: impl IntoIterator<Item = IpAddr>) -> Self {
-		Self {
-			trusted_ips: ips.into_iter().collect(),
-		}
-	}
-
-	/// Check if the given address is a trusted proxy.
-	pub fn is_trusted(&self, addr: &IpAddr) -> bool {
-		self.trusted_ips.contains(addr)
-	}
-
-	/// Check if any proxies are configured.
-	pub fn has_trusted_proxies(&self) -> bool {
-		!self.trusted_ips.is_empty()
-	}
-}
 
 #[derive(Clone)]
 struct ResolvedPathParams(PathParams);
@@ -736,13 +698,13 @@ impl Request {
 	/// Extract client IP address from the request
 	///
 	/// Only trusts proxy headers (X-Forwarded-For, X-Real-IP) when the request
-	/// originates from a configured trusted proxy. Without trusted proxies,
+	/// originates from a configured trusted upstream. Without trusted upstreams,
 	/// falls back to the actual connection address.
 	///
 	/// # Examples
 	///
 	/// ```
-	/// use reinhardt_http::{Request, TrustedProxies};
+	/// use reinhardt_http::{Request, TrustedUpstreams};
 	/// use hyper::{Method, Version, HeaderMap, header};
 	/// use bytes::Bytes;
 	/// use std::net::{SocketAddr, IpAddr, Ipv4Addr};
@@ -764,14 +726,14 @@ impl Request {
 	///     .build()
 	///     .unwrap();
 	///
-	/// // Configure trusted proxies to honor X-Forwarded-For
-	/// request.set_trusted_proxies(TrustedProxies::new(vec![proxy_ip]));
+	/// // Trust the proxy to honor X-Forwarded-For
+	/// request.set_trusted_upstreams(TrustedUpstreams::new(vec![proxy_ip]));
 	///
 	/// let ip = request.get_client_ip();
 	/// assert_eq!(ip, Some("203.0.113.1".parse().unwrap()));
 	/// ```
 	///
-	/// # No trusted proxy, fallback to remote_addr
+	/// # No trusted upstream, fallback to remote_addr
 	///
 	/// ```
 	/// use reinhardt_http::Request;
@@ -794,8 +756,8 @@ impl Request {
 	/// assert_eq!(ip, Some(IpAddr::V4(Ipv4Addr::new(127, 0, 0, 1))));
 	/// ```
 	pub fn get_client_ip(&self) -> Option<std::net::IpAddr> {
-		// Only trust proxy headers if the request comes from a configured trusted proxy
-		if self.is_from_trusted_proxy() {
+		// Only trust proxy headers if the request comes from a configured trusted upstream
+		if self.is_from_trusted_upstream() {
 			// Try X-Forwarded-For header first (common in proxy setups)
 			if let Some(forwarded) = self.get_header("x-forwarded-for") {
 				// X-Forwarded-For can contain multiple IPs, take the first one
@@ -818,10 +780,10 @@ impl Request {
 		self.remote_addr.map(|addr| addr.ip())
 	}
 
-	/// Check if the request originates from a trusted proxy.
+	/// Check if the request originates from a trusted upstream.
 	///
-	/// Returns `true` only if [`TrustedProxies`] are configured (via
-	/// [`set_trusted_proxies`](Self::set_trusted_proxies)) **and** the
+	/// Returns `true` only if [`TrustedUpstreams`] are configured (via
+	/// [`set_trusted_upstreams`](Self::set_trusted_upstreams)) **and** the
 	/// remote address of the connection is contained in the trusted set.
 	///
 	/// # Security
@@ -832,7 +794,7 @@ impl Request {
 	/// their IP address or protocol, which can bypass IP-based access
 	/// controls and HTTPS enforcement.
 	///
-	/// **Callers must ensure that [`TrustedProxies`] is configured only
+	/// **Callers must ensure that [`TrustedUpstreams`] is configured only
 	/// with IP addresses of reverse proxies actually deployed in front
 	/// of the application.** Misconfiguration (e.g. trusting `0.0.0.0/0`)
 	/// re-introduces header-spoofing vulnerabilities.
@@ -841,7 +803,7 @@ impl Request {
 	///
 	/// ```
 	/// use reinhardt_http::Request;
-	/// use reinhardt_http::TrustedProxies;
+	/// use reinhardt_http::TrustedUpstreams;
 	/// use bytes::Bytes;
 	/// use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 	/// use hyper::Method;
@@ -854,12 +816,12 @@ impl Request {
 	///     .body(Bytes::new())
 	///     .build()
 	///     .unwrap();
-	/// request.set_trusted_proxies(TrustedProxies::new(vec![proxy_ip]));
+	/// request.set_trusted_upstreams(TrustedUpstreams::new(vec![proxy_ip]));
 	///
-	/// assert!(request.is_from_trusted_proxy());
+	/// assert!(request.is_from_trusted_upstream());
 	/// ```
-	pub fn is_from_trusted_proxy(&self) -> bool {
-		if let Some(trusted) = self.extensions.get::<TrustedProxies>()
+	pub fn is_from_trusted_upstream(&self) -> bool {
+		if let Some(trusted) = self.extensions.get::<TrustedUpstreams>()
 			&& let Some(addr) = self.remote_addr
 		{
 			return trusted.is_trusted(&addr.ip());
@@ -867,12 +829,33 @@ impl Request {
 		false
 	}
 
-	/// Set trusted proxy configuration for this request.
+	/// Set the trusted upstreams for this request.
 	///
-	/// This is typically called by the server/middleware layer to configure
-	/// which proxy IPs are trusted for header forwarding.
-	pub fn set_trusted_proxies(&self, proxies: TrustedProxies) {
-		self.extensions.insert(proxies);
+	/// Servers call this for every request with their configured
+	/// [`TrustedUpstreams`].
+	pub fn set_trusted_upstreams(&self, upstreams: TrustedUpstreams) {
+		self.extensions.insert(upstreams);
+	}
+
+	/// The request id the server assigned to this request.
+	///
+	/// `None` when the request did not pass through a server entry step, for
+	/// example when a handler is called directly in a test.
+	///
+	/// # Examples
+	///
+	/// ```
+	/// use reinhardt_http::{Request, RequestId};
+	///
+	/// let request = Request::builder().uri("/").build().unwrap();
+	/// assert_eq!(request.request_id(), None);
+	///
+	/// let id = RequestId::generate();
+	/// request.extensions.insert(id.clone());
+	/// assert_eq!(request.request_id(), Some(id));
+	/// ```
+	pub fn request_id(&self) -> Option<crate::RequestId> {
+		self.extensions.get::<crate::RequestId>()
 	}
 
 	/// Validate Content-Type header
@@ -1210,7 +1193,7 @@ mod tests {
 			.unwrap();
 
 		// Configure trusted proxies
-		request.set_trusted_proxies(TrustedProxies::new(vec![proxy_ip]));
+		request.set_trusted_upstreams(TrustedUpstreams::new(vec![proxy_ip]));
 
 		// Act & Assert
 		let ip = request.get_client_ip();
@@ -1262,7 +1245,7 @@ mod tests {
 			.build()
 			.unwrap();
 
-		request.set_trusted_proxies(TrustedProxies::new(vec![proxy_ip]));
+		request.set_trusted_upstreams(TrustedUpstreams::new(vec![proxy_ip]));
 
 		// Act & Assert
 		let ip = request.get_client_ip();

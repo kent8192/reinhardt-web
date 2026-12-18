@@ -3838,6 +3838,75 @@ fn resolve_static_response_headers(
 	))
 }
 
+/// Resolve the peers allowed to vouch for forwarded request metadata.
+///
+/// Reads `[core.security] trusted_upstreams`, falling back to the legacy
+/// `[security] trusted_upstreams`. Each entry is a CIDR network or a bare IP
+/// address. A malformed list aborts startup: silently trusting no peer would
+/// discard every forwarded request id and client address without notice.
+#[cfg(feature = "server")]
+fn resolve_trusted_upstreams(
+	settings: Option<&reinhardt_conf::settings::builder::MergedSettings>,
+) -> CommandResult<reinhardt_server::TrustedUpstreams> {
+	let invalid = |message: String| {
+		crate::CommandError::ExecutionError(format!("Invalid trusted upstreams: {message}"))
+	};
+	let Some(settings) = settings else {
+		return Ok(reinhardt_server::TrustedUpstreams::none());
+	};
+	let configured = settings
+		.get_raw("core")
+		.and_then(|core| core.get("security"))
+		.and_then(|security| security.get("trusted_upstreams"))
+		.or_else(|| {
+			settings
+				.get_raw("security")
+				.and_then(|security| security.get("trusted_upstreams"))
+		});
+	let Some(configured) = configured else {
+		return Ok(reinhardt_server::TrustedUpstreams::none());
+	};
+	let entries = configured
+		.as_array()
+		.ok_or_else(|| invalid("`trusted_upstreams` must be an array of strings".to_string()))?
+		.iter()
+		.map(|entry| {
+			entry
+				.as_str()
+				.ok_or_else(|| invalid(format!("`{entry}` is not a string")))
+		})
+		.collect::<CommandResult<Vec<&str>>>()?;
+	reinhardt_server::TrustedUpstreams::parse(entries).map_err(|error| invalid(error.to_string()))
+}
+
+/// Collect the request id policy from the runserver hooks.
+///
+/// At most one hook may supply a policy: discovery order is not stable across
+/// builds, so a conflict aborts startup and names every supplying hook.
+/// Returns the policy together with the type name of the supplying hook.
+#[cfg(feature = "server")]
+fn resolve_request_id_policy(
+	hooks: &[crate::runserver_hooks::CollectedRunserverHook],
+) -> CommandResult<Option<(&'static str, reinhardt_server::RequestIdPolicy)>> {
+	let mut supplied: Vec<_> = hooks
+		.iter()
+		.filter_map(|collected| {
+			collected
+				.hook
+				.request_id_policy()
+				.map(|policy| (collected.type_name, policy))
+		})
+		.collect();
+	if supplied.len() > 1 {
+		let hook_names: Vec<&str> = supplied.iter().map(|(type_name, _)| *type_name).collect();
+		return Err(crate::CommandError::ExecutionError(format!(
+			"Runserver hooks {} each supply a request id policy; at most one hook may supply one",
+			hook_names.join(", ")
+		)));
+	}
+	Ok(supplied.pop())
+}
+
 #[cfg(feature = "server")]
 fn normalize_static_url_prefix(static_url: &str) -> String {
 	if static_url == "/" || static_url.ends_with('/') {
@@ -4878,6 +4947,30 @@ impl RunServerCommand {
 			));
 			server = server.with_request_admission(admission);
 		}
+		if let Some((hook_name, policy)) = resolve_request_id_policy(&hooks)? {
+			ctx.verbose(&format!(
+				"Using the request id policy supplied by {hook_name}"
+			));
+			server = server.with_request_id_policy(policy);
+		}
+		let observability_settings =
+			reinhardt_utils::staticfiles::PathResolver::find_project_root()
+				.or_else(|| std::env::current_dir().ok())
+				.map(|project_root| {
+					crate::static_asset_settings::load_project_settings(&project_root)
+				})
+				.transpose()
+				.unwrap_or_else(|error| {
+					ctx.warning(&format!(
+						"Failed to load settings for trusted upstreams: {error}. Trusting no upstream."
+					));
+					None
+				});
+		let trusted_upstreams = resolve_trusted_upstreams(observability_settings.as_ref())?;
+		if trusted_upstreams.has_trusted_upstreams() {
+			ctx.verbose(&format!("Trusted upstreams: {trusted_upstreams:?}"));
+		}
+		server = server.with_trusted_upstreams(trusted_upstreams);
 		#[cfg(feature = "grpc")]
 		let grpc_routes = launch_plan.grpc;
 
@@ -7978,6 +8071,140 @@ mod tests {
 			hook: Box::new(hook),
 			type_name,
 		}
+	}
+
+	/// Runserver hook that supplies a request id policy using `header`.
+	#[cfg(feature = "server")]
+	struct RequestIdPolicyHook(&'static str);
+
+	#[cfg(feature = "server")]
+	#[async_trait::async_trait]
+	impl crate::RunserverHook for RequestIdPolicyHook {
+		fn request_id_policy(&self) -> Option<reinhardt_server::RequestIdPolicy> {
+			Some(
+				reinhardt_server::RequestIdPolicy::new()
+					.with_header(hyper::header::HeaderName::from_static(self.0)),
+			)
+		}
+	}
+
+	#[cfg(feature = "server")]
+	#[rstest::rstest]
+	fn resolve_request_id_policy_returns_the_single_supplied_policy() {
+		// Arrange
+		let hooks = [
+			collected_hook(NoAdmissionHook, "NoAdmissionHook"),
+			collected_hook(
+				RequestIdPolicyHook("x-correlation-id"),
+				"RequestIdPolicyHook",
+			),
+		];
+
+		// Act
+		let (hook_name, policy) = resolve_request_id_policy(&hooks).unwrap().unwrap();
+
+		// Assert
+		assert_eq!(hook_name, "RequestIdPolicyHook");
+		assert_eq!(policy.header().as_str(), "x-correlation-id");
+	}
+
+	#[cfg(feature = "server")]
+	#[rstest::rstest]
+	fn resolve_request_id_policy_without_policy_returns_none() {
+		// Arrange
+		let hooks = [collected_hook(NoAdmissionHook, "NoAdmissionHook")];
+
+		// Act
+		let policy = resolve_request_id_policy(&hooks).unwrap();
+
+		// Assert
+		assert!(policy.is_none());
+	}
+
+	#[cfg(feature = "server")]
+	#[rstest::rstest]
+	fn resolve_request_id_policy_rejects_conflicting_hooks() {
+		// Arrange
+		let hooks = [
+			collected_hook(RequestIdPolicyHook("x-request-id"), "FirstPolicyHook"),
+			collected_hook(RequestIdPolicyHook("x-trace"), "SecondPolicyHook"),
+		];
+
+		// Act
+		let error = resolve_request_id_policy(&hooks).unwrap_err();
+
+		// Assert
+		assert_eq!(
+			error.to_string(),
+			crate::CommandError::ExecutionError(
+				"Runserver hooks FirstPolicyHook, SecondPolicyHook each supply a request id policy; at most one hook may supply one".to_string()
+			)
+			.to_string()
+		);
+	}
+
+	/// Load the merged settings of a project whose `base.toml` is `base_toml`.
+	#[cfg(feature = "server")]
+	fn project_settings_with(
+		project: &std::path::Path,
+		base_toml: &str,
+	) -> reinhardt_conf::settings::builder::MergedSettings {
+		let settings_dir = project.join("settings");
+		std::fs::create_dir_all(&settings_dir).unwrap();
+		std::fs::write(settings_dir.join("base.toml"), base_toml).unwrap();
+		crate::static_asset_settings::load_project_settings(project).unwrap()
+	}
+
+	#[cfg(feature = "server")]
+	#[rstest::rstest]
+	#[case::core_section("[core.security]\ntrusted_upstreams = [\"10.0.0.0/8\", \"192.0.2.7\"]\n")]
+	#[case::legacy_section("[security]\ntrusted_upstreams = [\"10.0.0.0/8\", \"192.0.2.7\"]\n")]
+	fn resolve_trusted_upstreams_reads_configured_networks(#[case] base_toml: &str) {
+		// Arrange
+		let project = tempfile::tempdir().unwrap();
+		let settings = project_settings_with(project.path(), base_toml);
+
+		// Act
+		let upstreams = resolve_trusted_upstreams(Some(&settings)).unwrap();
+
+		// Assert
+		assert!(upstreams.is_trusted(&"10.20.30.40".parse().unwrap()));
+		assert!(upstreams.is_trusted(&"192.0.2.7".parse().unwrap()));
+		assert!(!upstreams.is_trusted(&"192.0.2.8".parse().unwrap()));
+	}
+
+	#[cfg(feature = "server")]
+	#[rstest::rstest]
+	fn resolve_trusted_upstreams_without_setting_trusts_no_peer() {
+		// Arrange
+		let project = tempfile::tempdir().unwrap();
+		let settings =
+			project_settings_with(project.path(), "[core.security]\nappend_slash = true\n");
+
+		// Act
+		let upstreams = resolve_trusted_upstreams(Some(&settings)).unwrap();
+
+		// Assert
+		assert!(!upstreams.has_trusted_upstreams());
+	}
+
+	#[cfg(feature = "server")]
+	#[rstest::rstest]
+	#[case::not_an_array("[core.security]\ntrusted_upstreams = \"10.0.0.0/8\"\n")]
+	#[case::not_a_network("[core.security]\ntrusted_upstreams = [\"not-an-ip\"]\n")]
+	fn resolve_trusted_upstreams_rejects_malformed_lists(#[case] base_toml: &str) {
+		// Arrange
+		let project = tempfile::tempdir().unwrap();
+		let settings = project_settings_with(project.path(), base_toml);
+
+		// Act
+		let error = resolve_trusted_upstreams(Some(&settings)).unwrap_err();
+
+		// Assert
+		assert!(
+			error.to_string().contains("Invalid trusted upstreams"),
+			"unexpected error: {error}"
+		);
 	}
 
 	#[cfg(feature = "server")]

@@ -15,7 +15,7 @@ use bytes::Bytes;
 use hyper::{HeaderMap, Method};
 use reinhardt_auth::rate_limit_permission::RateLimitStrategy;
 use reinhardt_auth::{AuthIdentity, Permission, PermissionContext, RateLimitPermission};
-use reinhardt_http::{Request, TrustedProxies};
+use reinhardt_http::{Request, TrustedUpstreams};
 use reinhardt_throttling::{MemoryBackend, ThrottleBackend};
 use rstest::*;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
@@ -51,7 +51,7 @@ fn create_request_with_ip(ip: &str) -> Request {
 	headers.insert("X-Forwarded-For", ip.parse().unwrap());
 
 	let proxy_addr = SocketAddr::new(IpAddr::V4(PROXY_IP), PROXY_PORT);
-	let trusted = TrustedProxies::new(vec![IpAddr::V4(PROXY_IP)]);
+	let trusted = TrustedUpstreams::new(vec![IpAddr::V4(PROXY_IP)]);
 
 	let request = Request::builder()
 		.method(Method::GET)
@@ -61,7 +61,7 @@ fn create_request_with_ip(ip: &str) -> Request {
 		.body(Bytes::new())
 		.build()
 		.unwrap();
-	request.set_trusted_proxies(trusted);
+	request.set_trusted_upstreams(trusted);
 	request
 }
 
@@ -73,7 +73,7 @@ fn create_request_with_real_ip(ip: &str) -> Request {
 	headers.insert("X-Real-IP", ip.parse().unwrap());
 
 	let proxy_addr = SocketAddr::new(IpAddr::V4(PROXY_IP), PROXY_PORT);
-	let trusted = TrustedProxies::new(vec![IpAddr::V4(PROXY_IP)]);
+	let trusted = TrustedUpstreams::new(vec![IpAddr::V4(PROXY_IP)]);
 
 	let request = Request::builder()
 		.method(Method::GET)
@@ -83,7 +83,7 @@ fn create_request_with_real_ip(ip: &str) -> Request {
 		.body(Bytes::new())
 		.build()
 		.unwrap();
-	request.set_trusted_proxies(trusted);
+	request.set_trusted_upstreams(trusted);
 	request
 }
 
@@ -560,7 +560,7 @@ async fn test_x_forwarded_for_with_multiple_ips(memory_backend: Arc<MemoryBacken
 	);
 
 	let proxy_addr = SocketAddr::new(IpAddr::V4(PROXY_IP), PROXY_PORT);
-	let trusted = TrustedProxies::new(vec![IpAddr::V4(PROXY_IP)]);
+	let trusted = TrustedUpstreams::new(vec![IpAddr::V4(PROXY_IP)]);
 
 	let request = Request::builder()
 		.method(Method::GET)
@@ -570,7 +570,7 @@ async fn test_x_forwarded_for_with_multiple_ips(memory_backend: Arc<MemoryBacken
 		.body(Bytes::new())
 		.build()
 		.unwrap();
-	request.set_trusted_proxies(trusted);
+	request.set_trusted_upstreams(trusted);
 
 	let context = PermissionContext {
 		request: &request,

@@ -146,11 +146,9 @@ use reinhardt::middleware::{SecurityMiddleware, HttpsRedirectMiddleware};
 
 ### Observability & Monitoring
 
-- **Request ID Middleware** - Request tracing and correlation
-  - UUID generation for unique request identification
-  - Automatic propagation through request chain
-  - Custom header name support
-  - X-Request-ID and X-Correlation-ID compatibility
+Request ids are assigned by the HTTP servers before middleware runs, not by
+a middleware; read them with `Request::request_id`.
+
 - **Metrics Middleware** - Prometheus-compatible metrics collection
   - Request count tracking by method and path
   - Response time histograms with percentiles (p50, p95, p99)

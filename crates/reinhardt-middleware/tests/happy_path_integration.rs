@@ -39,7 +39,6 @@ use reinhardt_middleware::logging::LoggingMiddleware;
 use reinhardt_middleware::metrics::{MetricsConfig, MetricsMiddleware};
 #[cfg(feature = "rate-limit")]
 use reinhardt_middleware::rate_limit::{RateLimitConfig, RateLimitMiddleware, RateLimitStrategy};
-use reinhardt_middleware::request_id::{RequestIdConfig, RequestIdMiddleware};
 use reinhardt_middleware::session::SessionMiddleware;
 use reinhardt_middleware::tracing::{TracingConfig, TracingMiddleware};
 use rstest::rstest;
@@ -416,49 +415,6 @@ async fn test_session_creates_new_session(
 	// Verify: Response includes Set-Cookie header for session
 	assert_status(&response, 200);
 	assert_has_header(&response, "set-cookie");
-}
-
-// ============================================================================
-// RequestId Middleware Tests
-// ============================================================================
-
-/// Test: RequestId middleware generates unique request IDs
-#[rstest]
-#[tokio::test]
-#[serial(request_id)]
-async fn test_request_id_generates_unique_ids() {
-	// Setup: Create RequestId middleware with default configuration
-	let middleware = Arc::new(RequestIdMiddleware::new(RequestIdConfig::default()));
-	let handler = Arc::new(ConfigurableTestHandler::always_success());
-
-	// Execute: Send two requests
-	let request1 = create_test_request("GET", "/api/1");
-	let response1 = middleware.process(request1, handler.clone()).await.unwrap();
-
-	let request2 = create_test_request("GET", "/api/2");
-	let response2 = middleware.process(request2, handler.clone()).await.unwrap();
-
-	// Verify: Both responses have X-Request-ID header with different values
-	assert_has_header(&response1, "x-request-id");
-	assert_has_header(&response2, "x-request-id");
-
-	let id1 = response1
-		.headers
-		.get("x-request-id")
-		.unwrap()
-		.to_str()
-		.unwrap();
-	let id2 = response2
-		.headers
-		.get("x-request-id")
-		.unwrap()
-		.to_str()
-		.unwrap();
-
-	assert_ne!(id1, id2, "Request IDs should be unique");
-	// Verify: IDs are valid UUIDs (36 characters with hyphens)
-	assert_eq!(id1.len(), 36, "Request ID should be UUID format");
-	assert_eq!(id2.len(), 36, "Request ID should be UUID format");
 }
 
 // ============================================================================

@@ -45,7 +45,9 @@
 //! - **[`LoggingMiddleware`]**: Request/response logging with configurable formats
 //! - **[`TracingMiddleware`]**: Distributed tracing with trace/span ID propagation
 //! - **[`MetricsMiddleware`]**: Performance metrics collection
-//! - **[`RequestIdMiddleware`]**: Unique request ID generation
+//!
+//! The HTTP servers assign every request its request id before middleware
+//! runs; read it with `Request::request_id`.
 //!
 //! ### Rate Limiting & Resilience
 //!
@@ -104,7 +106,6 @@
 //! - [`logging`]: Structured request/response logging
 //! - [`metrics`]: Performance metrics collection and export
 //! - `rate_limit`: API rate limiting (requires `rate-limit` feature)
-//! - [`request_id`]: Unique request ID generation and propagation
 //! - [`session`]: Session management with pluggable storage backends
 //! - [`timeout`]: Request timeout enforcement
 //! - [`tracing`]: Distributed tracing with trace/span ID propagation
@@ -128,17 +129,16 @@
 //!
 //! Middleware execution order matters. A typical recommended order:
 //!
-//! 1. `RequestIdMiddleware` - Generate request ID first
-//! 2. `LoggingMiddleware` - Log all requests
-//! 3. `TracingMiddleware` - Start tracing span
-//! 4. `SecurityMiddleware` - Apply security headers
-//! 5. `CorsMiddleware` - Handle CORS preflight
-//! 6. `SessionMiddleware` - Load and manage session data
-//! 7. A session-store-compatible account validator, or `JwtAuthMiddleware` - Validate the current account or JWT claims and populate authentication state. Add a current-account validator after JWT authentication when account changes must take effect before token expiry.
-//! 8. `LoginRequiredMiddleware` - Enforce login (optional)
-//! 9. `CsrfMiddleware` - Validate CSRF token
-//! 10. `RateLimitMiddleware` - Apply rate limits
-//! 11. Application handlers
+//! 1. `LoggingMiddleware` - Log all requests
+//! 2. `TracingMiddleware` - Start tracing span
+//! 3. `SecurityMiddleware` - Apply security headers
+//! 4. `CorsMiddleware` - Handle CORS preflight
+//! 5. `SessionMiddleware` - Load and manage session data
+//! 6. A session-store-compatible account validator, or `JwtAuthMiddleware` - Validate the current account or JWT claims and populate authentication state. Add a current-account validator after JWT authentication when account changes must take effect before token expiry.
+//! 7. `LoginRequiredMiddleware` - Enforce login (optional)
+//! 8. `CsrfMiddleware` - Validate CSRF token
+//! 9. `RateLimitMiddleware` - Apply rate limits
+//! 10. Application handlers
 
 #![warn(missing_docs)]
 pub mod allowed_hosts;
@@ -190,7 +190,6 @@ pub mod redis_session;
 #[cfg_attr(docsrs, doc(cfg(feature = "sessions")))]
 #[cfg(feature = "sessions")]
 pub mod remote_user;
-pub mod request_id;
 #[cfg(feature = "security")]
 pub mod security_middleware;
 pub mod session;
@@ -253,7 +252,6 @@ pub use redirect_fallback::{RedirectFallbackMiddleware, RedirectResponseConfig};
 pub use redis_session::RedisSessionBackend;
 #[cfg(feature = "sessions")]
 pub use remote_user::{PersistentRemoteUserMiddleware, REMOTE_USER_HEADER, RemoteUserMiddleware};
-pub use request_id::{REQUEST_ID_HEADER, RequestIdConfig, RequestIdMiddleware};
 #[cfg(feature = "security")]
 pub use security_middleware::SecurityMiddleware;
 #[cfg(feature = "social-auth")]

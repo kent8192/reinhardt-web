@@ -7,7 +7,9 @@ use hyper::server::conn::http2;
 use hyper::service::service_fn;
 use hyper_util::rt::TokioIo;
 use reinhardt_http::Handler;
-use reinhardt_http::{Request, Response};
+use reinhardt_http::{
+	EnteredRequest, Request, RequestEntry, RequestIdPolicy, Response, TrustedUpstreams,
+};
 use std::net::SocketAddr;
 use std::sync::Arc;
 use tokio::net::{TcpListener, TcpStream};
@@ -31,6 +33,7 @@ pub struct Http2Server {
 	handler: Arc<dyn Handler>,
 	request_admission: Option<Arc<dyn RequestAdmission>>,
 	accept_error_handler: Arc<dyn AcceptErrorHandler>,
+	request_entry: Arc<RequestEntry>,
 }
 
 impl Http2Server {
@@ -60,7 +63,27 @@ impl Http2Server {
 			handler: Arc::new(handler),
 			request_admission: None,
 			accept_error_handler: Arc::new(RetryAcceptErrors::default()),
+			request_entry: Arc::new(RequestEntry::default()),
 		}
+	}
+
+	/// Declare the peers allowed to vouch for forwarded request metadata.
+	///
+	/// See [`HttpServer::with_trusted_upstreams`](crate::server::HttpServer::with_trusted_upstreams).
+	pub fn with_trusted_upstreams(mut self, trusted_upstreams: TrustedUpstreams) -> Self {
+		self.request_entry = Arc::new(
+			RequestEntry::clone(&self.request_entry).with_trusted_upstreams(trusted_upstreams),
+		);
+		self
+	}
+
+	/// Set the request id header and the validator for inbound request ids.
+	///
+	/// See [`HttpServer::with_request_id_policy`](crate::server::HttpServer::with_request_id_policy).
+	pub fn with_request_id_policy(mut self, policy: RequestIdPolicy) -> Self {
+		self.request_entry =
+			Arc::new(RequestEntry::clone(&self.request_entry).with_request_id_policy(policy));
+		self
 	}
 
 	/// Sets the request body budget in bytes for this server's listeners.
@@ -199,13 +222,14 @@ impl Http2Server {
 					};
 					let handler = self.handler.clone();
 					let request_admission = self.request_admission.clone();
+					let request_entry = Arc::clone(&self.request_entry);
 					let max_body_size = self.max_body_size;
 					let mut conn_shutdown = coordinator.subscribe();
 
 					tokio::task::spawn(async move {
 						// Handle connection with shutdown support
 						tokio::select! {
-							result = Self::handle_connection_admitted(stream, remote_addr, handler, request_admission, max_body_size) => {
+							result = Self::handle_connection_admitted(stream, remote_addr, handler, request_admission, request_entry, max_body_size) => {
 								if let Err(err) = result {
 									eprintln!("Error handling HTTP/2 connection: {:?}", err);
 								}
@@ -272,8 +296,15 @@ impl Http2Server {
 		handler: Arc<dyn Handler>,
 	) -> Result<(), Box<dyn std::error::Error>> {
 		let remote_addr = stream.peer_addr()?;
-		Self::handle_connection_admitted(stream, remote_addr, handler, None, DEFAULT_MAX_BODY_SIZE)
-			.await
+		Self::handle_connection_admitted(
+			stream,
+			remote_addr,
+			handler,
+			None,
+			Arc::new(RequestEntry::default()),
+			DEFAULT_MAX_BODY_SIZE,
+		)
+		.await
 	}
 
 	/// Serve HTTP/2 requests on `stream`, attributing each one to `remote_addr`.
@@ -286,14 +317,23 @@ impl Http2Server {
 		remote_addr: SocketAddr,
 		handler: Arc<dyn Handler>,
 		request_admission: Option<Arc<dyn RequestAdmission>>,
+		request_entry: Arc<RequestEntry>,
 		max_body_size: u64,
 	) -> Result<(), Box<dyn std::error::Error>> {
 		let io = TokioIo::new(stream);
 		let service = service_fn(move |req| {
 			let handler = handler.clone();
 			let request_admission = request_admission.clone();
+			let request_entry = Arc::clone(&request_entry);
 
-			handle_request(req, handler, request_admission, remote_addr, max_body_size)
+			observe_and_handle_request(
+				req,
+				handler,
+				request_admission,
+				request_entry,
+				remote_addr,
+				max_body_size,
+			)
 		});
 
 		http2::Builder::new(hyper_util::rt::TokioExecutor::new())
@@ -308,10 +348,37 @@ impl Http2Server {
 const DEFAULT_MAX_BODY_SIZE: u64 = 10 * 1024 * 1024;
 type BoxError = Box<dyn std::error::Error + Send + Sync>;
 
+/// Run the shared request entry step around [`handle_request`].
+///
+/// A named `async fn` (rather than an `async` block in the service closure)
+/// keeps the error type's trait-object lifetime concrete, which the spawned
+/// connection future needs to prove `Send`.
+async fn observe_and_handle_request(
+	req: hyper::Request<Incoming>,
+	handler: Arc<dyn Handler>,
+	request_admission: Option<Arc<dyn RequestAdmission>>,
+	request_entry: Arc<RequestEntry>,
+	remote_addr: SocketAddr,
+	max_body_size: u64,
+) -> Result<hyper::Response<ServerResponseBody>, BoxError> {
+	super::http::observe_request(req, remote_addr, &request_entry, |req, entered| {
+		handle_request(
+			req,
+			handler,
+			request_admission,
+			entered,
+			remote_addr,
+			max_body_size,
+		)
+	})
+	.await
+}
+
 async fn handle_request(
 	req: hyper::Request<Incoming>,
 	handler: Arc<dyn Handler>,
 	request_admission: Option<Arc<dyn RequestAdmission>>,
+	entered: EnteredRequest,
 	remote_addr: SocketAddr,
 	max_body_size: u64,
 ) -> Result<hyper::Response<ServerResponseBody>, BoxError> {
@@ -378,6 +445,7 @@ async fn handle_request(
 		false,
 		Some(remote_addr),
 	);
+	entered.attach(&request);
 	if admission.is_some() {
 		request.extensions.insert(PreBodyAdmitted);
 	}
@@ -549,6 +617,7 @@ mod tests {
 					remote_addr,
 					Arc::new(CountedHandler(handled)),
 					Some(Arc::new(ThreeByteAdmission)),
+					Arc::new(RequestEntry::default()),
 					1,
 				)
 				.await
@@ -615,6 +684,7 @@ mod tests {
 								accepted,
 								handler,
 								None,
+								Arc::new(RequestEntry::default()),
 								DEFAULT_MAX_BODY_SIZE,
 							)
 							.await
