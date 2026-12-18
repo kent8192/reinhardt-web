@@ -3912,26 +3912,48 @@ fn install_runserver_subscriber() {
 
 /// Collect the request id policy from the runserver hooks.
 ///
-/// At most one hook may supply a policy: discovery order is not stable across
-/// builds, so a conflict aborts startup and names every supplying hook.
 /// Returns the policy together with the type name of the supplying hook.
 #[cfg(feature = "server")]
 fn resolve_request_id_policy(
 	hooks: &[crate::runserver_hooks::CollectedRunserverHook],
 ) -> CommandResult<Option<(&'static str, reinhardt_server::RequestIdPolicy)>> {
+	resolve_single_hook_value(hooks, "a request id policy", |hook| {
+		hook.request_id_policy()
+	})
+}
+
+/// Collect the request span hook from the runserver hooks.
+///
+/// Returns the span hook together with the type name of the supplying hook.
+#[cfg(feature = "server")]
+fn resolve_request_span_hook(
+	hooks: &[crate::runserver_hooks::CollectedRunserverHook],
+) -> CommandResult<Option<(&'static str, reinhardt_server::RequestSpanHook)>> {
+	resolve_single_hook_value(hooks, "a request span hook", |hook| {
+		hook.request_span_hook()
+	})
+}
+
+/// Collect a value that at most one runserver hook may supply.
+///
+/// Discovery order is not stable across builds, so a conflict aborts startup
+/// and names every supplying hook. `what` names the value in that error.
+#[cfg(feature = "server")]
+fn resolve_single_hook_value<T>(
+	hooks: &[crate::runserver_hooks::CollectedRunserverHook],
+	what: &str,
+	supply: impl Fn(&dyn crate::RunserverHook) -> Option<T>,
+) -> CommandResult<Option<(&'static str, T)>> {
 	let mut supplied: Vec<_> = hooks
 		.iter()
 		.filter_map(|collected| {
-			collected
-				.hook
-				.request_id_policy()
-				.map(|policy| (collected.type_name, policy))
+			supply(collected.hook.as_ref()).map(|value| (collected.type_name, value))
 		})
 		.collect();
 	if supplied.len() > 1 {
 		let hook_names: Vec<&str> = supplied.iter().map(|(type_name, _)| *type_name).collect();
 		return Err(crate::CommandError::ExecutionError(format!(
-			"Runserver hooks {} each supply a request id policy; at most one hook may supply one",
+			"Runserver hooks {} each supply {what}; at most one hook may supply one",
 			hook_names.join(", ")
 		)));
 	}
@@ -4984,6 +5006,12 @@ impl RunServerCommand {
 				"Using the request id policy supplied by {hook_name}"
 			));
 			server = server.with_request_id_policy(policy);
+		}
+		if let Some((hook_name, span_hook)) = resolve_request_span_hook(&hooks)? {
+			ctx.verbose(&format!(
+				"Using the request span hook supplied by {hook_name}"
+			));
+			server = server.with_request_span_hook(span_hook);
 		}
 		let observability_settings =
 			reinhardt_utils::staticfiles::PathResolver::find_project_root()
@@ -8151,6 +8179,59 @@ mod tests {
 
 		// Assert
 		assert!(policy.is_none());
+	}
+
+	/// Runserver hook that supplies a no-op request span hook.
+	#[cfg(feature = "server")]
+	struct SpanHookHook;
+
+	#[cfg(feature = "server")]
+	#[async_trait::async_trait]
+	impl crate::RunserverHook for SpanHookHook {
+		fn request_span_hook(&self) -> Option<reinhardt_server::RequestSpanHook> {
+			Some(reinhardt_server::RequestSpanHook::new(|_, _| {}))
+		}
+	}
+
+	#[cfg(feature = "server")]
+	#[rstest::rstest]
+	fn resolve_request_span_hook_returns_the_single_supplied_hook() {
+		// Arrange
+		let hooks = [
+			collected_hook(NoAdmissionHook, "NoAdmissionHook"),
+			collected_hook(SpanHookHook, "SpanHookHook"),
+		];
+
+		// Act
+		let resolved = resolve_request_span_hook(&hooks).unwrap();
+
+		// Assert
+		assert_eq!(
+			resolved.map(|(hook_name, _)| hook_name),
+			Some("SpanHookHook")
+		);
+	}
+
+	#[cfg(feature = "server")]
+	#[rstest::rstest]
+	fn resolve_request_span_hook_rejects_conflicting_hooks() {
+		// Arrange
+		let hooks = [
+			collected_hook(SpanHookHook, "FirstSpanHook"),
+			collected_hook(SpanHookHook, "SecondSpanHook"),
+		];
+
+		// Act
+		let error = resolve_request_span_hook(&hooks).unwrap_err();
+
+		// Assert
+		assert_eq!(
+			error.to_string(),
+			crate::CommandError::ExecutionError(
+				"Runserver hooks FirstSpanHook, SecondSpanHook each supply a request span hook; at most one hook may supply one".to_string()
+			)
+			.to_string()
+		);
 	}
 
 	#[cfg(feature = "server")]
