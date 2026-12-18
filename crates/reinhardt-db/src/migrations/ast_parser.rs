@@ -1701,6 +1701,32 @@ mod tests {
 	}
 
 	#[test]
+	// Parses the deprecated `RunRust` on purpose: it must reach the executor to be rejected.
+	#[allow(deprecated)]
+	fn parses_run_rust_instead_of_dropping_it() {
+		let operations = parse_operations_vec(&parse_expr(
+			r#"[
+				Operation::RunRust { code: "seed()".to_string(), reverse_code: None },
+				Operation::RunRust { code: "seed()", reverse_code: Some("unseed()".to_string()) },
+			]"#,
+		));
+
+		assert_eq!(
+			operations,
+			vec![
+				super::super::Operation::RunRust {
+					code: "seed()".to_string(),
+					reverse_code: None,
+				},
+				super::super::Operation::RunRust {
+					code: "seed()".to_string(),
+					reverse_code: Some("unseed()".to_string()),
+				},
+			]
+		);
+	}
+
+	#[test]
 	fn parses_array_forms_and_field_type_variants() {
 		let operations =
 			parse_operations_vec(&parse_expr("[Operation::DropTable { name: \"archive\" }]"));
