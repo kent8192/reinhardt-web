@@ -3368,6 +3368,39 @@ fn documented_topology_lists_mounted_viewset_actions() {
 
 #[cfg(feature = "viewsets")]
 #[rstest]
+fn documented_topology_orders_viewsets_by_prefix() {
+	// Arrange
+	let router = ["echo", "alpha", "delta", "bravo", "foxtrot", "charlie"]
+		.into_iter()
+		.fold(ServerRouter::new(), |router, prefix| {
+			router.viewset(prefix, ContractViewSet)
+		});
+
+	// Act
+	let topology = router.documented_topology().unwrap();
+
+	// Assert
+	let collections: Vec<&str> = topology
+		.operations
+		.iter()
+		.filter(|operation| operation.function_name == "list")
+		.map(|operation| operation.resolved_path.as_str())
+		.collect();
+	assert_eq!(
+		collections,
+		vec![
+			"/alpha/",
+			"/bravo/",
+			"/charlie/",
+			"/delta/",
+			"/echo/",
+			"/foxtrot/"
+		]
+	);
+}
+
+#[cfg(feature = "viewsets")]
+#[rstest]
 fn documented_topology_follows_viewset_authentication() {
 	// Arrange
 	let router = ServerRouter::new().viewset("/permission-only", PermissionOnlyViewSet);
