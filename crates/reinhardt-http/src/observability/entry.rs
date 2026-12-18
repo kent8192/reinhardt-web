@@ -1,7 +1,10 @@
+use super::access_log::AccessLog;
 use super::request_id::{RequestId, RequestIdPolicy};
 use super::trusted_upstreams::TrustedUpstreams;
-use hyper::{HeaderMap, Method, StatusCode};
+use hyper::{HeaderMap, Method, StatusCode, Version};
 use std::net::IpAddr;
+use std::sync::Arc;
+use std::time::Instant;
 use tracing::Span;
 use tracing::field::Empty;
 
@@ -131,6 +134,9 @@ impl RequestEntry {
 			span,
 			header: self.request_id_policy.header().clone(),
 			trusted_upstreams: self.trusted_upstreams.clone(),
+			method: method.clone(),
+			path: Arc::from(path),
+			started: Instant::now(),
 		}
 	}
 }
@@ -163,6 +169,9 @@ pub struct EnteredRequest {
 	span: Span,
 	header: hyper::header::HeaderName,
 	trusted_upstreams: TrustedUpstreams,
+	method: Method,
+	path: Arc<str>,
+	started: Instant,
 }
 
 impl EnteredRequest {
@@ -195,6 +204,22 @@ impl EnteredRequest {
 		if status.is_server_error() {
 			self.span.record("otel.status_code", "error");
 		}
+	}
+
+	/// Start the access log record of this request.
+	///
+	/// Create it before the request is served and set the status once the
+	/// response exists, so a request whose processing is cancelled is still
+	/// logged as aborted. The duration is measured from the entry step.
+	pub fn access_log(&self, version: Version) -> AccessLog {
+		AccessLog::new(
+			self.span.clone(),
+			self.method.clone(),
+			Arc::clone(&self.path),
+			version,
+			self.request_id.clone(),
+			self.started,
+		)
 	}
 }
 

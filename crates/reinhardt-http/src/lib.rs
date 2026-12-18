@@ -121,8 +121,9 @@ pub use middleware::{
 	RequestlessSyncHandler, RequestlessSyncHandlerAdapter, SyncHandler, SyncHandlerAdapter,
 };
 pub use observability::{
-	EnteredRequest, InvalidTrustedUpstream, REQUEST_ID_HEADER, RequestEntry, RequestId,
-	RequestIdPolicy, RequestIdValidator, TrustedUpstreams,
+	ACCESS_LOG_TARGET, AccessLog, ERROR_DETAIL_TARGET, EnteredRequest, InvalidTrustedUpstream,
+	REQUEST_ID_HEADER, RequestEntry, RequestId, RequestIdPolicy, RequestIdValidator,
+	TrustedUpstreams,
 };
 pub use path_params::PathParams;
 pub use request::{QueryParams, Request, RequestBuilder};
