@@ -2,6 +2,7 @@
 //! connection, observed against a real SQLite database.
 #![cfg(all(feature = "orm", feature = "sqlite"))]
 
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
@@ -12,8 +13,11 @@ use reinhardt_db::orm::events::{
 	MAX_CASCADE_DEPTH, TransactionEventContext, TransactionEventListener, TransactionId,
 	WriteEventContext, WriteEventListener,
 };
+use reinhardt_db::orm::expressions::{FieldRef, GeneratedModelField};
+use reinhardt_db::orm::inspection::FieldInfo;
 use reinhardt_db::orm::manager::Manager;
 use reinhardt_db::orm::model::{FieldSelector, Model};
+use reinhardt_db::orm::upsert::UpsertWrite;
 use reinhardt_db::orm::{DatabaseConnection, QuerySet};
 use rstest::{fixture, rstest};
 use serde::{Deserialize, Serialize};
@@ -129,6 +133,105 @@ impl Model for AuditEntry {
 	}
 }
 
+/// A model with a unique label, written through typed upserts.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+struct Tag {
+	id: Option<i64>,
+	label: String,
+	rank: i32,
+}
+
+/// Scales the rank of every tag an upsert creates by ten, so the values a
+/// `before_insert` event carries show whether this hook ran first.
+#[derive(Default)]
+struct TagManager;
+
+impl CustomManager for TagManager {
+	type Model = Tag;
+
+	fn new() -> Self {
+		Self
+	}
+
+	fn before_upsert_write(&self, write: &mut UpsertWrite<'_, Tag>) -> Result<()> {
+		if let UpsertWrite::Create(create) = write
+			&& let Some(rank) = create.get(Tag::field_rank())?
+		{
+			create.set(Tag::field_rank(), rank * 10)?;
+		}
+		Ok(())
+	}
+}
+
+impl Model for Tag {
+	type PrimaryKey = i64;
+	type Fields = NoteFields;
+	type Objects = TagManager;
+
+	fn table_name() -> &'static str {
+		"tags"
+	}
+
+	fn new_fields() -> Self::Fields {
+		NoteFields
+	}
+
+	fn primary_key(&self) -> Option<Self::PrimaryKey> {
+		self.id
+	}
+
+	fn set_primary_key(&mut self, value: Self::PrimaryKey) {
+		self.id = Some(value);
+	}
+
+	fn field_metadata() -> Vec<FieldInfo> {
+		vec![
+			tag_field("id", true, false),
+			tag_field("label", false, true),
+			tag_field("rank", false, false),
+		]
+	}
+}
+
+impl Tag {
+	fn field_label() -> FieldRef<Self, String, GeneratedModelField> {
+		// SAFETY: the name and type match Tag's declared label field.
+		unsafe {
+			FieldRef::<Self, _, GeneratedModelField>::from_generated_model_field_with_names(
+				"label", "label",
+			)
+		}
+	}
+
+	fn field_rank() -> FieldRef<Self, i32, GeneratedModelField> {
+		// SAFETY: the name and type match Tag's declared rank field.
+		unsafe {
+			FieldRef::<Self, _, GeneratedModelField>::from_generated_model_field_with_names(
+				"rank", "rank",
+			)
+		}
+	}
+}
+
+fn tag_field(name: &str, primary_key: bool, unique: bool) -> FieldInfo {
+	FieldInfo {
+		name: name.to_owned(),
+		field_type: "test".to_owned(),
+		nullable: false,
+		primary_key,
+		unique,
+		blank: false,
+		editable: true,
+		storage_kind: None,
+		domain: None,
+		default: None,
+		db_default: None,
+		db_column: None,
+		choices: None,
+		attributes: HashMap::new(),
+	}
+}
+
 /// An isolated in-memory database; dropping the lease releases it even when
 /// an assertion fails.
 struct Database {
@@ -157,6 +260,13 @@ async fn database() -> Database {
 	connection
 		.execute(
 			"CREATE TABLE audit_entries (id INTEGER PRIMARY KEY AUTOINCREMENT, message TEXT NOT NULL)",
+			vec![],
+		)
+		.await
+		.unwrap();
+	connection
+		.execute(
+			"CREATE TABLE tags (id INTEGER PRIMARY KEY AUTOINCREMENT, label TEXT NOT NULL UNIQUE, rank INTEGER NOT NULL)",
 			vec![],
 		)
 		.await
@@ -246,11 +356,15 @@ impl WriteEventListener for Recorder {
 }
 
 fn recorder(connection: &DatabaseConnection) -> EventLog {
+	record_writes::<Note>(connection)
+}
+
+fn record_writes<M: Model>(connection: &DatabaseConnection) -> EventLog {
 	let log = EventLog::default();
 	connection
 		.event_registry()
 		.unwrap()
-		.register_write_listener::<Note>(Recorder { log: log.clone() });
+		.register_write_listener::<M>(Recorder { log: log.clone() });
 	log
 }
 
@@ -1020,4 +1134,255 @@ async fn an_undone_insert_is_reported_as_failed_before_insert(
 		CreateWithConnOutcome::Created(created) => panic!("unexpected decode success: {created:?}"),
 	}
 	assert_eq!(count(&connection, "mistyped_notes").await, rows_after);
+}
+
+/// Inserts the `rust` tag itself before an upsert's INSERT runs, so the
+/// upsert loses the insert race to it.
+struct ClaimRustTag;
+
+#[async_trait]
+impl WriteEventListener for ClaimRustTag {
+	async fn before_insert(
+		&self,
+		context: &mut WriteEventContext<'_>,
+		_values: &JsonValue,
+	) -> Result<()> {
+		context
+			.executor()
+			.execute_generated(
+				(
+					"INSERT INTO tags (label, rank) VALUES ('rust', 7)".to_owned(),
+					reinhardt_query::Values(Vec::new()),
+				),
+				None,
+			)
+			.await?;
+		Ok(())
+	}
+}
+
+/// Records each write event with its write id.
+struct EventIds {
+	events: Arc<Mutex<Vec<(&'static str, uuid::Uuid)>>>,
+}
+
+impl EventIds {
+	fn push(&self, event: &'static str, context: &WriteEventContext<'_>) {
+		self.events
+			.lock()
+			.unwrap()
+			.push((event, context.write_id()));
+	}
+}
+
+#[async_trait]
+impl WriteEventListener for EventIds {
+	async fn before_insert(
+		&self,
+		context: &mut WriteEventContext<'_>,
+		_values: &JsonValue,
+	) -> Result<()> {
+		self.push("before_insert", context);
+		Ok(())
+	}
+
+	async fn after_insert(
+		&self,
+		context: &mut WriteEventContext<'_>,
+		_stored: &JsonValue,
+	) -> Result<()> {
+		self.push("after_insert", context);
+		Ok(())
+	}
+
+	async fn before_update(
+		&self,
+		context: &mut WriteEventContext<'_>,
+		_values: &JsonValue,
+	) -> Result<()> {
+		self.push("before_update", context);
+		Ok(())
+	}
+
+	async fn after_update(
+		&self,
+		context: &mut WriteEventContext<'_>,
+		_stored: &JsonValue,
+	) -> Result<()> {
+		self.push("after_update", context);
+		Ok(())
+	}
+}
+
+#[rstest]
+#[tokio::test]
+async fn get_or_create_sends_insert_events_only_when_it_creates(#[future] database: Database) {
+	// Arrange
+	let database = database.await;
+	let log = record_writes::<Tag>(&database.connection);
+	let mut connection = database.connection;
+
+	// Act
+	let (created, was_created) = Tag::objects()
+		.get_or_create()
+		.lookup(Tag::field_label(), "rust")
+		.default(Tag::field_rank(), 10_i32)
+		.execute_with(&mut connection)
+		.await
+		.unwrap();
+	let (found, found_was_created) = Tag::objects()
+		.get_or_create()
+		.lookup(Tag::field_label(), "rust")
+		.default(Tag::field_rank(), 99_i32)
+		.execute_with(&mut connection)
+		.await
+		.unwrap();
+
+	// Assert
+	assert!(was_created);
+	assert!(!found_was_created);
+	assert_eq!(found, created);
+	assert_eq!(
+		*log.lock().unwrap(),
+		vec![
+			r#"tags:before_insert:-:{"label":"rust","rank":100}"#.to_owned(),
+			r#"tags:after_insert:1:{"id":1,"label":"rust","rank":100}"#.to_owned(),
+		]
+	);
+}
+
+#[rstest]
+#[tokio::test]
+async fn update_or_create_sends_events_for_the_statements_it_runs(#[future] database: Database) {
+	// Arrange
+	let database = database.await;
+	let log = record_writes::<Tag>(&database.connection);
+	let connection = database.connection;
+
+	// Act
+	for rank in [1_i32, 2, 2] {
+		connection
+			.atomic_write(async |transaction| {
+				Tag::objects()
+					.update_or_create()
+					.lookup(Tag::field_label(), "rust")
+					.set(Tag::field_rank(), rank)
+					.execute_with(transaction)
+					.await
+			})
+			.await
+			.unwrap();
+	}
+
+	// Assert
+	assert_eq!(
+		*log.lock().unwrap(),
+		vec![
+			r#"tags:before_insert:-:{"label":"rust","rank":10}"#.to_owned(),
+			r#"tags:after_insert:1:{"id":1,"label":"rust","rank":10}"#.to_owned(),
+			r#"tags:before_update:1:{"id":1,"label":"rust","rank":2}"#.to_owned(),
+			r#"tags:after_update:1:{"id":1,"label":"rust","rank":2}"#.to_owned(),
+		]
+	);
+}
+
+#[rstest]
+#[tokio::test]
+async fn get_or_create_that_loses_the_insert_race_sends_no_after_insert(
+	#[future] database: Database,
+) {
+	// Arrange
+	let database = database.await;
+	let log = record_writes::<Tag>(&database.connection);
+	database
+		.connection
+		.event_registry()
+		.unwrap()
+		.register_write_listener::<Tag>(ClaimRustTag);
+	let mut connection = database.connection;
+
+	// Act
+	let (tag, created) = Tag::objects()
+		.get_or_create()
+		.lookup(Tag::field_label(), "rust")
+		.default(Tag::field_rank(), 10_i32)
+		.execute_with(&mut connection)
+		.await
+		.unwrap();
+
+	// Assert
+	assert!(!created);
+	assert_eq!(tag.rank, 7);
+	assert_eq!(count(&connection, "tags").await, 1);
+	assert_eq!(
+		*log.lock().unwrap(),
+		vec![r#"tags:before_insert:-:{"label":"rust","rank":100}"#.to_owned()]
+	);
+}
+
+#[rstest]
+#[tokio::test]
+async fn update_or_create_that_loses_the_insert_race_updates_the_winner_as_a_new_write(
+	#[future] database: Database,
+) {
+	// Arrange
+	let database = database.await;
+	let events = Arc::new(Mutex::new(Vec::new()));
+	let registry = database.connection.event_registry().unwrap();
+	registry.register_write_listener::<Tag>(EventIds {
+		events: events.clone(),
+	});
+	registry.register_write_listener::<Tag>(ClaimRustTag);
+	let connection = database.connection;
+
+	// Act
+	let (tag, created) = connection
+		.atomic_write(async |transaction| {
+			Tag::objects()
+				.update_or_create()
+				.lookup(Tag::field_label(), "rust")
+				.set(Tag::field_rank(), 3_i32)
+				.execute_with(transaction)
+				.await
+		})
+		.await
+		.unwrap();
+
+	// Assert
+	assert!(!created);
+	assert_eq!(tag.rank, 3);
+	let events = events.lock().unwrap();
+	let names = events.iter().map(|(name, _)| *name).collect::<Vec<_>>();
+	assert_eq!(
+		names,
+		vec!["before_insert", "before_update", "after_update"]
+	);
+	assert_ne!(events[0].1, events[1].1);
+	assert_eq!(events[1].1, events[2].1);
+}
+
+#[rstest]
+#[tokio::test]
+async fn vetoed_upsert_insert_writes_nothing(#[future] database: Database) {
+	// Arrange
+	let database = database.await;
+	database
+		.connection
+		.event_registry()
+		.unwrap()
+		.register_write_listener::<Tag>(RefuseInserts);
+	let mut connection = database.connection;
+
+	// Act
+	let error = Tag::objects()
+		.get_or_create()
+		.lookup(Tag::field_label(), "rust")
+		.default(Tag::field_rank(), 10_i32)
+		.execute_with(&mut connection)
+		.await
+		.unwrap_err();
+
+	// Assert
+	assert_eq!(error.database_kind(), Some(DatabaseErrorKind::Vetoed));
+	assert_eq!(count(&connection, "tags").await, 0);
 }

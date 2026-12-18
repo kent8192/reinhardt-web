@@ -654,6 +654,21 @@ impl OrmExecutor for TransactionExecutorOrm<'_> {
 	}
 }
 
+/// Keeps a unit's work when `result` succeeded and undoes it otherwise.
+pub(crate) async fn finish_write_unit<T>(
+	unit: Box<dyn WriteUnit + '_>,
+	table: &str,
+	result: Result<T>,
+) -> Result<T> {
+	match result {
+		Ok(value) => {
+			unit.commit().await?;
+			Ok(value)
+		}
+		Err(error) => Err(rollback_after(unit, table, error).await),
+	}
+}
+
 /// Rolls back a unit after `error` and returns `error`.
 ///
 /// A failed rollback is logged: the unit's owned transaction is still dropped

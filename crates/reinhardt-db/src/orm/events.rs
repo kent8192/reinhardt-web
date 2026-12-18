@@ -874,6 +874,16 @@ impl ListenedWrite {
 		}))
 	}
 
+	/// Starts the next write of the same operation, on the same table and
+	/// scope, with its own write id.
+	pub(crate) fn next_write(&self) -> Self {
+		Self {
+			scope: self.scope.clone(),
+			table: self.table,
+			write_id: WriteId::now_v7(),
+		}
+	}
+
 	/// Returns the table being written.
 	pub(crate) fn table(&self) -> &'static str {
 		self.table
