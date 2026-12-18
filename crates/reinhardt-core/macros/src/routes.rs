@@ -14,7 +14,7 @@ use proc_macro2::{Span, TokenStream};
 use quote::quote;
 use syn::{
 	Error, Expr, ExprLit, FnArg, ItemFn, Lit, LitStr, Meta, Pat, PatType, Result, Token, Type,
-	parse::Parser, punctuated::Punctuated, spanned::Spanned,
+	parse::Parser, punctuated::Punctuated,
 };
 
 /// Options for route macros
@@ -435,13 +435,17 @@ fn doc_comment_description(attrs: &[syn::Attribute]) -> Option<String> {
 		else {
 			continue;
 		};
-		lines.extend(text.value().lines().map(str::to_string));
+		// `split` keeps empty doc lines, which separate paragraphs.
+		lines.extend(
+			text.value()
+				.split('\n')
+				.map(|line| line.trim_end_matches('\r').to_string()),
+		);
 	}
 
-	if let Some(cut) = lines
-		.iter()
-		.position(|line| line.trim() == "\\f" || (line.contains('\u{000C}') && line.trim().is_empty()))
-	{
+	if let Some(cut) = lines.iter().position(|line| {
+		line.trim() == "\\f" || (line.contains('\u{000C}') && line.trim().is_empty())
+	}) {
 		lines.truncate(cut);
 	}
 	let indent = lines
@@ -1796,7 +1800,8 @@ mod url_resolver_tests {
 
 		assert_eq!(generated.matches("deprecated").count(), 2);
 		assert_eq!(generated.matches("must_use").count(), 2);
-		assert_eq!(generated.matches("public route").count(), 2);
+		// The original function, the wrapper, and the operation description.
+		assert_eq!(generated.matches("public route").count(), 3);
 	}
 
 	#[rstest]
@@ -2058,7 +2063,12 @@ mod route_option_tests {
 		);
 		assert!(options.deprecated);
 		assert_eq!(options.operation_id.as_deref(), Some("listThreads"));
-		assert!(options.include_in_schema.as_ref().is_some_and(|include| include.value));
+		assert!(
+			options
+				.include_in_schema
+				.as_ref()
+				.is_some_and(|include| include.value)
+		);
 		let external_docs = options.external_docs.expect("external docs");
 		assert_eq!(external_docs.url, "https://docs.example.com");
 		assert_eq!(external_docs.description.as_deref(), Some("Guide"));
@@ -2104,7 +2114,9 @@ mod route_option_tests {
 	#[case::extension_value(quote! { "/t", extensions("x-a" =) }, "requires a value")]
 	fn malformed_route_options_are_rejected(#[case] args: TokenStream, #[case] expected: &str) {
 		// Act
-		let error = parse_options(args).err().expect("route options are rejected");
+		let error = parse_options(args)
+			.err()
+			.expect("route options are rejected");
 
 		// Assert
 		assert!(
@@ -2149,7 +2161,10 @@ mod route_option_tests {
 		let marker = emit_hidden_documentation_warning(&fn_name, &options).to_string();
 
 		// Assert
-		assert!(marker.contains("__hidden_documented_route_hidden_handler"), "{marker}");
+		assert!(
+			marker.contains("__hidden_documented_route_hidden_handler"),
+			"{marker}"
+		);
 		assert!(marker.contains("deprecated"), "{marker}");
 		assert!(marker.contains("`summary`"), "{marker}");
 	}
@@ -2188,9 +2203,18 @@ mod route_option_tests {
 		.to_string();
 
 		// Assert
-		assert!(generated.contains(". with_description (\"Lists threads.\")"), "{generated}");
-		assert!(generated.contains(". with_tags (& [\"Threads\"])"), "{generated}");
-		assert!(generated.contains(". with_extensions (__reinhardt_route_extensions)"), "{generated}");
+		assert!(
+			generated.contains(". with_description (\"Lists threads.\")"),
+			"{generated}"
+		);
+		assert!(
+			generated.contains(". with_tags (& [\"Threads\"])"),
+			"{generated}"
+		);
+		assert!(
+			generated.contains(". with_extensions (__reinhardt_route_extensions)"),
+			"{generated}"
+		);
 		assert!(!generated.contains("with_summary"), "{generated}");
 	}
 }

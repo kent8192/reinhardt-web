@@ -43,7 +43,11 @@ async fn thread_create() -> ViewResult<Response> {
 }
 
 /// Replace a thread.
-#[put("/threads/{id}/", name = "thread-replace", description = "Declared text wins.")]
+#[put(
+	"/threads/{id}/",
+	name = "thread-replace",
+	description = "Declared text wins."
+)]
 async fn thread_replace() -> ViewResult<Response> {
 	Ok(Response::ok())
 }

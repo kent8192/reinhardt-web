@@ -10,9 +10,9 @@ use reinhardt_core::endpoint::{AuthProtection, EndpointDocs, RequestBodyDocs, Re
 use std::sync::LazyLock;
 use utoipa::openapi::{
 	Deprecated, HttpMethod, ResponseBuilder,
-	external_docs::ExternalDocs,
 	content::ContentBuilder,
 	extensions::Extensions,
+	external_docs::ExternalDocs,
 	path::{Operation, OperationBuilder, Parameter, ParameterBuilder, ParameterIn},
 	request_body::{RequestBody, RequestBodyBuilder},
 	schema::{ObjectBuilder, Schema, SchemaFormat, Type},
@@ -107,11 +107,6 @@ impl EndpointInspector {
 		if docs.deprecated {
 			builder = builder.deprecated(Some(Deprecated::True));
 		}
-		if let Some(external_docs) = docs.external_docs {
-			let mut built = ExternalDocs::new(external_docs.url);
-			built.description = external_docs.description.map(str::to_string);
-			builder = builder.external_docs(Some(built));
-		}
 		for parameter in self.extract_path_parameters(&endpoint.resolved_path) {
 			builder = builder.parameter(parameter);
 		}
@@ -138,10 +133,18 @@ impl EndpointInspector {
 			builder = builder.extensions(Some(extensions));
 		}
 
+		let mut operation = builder.build();
+		// `OperationBuilder` has no external docs setter.
+		operation.external_docs = docs.external_docs.map(|external_docs| {
+			let mut built = ExternalDocs::new(external_docs.url);
+			built.description = external_docs.description.map(str::to_string);
+			built
+		});
+
 		Ok(InspectedOperation {
 			path: self.normalize_path(&endpoint.resolved_path),
 			method,
-			operation: builder.build(),
+			operation,
 			missing_schema,
 		})
 	}
@@ -399,17 +402,24 @@ mod tests {
 
 	struct Undocumented;
 
-	static FIRST_DOCS: EndpointDocs = EndpointDocs::EMPTY
-		.with_request_body(RequestBodyDocs::new("application/json", Some(crate::__reinhardt_endpoint_schema!(first::Payload))));
+	static FIRST_DOCS: EndpointDocs = EndpointDocs::EMPTY.with_request_body(RequestBodyDocs::new(
+		"application/json",
+		Some(crate::__reinhardt_endpoint_schema!(first::Payload)),
+	));
 
-	static SECOND_DOCS: EndpointDocs = EndpointDocs::EMPTY
-		.with_request_body(RequestBodyDocs::new("application/json", Some(crate::__reinhardt_endpoint_schema!(second::Payload))));
+	static SECOND_DOCS: EndpointDocs = EndpointDocs::EMPTY.with_request_body(RequestBodyDocs::new(
+		"application/json",
+		Some(crate::__reinhardt_endpoint_schema!(second::Payload)),
+	));
 
-	static UNDOCUMENTED_DOCS: EndpointDocs = EndpointDocs::EMPTY
-		.with_request_body(RequestBodyDocs::new("application/x-www-form-urlencoded", Some(crate::__reinhardt_endpoint_schema!(Vec<Undocumented>))));
+	static UNDOCUMENTED_DOCS: EndpointDocs =
+		EndpointDocs::EMPTY.with_request_body(RequestBodyDocs::new(
+			"application/x-www-form-urlencoded",
+			Some(crate::__reinhardt_endpoint_schema!(Vec<Undocumented>)),
+		));
 
-	static MULTIPART_DOCS: EndpointDocs = EndpointDocs::EMPTY
-		.with_request_body(RequestBodyDocs::new("multipart/form-data", None));
+	static MULTIPART_DOCS: EndpointDocs =
+		EndpointDocs::EMPTY.with_request_body(RequestBodyDocs::new("multipart/form-data", None));
 
 	fn endpoint(
 		method: &str,

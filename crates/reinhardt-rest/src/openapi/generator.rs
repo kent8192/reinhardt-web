@@ -705,8 +705,11 @@ mod tests {
 
 		struct Undocumented;
 
-		static UNDOCUMENTED_BODY: EndpointDocs = EndpointDocs::EMPTY
-			.with_request_body(RequestBodyDocs::new("application/json", Some(crate::__reinhardt_endpoint_schema!(Undocumented))));
+		static UNDOCUMENTED_BODY: EndpointDocs =
+			EndpointDocs::EMPTY.with_request_body(RequestBodyDocs::new(
+				"application/json",
+				Some(crate::__reinhardt_endpoint_schema!(Undocumented)),
+			));
 
 		fn endpoint(
 			method: &str,
@@ -789,7 +792,12 @@ mod tests {
 			// Arrange
 			let generator = SchemaGenerator::new().add_operations([
 				endpoint("GET", "/v1/items/", Some("item-list"), &HIDDEN),
-				endpoint("POST", "/v2/items/", Some("item-list"), &EndpointDocs::EMPTY),
+				endpoint(
+					"POST",
+					"/v2/items/",
+					Some("item-list"),
+					&EndpointDocs::EMPTY,
+				),
 			]);
 
 			// Act

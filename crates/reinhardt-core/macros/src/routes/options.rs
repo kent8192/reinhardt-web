@@ -144,7 +144,11 @@ fn parse_option_key(input: ParseStream<'_>) -> Result<Ident> {
 }
 
 /// Parse the value of the route option `key` into `options`.
-fn parse_option_value(options: &mut RouteOptions, key: &Ident, input: ParseStream<'_>) -> Result<()> {
+fn parse_option_value(
+	options: &mut RouteOptions,
+	key: &Ident,
+	input: ParseStream<'_>,
+) -> Result<()> {
 	let key_name = key.to_string();
 	match key_name.as_str() {
 		"deprecated" => {
@@ -238,7 +242,10 @@ fn string_value(key: &str, value: &Expr) -> Result<LitStr> {
 fn non_empty_string_value(key: &str, value: &Expr) -> Result<String> {
 	let literal = string_value(key, value)?;
 	if literal.value().trim().is_empty() {
-		return Err(Error::new_spanned(literal, format!("{key} must not be empty")));
+		return Err(Error::new_spanned(
+			literal,
+			format!("{key} must not be empty"),
+		));
 	}
 	Ok(literal.value())
 }
@@ -251,7 +258,10 @@ fn string_array_value(key: &str, value: &Expr) -> Result<Vec<String>> {
 		));
 	};
 	if elems.is_empty() {
-		return Err(Error::new_spanned(value, format!("{key} must not be empty")));
+		return Err(Error::new_spanned(
+			value,
+			format!("{key} must not be empty"),
+		));
 	}
 	let mut values = Vec::with_capacity(elems.len());
 	for element in elems {
