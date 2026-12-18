@@ -274,6 +274,7 @@ fn legacy_json_without_refresh_fields_still_deserializes() {
 		.unwrap()
 		.remove("refresh_token");
 	let token = StoredToken {
+		client_name: None,
 		digest: "digest".into(),
 		client_id: "client-a".into(),
 		principal: TokenPrincipal::User("user-a".into()),
@@ -1027,6 +1028,7 @@ async fn realtime_idle_expiry_invalidates_the_token() {
 
 fn stored_code(digest: &str) -> StoredCode {
 	StoredCode {
+		client_name: None,
 		digest: digest.into(),
 		client_id: "client-a".into(),
 		redirect_uri: REDIRECT.into(),
@@ -1043,6 +1045,7 @@ fn stored_code(digest: &str) -> StoredCode {
 
 fn access_token(digest: &str, code_digest: &str, family_id: &str) -> StoredToken {
 	StoredToken {
+		client_name: None,
 		digest: digest.into(),
 		client_id: "client-a".into(),
 		principal: TokenPrincipal::User("user-a".into()),
@@ -1058,6 +1061,7 @@ fn access_token(digest: &str, code_digest: &str, family_id: &str) -> StoredToken
 
 fn family(family_id: &str, code_digest: &str, absolute_expires_at: i64) -> StoredTokenFamily {
 	StoredTokenFamily {
+		client_name: None,
 		family_id: family_id.into(),
 		client_id: "client-a".into(),
 		user_id: "user-a".into(),

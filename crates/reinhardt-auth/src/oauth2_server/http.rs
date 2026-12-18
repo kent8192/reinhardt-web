@@ -344,10 +344,12 @@ impl OAuthHandler {
 					TokenPrincipal::User(id) => (id, "user"),
 					TokenPrincipal::Client(id) => (id, "client"),
 				};
-				json_response(
-					StatusCode::OK,
-					json!({"active":true,"client_id":info.client_id,"sub":sub,"token_principal":kind,"scope":info.scopes.join(" "),"aud":info.audience,"iss":self.server.config().issuer,"iat":info.issued_at,"exp":info.expires_at,"token_type":"Bearer"}),
-				)
+				let mut body = json!({"active":true,"client_id":info.client_id,"sub":sub,"token_principal":kind,"scope":info.scopes.join(" "),"aud":info.audience,"iss":self.server.config().issuer,"iat":info.issued_at,"exp":info.expires_at,"token_type":"Bearer"});
+				// RFC 7662 section 2.2 permits extension members; omit the name when unknown.
+				if let Some(name) = info.client_name {
+					body["client_name"] = json!(name);
+				}
+				json_response(StatusCode::OK, body)
 			}
 			Ok(None) => json_response(StatusCode::OK, json!({"active":false})),
 			Err(error) => oauth_error(

@@ -37,13 +37,31 @@ impl PostgresOAuthStore {
 	///
 	/// The initial migration keeps its published identity. The second migration
 	/// depends on it and adds the Device Authorization table; the third depends on the
-	/// second and adds token families and refresh tokens. The store requires all of them.
+	/// second and adds token families and refresh tokens; the fourth records the approved
+	/// client name on token families. The store requires all of them.
 	pub fn migrations() -> Vec<Migration> {
 		vec![
 			Self::initial_migration(),
 			Self::device_authorization_migration(),
 			Self::refresh_token_migration(),
+			Self::family_client_name_migration(),
 		]
+	}
+	/// Client-name migration (`0004_oauth_server_family_client_names`): a nullable column
+	/// holding the client name the user approved when each token family started.
+	fn family_client_name_migration() -> Migration {
+		Migration::new("0004_oauth_server_family_client_names", "oauth_server")
+			.add_dependency("oauth_server", "0003_oauth_server_refresh_tokens")
+			.add_operation(schema_operation(
+				Query::alter_table()
+					.table(FAMILIES)
+					.add_column(ColumnDef::new("client_name").text().clone())
+					.take(),
+				Query::alter_table()
+					.table(FAMILIES)
+					.drop_column("client_name")
+					.take(),
+			))
 	}
 	fn device_authorization_migration() -> Migration {
 		[
@@ -683,6 +701,7 @@ async fn insert_family(
 				family.created_at.into(),
 				family.absolute_expires_at.into(),
 				family.revoked.into(),
+				Value::String(family.client_name.clone().map(Box::new)),
 			])?
 			.take(),
 	)?;
@@ -710,7 +729,7 @@ async fn insert_refresh_token(
 	execute(tx, prepared).await.map(drop)
 }
 
-const FAMILY_COLUMNS: [&str; 9] = [
+const FAMILY_COLUMNS: [&str; 10] = [
 	"family_id",
 	"client_id",
 	"user_id",
@@ -720,6 +739,7 @@ const FAMILY_COLUMNS: [&str; 9] = [
 	"created_at",
 	"absolute_expires_at",
 	"revoked",
+	"client_name",
 ];
 const REFRESH_TOKEN_COLUMNS: [&str; 6] = [
 	"digest",
@@ -740,6 +760,7 @@ type FamilyRow = (
 	i64,
 	i64,
 	bool,
+	Option<String>,
 );
 type RefreshTokenRow = (String, String, Option<String>, i64, i64, bool);
 
@@ -754,6 +775,7 @@ fn family_from_row(row: FamilyRow) -> StoredTokenFamily {
 		created_at,
 		absolute_expires_at,
 		revoked,
+		client_name,
 	) = row;
 	StoredTokenFamily {
 		family_id,
@@ -765,6 +787,7 @@ fn family_from_row(row: FamilyRow) -> StoredTokenFamily {
 		created_at,
 		absolute_expires_at,
 		revoked,
+		client_name,
 	}
 }
 
