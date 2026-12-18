@@ -13726,8 +13726,8 @@
       "path": "crates/reinhardt-db/src/backends/connection.rs",
       "symbol": "DatabaseConnection::execute",
       "kind": "execution-wrapper",
-      "line": 992,
-      "fingerprint": "d65df05c2291f2f56d4ebc3ff254532d5797bcd2c84ba4e970046fbc607c5cd5",
+      "line": 1012,
+      "fingerprint": "7a6b442f977b00475f6e8ce45fca3d606ee2b289c7760e2aa94ad4d2aefe6e17",
       "conditions": [],
       "test_only": false,
       "category": "review-required",
@@ -13745,7 +13745,8 @@
       "evidence": [
         "Reviewed public DatabaseBackend and TransactionExecutor raw SQL signatures and contextual forwarding defaults.",
         "Reviewed pool, managed-transaction and raw-transaction execute/fetch bodies in this dialect; no local framework statement assembly occurs. Raw streaming bodies and generated providers retain their separately reviewed classifications.",
-        "Reviewed Backend/TransactionExecutor context defaults, FlavoredTransactionExecutor, backend DatabaseConnection and ORM DatabaseConnection/OrmExecutor forwarding bodies: caller SQL/parameters pass through unchanged; resolver ownership, savepoint delegation, row conversion and error context remain intact."
+        "Reviewed Backend/TransactionExecutor context defaults, FlavoredTransactionExecutor, backend DatabaseConnection and ORM DatabaseConnection/OrmExecutor forwarding bodies: caller SQL/parameters pass through unchanged; resolver ownership, savepoint delegation, row conversion and error context remain intact.",
+        "Re-reviewed for #6961: the body now runs the transaction escape policy check (`transaction_escape::check`) before forwarding; caller SQL, parameters, backend selection and row handling are unchanged."
       ]
     },
     {
@@ -13753,8 +13754,8 @@
       "path": "crates/reinhardt-db/src/backends/connection.rs",
       "symbol": "DatabaseConnection::execute_generated",
       "kind": "execution-wrapper",
-      "line": 947,
-      "fingerprint": "76bbe81173a1dbc00630ec8ab065717312e25c2a5b1a7e6e272d7e83b12f59a3",
+      "line": 963,
+      "fingerprint": "7d5a55a2d999dedf8ac8914a8a8ebb026fe5a795ee912b6caa7b4fb247c92a57",
       "conditions": [],
       "test_only": false,
       "category": "review-required",
@@ -13773,7 +13774,8 @@
       ],
       "evidence": [
         "crates/reinhardt-db/src/backends/generated.rs",
-        "crates/reinhardt-db/tests/runtime_sql_generated_backend.rs"
+        "crates/reinhardt-db/tests/runtime_sql_generated_backend.rs",
+        "Re-reviewed for #6961: the body now runs the transaction escape policy check (`transaction_escape::check`) before forwarding; caller SQL, parameters, backend selection and row handling are unchanged."
       ]
     },
     {
@@ -13781,8 +13783,8 @@
       "path": "crates/reinhardt-db/src/backends/connection.rs",
       "symbol": "DatabaseConnection::execute_with_context",
       "kind": "execution-wrapper",
-      "line": 1001,
-      "fingerprint": "c9b6c9fb23710b8f330ebe655e826fc7923ddd009801e7bc75750dee70ef0b21",
+      "line": 1023,
+      "fingerprint": "7dbdd5684ec230501eca7ad379cbd3180f86442a2f619f695c851366eaf6a89b",
       "conditions": [
         "# [cfg (any (feature = \"orm\" , feature = \"migrations\"))]"
       ],
@@ -13803,7 +13805,8 @@
         "Reviewed public DatabaseBackend and TransactionExecutor raw SQL signatures and contextual forwarding defaults.",
         "Reviewed pool, managed-transaction and raw-transaction execute/fetch bodies in this dialect; no local framework statement assembly occurs. Raw streaming bodies and generated providers retain their separately reviewed classifications.",
         "Reviewed Backend/TransactionExecutor context defaults, FlavoredTransactionExecutor, backend DatabaseConnection and ORM DatabaseConnection/OrmExecutor forwarding bodies: caller SQL/parameters pass through unchanged; resolver ownership, savepoint delegation, row conversion and error context remain intact.",
-        "Reviewed the #6880 feature gate: `execute_with_context` now compiles only when its orm or migrations callers are enabled; the forwarding body and fingerprint are unchanged."
+        "Reviewed the #6880 feature gate: `execute_with_context` now compiles only when its orm or migrations callers are enabled; the forwarding body and fingerprint are unchanged.",
+        "Re-reviewed for #6961: the body now runs the transaction escape policy check (`transaction_escape::check`) before forwarding; caller SQL, parameters, backend selection and row handling are unchanged."
       ]
     },
     {
@@ -13811,8 +13814,8 @@
       "path": "crates/reinhardt-db/src/backends/connection.rs",
       "symbol": "DatabaseConnection::fetch_all",
       "kind": "execution-wrapper",
-      "line": 1032,
-      "fingerprint": "5619b280a363a1c2531a71443bd8ff3e1839bade94ac021991a1c90beb2ab7a0",
+      "line": 1058,
+      "fingerprint": "293044c5968a9d676223955bbd8ba37fe9166b216fd2b85b945d1da760e1bbf0",
       "conditions": [],
       "test_only": false,
       "category": "review-required",
@@ -13830,7 +13833,8 @@
       "evidence": [
         "Reviewed public DatabaseBackend and TransactionExecutor raw SQL signatures and contextual forwarding defaults.",
         "Reviewed pool, managed-transaction and raw-transaction execute/fetch bodies in this dialect; no local framework statement assembly occurs. Raw streaming bodies and generated providers retain their separately reviewed classifications.",
-        "Reviewed Backend/TransactionExecutor context defaults, FlavoredTransactionExecutor, backend DatabaseConnection and ORM DatabaseConnection/OrmExecutor forwarding bodies: caller SQL/parameters pass through unchanged; resolver ownership, savepoint delegation, row conversion and error context remain intact."
+        "Reviewed Backend/TransactionExecutor context defaults, FlavoredTransactionExecutor, backend DatabaseConnection and ORM DatabaseConnection/OrmExecutor forwarding bodies: caller SQL/parameters pass through unchanged; resolver ownership, savepoint delegation, row conversion and error context remain intact.",
+        "Re-reviewed for #6961: the body now runs the transaction escape policy check (`transaction_escape::check`) before forwarding; caller SQL, parameters, backend selection and row handling are unchanged."
       ]
     },
     {
@@ -13838,8 +13842,8 @@
       "path": "crates/reinhardt-db/src/backends/connection.rs",
       "symbol": "DatabaseConnection::fetch_all_generated",
       "kind": "execution-wrapper",
-      "line": 971,
-      "fingerprint": "da65e2f4725a6f3590caf45ca907fe4f1fd9fd5a9299be5a544fe7b8e10db40f",
+      "line": 989,
+      "fingerprint": "dd97bf9b26355e7759373d446c876368df404273fa392567973ef39183d42f1e",
       "conditions": [],
       "test_only": false,
       "category": "review-required",
@@ -13858,7 +13862,8 @@
       ],
       "evidence": [
         "crates/reinhardt-db/src/backends/generated.rs",
-        "crates/reinhardt-db/tests/runtime_sql_generated_backend.rs"
+        "crates/reinhardt-db/tests/runtime_sql_generated_backend.rs",
+        "Re-reviewed for #6961: the body now runs the transaction escape policy check (`transaction_escape::check`) before forwarding; caller SQL, parameters, backend selection and row handling are unchanged."
       ]
     },
     {
@@ -13866,8 +13871,8 @@
       "path": "crates/reinhardt-db/src/backends/connection.rs",
       "symbol": "DatabaseConnection::fetch_all_with_context",
       "kind": "execution-wrapper",
-      "line": 1066,
-      "fingerprint": "e6d89fbe3497c9f344c4129745c4204821e1a80f64b61effe932a30445109f8f",
+      "line": 1098,
+      "fingerprint": "52417cc1cc261f543c3605fe02dbc697708493b1528b512617960ef6ef4bb5f4",
       "conditions": [
         "# [cfg (feature = \"orm\")]"
       ],
@@ -13888,7 +13893,8 @@
         "Reviewed public DatabaseBackend and TransactionExecutor raw SQL signatures and contextual forwarding defaults.",
         "Reviewed pool, managed-transaction and raw-transaction execute/fetch bodies in this dialect; no local framework statement assembly occurs. Raw streaming bodies and generated providers retain their separately reviewed classifications.",
         "Reviewed Backend/TransactionExecutor context defaults, FlavoredTransactionExecutor, backend DatabaseConnection and ORM DatabaseConnection/OrmExecutor forwarding bodies: caller SQL/parameters pass through unchanged; resolver ownership, savepoint delegation, row conversion and error context remain intact.",
-        "Reviewed the #6880 feature gate: `fetch_all_with_context` now compiles only when its orm callers are enabled; the forwarding body and fingerprint are unchanged."
+        "Reviewed the #6880 feature gate: `fetch_all_with_context` now compiles only when its orm callers are enabled; the forwarding body and fingerprint are unchanged.",
+        "Re-reviewed for #6961: the body now runs the transaction escape policy check (`transaction_escape::check`) before forwarding; caller SQL, parameters, backend selection and row handling are unchanged."
       ]
     },
     {
@@ -13896,8 +13902,8 @@
       "path": "crates/reinhardt-db/src/backends/connection.rs",
       "symbol": "DatabaseConnection::fetch_one",
       "kind": "execution-wrapper",
-      "line": 1012,
-      "fingerprint": "ec98954e29439f11d8cf7e54d189ce11a6d8f99b0cf9be1fdf6d92f66afc473c",
+      "line": 1035,
+      "fingerprint": "d111134c3c4f4c68b828ad86339a538ac59b28322093acfbe17de1e29273b408",
       "conditions": [],
       "test_only": false,
       "category": "review-required",
@@ -13915,7 +13921,8 @@
       "evidence": [
         "Reviewed public DatabaseBackend and TransactionExecutor raw SQL signatures and contextual forwarding defaults.",
         "Reviewed pool, managed-transaction and raw-transaction execute/fetch bodies in this dialect; no local framework statement assembly occurs. Raw streaming bodies and generated providers retain their separately reviewed classifications.",
-        "Reviewed Backend/TransactionExecutor context defaults, FlavoredTransactionExecutor, backend DatabaseConnection and ORM DatabaseConnection/OrmExecutor forwarding bodies: caller SQL/parameters pass through unchanged; resolver ownership, savepoint delegation, row conversion and error context remain intact."
+        "Reviewed Backend/TransactionExecutor context defaults, FlavoredTransactionExecutor, backend DatabaseConnection and ORM DatabaseConnection/OrmExecutor forwarding bodies: caller SQL/parameters pass through unchanged; resolver ownership, savepoint delegation, row conversion and error context remain intact.",
+        "Re-reviewed for #6961: the body now runs the transaction escape policy check (`transaction_escape::check`) before forwarding; caller SQL, parameters, backend selection and row handling are unchanged."
       ]
     },
     {
@@ -13923,8 +13930,8 @@
       "path": "crates/reinhardt-db/src/backends/connection.rs",
       "symbol": "DatabaseConnection::fetch_one_generated",
       "kind": "execution-wrapper",
-      "line": 959,
-      "fingerprint": "894bff7400358bd24c90b519469778921581667b383c21af3eb438d16b6b2489",
+      "line": 976,
+      "fingerprint": "b59850ceb142717e7ac7239e8fe001716542cf44ada5f1d42f969c6609d4f265",
       "conditions": [],
       "test_only": false,
       "category": "review-required",
@@ -13943,7 +13950,8 @@
       ],
       "evidence": [
         "crates/reinhardt-db/src/backends/generated.rs",
-        "crates/reinhardt-db/tests/runtime_sql_generated_backend.rs"
+        "crates/reinhardt-db/tests/runtime_sql_generated_backend.rs",
+        "Re-reviewed for #6961: the body now runs the transaction escape policy check (`transaction_escape::check`) before forwarding; caller SQL, parameters, backend selection and row handling are unchanged."
       ]
     },
     {
@@ -13951,8 +13959,8 @@
       "path": "crates/reinhardt-db/src/backends/connection.rs",
       "symbol": "DatabaseConnection::fetch_one_with_context",
       "kind": "execution-wrapper",
-      "line": 1021,
-      "fingerprint": "130f6133053e400e7f190e0eadbb23a3d21d458fee18824c97a0b0d5a123e80e",
+      "line": 1046,
+      "fingerprint": "ccfb96c8532bd6040f2e882a0ac289cf9a59455da6a29b693d802a4d9179375c",
       "conditions": [
         "# [cfg (feature = \"orm\")]"
       ],
@@ -13973,7 +13981,8 @@
         "Reviewed public DatabaseBackend and TransactionExecutor raw SQL signatures and contextual forwarding defaults.",
         "Reviewed pool, managed-transaction and raw-transaction execute/fetch bodies in this dialect; no local framework statement assembly occurs. Raw streaming bodies and generated providers retain their separately reviewed classifications.",
         "Reviewed Backend/TransactionExecutor context defaults, FlavoredTransactionExecutor, backend DatabaseConnection and ORM DatabaseConnection/OrmExecutor forwarding bodies: caller SQL/parameters pass through unchanged; resolver ownership, savepoint delegation, row conversion and error context remain intact.",
-        "Reviewed the #6880 feature gate: `fetch_one_with_context` now compiles only when its orm callers are enabled; the forwarding body and fingerprint are unchanged."
+        "Reviewed the #6880 feature gate: `fetch_one_with_context` now compiles only when its orm callers are enabled; the forwarding body and fingerprint are unchanged.",
+        "Re-reviewed for #6961: the body now runs the transaction escape policy check (`transaction_escape::check`) before forwarding; caller SQL, parameters, backend selection and row handling are unchanged."
       ]
     },
     {
@@ -13981,8 +13990,8 @@
       "path": "crates/reinhardt-db/src/backends/connection.rs",
       "symbol": "DatabaseConnection::fetch_optional",
       "kind": "execution-wrapper",
-      "line": 1077,
-      "fingerprint": "77c00296ae5d563ffdc121fe1740409adf1eb2d7dcdff1f6c76c388950dda215",
+      "line": 1110,
+      "fingerprint": "34a218d54d5ac70e90f1c58e1b92897afbc54daf8ff0b837a24a29fc8a065682",
       "conditions": [],
       "test_only": false,
       "category": "review-required",
@@ -14000,7 +14009,8 @@
       "evidence": [
         "Reviewed public DatabaseBackend and TransactionExecutor raw SQL signatures and contextual forwarding defaults.",
         "Reviewed pool, managed-transaction and raw-transaction execute/fetch bodies in this dialect; no local framework statement assembly occurs. Raw streaming bodies and generated providers retain their separately reviewed classifications.",
-        "Reviewed Backend/TransactionExecutor context defaults, FlavoredTransactionExecutor, backend DatabaseConnection and ORM DatabaseConnection/OrmExecutor forwarding bodies: caller SQL/parameters pass through unchanged; resolver ownership, savepoint delegation, row conversion and error context remain intact."
+        "Reviewed Backend/TransactionExecutor context defaults, FlavoredTransactionExecutor, backend DatabaseConnection and ORM DatabaseConnection/OrmExecutor forwarding bodies: caller SQL/parameters pass through unchanged; resolver ownership, savepoint delegation, row conversion and error context remain intact.",
+        "Re-reviewed for #6961: the body now runs the transaction escape policy check (`transaction_escape::check`) before forwarding; caller SQL, parameters, backend selection and row handling are unchanged."
       ]
     },
     {
@@ -14008,8 +14018,8 @@
       "path": "crates/reinhardt-db/src/backends/connection.rs",
       "symbol": "DatabaseConnection::fetch_optional_generated",
       "kind": "execution-wrapper",
-      "line": 983,
-      "fingerprint": "7b9113d89d153f74ff19ef990d67a24919274578d2271553086e13e4e89f29f6",
+      "line": 1002,
+      "fingerprint": "087a8ea61648f909cc9d13647a3caac42fa1928904e4f8fef73357376972bc4c",
       "conditions": [],
       "test_only": false,
       "category": "review-required",
@@ -14028,7 +14038,8 @@
       ],
       "evidence": [
         "crates/reinhardt-db/src/backends/generated.rs",
-        "crates/reinhardt-db/tests/runtime_sql_generated_backend.rs"
+        "crates/reinhardt-db/tests/runtime_sql_generated_backend.rs",
+        "Re-reviewed for #6961: the body now runs the transaction escape policy check (`transaction_escape::check`) before forwarding; caller SQL, parameters, backend selection and row handling are unchanged."
       ]
     },
     {
@@ -14036,8 +14047,8 @@
       "path": "crates/reinhardt-db/src/backends/connection.rs",
       "symbol": "DatabaseConnection::fetch_optional_with_context",
       "kind": "execution-wrapper",
-      "line": 1086,
-      "fingerprint": "d4ca7c31d62c39d4959bb27e72fd4339d76415bc9155304bfa2650b8593eeff9",
+      "line": 1121,
+      "fingerprint": "0cf8b635f69b5faa03aeefcfebb6d18888f4d5d7de75f9b215f6420a9ac9830d",
       "conditions": [
         "# [cfg (feature = \"orm\")]"
       ],
@@ -14058,7 +14069,8 @@
         "Reviewed public DatabaseBackend and TransactionExecutor raw SQL signatures and contextual forwarding defaults.",
         "Reviewed pool, managed-transaction and raw-transaction execute/fetch bodies in this dialect; no local framework statement assembly occurs. Raw streaming bodies and generated providers retain their separately reviewed classifications.",
         "Reviewed Backend/TransactionExecutor context defaults, FlavoredTransactionExecutor, backend DatabaseConnection and ORM DatabaseConnection/OrmExecutor forwarding bodies: caller SQL/parameters pass through unchanged; resolver ownership, savepoint delegation, row conversion and error context remain intact.",
-        "Reviewed the #6880 feature gate: `fetch_optional_with_context` now compiles only when its orm callers are enabled; the forwarding body and fingerprint are unchanged."
+        "Reviewed the #6880 feature gate: `fetch_optional_with_context` now compiles only when its orm callers are enabled; the forwarding body and fingerprint are unchanged.",
+        "Re-reviewed for #6961: the body now runs the transaction escape policy check (`transaction_escape::check`) before forwarding; caller SQL, parameters, backend selection and row handling are unchanged."
       ]
     },
     {
@@ -14066,8 +14078,8 @@
       "path": "crates/reinhardt-db/src/backends/connection.rs",
       "symbol": "DatabaseConnection::fetch_stream",
       "kind": "execution-wrapper",
-      "line": 1042,
-      "fingerprint": "38aadbcc94aaf7026491485dd1741f4e10a3ca643b6716d2a77d9d385e2e603f",
+      "line": 1069,
+      "fingerprint": "5ef5d2c83e3b4c18bd8a26e0f1188a925529faaf49b024baed545e39896599a2",
       "conditions": [],
       "test_only": false,
       "category": "review-required",
@@ -14085,7 +14097,8 @@
       "evidence": [
         "Reviewed public DatabaseBackend and TransactionExecutor raw SQL signatures and contextual forwarding defaults.",
         "Reviewed pool, managed-transaction and raw-transaction execute/fetch bodies in this dialect; no local framework statement assembly occurs. Raw streaming bodies and generated providers retain their separately reviewed classifications.",
-        "Reviewed Backend/TransactionExecutor context defaults, FlavoredTransactionExecutor, backend DatabaseConnection and ORM DatabaseConnection/OrmExecutor forwarding bodies: caller SQL/parameters pass through unchanged; resolver ownership, savepoint delegation, row conversion and error context remain intact."
+        "Reviewed Backend/TransactionExecutor context defaults, FlavoredTransactionExecutor, backend DatabaseConnection and ORM DatabaseConnection/OrmExecutor forwarding bodies: caller SQL/parameters pass through unchanged; resolver ownership, savepoint delegation, row conversion and error context remain intact.",
+        "Re-reviewed for #6961: the body now runs the transaction escape policy check (`transaction_escape::check`) before forwarding; caller SQL, parameters, backend selection and row handling are unchanged."
       ]
     },
     {
@@ -14093,8 +14106,8 @@
       "path": "crates/reinhardt-db/src/backends/connection.rs",
       "symbol": "DatabaseConnection::fetch_stream_generated",
       "kind": "execution-wrapper",
-      "line": 934,
-      "fingerprint": "b9e6bdbcaaf2b3aa52c0dbcdedca001c577863ca1aeda25565866d0aeecd0d18",
+      "line": 949,
+      "fingerprint": "7bc86c5218b7c3ce973f2c2ba2a6e75522be43b9b7548df07081c45c2bbf9244",
       "conditions": [],
       "test_only": false,
       "category": "review-required",
@@ -14113,7 +14126,8 @@
       ],
       "evidence": [
         "crates/reinhardt-db/tests/runtime_sql_generated_backend.rs",
-        "crates/reinhardt-db/src/backends/generated.rs"
+        "crates/reinhardt-db/src/backends/generated.rs",
+        "Re-reviewed for #6961: the body now runs the transaction escape policy check (`transaction_escape::check`) before forwarding; caller SQL, parameters, backend selection and row handling are unchanged."
       ]
     },
     {
@@ -14121,8 +14135,8 @@
       "path": "crates/reinhardt-db/src/backends/connection.rs",
       "symbol": "DatabaseConnection::fetch_stream_with_context",
       "kind": "execution-wrapper",
-      "line": 1052,
-      "fingerprint": "8d2a22ea6c53293ac24238382b58f33ab2745b13b34dc4e3ee25b26a4d596fa1",
+      "line": 1081,
+      "fingerprint": "66ccf813b6c68f0985965073bf5c61ef3057992ab8e7945b0e0f98a8f4d9ac2b",
       "conditions": [
         "# [cfg (feature = \"orm\")]"
       ],
@@ -14143,7 +14157,8 @@
         "Reviewed public DatabaseBackend and TransactionExecutor raw SQL signatures and contextual forwarding defaults.",
         "Reviewed pool, managed-transaction and raw-transaction execute/fetch bodies in this dialect; no local framework statement assembly occurs. Raw streaming bodies and generated providers retain their separately reviewed classifications.",
         "Reviewed Backend/TransactionExecutor context defaults, FlavoredTransactionExecutor, backend DatabaseConnection and ORM DatabaseConnection/OrmExecutor forwarding bodies: caller SQL/parameters pass through unchanged; resolver ownership, savepoint delegation, row conversion and error context remain intact.",
-        "Reviewed the #6880 feature gate: `fetch_stream_with_context` now compiles only when its orm callers are enabled; the forwarding body and fingerprint are unchanged."
+        "Reviewed the #6880 feature gate: `fetch_stream_with_context` now compiles only when its orm callers are enabled; the forwarding body and fingerprint are unchanged.",
+        "Re-reviewed for #6961: the body now runs the transaction escape policy check (`transaction_escape::check`) before forwarding; caller SQL, parameters, backend selection and row handling are unchanged."
       ]
     },
     {
@@ -24769,8 +24784,8 @@
       "path": "crates/reinhardt-db/src/backends/query_builder.rs",
       "symbol": "AnalyzeBuilder::execute",
       "kind": "execution-wrapper",
-      "line": 1499,
-      "fingerprint": "683145466cf9564bf690a65973254e4cc547a6e03e0adb31374e515ddbeb13c7",
+      "line": 1509,
+      "fingerprint": "457bb1d5048b549bbfb37b066a0ef0250fb3b3b0deba6abb639312da40af59a7",
       "conditions": [],
       "test_only": false,
       "category": "review-required",
@@ -24789,7 +24804,8 @@
       ],
       "evidence": [
         "Four native regressions pass: PostgreSQL/MySQL/SQLite quoted table/column targets, database-wide capability and SQLite additional-statement boundary rejection.",
-        "83 component tests, strict production/native-target Clippy and warning-denied documentation with associations enabled pass."
+        "83 component tests, strict production/native-target Clippy and warning-denied documentation with associations enabled pass.",
+        "Re-reviewed for #6961: the body now runs the transaction escape policy check (`transaction_escape::check`) before forwarding; caller SQL, parameters, backend selection and row handling are unchanged."
       ]
     },
     {
@@ -24797,8 +24813,8 @@
       "path": "crates/reinhardt-db/src/backends/query_builder.rs",
       "symbol": "DeleteBuilder::execute",
       "kind": "execution-wrapper",
-      "line": 1344,
-      "fingerprint": "683145466cf9564bf690a65973254e4cc547a6e03e0adb31374e515ddbeb13c7",
+      "line": 1353,
+      "fingerprint": "457bb1d5048b549bbfb37b066a0ef0250fb3b3b0deba6abb639312da40af59a7",
       "conditions": [],
       "test_only": false,
       "category": "review-required",
@@ -24817,7 +24833,8 @@
       ],
       "evidence": [
         "Three native PostgreSQL/MySQL/SQLite scenarios passed quote-bearing values, current timestamps, NULL writes, native/JSON-text arrays, bound LIMIT/zero limit, complete/empty IN sets and independent repeated IN conditions. Repairs #6548/#6549/#6550; standalone unchanged 2524516212 SQLite probe reproduces each original failure.",
-        "75 component unit tests and 128 public builder contract tests passed, including six new dialect/pattern tests. Strict production and both focused integration target Clippy passed after existing float sample lint repair #6558. Warning-denied rustdoc passed; all 13 filtered builder doctests are ignored (no executable builder docs claimed)."
+        "75 component unit tests and 128 public builder contract tests passed, including six new dialect/pattern tests. Strict production and both focused integration target Clippy passed after existing float sample lint repair #6558. Warning-denied rustdoc passed; all 13 filtered builder doctests are ignored (no executable builder docs claimed).",
+        "Re-reviewed for #6961: the body now runs the transaction escape policy check (`transaction_escape::check`) before forwarding; caller SQL, parameters, backend selection and row handling are unchanged."
       ]
     },
     {
@@ -24825,8 +24842,8 @@
       "path": "crates/reinhardt-db/src/backends/query_builder.rs",
       "symbol": "InsertBuilder::execute",
       "kind": "execution-wrapper",
-      "line": 796,
-      "fingerprint": "683145466cf9564bf690a65973254e4cc547a6e03e0adb31374e515ddbeb13c7",
+      "line": 798,
+      "fingerprint": "457bb1d5048b549bbfb37b066a0ef0250fb3b3b0deba6abb639312da40af59a7",
       "conditions": [],
       "test_only": false,
       "category": "review-required",
@@ -24845,7 +24862,8 @@
       ],
       "evidence": [
         "Three native PostgreSQL/MySQL/SQLite scenarios pass: quote-bearing scalar/source/array payloads, NULL/time slot order, retained array storage, RETURNING/upsert order, ignore behavior, false conditions and fluent conversion.",
-        "Exact dialect SQL/Values regressions and focused public compatibility gates; #6560/#6569/#6570/#6571/#6572/#6577/#6578 track independent baseline findings."
+        "Exact dialect SQL/Values regressions and focused public compatibility gates; #6560/#6569/#6570/#6571/#6572/#6577/#6578 track independent baseline findings.",
+        "Re-reviewed for #6961: the body now runs the transaction escape policy check (`transaction_escape::check`) before forwarding; caller SQL, parameters, backend selection and row handling are unchanged."
       ]
     },
     {
@@ -24853,8 +24871,8 @@
       "path": "crates/reinhardt-db/src/backends/query_builder.rs",
       "symbol": "InsertBuilder::fetch_one",
       "kind": "execution-wrapper",
-      "line": 803,
-      "fingerprint": "31bf4a29dff63bdfe636ed1aa05affa5a556cdb03ebe97305e7e52e7af333a20",
+      "line": 806,
+      "fingerprint": "2ff971f8ac673b2c3c7ea79e3674d68809ccc7dc35cbc1fc94a0118929561d83",
       "conditions": [],
       "test_only": false,
       "category": "review-required",
@@ -24873,7 +24891,8 @@
       ],
       "evidence": [
         "Three native PostgreSQL/MySQL/SQLite scenarios pass: quote-bearing scalar/source/array payloads, NULL/time slot order, retained array storage, RETURNING/upsert order, ignore behavior, false conditions and fluent conversion.",
-        "Exact dialect SQL/Values regressions and focused public compatibility gates; #6560/#6569/#6570/#6571/#6572/#6577/#6578 track independent baseline findings."
+        "Exact dialect SQL/Values regressions and focused public compatibility gates; #6560/#6569/#6570/#6571/#6572/#6577/#6578 track independent baseline findings.",
+        "Re-reviewed for #6961: the body now runs the transaction escape policy check (`transaction_escape::check`) before forwarding; caller SQL, parameters, backend selection and row handling are unchanged."
       ]
     },
     {
@@ -24959,8 +24978,8 @@
       "path": "crates/reinhardt-db/src/backends/query_builder.rs",
       "symbol": "InsertFromSelectBuilder::execute",
       "kind": "execution-wrapper",
-      "line": 1020,
-      "fingerprint": "683145466cf9564bf690a65973254e4cc547a6e03e0adb31374e515ddbeb13c7",
+      "line": 1024,
+      "fingerprint": "457bb1d5048b549bbfb37b066a0ef0250fb3b3b0deba6abb639312da40af59a7",
       "conditions": [],
       "test_only": false,
       "category": "review-required",
@@ -24979,7 +24998,8 @@
       ],
       "evidence": [
         "Three native PostgreSQL/MySQL/SQLite scenarios pass: quote-bearing scalar/source/array payloads, NULL/time slot order, retained array storage, RETURNING/upsert order, ignore behavior, false conditions and fluent conversion.",
-        "Exact dialect SQL/Values regressions and focused public compatibility gates; #6560/#6569/#6570/#6571/#6572/#6577/#6578 track independent baseline findings."
+        "Exact dialect SQL/Values regressions and focused public compatibility gates; #6560/#6569/#6570/#6571/#6572/#6577/#6578 track independent baseline findings.",
+        "Re-reviewed for #6961: the body now runs the transaction escape policy check (`transaction_escape::check`) before forwarding; caller SQL, parameters, backend selection and row handling are unchanged."
       ]
     },
     {
@@ -24987,8 +25007,8 @@
       "path": "crates/reinhardt-db/src/backends/query_builder.rs",
       "symbol": "InsertFromSelectBuilder::fetch_one",
       "kind": "execution-wrapper",
-      "line": 1027,
-      "fingerprint": "31bf4a29dff63bdfe636ed1aa05affa5a556cdb03ebe97305e7e52e7af333a20",
+      "line": 1032,
+      "fingerprint": "2ff971f8ac673b2c3c7ea79e3674d68809ccc7dc35cbc1fc94a0118929561d83",
       "conditions": [],
       "test_only": false,
       "category": "review-required",
@@ -25007,7 +25027,8 @@
       ],
       "evidence": [
         "Three native PostgreSQL/MySQL/SQLite scenarios pass: quote-bearing scalar/source/array payloads, NULL/time slot order, retained array storage, RETURNING/upsert order, ignore behavior, false conditions and fluent conversion.",
-        "Exact dialect SQL/Values regressions and focused public compatibility gates; #6560/#6569/#6570/#6571/#6572/#6577/#6578 track independent baseline findings."
+        "Exact dialect SQL/Values regressions and focused public compatibility gates; #6560/#6569/#6570/#6571/#6572/#6577/#6578 track independent baseline findings.",
+        "Re-reviewed for #6961: the body now runs the transaction escape policy check (`transaction_escape::check`) before forwarding; caller SQL, parameters, backend selection and row handling are unchanged."
       ]
     },
     {
@@ -25015,8 +25036,8 @@
       "path": "crates/reinhardt-db/src/backends/query_builder.rs",
       "symbol": "SelectBuilder::fetch_all",
       "kind": "execution-wrapper",
-      "line": 1229,
-      "fingerprint": "c18059dd813d759ece4022f448584013c9c93911ad0218d4f5531522224d0a3a",
+      "line": 1236,
+      "fingerprint": "0d3de0ca2998180e2bf64725246cb5663d8410b667ca3c4179c4d903b43b0500",
       "conditions": [],
       "test_only": false,
       "category": "review-required",
@@ -25035,7 +25056,8 @@
       ],
       "evidence": [
         "Three native PostgreSQL/MySQL/SQLite scenarios passed quote-bearing values, current timestamps, NULL writes, native/JSON-text arrays, bound LIMIT/zero limit, complete/empty IN sets and independent repeated IN conditions. Repairs #6548/#6549/#6550; standalone unchanged 2524516212 SQLite probe reproduces each original failure.",
-        "75 component unit tests and 128 public builder contract tests passed, including six new dialect/pattern tests. Strict production and both focused integration target Clippy passed after existing float sample lint repair #6558. Warning-denied rustdoc passed; all 13 filtered builder doctests are ignored (no executable builder docs claimed)."
+        "75 component unit tests and 128 public builder contract tests passed, including six new dialect/pattern tests. Strict production and both focused integration target Clippy passed after existing float sample lint repair #6558. Warning-denied rustdoc passed; all 13 filtered builder doctests are ignored (no executable builder docs claimed).",
+        "Re-reviewed for #6961: the body now runs the transaction escape policy check (`transaction_escape::check`) before forwarding; caller SQL, parameters, backend selection and row handling are unchanged."
       ]
     },
     {
@@ -25043,8 +25065,8 @@
       "path": "crates/reinhardt-db/src/backends/query_builder.rs",
       "symbol": "SelectBuilder::fetch_one",
       "kind": "execution-wrapper",
-      "line": 1236,
-      "fingerprint": "31bf4a29dff63bdfe636ed1aa05affa5a556cdb03ebe97305e7e52e7af333a20",
+      "line": 1244,
+      "fingerprint": "2ff971f8ac673b2c3c7ea79e3674d68809ccc7dc35cbc1fc94a0118929561d83",
       "conditions": [],
       "test_only": false,
       "category": "review-required",
@@ -25063,7 +25085,8 @@
       ],
       "evidence": [
         "Three native PostgreSQL/MySQL/SQLite scenarios passed quote-bearing values, current timestamps, NULL writes, native/JSON-text arrays, bound LIMIT/zero limit, complete/empty IN sets and independent repeated IN conditions. Repairs #6548/#6549/#6550; standalone unchanged 2524516212 SQLite probe reproduces each original failure.",
-        "75 component unit tests and 128 public builder contract tests passed, including six new dialect/pattern tests. Strict production and both focused integration target Clippy passed after existing float sample lint repair #6558. Warning-denied rustdoc passed; all 13 filtered builder doctests are ignored (no executable builder docs claimed)."
+        "75 component unit tests and 128 public builder contract tests passed, including six new dialect/pattern tests. Strict production and both focused integration target Clippy passed after existing float sample lint repair #6558. Warning-denied rustdoc passed; all 13 filtered builder doctests are ignored (no executable builder docs claimed).",
+        "Re-reviewed for #6961: the body now runs the transaction escape policy check (`transaction_escape::check`) before forwarding; caller SQL, parameters, backend selection and row handling are unchanged."
       ]
     },
     {
@@ -25071,8 +25094,8 @@
       "path": "crates/reinhardt-db/src/backends/query_builder.rs",
       "symbol": "UpdateBuilder::execute",
       "kind": "execution-wrapper",
-      "line": 1122,
-      "fingerprint": "683145466cf9564bf690a65973254e4cc547a6e03e0adb31374e515ddbeb13c7",
+      "line": 1128,
+      "fingerprint": "457bb1d5048b549bbfb37b066a0ef0250fb3b3b0deba6abb639312da40af59a7",
       "conditions": [],
       "test_only": false,
       "category": "review-required",
@@ -25091,7 +25114,8 @@
       ],
       "evidence": [
         "Three native PostgreSQL/MySQL/SQLite scenarios passed quote-bearing values, current timestamps, NULL writes, native/JSON-text arrays, bound LIMIT/zero limit, complete/empty IN sets and independent repeated IN conditions. Repairs #6548/#6549/#6550; standalone unchanged 2524516212 SQLite probe reproduces each original failure.",
-        "75 component unit tests and 128 public builder contract tests passed, including six new dialect/pattern tests. Strict production and both focused integration target Clippy passed after existing float sample lint repair #6558. Warning-denied rustdoc passed; all 13 filtered builder doctests are ignored (no executable builder docs claimed)."
+        "75 component unit tests and 128 public builder contract tests passed, including six new dialect/pattern tests. Strict production and both focused integration target Clippy passed after existing float sample lint repair #6558. Warning-denied rustdoc passed; all 13 filtered builder doctests are ignored (no executable builder docs claimed).",
+        "Re-reviewed for #6961: the body now runs the transaction escape policy check (`transaction_escape::check`) before forwarding; caller SQL, parameters, backend selection and row handling are unchanged."
       ]
     },
     {
@@ -25283,6 +25307,31 @@
         "review-required"
       ],
       "evidence": []
+    },
+    {
+      "id": "crates/reinhardt-db/src/backends/transaction_escape.rs::EscapeOperation::as_str::sql-literal#1",
+      "path": "crates/reinhardt-db/src/backends/transaction_escape.rs",
+      "symbol": "EscapeOperation::as_str",
+      "kind": "sql-literal",
+      "line": 234,
+      "fingerprint": "0a0a9ba0a0364758f049e041cc393602c1c4fd521a1f28c1adf118e60a217111",
+      "conditions": [],
+      "test_only": false,
+      "category": "control",
+      "ownership": "non-sql",
+      "status": "excluded",
+      "operation": "not-executed",
+      "representation": "not-executed",
+      "feature_reachability": [
+        "backends"
+      ],
+      "rationale": "`EscapeOperation::as_str` returns the operation label (`execute`, `fetch`, `begin`) written into transaction escape tracing events and error messages; it is never sent to a database.",
+      "backends": [
+        "not-applicable"
+      ],
+      "evidence": [
+        "Manual source review: `EscapeOperation::as_str` returns the operation label (`execute`, `fetch`, `begin`) written into transaction escape tracing events and error messages; it is never sent to a database."
+      ]
     },
     {
       "id": "crates/reinhardt-db/src/backends/types.rs::IsolationLevel::begin_transaction_sql::macro-sql-literal#1",
