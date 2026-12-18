@@ -1879,6 +1879,12 @@ pub enum Operation {
 		#[serde(default, skip_serializing_if = "Option::is_none")]
 		constraint_name: Option<String>,
 	},
+	/// PostgreSQL row security policy or table row security change, recorded
+	/// in `ProjectState`.
+	RowSecurity {
+		/// Structured operation.
+		operation: super::RowSecurityOperation,
+	},
 	/// Independent PostgreSQL sequence schema or explicit position operation.
 	Sequence {
 		/// Structured operation.
@@ -2243,6 +2249,7 @@ impl Operation {
 	/// Apply this operation to the project state (forward)
 	pub fn state_forwards(&self, app_label: &str, state: &mut ProjectState) {
 		match self {
+			Operation::RowSecurity { operation } => operation.state_forwards(state),
 			Operation::Sequence { operation } => operation.state_forwards(state),
 			Operation::Identity { operation } => operation.state_forwards(state),
 			Operation::CreateTable {
@@ -2275,6 +2282,7 @@ impl Operation {
 			}
 			Operation::DropTable { name } => {
 				super::sequences::remove_owned_sequences(state, name, None);
+				super::row_security::forget_table(state, name);
 				state.remove_model_by_table_name(app_label, name);
 			}
 			Operation::AddColumn { table, column, .. } => {
@@ -3213,6 +3221,7 @@ impl Operation {
 	/// Generate forward SQL
 	pub fn to_sql(&self, dialect: &SqlDialect) -> String {
 		match self {
+			Operation::RowSecurity { operation } => operation.to_sql(),
 			Operation::Sequence { operation } => operation.to_sql(),
 			Operation::Identity { operation } => operation.to_sql(),
 			Operation::CreateTable {
@@ -4089,6 +4098,27 @@ impl Operation {
 		state: &ProjectState,
 		allow_unknown_table: bool,
 	) -> super::Result<()> {
+		// Recorded policy expressions are SQL text, so renaming what they name
+		// would leave the recorded definitions stale.
+		match self {
+			Self::RowSecurity { operation } => {
+				operation.validate_for_state(state, allow_unknown_table)?;
+			}
+			Self::RenameColumn {
+				table, old_name, ..
+			} => super::row_security::validate_column_rename(state, table, old_name)?,
+			Self::RenameTable { old_name, .. } => {
+				super::row_security::validate_table_rename(state, old_name)?;
+			}
+			Self::MoveModel {
+				rename_table: true,
+				old_table_name: Some(old_name),
+				new_table_name: Some(_),
+				..
+			} => super::row_security::validate_table_rename(state, old_name)?,
+			_ => {}
+		}
+
 		#[cfg(feature = "pgvector")]
 		if let Self::CreateIndex {
 			table,
@@ -4130,9 +4160,6 @@ impl Operation {
 			}
 		}
 
-		#[cfg(not(feature = "pgvector"))]
-		let _ = (state, allow_unknown_table);
-
 		Ok(())
 	}
 
@@ -4157,6 +4184,10 @@ impl Operation {
 		}
 
 		match self {
+			Self::RowSecurity { operation } => {
+				super::row_security::validate_backend(dialect)?;
+				operation.validate()?;
+			}
 			Self::Sequence { operation } => {
 				super::sequences::validate_backend(dialect)?;
 				operation.validate()?;
@@ -4674,6 +4705,12 @@ impl Operation {
 				self.to_reverse_operation(project_state)?
 					.map(|operation| operation.try_to_sql(dialect).map(|sql| vec![sql]))
 					.transpose()
+			}
+			Operation::RowSecurity { operation } => {
+				super::row_security::validate_backend(dialect)?;
+				let inverse = operation.reverse();
+				inverse.validate()?;
+				Ok(Some(vec![inverse.to_sql()]))
 			}
 			Operation::Sequence { operation } => {
 				super::sequences::validate_backend(dialect)?;
@@ -5228,6 +5265,7 @@ impl Operation {
 	/// is applied to generate proper reverse SQL.
 	pub fn state_backwards(&self, app_label: &str, state: &mut ProjectState) {
 		match self {
+			Operation::RowSecurity { operation } => operation.reverse().state_forwards(state),
 			Operation::Sequence { operation } => {
 				if let Ok(inverse) = operation.reverse() {
 					inverse.state_forwards(state);
@@ -6852,6 +6890,9 @@ impl Operation {
 					"Cannot automatically reverse DROP EXTENSION {name}: the original schema and version are unknown"
 				)))
 			}
+			Operation::RowSecurity { operation } => Ok(Some(Operation::RowSecurity {
+				operation: operation.reverse(),
+			})),
 			Operation::Sequence { operation } => Ok(Some(Operation::Sequence {
 				operation: operation.reverse()?,
 			})),
@@ -7285,6 +7326,9 @@ impl Operation {
 		}
 
 		match self {
+			Operation::RowSecurity { .. } => {
+				OperationStatement::DialectOperation(Box::new(self.clone()))
+			}
 			Operation::Sequence { .. } | Operation::Identity { .. } => {
 				OperationStatement::DialectOperation(Box::new(self.clone()))
 			}
@@ -8071,6 +8115,12 @@ use super::operation_trait::MigrationOperation;
 impl MigrationOperation for Operation {
 	fn migration_name_fragment(&self) -> Option<String> {
 		match self {
+			Operation::RowSecurity { operation } => Some(match operation {
+				super::RowSecurityOperation::SetTableRowSecurity { table, .. } => {
+					format!("{}_row_security", table.to_lowercase())
+				}
+				_ => format!("{}_policy", operation.table().to_lowercase()),
+			}),
 			Operation::Sequence { .. } => Some("sequence".into()),
 			Operation::Identity { .. } => Some("identity".into()),
 			Operation::CreateTable { name, .. } => Some(name.to_lowercase()),
@@ -8199,6 +8249,7 @@ impl MigrationOperation for Operation {
 
 	fn describe(&self) -> String {
 		match self {
+			Operation::RowSecurity { operation } => format!("RowSecurity {operation:?}"),
 			Operation::Sequence { operation } => format!("Sequence {operation:?}"),
 			Operation::Identity { operation } => format!("Identity {operation:?}"),
 			Operation::CreateTable { name, .. } => format!("Create table {}", name),

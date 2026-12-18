@@ -1090,6 +1090,11 @@ pub struct ProjectState {
 	pub sequences: BTreeMap<super::SequenceKey, super::SequenceDefinition>,
 	/// Optional app selection; other sequences remain read-only dependency context.
 	pub sequence_scope: Option<String>,
+	/// Row security policies keyed by `(table, name)`.
+	pub row_security_policies: BTreeMap<(String, String), super::RowSecurityPolicy>,
+	/// Row security flags of tables whose setting is not the default
+	/// (disabled and not forced).
+	pub table_row_security: BTreeMap<String, super::TableRowSecurity>,
 }
 
 impl Default for ProjectState {
@@ -1349,6 +1354,8 @@ impl ProjectState {
 			has_opaque_schema_operations: false,
 			sequences: BTreeMap::new(),
 			sequence_scope: None,
+			row_security_policies: BTreeMap::new(),
+			table_row_security: BTreeMap::new(),
 		}
 	}
 
@@ -1572,6 +1579,9 @@ impl ProjectState {
 		}
 		filtered.sequences = self.sequences.clone();
 		filtered.sequence_scope = Some(app_label.into());
+		// Policies are keyed by table, not app, so they stay read-only context.
+		filtered.row_security_policies = self.row_security_policies.clone();
+		filtered.table_row_security = self.table_row_security.clone();
 		filtered.has_opaque_schema_operations = self.has_opaque_schema_operations;
 		filtered
 	}
@@ -1658,6 +1668,7 @@ impl ProjectState {
 		}
 
 		super::sequences::rename_owned_table(self, old_table_name, new_table_name);
+		super::row_security::rename_table(self, old_table_name, new_table_name);
 		self.update_foreign_key_table_references_in_app(app_label, old_table_name, new_table_name);
 	}
 
@@ -1974,6 +1985,7 @@ impl ProjectState {
 
 		for op in operations {
 			match op {
+				Operation::RowSecurity { operation } => operation.state_forwards(self),
 				Operation::Sequence { operation } => operation.state_forwards(self),
 				Operation::Identity { operation } => operation.state_forwards(self),
 				Operation::RunSQL { .. } => {
@@ -2166,6 +2178,7 @@ impl ProjectState {
 				}
 				Operation::DropTable { name } => {
 					super::sequences::remove_owned_sequences(self, name, None);
+					super::row_security::forget_table(self, name);
 					// Find and remove the model with this table name
 					let keys_to_remove: Vec<_> = self
 						.models

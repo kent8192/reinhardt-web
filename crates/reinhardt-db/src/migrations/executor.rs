@@ -5199,3 +5199,66 @@ mod rollback_orchestration_tests {
 		);
 	}
 }
+
+#[cfg(test)]
+mod row_security_state_tests {
+	use super::*;
+	use crate::migrations::{
+		ColumnDefinition, FieldType, PolicyCommand, PolicyKind, PolicyRole, RowSecurityOperation,
+		RowSecurityPolicy,
+	};
+
+	#[test]
+	fn database_only_row_security_is_validated_without_being_recorded() {
+		// Arrange
+		let row_security = |enabled| Operation::RowSecurity {
+			operation: RowSecurityOperation::SetTableRowSecurity {
+				table: "documents".to_string(),
+				enabled: Some(enabled),
+				forced: None,
+			},
+		};
+		let mut table = Migration::new("0001_documents", "docs");
+		table.operations.push(Operation::CreateTable {
+			name: "documents".to_string(),
+			columns: vec![ColumnDefinition::new("id", FieldType::Integer)],
+			constraints: Vec::new(),
+			without_rowid: None,
+			interleave_in_parent: None,
+			partition: None,
+		});
+		let mut database_only = Migration::new("0002_database_only", "docs");
+		database_only.database_only = true;
+		database_only.operations.push(Operation::RowSecurity {
+			operation: RowSecurityOperation::CreatePolicy {
+				definition: RowSecurityPolicy::new(
+					"documents",
+					"reads",
+					PolicyKind::Permissive,
+					PolicyCommand::Select,
+					vec![PolicyRole::Public],
+				)
+				.with_using("id > 0"),
+			},
+		});
+		database_only.operations.push(row_security(true));
+		let mut redundant = Migration::new("0003_redundant", "docs");
+		redundant.database_only = true;
+		redundant.operations.push(row_security(false));
+		let mut state = crate::migrations::ProjectState::new();
+		validate_and_advance_migration_state(&table, &mut state).unwrap();
+
+		// Act
+		let applied = validate_and_advance_migration_state(&database_only, &mut state);
+		let rejected = validate_and_advance_migration_state(&redundant, &mut state);
+
+		// Assert
+		applied.unwrap();
+		assert!(state.row_security_policies.is_empty());
+		assert!(state.table_row_security.is_empty());
+		assert_eq!(
+			rejected.unwrap_err().to_string(),
+			"Invalid migration: SetTableRowSecurity on table \"documents\" sets enabled to false, which it already is"
+		);
+	}
+}
