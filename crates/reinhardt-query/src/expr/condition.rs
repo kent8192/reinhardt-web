@@ -16,6 +16,14 @@ pub enum ConditionType {
 	Any,
 }
 
+impl ConditionType {
+	/// The truth value that leaves a chain of this type unchanged: true for
+	/// AND, false for OR.
+	const fn identity(self) -> bool {
+		matches!(self, Self::All)
+	}
+}
+
 /// A single condition expression in a condition chain.
 #[derive(Debug, Clone)]
 pub enum ConditionExpression {
@@ -25,7 +33,53 @@ pub enum ConditionExpression {
 	Condition(Condition),
 }
 
-/// A condition chain for WHERE or HAVING clauses.
+impl ConditionExpression {
+	/// Returns true when this term is the identity of a chain of `chain_type`,
+	/// so leaving it out does not change that chain.
+	fn is_identity_of(&self, chain_type: ConditionType) -> bool {
+		match self {
+			Self::Condition(condition) => condition.constant_value() == Some(chain_type.identity()),
+			Self::SimpleExpr(_) => false,
+		}
+	}
+}
+
+/// A condition chain for WHERE, HAVING, or JOIN ON clauses.
+///
+/// # Empty chains
+///
+/// A chain with no sub-conditions stands for the identity of its operator,
+/// wherever it appears: an empty [`all`](Self::all) chain is true and an empty
+/// [`any`](Self::any) chain is false. [`not`](Self::not) flips the value.
+///
+/// An empty chain that is the identity of the chain or clause containing it is
+/// left out of the SQL, and a WHERE or HAVING clause with nothing left is
+/// omitted. Where a predicate is still required, such as `JOIN ... ON` or a
+/// lone empty any-chain, the chain renders as `TRUE` or `FALSE`.
+///
+/// ```rust
+/// use reinhardt_query::{
+///     Condition, Expr, ExprTrait, PostgresQueryBuilder, Query, QueryStatementBuilder,
+/// };
+///
+/// let unchanged = Query::select()
+///     .column("id")
+///     .from("users")
+///     .and_where(Expr::col("active").eq(true))
+///     .cond_where(Condition::all())
+///     .to_string(PostgresQueryBuilder);
+/// assert_eq!(unchanged, r#"SELECT "id" FROM "users" WHERE "active" = TRUE"#);
+///
+/// let nothing = Query::select()
+///     .column("id")
+///     .from("users")
+///     .cond_where(Condition::any())
+///     .to_string(PostgresQueryBuilder);
+/// assert_eq!(nothing, r#"SELECT "id" FROM "users" WHERE FALSE"#);
+/// ```
+///
+/// An UPDATE or DELETE whose only filter is an empty all-chain therefore
+/// affects every row, like a statement without a WHERE clause.
 ///
 /// # Example
 ///
@@ -70,11 +124,17 @@ impl Condition {
 	}
 
 	/// Create a new condition that requires all sub-conditions (AND).
+	///
+	/// Without sub-conditions it is always true. See
+	/// [Empty chains](Self#empty-chains).
 	pub fn all() -> Self {
 		Self::new(ConditionType::All)
 	}
 
 	/// Create a new condition that requires any sub-condition (OR).
+	///
+	/// Without sub-conditions it is always false. See
+	/// [Empty chains](Self#empty-chains).
 	pub fn any() -> Self {
 		Self::new(ConditionType::Any)
 	}
@@ -129,6 +189,26 @@ impl Condition {
 			ConditionType::All => LogicalChainOper::And,
 			ConditionType::Any => LogicalChainOper::Or,
 		}
+	}
+
+	/// Returns the truth value of a chain that has no effective sub-condition,
+	/// or `None` when at least one sub-condition affects the result.
+	///
+	/// Backends render the value as a `TRUE` or `FALSE` literal where a
+	/// predicate is required.
+	pub(crate) fn constant_value(&self) -> Option<bool> {
+		match self.effective_conditions().next() {
+			Some(_) => None,
+			None => Some(self.condition_type.identity() != self.negate),
+		}
+	}
+
+	/// Returns the sub-conditions that affect the result, leaving out empty
+	/// chains that are the identity of this chain's operator.
+	pub(crate) fn effective_conditions(&self) -> impl Iterator<Item = &ConditionExpression> {
+		self.conditions
+			.iter()
+			.filter(|condition| !condition.is_identity_of(self.condition_type))
 	}
 }
 
@@ -267,6 +347,14 @@ impl ConditionHolder {
 	/// Returns the number of conditions.
 	pub fn len(&self) -> usize {
 		self.conditions.len()
+	}
+
+	/// Returns the conditions that affect the clause. The clause joins its
+	/// conditions with AND, so empty all-chains are left out.
+	pub(crate) fn effective_conditions(&self) -> impl Iterator<Item = &ConditionExpression> {
+		self.conditions
+			.iter()
+			.filter(|condition| !condition.is_identity_of(ConditionType::All))
 	}
 
 	/// Build into a single Condition.
