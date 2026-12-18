@@ -13,6 +13,10 @@
 //! builds generate a document; on WASM the configuration is inert data with
 //! no network, filesystem, or registration side effect.
 
+mod security;
+
+pub use security::{ApiKeyLocation, SecurityScheme, SecuritySchemeKind};
+
 /// Document-level configuration for the generated OpenAPI document.
 ///
 /// Declare it on the root router. Declaring it on a router that is mounted
@@ -27,10 +31,6 @@
 /// let document = OpenApiDocument::new().require_schemas();
 /// assert!(document.requires_schemas());
 /// ```
-mod security;
-
-pub use security::{ApiKeyLocation, SecurityScheme, SecuritySchemeKind};
-
 #[non_exhaustive]
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct OpenApiDocument {
