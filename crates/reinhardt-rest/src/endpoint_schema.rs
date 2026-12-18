@@ -1,4 +1,4 @@
-//! Request-body schema probe expanded by the HTTP method macros.
+//! Payload schema sources expanded by the HTTP method macros.
 //!
 //! The macros cannot require `ToSchema` on every payload type: a handler may
 //! accept a type that has no OpenAPI schema. `__reinhardt_endpoint_schema!`
@@ -6,6 +6,10 @@
 //! that implements [`ToSchema`](crate::openapi::ToSchema) yields its schema;
 //! any other payload yields `None`, and document generation reports it as a
 //! missing schema.
+//!
+//! `__reinhardt_endpoint_schema!(@required T)` is used for declared response
+//! bodies instead. It requires `T: ToSchema`, so a type without a schema is a
+//! compile error.
 
 /// Items referenced by the expansion of `__reinhardt_endpoint_schema!`.
 #[doc(hidden)]
@@ -13,7 +17,7 @@ pub mod __private {
 	pub use reinhardt_core::endpoint::TypeSchema;
 
 	#[cfg(feature = "openapi")]
-	pub use probe::{SchemaProbe, ViaFallback, ViaToSchema};
+	pub use probe::{SchemaProbe, ViaFallback, ViaToSchema, required_schema};
 
 	#[cfg(feature = "openapi")]
 	mod probe {
@@ -50,6 +54,14 @@ pub mod __private {
 			}
 		}
 
+		/// Returns the schema of a type that must implement `ToSchema`.
+		///
+		/// Used for `response = Type` and `body = Type`, where a missing
+		/// implementation is a compile error rather than a placeholder.
+		pub fn required_schema<T: ToSchema + ?Sized>() -> Option<Box<dyn Any>> {
+			Some(Box::new(T::schema()))
+		}
+
 		/// Selected when the payload has no `ToSchema` implementation.
 		pub trait ViaFallback {
 			/// Returns `None`, marking the schema as missing.
@@ -71,6 +83,15 @@ pub mod __private {
 #[doc(hidden)]
 #[macro_export]
 macro_rules! __reinhardt_endpoint_schema {
+	(@required $ty:ty) => {
+		$crate::endpoint_schema::__private::TypeSchema::new(::core::any::type_name::<$ty>, {
+			fn __reinhardt_endpoint_schema()
+			-> ::core::option::Option<::std::boxed::Box<dyn ::core::any::Any>> {
+				$crate::endpoint_schema::__private::required_schema::<$ty>()
+			}
+			__reinhardt_endpoint_schema
+		})
+	};
 	($ty:ty) => {
 		$crate::endpoint_schema::__private::TypeSchema::new(::core::any::type_name::<$ty>, {
 			fn __reinhardt_endpoint_schema()
@@ -95,6 +116,9 @@ macro_rules! __reinhardt_endpoint_schema {
 #[doc(hidden)]
 #[macro_export]
 macro_rules! __reinhardt_endpoint_schema {
+	(@required $ty:ty) => {
+		$crate::endpoint_schema::__private::TypeSchema::unavailable::<$ty>()
+	};
 	($ty:ty) => {
 		$crate::endpoint_schema::__private::TypeSchema::unavailable::<$ty>()
 	};

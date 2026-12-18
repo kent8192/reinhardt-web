@@ -10,7 +10,10 @@ pub mod docs;
 
 #[doc(hidden)]
 pub use docs::__private;
-pub use docs::{EndpointDocs, ExtensionsFn, ExternalDocs, RequestBodyDocs, TypeSchema};
+pub use docs::{
+	EndpointDocs, ExamplesFn, ExtensionsFn, ExternalDocs, HeaderDocs, RequestBodyDocs, ResponseDocs,
+	TypeSchema,
+};
 
 pub use auth_protection::{
 	AuthProtection, EndpointSecurityViolation, collect_endpoint_security_violations,

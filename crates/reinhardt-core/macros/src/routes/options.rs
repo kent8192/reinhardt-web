@@ -36,6 +36,10 @@ const ROUTE_OPTION_KEYS: &[&str] = &[
 	"include_in_schema",
 	"external_docs",
 	"extensions",
+	"status_code",
+	"response",
+	"response_description",
+	"responses",
 ];
 
 /// Route option keys that document the operation.
@@ -50,6 +54,10 @@ pub(super) const DOCUMENTATION_KEYS: &[&str] = &[
 	"operation_id",
 	"external_docs",
 	"extensions",
+	"status_code",
+	"response",
+	"response_description",
+	"responses",
 ];
 
 /// Parsed arguments of an HTTP method macro.
@@ -119,6 +127,10 @@ impl Parse for RouteArgs {
 				input.parse::<Token![,]>()?;
 			}
 		}
+		super::response_options::validate_responses(
+			args.options.status_code.unwrap_or(200),
+			&args.options.responses,
+		)?;
 		Ok(args)
 	}
 }
@@ -167,6 +179,20 @@ fn parse_option_value(
 			let content = parenthesized_value(&key_name, key, input)?;
 			options.extensions = parse_extensions(&content)?;
 		}
+		"responses" => {
+			let content = parenthesized_value(&key_name, key, input)?;
+			options.responses = super::response_options::parse_responses(content)?;
+		}
+		"response" => {
+			if !input.peek(Token![=]) {
+				return Err(Error::new(
+					key.span(),
+					"route option `response` requires a type: `response = Type`",
+				));
+			}
+			input.parse::<Token![=]>()?;
+			options.response = Some(input.parse()?);
+		}
 		_ => {
 			if !input.peek(Token![=]) {
 				return Err(Error::new(
@@ -195,6 +221,12 @@ fn assign_expression_value(options: &mut RouteOptions, key: &str, value: &Expr) 
 		"description" => options.description = Some(string_value(key, value)?.value()),
 		"operation_id" => options.operation_id = Some(non_empty_string_value(key, value)?),
 		"tags" => options.tags = Some(string_array_value(key, value)?),
+		"status_code" => {
+			options.status_code = Some(super::response_options::parse_status_code(value)?);
+		}
+		"response_description" => {
+			options.response_description = Some(non_empty_string_value(key, value)?);
+		}
 		_ => unreachable!("route option `{key}` is listed in ROUTE_OPTION_KEYS"),
 	}
 	Ok(())

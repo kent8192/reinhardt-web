@@ -1,0 +1,5 @@
+error: status_code must be an integer from 100 to 599
+ --> tests/ui/routes/fail/status_code_out_of_range.rs:5:30
+  |
+5 | #[get("/test", status_code = 99)]
+  |                              ^^
