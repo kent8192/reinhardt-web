@@ -3417,6 +3417,26 @@ fn documented_topology_lists_mounted_viewset_actions() {
 
 #[cfg(feature = "viewsets")]
 #[rstest]
+fn documented_topology_carries_router_defaults_to_viewset_actions() {
+	// Arrange
+	use reinhardt_core::openapi_document::OperationDefaults;
+	let api = ServerRouter::new()
+		.openapi_defaults(OperationDefaults::new().tags(["Contracts"]))
+		.viewset("contracts", ContractViewSet);
+	let router = ServerRouter::new().mount("/api/", api);
+
+	// Act
+	let topology = router.documented_topology().unwrap();
+
+	// Assert
+	assert_eq!(topology.operations.len(), 5);
+	assert!(topology.operations.iter().all(|operation| {
+		operation.defaults.len() == 1 && operation.defaults[0].declared_tags() == ["Contracts"]
+	}));
+}
+
+#[cfg(feature = "viewsets")]
+#[rstest]
 fn documented_topology_follows_viewset_authentication() {
 	// Arrange
 	let router = ServerRouter::new().viewset("/permission-only", PermissionOnlyViewSet);
