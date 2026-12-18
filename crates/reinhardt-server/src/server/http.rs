@@ -166,6 +166,15 @@ impl HttpServer {
 		self
 	}
 
+	/// The entry step configuration this server applies: trusted upstreams,
+	/// request id policy and request span hook.
+	///
+	/// Pass a clone to another listener, such as a gRPC server's
+	/// observability layer, so every protocol judges requests the same way.
+	pub fn request_entry(&self) -> &RequestEntry {
+		&self.request_entry
+	}
+
 	/// Run `hook` on every request span before the span is first entered.
 	///
 	/// The hook receives the W3C trace context accepted from a trusted

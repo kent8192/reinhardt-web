@@ -292,6 +292,14 @@ and other events at `warn`. Set `RUST_LOG` to change the filter, for example
 install their own subscriber can add `reinhardt::server::AccessLogRenderer` to
 keep the development format.
 
+`runserver`'s gRPC listener does the same for every call through
+`reinhardt::grpc::RequestObservabilityLayer`: the same request id and trusted
+upstreams, an `rpc.request` span, and one access log event with `rpc.service`,
+`rpc.method` and `rpc.grpc.status_code` when the response stream ends. The
+event is logged at `error` for `UNKNOWN`, `DEADLINE_EXCEEDED`, `UNIMPLEMENTED`,
+`INTERNAL`, `UNAVAILABLE` and `DATA_LOSS`, and at `info` otherwise. To get the
+same behaviour on your own tonic server, add the layer as its outermost layer.
+
 ### Distributed tracing
 
 Every request runs inside an `http.request` span. When a trusted upstream

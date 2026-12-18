@@ -214,6 +214,37 @@ impl RequestEntry {
 		headers: &mut HeaderMap,
 		peer: Option<IpAddr>,
 	) -> EnteredRequest {
+		self.enter(method, path, headers, peer, |request_id| {
+			http_request_span(method, path, request_id)
+		})
+	}
+
+	/// Run the entry step for a gRPC call.
+	///
+	/// `path` is the HTTP/2 `:path` of the call, `/package.Service/Method`,
+	/// and `headers` its request metadata. The request id, trace context and
+	/// span hook are handled as in [`enter_http`](Self::enter_http); the span
+	/// follows the OpenTelemetry RPC conventions instead: `rpc.system`,
+	/// `rpc.service`, `rpc.method`, and `otel.name` `package.Service/Method`.
+	pub fn enter_grpc(
+		&self,
+		path: &str,
+		headers: &mut HeaderMap,
+		peer: Option<IpAddr>,
+	) -> EnteredRequest {
+		self.enter(&Method::POST, path, headers, peer, |request_id| {
+			grpc_request_span(path, request_id)
+		})
+	}
+
+	fn enter(
+		&self,
+		method: &Method,
+		path: &str,
+		headers: &mut HeaderMap,
+		peer: Option<IpAddr>,
+		make_span: impl FnOnce(&RequestId) -> Span,
+	) -> EnteredRequest {
 		let request_id = self.assign_request_id(headers, peer);
 		headers.insert(
 			self.request_id_policy.header().clone(),
@@ -221,7 +252,7 @@ impl RequestEntry {
 		);
 		let trace_context = self.accept_trace_context(headers, peer);
 		retain_accepted_trace_headers(headers, trace_context.as_ref());
-		let span = http_request_span(method, path, &request_id);
+		let span = make_span(&request_id);
 		if let Some(context) = &trace_context {
 			span.record("trace_id", context.trace_id());
 		}
@@ -289,7 +320,34 @@ fn http_request_span(method: &Method, path: &str, request_id: &RequestId) -> Spa
 #[derive(Debug, Clone)]
 pub(crate) struct RequestSpan(pub(crate) Span);
 
-/// The outcome of the entry step for one HTTP request.
+/// Create the request span for a gRPC call.
+fn grpc_request_span(path: &str, request_id: &RequestId) -> Span {
+	let (service, method) = grpc_service_method(path);
+	tracing::info_span!(
+		target: REQUEST_TRACING_TARGET,
+		"rpc.request",
+		request_id = %request_id,
+		trace_id = Empty,
+		"rpc.system" = "grpc",
+		"rpc.service" = service,
+		"rpc.method" = method,
+		"rpc.grpc.status_code" = Empty,
+		"otel.kind" = "server",
+		"otel.name" = path.trim_start_matches('/'),
+		"otel.status_code" = Empty,
+	)
+}
+
+/// Split a gRPC `:path` into its service and method names.
+///
+/// A path without a method yields it whole as the service and an empty
+/// method.
+pub(super) fn grpc_service_method(path: &str) -> (&str, &str) {
+	let path = path.trim_start_matches('/');
+	path.split_once('/').unwrap_or((path, ""))
+}
+
+/// The outcome of the entry step for one request.
 #[derive(Debug, Clone)]
 pub struct EnteredRequest {
 	request_id: RequestId,
@@ -341,6 +399,22 @@ impl EnteredRequest {
 		if status.is_server_error() {
 			self.span.record("otel.status_code", "error");
 		}
+	}
+
+	/// Start the access log record of this gRPC call.
+	///
+	/// Like [`access_log`](Self::access_log), but the event carries the
+	/// RPC fields and the gRPC status code instead of the HTTP request line.
+	pub fn grpc_access_log(&self) -> AccessLog {
+		AccessLog::new_grpc(
+			self.span.clone(),
+			Arc::clone(&self.path),
+			self.request_id.clone(),
+			self.trace_context
+				.as_ref()
+				.map(|context| Arc::from(context.trace_id())),
+			self.started,
+		)
 	}
 
 	/// Start the access log record of this request.
