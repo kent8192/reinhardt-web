@@ -16,7 +16,6 @@ fn owned_extension() -> Operation {
 		.with_schema("public")
 		.with_if_not_exists(false)
 		.into_operation()
-		.unwrap()
 }
 
 #[rstest]
@@ -83,7 +82,7 @@ fn drop_extension_rejects_unsupported_backends(#[case] dialect: SqlDialect, #[ca
 
 #[rstest]
 fn conditional_creation_rejects_an_unsafe_inverse() {
-	let operation = CreateExtension::new("hstore").into_operation().unwrap();
+	let operation = CreateExtension::new("hstore").into_operation();
 	let expected = "Irreversible migration: Cannot automatically reverse CREATE EXTENSION IF NOT EXISTS hstore: ownership is unknown; use if_not_exists: false for a migration-owned extension";
 
 	assert_eq!(
@@ -108,7 +107,7 @@ fn legacy_extension_json_preserves_conditional_creation() {
 		serde_json::from_str(r#"{"name":"hstore","schema":"public","version":null}"#).unwrap();
 
 	assert_eq!(
-		extension.into_operation().unwrap(),
+		extension.into_operation(),
 		Operation::CreateExtension {
 			name: "hstore".into(),
 			if_not_exists: true,

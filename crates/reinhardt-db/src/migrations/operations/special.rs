@@ -18,7 +18,6 @@
 //! ```
 
 use crate::backends::connection::DatabaseConnection;
-use crate::backends::schema::BaseDatabaseSchemaEditor;
 use crate::migrations::ProjectState;
 use serde::{Deserialize, Serialize};
 
@@ -51,8 +50,6 @@ pub struct RunSQL {
 	pub sql: String,
 	/// The reverse sql.
 	pub reverse_sql: Option<String>,
-	/// The state operations.
-	pub state_operations: Vec<StateOperation>,
 }
 
 impl RunSQL {
@@ -70,7 +67,6 @@ impl RunSQL {
 		Self {
 			sql: sql.into(),
 			reverse_sql: None,
-			state_operations: vec![],
 		}
 	}
 
@@ -93,7 +89,6 @@ impl RunSQL {
 		Self {
 			sql: statements.join(";\n"),
 			reverse_sql: None,
-			state_operations: vec![],
 		}
 	}
 
@@ -115,43 +110,6 @@ impl RunSQL {
 		self
 	}
 
-	/// Add state operations to be applied along with the SQL
-	///
-	/// This allows you to keep the project state in sync when running custom SQL.
-	pub fn with_state_operations(mut self, operations: Vec<StateOperation>) -> Self {
-		self.state_operations = operations;
-		self
-	}
-
-	/// Apply to project state (forward)
-	///
-	/// RunSQL doesn't modify state by default unless state_operations are specified
-	pub fn state_forwards(&self, app_label: &str, state: &mut ProjectState) {
-		for op in &self.state_operations {
-			op.apply(app_label, state);
-		}
-	}
-
-	/// Generate SQL
-	///
-	/// # Example
-	///
-	/// ```rust,no_run
-	/// use reinhardt_db::migrations::operations::special::RunSQL;
-	/// use reinhardt_db::backends::schema::factory::{SchemaEditorFactory, DatabaseType};
-	///
-	/// let sql = RunSQL::new("SELECT 1");
-	/// let factory = SchemaEditorFactory::new();
-	/// let editor = factory.create_for_database(DatabaseType::PostgreSQL);
-	///
-	/// let statements = sql.database_forwards(editor.as_ref());
-	/// assert_eq!(statements.len(), 1);
-	/// assert_eq!(statements[0], "SELECT 1");
-	/// ```
-	pub fn database_forwards(&self, _schema_editor: &dyn BaseDatabaseSchemaEditor) -> Vec<String> {
-		vec![self.sql.clone()]
-	}
-
 	/// Get reverse SQL for rollback
 	///
 	/// # Example
@@ -169,58 +127,6 @@ impl RunSQL {
 	/// ```
 	pub fn get_reverse_sql(&self) -> Option<&str> {
 		self.reverse_sql.as_deref()
-	}
-}
-
-/// State operation to apply alongside SQL
-///
-/// This allows RunSQL to update the project state appropriately
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub enum StateOperation {
-	/// Add a model to the project state.
-	AddModel {
-		/// The model name.
-		name: String,
-	},
-	/// Remove a model from the project state.
-	RemoveModel {
-		/// The model name.
-		name: String,
-	},
-	/// Add a field to a model in the project state.
-	AddField {
-		/// The model name.
-		model: String,
-		/// The field name.
-		field: String,
-	},
-	/// Remove a field from a model in the project state.
-	RemoveField {
-		/// The model name.
-		model: String,
-		/// The field name.
-		field: String,
-	},
-}
-
-impl StateOperation {
-	fn apply(&self, app_label: &str, state: &mut ProjectState) {
-		match self {
-			StateOperation::AddModel { .. } => {
-				// Would need model definition
-			}
-			StateOperation::RemoveModel { name } => {
-				state.remove_model(app_label, name);
-			}
-			StateOperation::AddField { .. } => {
-				// Would need field definition
-			}
-			StateOperation::RemoveField { model, field } => {
-				if let Some(model_state) = state.get_model_mut(app_label, model) {
-					model_state.remove_field(field);
-				}
-			}
-		}
 	}
 }
 
@@ -359,10 +265,23 @@ impl RunCode {
 	}
 }
 
+// MigrationOperation trait implementation for Django-style naming
+use crate::migrations::operation_trait::MigrationOperation;
+
+impl MigrationOperation for RunCode {
+	fn migration_name_fragment(&self) -> Option<String> {
+		// Return "run_code" to indicate this is a custom code operation
+		Some("run_code".to_string())
+	}
+
+	fn describe(&self) -> String {
+		"RunCode: Custom code execution".to_string()
+	}
+}
+
 #[cfg(test)]
 mod tests {
 	use super::*;
-	use crate::migrations::FieldType;
 
 	#[test]
 	fn test_run_sql_basic() {
@@ -395,19 +314,6 @@ mod tests {
 		assert!(sql.sql.contains("INSERT INTO roles (name) VALUES ('user')"));
 	}
 
-	#[cfg(feature = "postgres")]
-	#[test]
-	fn test_run_sql_database_forwards() {
-		use crate::backends::schema::test_utils::MockSchemaEditor;
-
-		let sql = RunSQL::new("SELECT COUNT(*) FROM users");
-		let editor = MockSchemaEditor::new();
-
-		let statements = sql.database_forwards(&editor);
-		assert_eq!(statements.len(), 1);
-		assert_eq!(statements[0], "SELECT COUNT(*) FROM users");
-	}
-
 	#[test]
 	fn test_run_code_basic() {
 		let code = RunCode::new("Test migration", |_connection| Ok(()));
@@ -420,308 +326,5 @@ mod tests {
 		let code = RunCode::new("Test migration", |_connection| Ok(()))
 			.with_reverse_code(|_connection| Ok(()));
 		assert!(code.reverse_code.is_some());
-	}
-
-	#[test]
-	fn test_state_operation_remove_model() {
-		use crate::migrations::operations::FieldDefinition;
-		use crate::migrations::operations::models::CreateModel;
-
-		let mut state = ProjectState::new();
-
-		// Create a model first
-		let create = CreateModel::new(
-			"User",
-			vec![FieldDefinition::new(
-				"id",
-				FieldType::Integer,
-				true,
-				false,
-				None::<String>,
-			)],
-		);
-		create.state_forwards("myapp", &mut state);
-		assert!(state.get_model("myapp", "User").is_some());
-
-		// Remove it via state operation
-		let op = StateOperation::RemoveModel {
-			name: "User".to_string(),
-		};
-		op.apply("myapp", &mut state);
-		assert!(state.get_model("myapp", "User").is_none());
-	}
-}
-
-/// Complex data migration builder
-///
-/// Provides a fluent API for building complex data migrations with batching,
-/// progress tracking, and error handling.
-///
-/// # Example
-///
-/// ```rust
-/// use reinhardt_db::migrations::operations::special::DataMigration;
-///
-/// let migration = DataMigration::new("users", "Migrate user data")
-///     .batch_size(1000)
-///     .add_transformation("UPDATE users SET status = 'active' WHERE status IS NULL")
-///     .add_transformation("UPDATE users SET created_at = NOW() WHERE created_at IS NULL");
-/// ```
-#[derive(Debug, Clone)]
-pub struct DataMigration {
-	/// Table name
-	pub table: String,
-	/// Migration description
-	pub description: String,
-	/// Batch size for processing
-	pub batch_size: usize,
-	/// SQL transformations to apply
-	pub transformations: Vec<String>,
-	/// Whether to use transactions
-	pub use_transactions: bool,
-}
-
-impl DataMigration {
-	/// Create a new data migration
-	///
-	/// # Example
-	///
-	/// ```rust
-	/// use reinhardt_db::migrations::operations::special::DataMigration;
-	///
-	/// let migration = DataMigration::new("users", "Update user statuses");
-	/// assert_eq!(migration.table, "users");
-	/// assert_eq!(migration.batch_size, 1000);
-	/// ```
-	pub fn new(table: impl Into<String>, description: impl Into<String>) -> Self {
-		Self {
-			table: table.into(),
-			description: description.into(),
-			batch_size: 1000,
-			transformations: Vec::new(),
-			use_transactions: true,
-		}
-	}
-
-	/// Set batch size for processing
-	///
-	/// # Example
-	///
-	/// ```rust
-	/// use reinhardt_db::migrations::operations::special::DataMigration;
-	///
-	/// let migration = DataMigration::new("users", "Migrate data")
-	///     .batch_size(500);
-	/// assert_eq!(migration.batch_size, 500);
-	/// ```
-	pub fn batch_size(mut self, size: usize) -> Self {
-		self.batch_size = size;
-		self
-	}
-
-	/// Add a SQL transformation
-	///
-	/// # Example
-	///
-	/// ```rust
-	/// use reinhardt_db::migrations::operations::special::DataMigration;
-	///
-	/// let migration = DataMigration::new("users", "Clean data")
-	///     .add_transformation("UPDATE users SET email = LOWER(email)");
-	/// assert_eq!(migration.transformations.len(), 1);
-	/// ```
-	pub fn add_transformation(mut self, sql: impl Into<String>) -> Self {
-		self.transformations.push(sql.into());
-		self
-	}
-
-	/// Set whether to use transactions
-	///
-	/// # Example
-	///
-	/// ```rust
-	/// use reinhardt_db::migrations::operations::special::DataMigration;
-	///
-	/// let migration = DataMigration::new("users", "Migrate")
-	///     .use_transactions(false);
-	/// assert!(!migration.use_transactions);
-	/// ```
-	pub fn use_transactions(mut self, use_tx: bool) -> Self {
-		self.use_transactions = use_tx;
-		self
-	}
-
-	/// Generate batched SQL statements
-	///
-	/// # Example
-	///
-	/// ```rust
-	/// use reinhardt_db::migrations::operations::special::DataMigration;
-	///
-	/// let migration = DataMigration::new("users", "Update emails")
-	///     .batch_size(100)
-	///     .add_transformation("UPDATE users SET email = LOWER(email) WHERE id >= {start} AND id < {end}");
-	///
-	/// let statements = migration.generate_batched_sql(1000);
-	/// assert_eq!(statements.len(), 10); // 1000 / 100 = 10 batches
-	/// ```
-	pub fn generate_batched_sql(&self, total_rows: usize) -> Vec<String> {
-		let mut statements = Vec::new();
-		let num_batches = total_rows.div_ceil(self.batch_size);
-
-		for batch in 0..num_batches {
-			let start = batch * self.batch_size;
-			let end = ((batch + 1) * self.batch_size).min(total_rows);
-
-			for transformation in &self.transformations {
-				let sql = transformation
-					.replace("{start}", &start.to_string())
-					.replace("{end}", &end.to_string())
-					.replace("{batch_size}", &self.batch_size.to_string())
-					.replace("{table}", &self.table);
-
-				statements.push(sql);
-			}
-		}
-
-		statements
-	}
-
-	/// Convert to RunSQL operation
-	///
-	/// # Example
-	///
-	/// ```rust
-	/// use reinhardt_db::migrations::operations::special::DataMigration;
-	///
-	/// let migration = DataMigration::new("users", "Migrate")
-	///     .add_transformation("UPDATE users SET status = 'active'");
-	///
-	/// let run_sql = migration.to_run_sql();
-	/// assert!(run_sql.sql.contains("UPDATE users"));
-	/// ```
-	pub fn to_run_sql(&self) -> RunSQL {
-		let sql = if self.use_transactions {
-			format!("BEGIN;\n{}\nCOMMIT;", self.transformations.join(";\n"))
-		} else {
-			self.transformations.join(";\n")
-		};
-
-		RunSQL::new(sql)
-	}
-}
-
-// MigrationOperation trait implementation for Django-style naming
-use crate::migrations::operation_trait::MigrationOperation;
-
-impl MigrationOperation for RunSQL {
-	fn migration_name_fragment(&self) -> Option<String> {
-		// Return "run_sql" to indicate this is a custom SQL operation
-		Some("run_sql".to_string())
-	}
-
-	fn describe(&self) -> String {
-		let preview = if self.sql.len() > 50 {
-			format!("{}...", &self.sql[..50])
-		} else {
-			self.sql.clone()
-		};
-		format!("RunSQL: {}", preview)
-	}
-}
-
-impl MigrationOperation for RunCode {
-	fn migration_name_fragment(&self) -> Option<String> {
-		// Return "run_code" to indicate this is a custom code operation
-		Some("run_code".to_string())
-	}
-
-	fn describe(&self) -> String {
-		"RunCode: Custom code execution".to_string()
-	}
-}
-
-impl MigrationOperation for DataMigration {
-	fn migration_name_fragment(&self) -> Option<String> {
-		// Return "data_migration" to indicate this is a data transformation operation
-		Some("data_migration".to_string())
-	}
-
-	fn describe(&self) -> String {
-		format!("DataMigration: {}", self.description)
-	}
-}
-
-#[cfg(test)]
-mod data_migration_tests {
-	use super::*;
-
-	#[test]
-	fn test_data_migration_creation() {
-		let migration = DataMigration::new("users", "Migrate user data");
-		assert_eq!(migration.table, "users");
-		assert_eq!(migration.description, "Migrate user data");
-		assert_eq!(migration.batch_size, 1000);
-		assert!(migration.use_transactions);
-	}
-
-	#[test]
-	fn test_data_migration_batch_size() {
-		let migration = DataMigration::new("users", "Migrate").batch_size(500);
-		assert_eq!(migration.batch_size, 500);
-	}
-
-	#[test]
-	fn test_data_migration_add_transformation() {
-		let migration = DataMigration::new("users", "Clean")
-			.add_transformation("UPDATE users SET email = LOWER(email)")
-			.add_transformation("UPDATE users SET name = TRIM(name)");
-
-		assert_eq!(migration.transformations.len(), 2);
-	}
-
-	#[test]
-	fn test_data_migration_use_transactions() {
-		let migration = DataMigration::new("users", "Migrate").use_transactions(false);
-		assert!(!migration.use_transactions);
-	}
-
-	#[test]
-	fn test_generate_batched_sql() {
-		let migration = DataMigration::new("users", "Update")
-			.batch_size(100)
-			.add_transformation(
-				"UPDATE users SET processed = true WHERE id >= {start} AND id < {end}",
-			);
-
-		let statements = migration.generate_batched_sql(250);
-		assert_eq!(statements.len(), 3); // 250 / 100 = 3 batches
-
-		assert!(statements[0].contains("id >= 0 AND id < 100"));
-		assert!(statements[1].contains("id >= 100 AND id < 200"));
-		assert!(statements[2].contains("id >= 200 AND id < 250"));
-	}
-
-	#[test]
-	fn test_to_run_sql_with_transactions() {
-		let migration = DataMigration::new("users", "Migrate")
-			.add_transformation("UPDATE users SET status = 'active'")
-			.add_transformation("UPDATE users SET verified = true");
-
-		let run_sql = migration.to_run_sql();
-		assert!(run_sql.sql.contains("BEGIN"));
-		assert!(run_sql.sql.contains("COMMIT"));
-		assert!(run_sql.sql.contains("UPDATE users"));
-	}
-
-	#[test]
-	fn test_to_run_sql_without_transactions() {
-		let migration = DataMigration::new("users", "Migrate")
-			.use_transactions(false)
-			.add_transformation("UPDATE users SET status = 'active'");
-
-		let run_sql = migration.to_run_sql();
-		assert!(!run_sql.sql.contains("BEGIN"));
-		assert!(!run_sql.sql.contains("COMMIT"));
 	}
 }
