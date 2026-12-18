@@ -167,7 +167,7 @@ pass. Absence of placeholder markers alone does not establish completion.
 
 - Verify the acceptance criteria and remove new unfinished placeholders.
 - Complete applicable local verification under AGENT_WORKFLOW.md.
-- Follow the PR template, update relevant docs, and complete RP-1a for public APIs.
+- Follow the PR template and update relevant docs.
 - When these criteria are met, the Reinhardt-family policy authorizes conversion
   without another confirmation. CI completion is not a prerequisite.
 - Preserve an explicit instruction to keep the PR in Draft.
@@ -498,20 +498,6 @@ Lint job. Run `node --test scripts/tests/test-breaking-change-target.cjs` and
 `actionlint .github/workflows/warn-invalid-breaking-change.yml` after changing
 the policy. Keep its check name synchronized with the required status check in
 the main-branch ruleset.
-
-### RP-1a (MUST): Local SemVer Evidence for Public API Changes
-
-For a PR touching public API, run `cargo make semver-check` locally once, capture
-the output and exit status, and assess the result against the intended base and
-STABILITY_POLICY.md. Preserve the result for the checked revision; rerun only
-when changes invalidate it. A failed or unavailable check is not a pass.
-
-Before Ready conversion, include the result in the PR comment marked
-`<!-- local-semver-check -->`. Reuse and update an existing marked comment
-instead of adding duplicates. Posting requires GITHUB_INTERACTION.md PP-1
-authorization; running the check does not grant it. If posting is not authorized,
-prepare the comment and request that specific permission after completing
-independent work. An explicit Ready instruction is handled under PC-4a.
 
 ### RP-2 (SHOULD): Self-Review
 

@@ -88,10 +88,6 @@ surface: `cargo check --workspace --all-features`,
 combinations change. Consult current `Makefile.toml`, Cargo manifests, and CI
 definitions rather than copying an obsolete command matrix.
 
-For public API changes, run the repository's local SemVer check once and capture
-its result. Before Ready conversion, follow PR_GUIDELINE.md RP-1a for the result
-and comment authorization. Running the check does not itself authorize posting.
-
 Preserve explicit exhaustive test requests and applicable CI/merge requirements.
 A targeted local pass cannot be presented as a workspace or remote CI pass.
 Add tests when they protect changed behavior; avoid tests that merely repeat
