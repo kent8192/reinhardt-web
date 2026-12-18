@@ -86,7 +86,9 @@ pub use websocket::{BroadcastManager, WebSocketHandler, WebSocketServer, serve_w
 
 // Re-export types needed for server trait
 pub use reinhardt_http::{Request, Response};
-pub use reinhardt_http::{RequestId, RequestIdPolicy, RequestIdValidator, TrustedUpstreams};
+pub use reinhardt_http::{
+	RequestId, RequestIdPolicy, RequestIdValidator, RequestSpanHook, TraceContext, TrustedUpstreams,
+};
 
 /// Common server trait that all server types implement
 pub trait ServerHandler: Send + Sync {

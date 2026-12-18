@@ -315,6 +315,43 @@ pub trait RunserverHook: Send + Sync {
 	fn request_id_policy(&self) -> Option<reinhardt_server::RequestIdPolicy> {
 		None
 	}
+
+	/// Function `runserver` runs on every HTTP request span before the span
+	/// is first entered.
+	///
+	/// The function receives the W3C trace context accepted from a trusted
+	/// upstream (`[core.security] trusted_upstreams`), if any. Applications
+	/// exporting through OpenTelemetry make the request span a child of the
+	/// remote span here.
+	///
+	/// Called once after every hook's [`RunserverHook::on_server_start`]. At
+	/// most one hook may return a span hook; a conflict aborts startup. The
+	/// default implementation returns `None`.
+	///
+	/// # Examples
+	///
+	/// ```rust,ignore
+	/// use reinhardt::commands::RunserverHook;
+	/// use reinhardt::server::RequestSpanHook;
+	/// use tracing_opentelemetry::OpenTelemetrySpanExt;
+	///
+	/// #[reinhardt::hook(on = runserver)]
+	/// struct OtelParentHook;
+	///
+	/// #[async_trait]
+	/// impl RunserverHook for OtelParentHook {
+	///     fn request_span_hook(&self) -> Option<RequestSpanHook> {
+	///         Some(RequestSpanHook::new(|span, trace_context| {
+	///             if let Some(context) = trace_context {
+	///                 let _ = span.set_parent(remote_otel_context(context));
+	///             }
+	///         }))
+	///     }
+	/// }
+	/// ```
+	fn request_span_hook(&self) -> Option<reinhardt_server::RequestSpanHook> {
+		None
+	}
 }
 
 /// Compile-time registration entry for auto-discovered runserver hooks.

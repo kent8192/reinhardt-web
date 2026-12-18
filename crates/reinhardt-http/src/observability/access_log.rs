@@ -20,7 +20,8 @@ pub const ERROR_DETAIL_TARGET: &str = "reinhardt::error";
 ///
 /// The event carries `http.request.method`, `url.path`,
 /// `network.protocol.version`, `http.response.status_code`, `request_id`,
-/// `duration_ms`, `http.response.body.size` (the bytes sent) and `aborted`.
+/// `duration_ms`, `http.response.body.size` (the bytes sent) and `aborted`,
+/// plus `trace_id` when trace context was accepted from a trusted upstream.
 /// The query string is never logged.
 ///
 /// A record dropped without [`finish`](Self::finish) is reported as
@@ -33,6 +34,7 @@ pub struct AccessLog {
 	path: Arc<str>,
 	version: Version,
 	request_id: RequestId,
+	trace_id: Option<Arc<str>>,
 	started: Instant,
 	status: Option<StatusCode>,
 	bytes_sent: u64,
@@ -46,6 +48,7 @@ impl AccessLog {
 		path: Arc<str>,
 		version: Version,
 		request_id: RequestId,
+		trace_id: Option<Arc<str>>,
 		started: Instant,
 	) -> Self {
 		Self {
@@ -54,6 +57,7 @@ impl AccessLog {
 			path,
 			version,
 			request_id,
+			trace_id,
 			started,
 			status: None,
 			bytes_sent: 0,
@@ -107,6 +111,7 @@ impl AccessLog {
 					network.protocol.version = protocol_version(self.version),
 					http.response.status_code = status,
 					request_id = %self.request_id,
+					trace_id = self.trace_id.as_deref(),
 					duration_ms,
 					http.response.body.size = self.bytes_sent,
 					aborted,

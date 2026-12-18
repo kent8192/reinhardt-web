@@ -1,6 +1,8 @@
 use super::access_log::AccessLog;
 use super::request_id::{RequestId, RequestIdPolicy};
+use super::trace_context::{TRACEPARENT_HEADER, TRACESTATE_HEADER, TraceContext};
 use super::trusted_upstreams::TrustedUpstreams;
+use hyper::header::HeaderValue;
 use hyper::{HeaderMap, Method, StatusCode, Version};
 use std::net::IpAddr;
 use std::sync::Arc;
@@ -45,6 +47,51 @@ pub const REQUEST_TRACING_TARGET: &str = "reinhardt::request";
 pub struct RequestEntry {
 	trusted_upstreams: TrustedUpstreams,
 	request_id_policy: RequestIdPolicy,
+	span_hook: Option<RequestSpanHook>,
+}
+
+/// A function the entry step runs on each new request span.
+///
+/// It receives the span after the span is created and before it is first
+/// entered, together with the [`TraceContext`] accepted from a trusted
+/// upstream, if any. Applications exporting through OpenTelemetry make the
+/// span a child of the remote span here, for example with
+/// `tracing_opentelemetry::OpenTelemetrySpanExt::set_parent`, which only
+/// works before the span is entered.
+///
+/// # Examples
+///
+/// ```
+/// use reinhardt_http::{RequestEntry, RequestSpanHook};
+///
+/// let entry = RequestEntry::default().with_span_hook(RequestSpanHook::new(|span, context| {
+///     if let Some(context) = context {
+///         // Convert `context` into the OpenTelemetry parent of `span`.
+///         let _ = (span, context.trace_id());
+///     }
+/// }));
+/// ```
+#[derive(Clone)]
+pub struct RequestSpanHook(Arc<SpanHookFn>);
+
+type SpanHookFn = dyn Fn(&Span, Option<&TraceContext>) + Send + Sync;
+
+impl RequestSpanHook {
+	/// Wrap `hook`.
+	pub fn new(hook: impl Fn(&Span, Option<&TraceContext>) + Send + Sync + 'static) -> Self {
+		Self(Arc::new(hook))
+	}
+
+	/// Run the hook.
+	pub fn call(&self, span: &Span, trace_context: Option<&TraceContext>) {
+		(self.0)(span, trace_context);
+	}
+}
+
+impl std::fmt::Debug for RequestSpanHook {
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		f.debug_struct("RequestSpanHook").finish_non_exhaustive()
+	}
 }
 
 impl RequestEntry {
@@ -53,6 +100,7 @@ impl RequestEntry {
 		Self {
 			trusted_upstreams,
 			request_id_policy,
+			span_hook: None,
 		}
 	}
 
@@ -65,6 +113,12 @@ impl RequestEntry {
 	/// Use `request_id_policy`.
 	pub fn with_request_id_policy(mut self, request_id_policy: RequestIdPolicy) -> Self {
 		self.request_id_policy = request_id_policy;
+		self
+	}
+
+	/// Run `hook` on every request span, replacing any previous hook.
+	pub fn with_span_hook(mut self, hook: RequestSpanHook) -> Self {
+		self.span_hook = Some(hook);
 		self
 	}
 
@@ -111,11 +165,48 @@ impl RequestEntry {
 		})
 	}
 
+	/// Read W3C trace context from a request.
+	///
+	/// Trace context is accepted only from trusted upstreams. A discarded
+	/// `traceparent` emits one `debug` event with the reason, never the
+	/// value. Without trace context the request starts a new trace; Reinhardt
+	/// never invents a trace id.
+	pub fn accept_trace_context(
+		&self,
+		headers: &HeaderMap,
+		peer: Option<IpAddr>,
+	) -> Option<TraceContext> {
+		if !headers.contains_key(TRACEPARENT_HEADER) {
+			return None;
+		}
+		let trusted = peer.is_some_and(|peer| self.trusted_upstreams.is_trusted(&peer));
+		let reason = if trusted {
+			match TraceContext::from_headers(headers) {
+				Ok(context) => return context,
+				Err(rejection) => rejection.as_str(),
+			}
+		} else {
+			"untrusted_peer"
+		};
+		tracing::debug!(
+			target: REQUEST_TRACING_TARGET,
+			reason,
+			"discarded inbound trace context",
+		);
+		None
+	}
+
 	/// Run the entry step for an HTTP request.
 	///
 	/// Assigns the request id, replaces the request id header in `headers`
-	/// with it so code that reads the header sees the assigned value, and
-	/// creates the request span.
+	/// with it so code that reads the header sees the assigned value, accepts
+	/// trace context, creates the request span and runs the
+	/// [span hook](RequestSpanHook) on it.
+	///
+	/// `traceparent` and `tracestate` are removed from `headers` unless the
+	/// trace context was accepted, and `tracestate` is replaced with its
+	/// validated form, so an OpenTelemetry propagator that reads the headers
+	/// cannot adopt trace context from an untrusted peer.
 	pub fn enter_http(
 		&self,
 		method: &Method,
@@ -128,15 +219,46 @@ impl RequestEntry {
 			self.request_id_policy.header().clone(),
 			request_id.header_value().clone(),
 		);
+		let trace_context = self.accept_trace_context(headers, peer);
+		retain_accepted_trace_headers(headers, trace_context.as_ref());
 		let span = http_request_span(method, path, &request_id);
+		if let Some(context) = &trace_context {
+			span.record("trace_id", context.trace_id());
+		}
+		if let Some(hook) = &self.span_hook {
+			hook.call(&span, trace_context.as_ref());
+		}
 		EnteredRequest {
 			request_id,
+			trace_context,
 			span,
 			header: self.request_id_policy.header().clone(),
 			trusted_upstreams: self.trusted_upstreams.clone(),
 			method: method.clone(),
 			path: Arc::from(path),
 			started: Instant::now(),
+		}
+	}
+}
+
+/// Make the trace headers match the accepted trace context: remove them
+/// when none was accepted, and keep only the validated `tracestate`.
+fn retain_accepted_trace_headers(headers: &mut HeaderMap, trace_context: Option<&TraceContext>) {
+	let Some(context) = trace_context else {
+		headers.remove(TRACEPARENT_HEADER);
+		headers.remove(TRACESTATE_HEADER);
+		return;
+	};
+	// A validated `tracestate` is visible ASCII, so it is a valid header value.
+	match context
+		.tracestate()
+		.and_then(|tracestate| HeaderValue::from_str(tracestate).ok())
+	{
+		Some(tracestate) => {
+			headers.insert(TRACESTATE_HEADER, tracestate);
+		}
+		None => {
+			headers.remove(TRACESTATE_HEADER);
 		}
 	}
 }
@@ -166,6 +288,7 @@ fn http_request_span(method: &Method, path: &str, request_id: &RequestId) -> Spa
 #[derive(Debug, Clone)]
 pub struct EnteredRequest {
 	request_id: RequestId,
+	trace_context: Option<TraceContext>,
 	span: Span,
 	header: hyper::header::HeaderName,
 	trusted_upstreams: TrustedUpstreams,
@@ -178,6 +301,11 @@ impl EnteredRequest {
 	/// The assigned request id.
 	pub fn request_id(&self) -> &RequestId {
 		&self.request_id
+	}
+
+	/// The trace context accepted from a trusted upstream.
+	pub fn trace_context(&self) -> Option<&TraceContext> {
+		self.trace_context.as_ref()
 	}
 
 	/// The request span. Run the rest of the request inside it.
@@ -193,6 +321,9 @@ impl EnteredRequest {
 	/// Attach the entry step's results to a request.
 	pub fn attach(&self, request: &crate::Request) {
 		request.extensions.insert(self.request_id.clone());
+		if let Some(context) = &self.trace_context {
+			request.extensions.insert(context.clone());
+		}
 		request.set_trusted_upstreams(self.trusted_upstreams.clone());
 	}
 
@@ -218,6 +349,9 @@ impl EnteredRequest {
 			Arc::clone(&self.path),
 			version,
 			self.request_id.clone(),
+			self.trace_context
+				.as_ref()
+				.map(|context| Arc::from(context.trace_id())),
 			self.started,
 		)
 	}
@@ -314,5 +448,108 @@ mod tests {
 		assert_ne!(assigned, "client-chosen");
 		assert_eq!(headers.get("x-request-id").unwrap(), assigned);
 		assert_eq!(response_headers.get("x-request-id").unwrap(), assigned);
+	}
+
+	const TRACEPARENT: &str = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01";
+
+	fn headers_with_traceparent(value: &str) -> HeaderMap {
+		let mut headers = HeaderMap::new();
+		headers.insert("traceparent", value.parse().unwrap());
+		headers
+	}
+
+	#[rstest]
+	#[case::trusted(Some("10.0.0.1"), Some("4bf92f3577b34da6a3ce929d0e0e4736"))]
+	#[case::untrusted(Some("203.0.113.1"), None)]
+	#[case::no_peer(None, None)]
+	fn trace_context_is_accepted_only_from_trusted_upstreams(
+		#[case] peer: Option<&str>,
+		#[case] expected: Option<&str>,
+	) {
+		// Act
+		let context = entry().accept_trace_context(
+			&headers_with_traceparent(TRACEPARENT),
+			peer.map(|p| p.parse().unwrap()),
+		);
+
+		// Assert
+		assert_eq!(context.as_ref().map(TraceContext::trace_id), expected);
+	}
+
+	#[rstest]
+	fn malformed_trace_context_from_trusted_upstream_is_ignored() {
+		// Act
+		let context = entry().accept_trace_context(
+			&headers_with_traceparent("00-not-a-trace-01"),
+			Some("10.0.0.1".parse().unwrap()),
+		);
+
+		// Assert
+		assert_eq!(context, None);
+	}
+
+	#[rstest]
+	fn enter_http_passes_trace_context_to_span_hook_and_request() {
+		// Arrange
+		let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+		let hook_seen = Arc::clone(&seen);
+		let entry = entry().with_span_hook(RequestSpanHook::new(move |_, context| {
+			hook_seen
+				.lock()
+				.unwrap()
+				.push(context.map(|c| c.trace_id().to_owned()));
+		}));
+		let mut headers = headers_with_traceparent(TRACEPARENT);
+
+		// Act
+		let entered = entry.enter_http(
+			&Method::GET,
+			"/",
+			&mut headers,
+			Some("10.0.0.1".parse().unwrap()),
+		);
+		let request = crate::Request::builder().uri("/").build().unwrap();
+		entered.attach(&request);
+
+		// Assert
+		assert_eq!(
+			*seen.lock().unwrap(),
+			vec![Some("4bf92f3577b34da6a3ce929d0e0e4736".to_owned())]
+		);
+		assert_eq!(
+			request
+				.extensions
+				.get::<TraceContext>()
+				.map(|c| c.trace_id().to_owned()),
+			Some("4bf92f3577b34da6a3ce929d0e0e4736".to_owned())
+		);
+	}
+
+	#[rstest]
+	#[case::untrusted(Some("203.0.113.1"), TRACEPARENT, None, None)]
+	#[case::trusted_malformed(Some("10.0.0.1"), "00-not-a-trace-01", None, None)]
+	#[case::trusted_valid(Some("10.0.0.1"), TRACEPARENT, Some(TRACEPARENT), Some("a=1,b=2"))]
+	fn enter_http_keeps_trace_headers_only_when_accepted(
+		#[case] peer: Option<&str>,
+		#[case] traceparent: &str,
+		#[case] expected_traceparent: Option<&str>,
+		#[case] expected_tracestate: Option<&str>,
+	) {
+		// Arrange
+		let mut headers = headers_with_traceparent(traceparent);
+		headers.insert("tracestate", " a=1 ,, b=2".parse().unwrap());
+
+		// Act
+		entry().enter_http(
+			&Method::GET,
+			"/",
+			&mut headers,
+			peer.map(|p| p.parse().unwrap()),
+		);
+
+		// Assert
+		let header = |name: &str| headers.get(name).map(|v| v.to_str().unwrap().to_owned());
+		assert_eq!(header("traceparent").as_deref(), expected_traceparent);
+		assert_eq!(header("tracestate").as_deref(), expected_tracestate);
 	}
 }
