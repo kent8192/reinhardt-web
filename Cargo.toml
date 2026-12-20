@@ -751,7 +751,16 @@ winnow = "1.0.1"
 
 # Utilities
 chrono = { version = "0.4.44", features = ["serde"] }
-inventory = "0.3"
+# Workaround for dtolnay/inventory#97 (tracked in reinhardt-web#6997).
+# inventory 0.3.26+ expands `submit!` with `target_os = "qnx"`, which rustc
+# reports as an unexpected cfg in every calling crate, failing clippy under
+# `-D warnings`. Cargo resolves one 0.3.x for the workspace lockfile, so this
+# bound also pins members that declare `inventory = "0.3"` directly.
+# Remove it when an inventory release expands `submit!` without that lint.
+#
+# Ideal implementation:
+#   inventory = "0.3"
+inventory = ">=0.3, <0.3.26"
 linkme = "0.3"
 ctor = "0.8.0"
 chrono-tz = "0.10.4"
