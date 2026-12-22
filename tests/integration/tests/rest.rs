@@ -10,12 +10,12 @@ mod rest {
 	mod openapi_derive_schema_tests;
 	mod openapi_macro_integration_tests;
 	mod openapi_mounted_topology_tests;
+	mod openapi_parameter_recognition_tests;
 	mod openapi_response_options_tests;
 	mod openapi_route_options_tests;
-	mod openapi_security_tests;
-	mod openapi_parameter_recognition_tests;
 	mod openapi_router_integration;
 	mod openapi_schema_generation_integration;
+	mod openapi_security_tests;
 	mod ordering_field_tests;
 	mod query_filter_tests;
 	mod schema_integration_tests;
