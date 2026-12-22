@@ -2076,7 +2076,7 @@ impl<M: Model> Manager<M> {
 				.ok_or_else(|| {
 					Error::from(DatabaseError::new(
 						DatabaseErrorKind::Unsupported,
-						"MySQL insert did not return a generated primary key",
+						"MySQL inserts without an explicit primary key require an auto-increment integer primary key",
 					))
 				});
 			let primary_key = match primary_key {
