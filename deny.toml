@@ -161,6 +161,13 @@ skip = [
   { crate = "phf_macros@0.11.3", reason = "Duplicate line retained by upstream dependency constraints in the full feature graph." },
   { crate = "pulldown-cmark@0.9.6", reason = "evcxr 0.22.0 rust-analyzer stack (issue #5825)" },
   { crate = "pulldown-cmark-to-cmark@10.0.4", reason = "evcxr 0.22.0 rust-analyzer stack (issue #5825)" },
+  # Temporary: tokio 1.55 moved to parking_lot 0.13 while dashmap 6, cassandra-cpp,
+  # and other dependencies still require the 0.12 family.
+  # Remove these entries once fresh resolution no longer contains the older lines.
+  # Ideal: no lock_api, parking_lot, or parking_lot_core entries in bans.skip.
+  { crate = "lock_api:>=0.4,<0.5", reason = "parking_lot 0.12 and dashmap 6 retain lock_api 0.4 while parking_lot 0.13 (through tokio 1.55) uses the incompatible 0.5 line." },
+  { crate = "parking_lot:>=0.12,<0.13", reason = "Upstream dependencies retain parking_lot 0.12 while tokio 1.55 uses the incompatible 0.13 line." },
+  { crate = "parking_lot_core:>=0.9,<0.10", reason = "parking_lot 0.12 and dashmap 6 retain parking_lot_core 0.9 while parking_lot 0.13 (through tokio 1.55) uses the incompatible 0.10 line." },
   { crate = "pbkdf2@0.12.2", reason = "The encryption feature uses the 0.12 API while MongoDB requires the incompatible 0.13 line." },
   { crate = "rand:>=0.8,<0.9", reason = "Upstream dependencies still require rand 0.8 while the workspace uses rand 0.9." },
   # Remove once the graph converges on rand 0.9 (Testcontainers stops pulling rand 0.10); Reinhardt-owned crates should continue using rand 0.9.
