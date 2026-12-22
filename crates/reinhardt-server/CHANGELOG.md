@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.0-alpha.24](https://github.com/kent8192/reinhardt-web/compare/reinhardt-server@v0.4.0-alpha.23...reinhardt-server@v0.4.0-alpha.24) - 2026-12-22
+
+### Changed
+
+- *(server)* move accept retry state into a shared Acceptor
+
+### Fixed
+
+- *(server)* retry a failed accept in Http2Server and WebSocketServer
+- *(server)* yield between immediate accept retries
+
+### Testing
+
+- *(server)* release startup connections before exhausting descriptors
+
 ## [0.4.0-alpha.23](https://github.com/kent8192/reinhardt-web/compare/reinhardt-server@v0.4.0-alpha.22...reinhardt-server@v0.4.0-alpha.23) - 2026-11-28
 
 ### Added

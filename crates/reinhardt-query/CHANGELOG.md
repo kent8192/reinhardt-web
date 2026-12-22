@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.0-alpha.24](https://github.com/kent8192/reinhardt-web/compare/reinhardt-query@v0.4.0-alpha.23...reinhardt-query@v0.4.0-alpha.24) - 2026-12-22
+
+### Added
+
+- *(query)* add JSON key extraction, containment, regex, and NULLS order rendering
+
+### Fixed
+
+- *(query)* restrict JSON array index to usize and reject ambiguous SQLite key paths
+- *(query)* avoid panic in SQLite JSONPath formatting and cover DML guards
+- *(query)* guard PostgreSQL and MySQL JSON path steps by container type
+- *(query)* align JSON key reads and containment across backends
+
 ## [0.4.0-alpha.23](https://github.com/kent8192/reinhardt-web/compare/reinhardt-query@v0.4.0-alpha.22...reinhardt-query@v0.4.0-alpha.23) - 2026-11-28
 
 ### Fixed
