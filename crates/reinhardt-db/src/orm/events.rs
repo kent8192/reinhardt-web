@@ -27,7 +27,7 @@
 //!   error stops the rest.
 //! - An error from a before event is a *veto*: the write, link change, or
 //!   commit does not happen, and the call fails with
-//!   [`DatabaseErrorKind::Vetoed`](reinhardt_core::exception::DatabaseErrorKind::Vetoed)
+//!   [`DatabaseErrorKind::Vetoed`]
 //!   carrying the listener's error as its source.
 //! - An after event means the row or link was actually written. Deleting a
 //!   missing primary key, an upsert that loses its insert race, and an insert
