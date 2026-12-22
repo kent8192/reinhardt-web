@@ -527,7 +527,7 @@ fn build_parameters(path: &str, docs: &EndpointDocs) -> (Vec<Parameter>, Vec<&'s
 	for declared in docs.parameters {
 		match declared.shape {
 			ParameterShape::PathValue(schema) => {
-				// A scalar path value is the handler's own placeholder: the last one.
+				// A scalar path value binds the handler's own path segment: the last one.
 				let resolved = resolve_schema(&schema, &mut missing);
 				if let Some(last) = placeholders.len().checked_sub(1) {
 					path_declared[last] = Some(declared);
