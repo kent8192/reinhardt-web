@@ -43,6 +43,7 @@ fn validate_and_advance_migration_state(
 	migration: &Migration,
 	state: &mut super::ProjectState,
 ) -> Result<()> {
+	super::row_security::reject_database_only(migration)?;
 	for operation in &migration.operations {
 		operation.validate_for_partial_state(state)?;
 		if !migration.database_only {
@@ -5250,6 +5251,63 @@ mod rollback_orchestration_tests {
 		assert!(
 			table_sql.trim_end().ends_with("WITHOUT ROWID"),
 			"{table_sql}"
+		);
+	}
+}
+
+#[cfg(test)]
+mod row_security_state_tests {
+	use super::*;
+	use crate::migrations::{
+		ColumnDefinition, FieldType, PolicyCommand, PolicyKind, PolicyRole, RowSecurityOperation,
+		RowSecurityPolicy,
+	};
+
+	#[test]
+	fn database_only_row_security_is_rejected() {
+		// Arrange
+		let mut table = Migration::new("0001_documents", "docs");
+		table.operations.push(Operation::CreateTable {
+			name: "documents".to_string(),
+			columns: vec![ColumnDefinition::new("id", FieldType::Integer)],
+			constraints: Vec::new(),
+			without_rowid: None,
+			interleave_in_parent: None,
+			partition: None,
+		});
+		let mut database_only = Migration::new("0002_database_only", "docs");
+		database_only.database_only = true;
+		database_only.operations.push(Operation::RowSecurity {
+			operation: RowSecurityOperation::CreatePolicy {
+				definition: RowSecurityPolicy::new(
+					"documents",
+					"reads",
+					PolicyKind::Permissive,
+					PolicyCommand::Select,
+					vec![PolicyRole::Public],
+				)
+				.with_using("id > 0"),
+			},
+		});
+		database_only.operations.push(Operation::RowSecurity {
+			operation: RowSecurityOperation::SetTableRowSecurity {
+				table: "documents".to_string(),
+				enabled: Some(true),
+				forced: None,
+			},
+		});
+		let mut state = crate::migrations::ProjectState::new();
+		validate_and_advance_migration_state(&table, &mut state).unwrap();
+
+		// Act
+		let rejected = validate_and_advance_migration_state(&database_only, &mut state);
+
+		// Assert
+		assert!(state.row_security_policies.is_empty());
+		assert!(state.table_row_security.is_empty());
+		assert_eq!(
+			rejected.unwrap_err().to_string(),
+			"Invalid migration: migration 'docs.0002_database_only' cannot use Operation::RowSecurity in a database_only migration because row security validation and exact rollback require ProjectState tracking"
 		);
 	}
 }

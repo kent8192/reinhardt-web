@@ -228,6 +228,9 @@ impl AutoMigrationGenerator {
 					.reverse()
 					.ok()
 					.map(|operation| Operation::Privilege { operation }),
+				Operation::RowSecurity { operation } => Some(Operation::RowSecurity {
+					operation: operation.reverse(),
+				}),
 				// Table operations
 				Operation::CreateTable { name, .. } => {
 					Some(Operation::DropTable { name: name.clone() })

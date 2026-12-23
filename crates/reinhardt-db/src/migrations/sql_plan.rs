@@ -1183,6 +1183,12 @@ async fn sqlite_advance_virtual_schema(
 	transforms: &mut Vec<SqliteRenameTransform>,
 ) -> Result<()> {
 	match operation {
+		Operation::RowSecurity { .. } => {
+			return Err(MigrationError::UnsupportedBackendFeature {
+				feature: "PostgreSQL row security",
+				backend: "sqlite",
+			});
+		}
 		Operation::Sequence { .. } | Operation::Identity { .. } => {
 			return Err(MigrationError::UnsupportedBackendFeature {
 				feature: "PostgreSQL sequences and identity definitions",
@@ -1621,7 +1627,10 @@ enum SqliteVirtualEffect {
 #[cfg(feature = "sqlite")]
 fn sqlite_forward_virtual_effect(operation: &Operation) -> SqliteVirtualEffect {
 	match operation {
-		Operation::Sequence { .. } | Operation::Identity { .. } | Operation::Privilege { .. } => {
+		Operation::RowSecurity { .. }
+		| Operation::Privilege { .. }
+		| Operation::Sequence { .. }
+		| Operation::Identity { .. } => {
 			SqliteVirtualEffect::Opaque("PostgreSQL-only operation")
 		}
 		Operation::CreateTable { .. }
@@ -1675,9 +1684,12 @@ fn sqlite_virtual_effect(
 	match direction {
 		MigrationDirection::Forward => sqlite_forward_virtual_effect(operation),
 		MigrationDirection::Backward => match operation {
-			Operation::Sequence { .. }
-			| Operation::Identity { .. }
-			| Operation::Privilege { .. } => SqliteVirtualEffect::Opaque("PostgreSQL-only operation"),
+			Operation::RowSecurity { .. }
+			| Operation::Privilege { .. }
+			| Operation::Sequence { .. }
+			| Operation::Identity { .. } => {
+				SqliteVirtualEffect::Opaque("PostgreSQL-only operation")
+			}
 			Operation::RunSQL { reverse_sql, .. } => {
 				if reverse_sql.is_some() {
 					SqliteVirtualEffect::Opaque("RunSQL")
@@ -1787,6 +1799,7 @@ fn migration_operation_pre_states(
 	migration: &Migration,
 	state_before: &ProjectState,
 ) -> Result<(Vec<ProjectState>, ProjectState)> {
+	super::row_security::reject_database_only(migration)?;
 	let mut current = state_before.clone();
 	let mut states = Vec::with_capacity(migration.operations.len());
 	for operation in &migration.operations {
@@ -1906,9 +1919,10 @@ pub(crate) async fn plan_migration_sql_for_execution(
 			strict_irreversible: migration.operations.iter().any(|operation| {
 				matches!(
 					operation,
-					Operation::Sequence { .. }
-						| Operation::Identity { .. }
+					Operation::RowSecurity { .. }
 						| Operation::Privilege { .. }
+						| Operation::Sequence { .. }
+						| Operation::Identity { .. }
 				) || match operation {
 					Operation::DropColumn {
 						old_definition: Some(column),
@@ -1980,6 +1994,7 @@ async fn plan_migration_sql_with_irreversible_policy(
 			direction,
 		});
 	}
+	super::row_security::reject_database_only(migration)?;
 
 	let dialect = migration_sql_dialect(connection);
 	#[cfg(feature = "postgres")]

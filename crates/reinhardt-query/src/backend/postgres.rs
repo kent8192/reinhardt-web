@@ -56,7 +56,7 @@ use crate::{
 		RepairTableStatement, SelectStatement, TruncateTableStatement, UpdateStatement,
 	},
 	types::{
-		BinOper, ColumnDef, ColumnRef, GeneratedColumn, GeneratedStorage, SchemaBinOper,
+		BinOper, ColumnDef, ColumnRef, DynIden, GeneratedColumn, GeneratedStorage, SchemaBinOper,
 		SchemaExpr, SchemaFunc, TableRef, TriggerBody,
 	},
 	value::{ArrayType, Value, Values},
@@ -900,12 +900,62 @@ impl PostgresQueryBuilder {
 		if parenthesized {
 			// Conservatively terminate possible line comments without parsing SQL.
 			// Inspect the rendered fragment to include nested custom expressions.
-			if matches!(expr, SimpleExpr::Custom(_) | SimpleExpr::CustomWithExpr(..))
-				&& writer.sql()[expression_start..].contains("--")
-			{
+			if Self::expr_contains_custom(expr) && writer.sql()[expression_start..].contains("--") {
 				writer.push("\n");
 			}
 			writer.push(")");
+		}
+	}
+
+	fn expr_contains_custom(expr: &SimpleExpr) -> bool {
+		match expr {
+			SimpleExpr::Custom(_) | SimpleExpr::CustomWithExpr(..) => true,
+			SimpleExpr::Column(_)
+			| SimpleExpr::TableColumn(_, _)
+			| SimpleExpr::Value(_)
+			| SimpleExpr::Constant(_)
+			| SimpleExpr::Asterisk
+			| SimpleExpr::SubQuery(_, _) => false,
+			SimpleExpr::MySqlLastInsertId(value) => {
+				value.as_deref().is_some_and(Self::expr_contains_custom)
+			}
+			SimpleExpr::Unary(_, inner)
+			| SimpleExpr::AsEnum(_, inner)
+			| SimpleExpr::ExprAlias(inner, _)
+			| SimpleExpr::Cast(inner, _)
+			| SimpleExpr::PgExtractEpoch(inner)
+			| SimpleExpr::Grouped(inner)
+			| SimpleExpr::TextCast(inner)
+			| SimpleExpr::SignedIntegerCast(inner)
+			| SimpleExpr::TemporalTrunc { expr: inner, .. }
+			| SimpleExpr::JsonExtract { expr: inner, .. }
+			| SimpleExpr::JsonExists { expr: inner, .. }
+			| SimpleExpr::JsonIsNull { expr: inner, .. }
+			| SimpleExpr::JsonContains { expr: inner, .. }
+			| SimpleExpr::Window { func: inner, .. }
+			| SimpleExpr::WindowNamed { func: inner, .. } => Self::expr_contains_custom(inner),
+			SimpleExpr::Binary(left, _, right)
+			| SimpleExpr::LikeWithEscape(left, right)
+			| SimpleExpr::InsensitiveLikeWithEscape(left, right)
+			| SimpleExpr::Regex {
+				expr: left,
+				pattern: right,
+				..
+			} => Self::expr_contains_custom(left) || Self::expr_contains_custom(right),
+			SimpleExpr::FunctionCall(_, args) | SimpleExpr::Tuple(args) => {
+				args.iter().any(Self::expr_contains_custom)
+			}
+			SimpleExpr::PgAdvisoryXactLock(lock) => {
+				lock.arguments().iter().any(Self::expr_contains_custom)
+			}
+			SimpleExpr::Case(case) => {
+				case.when_clauses.iter().any(|(cond, res)| {
+					Self::expr_contains_custom(cond) || Self::expr_contains_custom(res)
+				}) || case
+					.else_clause
+					.as_deref()
+					.is_some_and(Self::expr_contains_custom)
+			}
 		}
 	}
 
@@ -2769,10 +2819,152 @@ impl PostgresQueryBuilder {
 					writer.push_space();
 					writer.push_identifier(&new_name.to_string(), |s| self.escape_iden(s));
 				}
+				AlterTableOperation::EnableRowLevelSecurity => {
+					writer.push_keyword("ENABLE ROW LEVEL SECURITY");
+				}
+				AlterTableOperation::DisableRowLevelSecurity => {
+					writer.push_keyword("DISABLE ROW LEVEL SECURITY");
+				}
+				AlterTableOperation::ForceRowLevelSecurity => {
+					writer.push_keyword("FORCE ROW LEVEL SECURITY");
+				}
+				AlterTableOperation::NoForceRowLevelSecurity => {
+					writer.push_keyword("NO FORCE ROW LEVEL SECURITY");
+				}
 			}
 		}
 
 		writer.finish()
+	}
+
+	fn write_policy_target(
+		&self,
+		writer: &mut SqlWriter,
+		name: Option<&DynIden>,
+		table: Option<&TableRef>,
+	) {
+		if let Some(name) = name {
+			writer.push_identifier(&name.to_string(), |s| self.escape_iden(s));
+		}
+		writer.push(" ON ");
+		if let Some(table) = table {
+			self.write_table_ref(writer, table);
+		}
+	}
+
+	fn write_policy_body(
+		&self,
+		writer: &mut SqlWriter,
+		roles: &[crate::query::PolicyRole],
+		using: Option<&SimpleExpr>,
+		with_check: Option<&SimpleExpr>,
+	) {
+		if !roles.is_empty() {
+			writer.push(" TO ");
+			writer.push_list(roles, ", ", |writer, role| match role {
+				crate::query::PolicyRole::Role(name) => {
+					writer.push_identifier(&name.to_string(), |s| self.escape_iden(s));
+				}
+				crate::query::PolicyRole::Public => writer.push_keyword("PUBLIC"),
+			});
+		}
+		// Policy expressions are DDL, so values are inlined through the writer's
+		// inline literal renderer rather than `write_simple_expr_unquoted`, keeping
+		// subqueries and pgvector literals intact.
+		if let Some(using) = using {
+			writer.push(" USING ");
+			self.write_grouped_expr(writer, using, true, false);
+		}
+		if let Some(with_check) = with_check {
+			writer.push(" WITH CHECK ");
+			self.write_grouped_expr(writer, with_check, true, false);
+		}
+	}
+
+	pub(crate) fn build_create_policy_with_writer(
+		&self,
+		stmt: &crate::query::CreatePolicyStatement,
+		mut writer: SqlWriter,
+	) -> (String, Values) {
+		writer.push("CREATE POLICY ");
+		self.write_policy_target(&mut writer, stmt.name.as_ref(), stmt.table.as_ref());
+		if let Some(kind) = stmt.kind {
+			writer.push(" AS ");
+			writer.push_keyword(kind.as_sql());
+		}
+		if let Some(command) = stmt.command {
+			writer.push(" FOR ");
+			writer.push_keyword(command.as_sql());
+		}
+		self.write_policy_body(
+			&mut writer,
+			&stmt.roles,
+			stmt.using.as_ref(),
+			stmt.with_check.as_ref(),
+		);
+		writer.finish()
+	}
+
+	pub(crate) fn build_alter_policy_with_writer(
+		&self,
+		stmt: &crate::query::AlterPolicyStatement,
+		mut writer: SqlWriter,
+	) -> (String, Values) {
+		writer.push("ALTER POLICY ");
+		self.write_policy_target(&mut writer, stmt.name.as_ref(), stmt.table.as_ref());
+		self.write_policy_body(
+			&mut writer,
+			&stmt.roles,
+			stmt.using.as_ref(),
+			stmt.with_check.as_ref(),
+		);
+		writer.finish()
+	}
+
+	pub(crate) fn build_drop_policy_with_writer(
+		&self,
+		stmt: &crate::query::DropPolicyStatement,
+		mut writer: SqlWriter,
+	) -> (String, Values) {
+		writer.push("DROP POLICY ");
+		if stmt.if_exists {
+			writer.push_keyword("IF EXISTS");
+			writer.push_space();
+		}
+		self.write_policy_target(&mut writer, stmt.name.as_ref(), stmt.table.as_ref());
+		if stmt.cascade {
+			writer.push(" CASCADE");
+		} else if stmt.restrict {
+			writer.push(" RESTRICT");
+		}
+		writer.finish()
+	}
+
+	/// Build a CREATE POLICY statement after validating it for PostgreSQL.
+	pub fn build_create_policy_checked(
+		&self,
+		stmt: &crate::query::CreatePolicyStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		crate::error::validate_create_policy_for_backend(stmt, "PostgreSQL")?;
+		Ok(self.build_create_policy(stmt))
+	}
+
+	/// Build an ALTER POLICY statement after validating it for PostgreSQL.
+	pub fn build_alter_policy_checked(
+		&self,
+		stmt: &crate::query::AlterPolicyStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		crate::error::validate_alter_policy_for_backend(stmt, "PostgreSQL")?;
+		Ok(self.build_alter_policy(stmt))
+	}
+
+	/// Build a DROP POLICY statement after validating it for PostgreSQL.
+	pub fn build_drop_policy_checked(
+		&self,
+		stmt: &crate::query::DropPolicyStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		crate::error::validate_drop_policy_for_backend(stmt, "PostgreSQL")?;
+		Ok(self.build_drop_policy(stmt))
 	}
 
 	pub(crate) fn build_create_index_with_writer(
@@ -3256,6 +3448,24 @@ impl QueryBuilder for PostgresQueryBuilder {
 
 	fn build_create_trigger(&self, stmt: &CreateTriggerStatement) -> (String, Values) {
 		self.build_create_trigger_with_writer(stmt, SqlWriter::new())
+	}
+
+	fn build_create_policy(&self, stmt: &crate::query::CreatePolicyStatement) -> (String, Values) {
+		self.build_create_policy_with_writer(
+			stmt,
+			SqlWriter::new_inlined(Self::value_to_sql_literal),
+		)
+	}
+
+	fn build_alter_policy(&self, stmt: &crate::query::AlterPolicyStatement) -> (String, Values) {
+		self.build_alter_policy_with_writer(
+			stmt,
+			SqlWriter::new_inlined(Self::value_to_sql_literal),
+		)
+	}
+
+	fn build_drop_policy(&self, stmt: &crate::query::DropPolicyStatement) -> (String, Values) {
+		self.build_drop_policy_with_writer(stmt, SqlWriter::new())
 	}
 
 	fn build_drop_trigger(&self, stmt: &DropTriggerStatement) -> (String, Values) {

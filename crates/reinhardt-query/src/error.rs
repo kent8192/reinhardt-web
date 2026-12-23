@@ -48,6 +48,12 @@ pub enum QueryBuildError {
 		/// The invalid target or action combination.
 		reason: &'static str,
 	},
+	/// A CREATE POLICY, ALTER POLICY, or DROP POLICY statement is invalid.
+	#[error("invalid row security policy statement: {reason}")]
+	InvalidPolicyStatement {
+		/// Why the statement was rejected.
+		reason: String,
+	},
 	/// A GRANT, REVOKE, or ALTER DEFAULT PRIVILEGES statement is invalid.
 	#[error("invalid privilege statement: {reason}")]
 	InvalidPrivilegeStatement {
@@ -1105,6 +1111,9 @@ pub(crate) fn validate_alter_table_for_backend(
 			AlterTableOperation::DropIdentity { .. } if backend != "PostgreSQL" => {
 				return Err(unsupported("PostgreSQL identity columns", backend));
 			}
+			operation if operation.is_row_level_security() && backend != "PostgreSQL" => {
+				return Err(unsupported("PostgreSQL row security", backend));
+			}
 			AlterTableOperation::AddConstraint(constraint) => {
 				validate_table_constraint(constraint, backend)?;
 			}
@@ -1160,6 +1169,124 @@ fn validate_postgres_column_type_dimensions(
 		ColumnType::Array(element_type) => validate_postgres_column_type_dimensions(element_type),
 		_ => Ok(()),
 	}
+}
+
+/// Row security policies are rendered for PostgreSQL only.
+///
+/// CockroachDB accepts the syntax from 25.2, newer than the supported baseline.
+fn validate_policy_backend(backend: &'static str) -> Result<(), QueryBuildError> {
+	if backend == "PostgreSQL" {
+		Ok(())
+	} else {
+		Err(unsupported("row security policies", backend))
+	}
+}
+
+fn invalid_policy_statement(reason: String) -> QueryBuildError {
+	QueryBuildError::InvalidPolicyStatement { reason }
+}
+
+fn contains_direct_window_expr(expr: &SimpleExpr) -> bool {
+	match expr {
+		SimpleExpr::Window { .. } | SimpleExpr::WindowNamed { .. } => true,
+		// PostgreSQL permits window functions inside a policy's subquery.
+		SimpleExpr::SubQuery(_, _)
+		| SimpleExpr::Column(_)
+		| SimpleExpr::TableColumn(_, _)
+		| SimpleExpr::Value(_)
+		| SimpleExpr::Custom(_)
+		| SimpleExpr::Constant(_)
+		| SimpleExpr::Asterisk => false,
+		SimpleExpr::MySqlLastInsertId(value) => {
+			value.as_deref().is_some_and(contains_direct_window_expr)
+		}
+		SimpleExpr::Unary(_, inner)
+		| SimpleExpr::AsEnum(_, inner)
+		| SimpleExpr::ExprAlias(inner, _)
+		| SimpleExpr::Cast(inner, _)
+		| SimpleExpr::PgExtractEpoch(inner)
+		| SimpleExpr::Grouped(inner)
+		| SimpleExpr::TextCast(inner)
+		| SimpleExpr::SignedIntegerCast(inner)
+		| SimpleExpr::TemporalTrunc { expr: inner, .. }
+		| SimpleExpr::JsonExtract { expr: inner, .. }
+		| SimpleExpr::JsonExists { expr: inner, .. }
+		| SimpleExpr::JsonIsNull { expr: inner, .. }
+		| SimpleExpr::JsonContains { expr: inner, .. } => contains_direct_window_expr(inner),
+		SimpleExpr::Binary(left, _, right)
+		| SimpleExpr::LikeWithEscape(left, right)
+		| SimpleExpr::InsensitiveLikeWithEscape(left, right)
+		| SimpleExpr::Regex {
+			expr: left,
+			pattern: right,
+			..
+		} => contains_direct_window_expr(left) || contains_direct_window_expr(right),
+		SimpleExpr::FunctionCall(_, args)
+		| SimpleExpr::Tuple(args)
+		| SimpleExpr::CustomWithExpr(_, args) => args.iter().any(contains_direct_window_expr),
+		SimpleExpr::PgAdvisoryXactLock(lock) => {
+			lock.arguments().iter().any(contains_direct_window_expr)
+		}
+		SimpleExpr::Case(case) => {
+			case.when_clauses.iter().any(|(cond, res)| {
+				contains_direct_window_expr(cond) || contains_direct_window_expr(res)
+			}) || case
+				.else_clause
+				.as_deref()
+				.is_some_and(contains_direct_window_expr)
+		}
+	}
+}
+
+fn validate_policy_expr(expr: &SimpleExpr, backend: &'static str) -> Result<(), QueryBuildError> {
+	validate_simple_expr(expr, backend)?;
+	if contains_direct_window_expr(expr) {
+		return Err(invalid_policy_statement(
+			"window functions are not allowed in policy expressions".to_string(),
+		));
+	}
+	Ok(())
+}
+
+/// Validate a CREATE POLICY statement and the backend's support for it.
+pub(crate) fn validate_create_policy_for_backend(
+	statement: &crate::query::CreatePolicyStatement,
+	backend: &'static str,
+) -> Result<(), QueryBuildError> {
+	validate_policy_backend(backend)?;
+	statement.validate().map_err(invalid_policy_statement)?;
+	if let Some(using) = &statement.using {
+		validate_policy_expr(using, backend)?;
+	}
+	if let Some(with_check) = &statement.with_check {
+		validate_policy_expr(with_check, backend)?;
+	}
+	Ok(())
+}
+
+/// Validate an ALTER POLICY statement and the backend's support for it.
+pub(crate) fn validate_alter_policy_for_backend(
+	statement: &crate::query::AlterPolicyStatement,
+	backend: &'static str,
+) -> Result<(), QueryBuildError> {
+	validate_policy_backend(backend)?;
+	statement.validate().map_err(invalid_policy_statement)?;
+	if let Some(using) = &statement.using {
+		validate_policy_expr(using, backend)?;
+	}
+	if let Some(with_check) = &statement.with_check {
+		validate_policy_expr(with_check, backend)?;
+	}
+	Ok(())
+}
+
+/// Validate a DROP POLICY statement and the backend's support for it.
+pub(crate) fn validate_drop_policy_for_backend(
+	statement: &crate::query::DropPolicyStatement,
+	backend: &'static str,
+) -> Result<(), QueryBuildError> {
+	validate_policy_backend(backend)?;
+	statement.validate().map_err(invalid_policy_statement)
 }
 
 fn unsupported(feature: &'static str, backend: &'static str) -> QueryBuildError {

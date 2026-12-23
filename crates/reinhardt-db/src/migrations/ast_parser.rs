@@ -4,7 +4,7 @@
 //! from parsed Rust ASTs. Cross-app `MoveModel` literals retain app labels,
 //! the table-rename flag, and optional table names through filesystem round trips.
 
-use super::source_assets::{SqlAssetScope, parse_sql_payload};
+use super::source_assets::{SqlAssetScope, SqlPayloadField, parse_sql_payload};
 use super::{Migration, MigrationError, Result};
 use quote::ToTokens;
 use reinhardt_query::value::Value as QueryValue;
@@ -724,6 +724,14 @@ fn parse_single_operation_strict(
 				operation.validate()?;
 				return Ok(super::Operation::Privilege { operation });
 			}
+			"RowSecurity" => {
+				validate_exact_named_fields(&operation.fields, &["operation"], &context)?;
+				let expression = strict_field_expression(&operation.fields, "operation")
+					.ok_or_else(|| strict_payload_error(&context, "operation"))?;
+				let operation = row_security::parse(expression, &context, assets)?;
+				operation.validate()?;
+				return Ok(super::Operation::RowSecurity { operation });
+			}
 			"Sequence" | "Identity" => {
 				validate_exact_named_fields(&operation.fields, &["operation"], &context)?;
 				let expression = strict_field_expression(&operation.fields, "operation")
@@ -961,7 +969,7 @@ fn parse_single_operation_strict(
 				validate_exact_named_fields(&operation.fields, &["sql", "reverse_sql"], &context)?;
 				let sql = strict_field_expression(&operation.fields, "sql")
 					.ok_or_else(|| strict_payload_error(&context, "sql"))?;
-				let sql = parse_sql_payload(sql, &format!("{context}.sql"), assets)?;
+				let sql = parse_sql_payload(sql, SqlPayloadField::RunSql, &context, assets)?;
 				let reverse = strict_field_expression(&operation.fields, "reverse_sql")
 					.ok_or_else(|| strict_payload_error(&context, "reverse_sql"))?;
 				let reverse_sql = if is_none_expression(reverse) {
@@ -973,7 +981,8 @@ fn parse_single_operation_strict(
 				{
 					Some(parse_sql_payload(
 						&call.args[0],
-						&format!("{context}.reverse_sql"),
+						SqlPayloadField::RunSqlReverse,
+						&context,
 						assets,
 					)?)
 				} else {
@@ -7764,6 +7773,7 @@ mod tests {
 }
 
 mod privileges;
+mod row_security;
 mod sequences;
 
 fn extract_dependency_metadata<T>(

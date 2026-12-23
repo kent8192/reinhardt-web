@@ -852,6 +852,25 @@ pub trait QueryBuilder {
 	/// A tuple of (SQL string, parameter values)
 	fn build_drop_trigger(&self, stmt: &DropTriggerStatement) -> (String, Values);
 
+	/// Build a CREATE POLICY statement for a PostgreSQL row security policy.
+	///
+	/// Using and check expressions are rendered inline, so the returned values
+	/// are empty. Backends without row security panic; use the backend's
+	/// `build_create_policy_checked` method to receive an error instead.
+	fn build_create_policy(&self, stmt: &crate::query::CreatePolicyStatement) -> (String, Values);
+
+	/// Build an ALTER POLICY statement for a PostgreSQL row security policy.
+	///
+	/// Backends without row security panic; use the backend's
+	/// `build_alter_policy_checked` method to receive an error instead.
+	fn build_alter_policy(&self, stmt: &crate::query::AlterPolicyStatement) -> (String, Values);
+
+	/// Build a DROP POLICY statement for a PostgreSQL row security policy.
+	///
+	/// Backends without row security panic; use the backend's
+	/// `build_drop_policy_checked` method to receive an error instead.
+	fn build_drop_policy(&self, stmt: &crate::query::DropPolicyStatement) -> (String, Values);
+
 	/// Build ALTER INDEX statement
 	///
 	/// Generates SQL and parameter values for an ALTER INDEX statement.

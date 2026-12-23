@@ -57,7 +57,8 @@
 //! Filesystem discovery loads Rust migration implementations while ignoring
 //! Rust module entry points such as `migrations.rs`.
 //! [`FilesystemSource`] resolves literal relative `include_str!` SQL assets in
-//! forward and reverse `RunSQL` fields. Each load uses one file-identity cache,
+//! forward and reverse `RunSQL` fields and in row security policy expressions
+//! ([`row_security`]). Each load uses one file-identity cache,
 //! confines assets to the selected migration root, and preserves exact text.
 //! Referenced assets do not emit ignored-SQL warnings. Generation and squashing
 //! embed resolved strings; native `SqlAssetContext::upgrade_source` retains includes.
@@ -166,6 +167,7 @@ pub mod privileges;
 pub mod recorder;
 pub mod registry;
 pub mod repository;
+pub mod row_security;
 pub mod schema_diff;
 pub mod schema_editor;
 pub mod sequences;
@@ -606,6 +608,10 @@ pub mod prelude {
 		DefaultPrivilegeTarget, DefaultPrivileges, ObjectPrivileges, PrivilegeEntry,
 		PrivilegeGrantee, PrivilegeKind, PrivilegeOperation, PrivilegeTarget,
 	};
+	pub use super::row_security::{
+		PolicyCommand, PolicyKind, PolicyRole, RowSecurityOperation, RowSecurityPolicy,
+		TableRowSecurity,
+	};
 	pub use super::sequences::{
 		IdentityDefinition, IdentityGeneration, IdentityOperation, QualifiedName, SequenceBound,
 		SequenceDataType, SequenceDefault, SequenceDefinition, SequenceKey, SequenceOperation,
@@ -623,6 +629,10 @@ pub mod prelude {
 pub use privileges::{
 	DefaultPrivilegeTarget, DefaultPrivileges, ObjectPrivileges, PrivilegeEntry, PrivilegeGrantee,
 	PrivilegeKind, PrivilegeOperation, PrivilegeTarget,
+};
+pub use row_security::{
+	PolicyCommand, PolicyKind, PolicyRole, RowSecurityOperation, RowSecurityPolicy,
+	TableRowSecurity,
 };
 pub use sequences::{
 	IdentityDefinition, IdentityGeneration, IdentityOperation, QualifiedName, SequenceBound,

@@ -42,6 +42,7 @@ fn describe(operation: &Operation) -> &'static str {
 		Operation::Identity { .. } => "Identity",
 		Operation::DropExtension { .. } => "DropExtension",
 		Operation::Privilege { .. } => "Privilege",
+		Operation::RowSecurity { .. } => "RowSecurity",
 	}
 }
 

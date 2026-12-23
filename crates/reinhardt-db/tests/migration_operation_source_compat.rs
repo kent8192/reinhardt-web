@@ -102,7 +102,8 @@ fn rendered_data_bearing_source_compiles_with_its_own_imports() {
 		FilesystemRepository, ForeignKeyAction, GeneratedColumnDefinition, GeneratedStorage,
 		IdentityDefinition, IdentityGeneration, IdentityOperation, IndexType, InterleaveSpec,
 		Migration, MigrationRenderOptions, MySqlAlgorithm, MySqlLock, Operation, PartitionDef,
-		PartitionOptions, PartitionType, PartitionValues, QualifiedName, SchemaExpr, SequenceBound,
+		PartitionOptions, PartitionType, PartitionValues, PolicyCommand, PolicyKind, PolicyRole,
+		QualifiedName, RowSecurityOperation, RowSecurityPolicy, SchemaExpr, SequenceBound,
 		SequenceDataType, SequenceDefault, SequenceDefinition, SequenceKey, SequenceOperation,
 		SequenceOptions, SequenceOwner,
 	};
@@ -233,6 +234,29 @@ fn rendered_data_bearing_source_compiles_with_its_own_imports() {
 				)
 				.with_schemas(vec!["public"])
 				.with_grant_option(true),
+			},
+		},
+		Operation::RowSecurity {
+			operation: RowSecurityOperation::CreatePolicy {
+				definition: RowSecurityPolicy::new(
+					"accounts",
+					"own_rows",
+					PolicyKind::Restrictive,
+					PolicyCommand::Update,
+					vec![
+						PolicyRole::role("app_server"),
+						PolicyRole::role("app_worker"),
+					],
+				)
+				.with_using("owner = current_user")
+				.with_check("owner = current_user"),
+			},
+		},
+		Operation::RowSecurity {
+			operation: RowSecurityOperation::SetTableRowSecurity {
+				table: "accounts".to_string(),
+				enabled: Some(true),
+				forced: None,
 			},
 		},
 	];
@@ -446,8 +470,9 @@ async fn migration_renderer_compatibility_matrix_covers_every_operation_variant(
 		BulkLoadFormat, BulkLoadOptions, BulkLoadSource, ColumnDefinition, Constraint, FieldType,
 		FilesystemRepository, IdentityDefinition, IdentityGeneration, IdentityOperation, Migration,
 		MigrationError, MigrationRenderOptions, MigrationSource, ObjectPrivileges, Operation,
-		PrivilegeEntry, PrivilegeGrantee, PrivilegeKind, PrivilegeOperation, PrivilegeTarget,
-		QualifiedName, SequenceDefinition, SequenceKey, SequenceOperation,
+		PolicyCommand, PolicyKind, PolicyRole, PrivilegeEntry, PrivilegeGrantee, PrivilegeKind,
+		PrivilegeOperation, PrivilegeTarget, QualifiedName, RowSecurityOperation,
+		RowSecurityPolicy, SequenceDefinition, SequenceKey, SequenceOperation,
 	};
 	use std::collections::HashMap;
 	use tempfile::TempDir;
@@ -710,9 +735,21 @@ async fn migration_renderer_compatibility_matrix_covers_every_operation_variant(
 				),
 			},
 		},
+		Operation::RowSecurity {
+			operation: RowSecurityOperation::CreatePolicy {
+				definition: RowSecurityPolicy::new(
+					"accounts",
+					"own_rows",
+					PolicyKind::Permissive,
+					PolicyCommand::Select,
+					vec![PolicyRole::Public],
+				)
+				.with_using("owner = current_user"),
+			},
+		},
 	]);
 	let expected_variants = operations.len();
-	assert_eq!(expected_variants, 37);
+	assert_eq!(expected_variants, 38);
 	for (index, operation) in operations.into_iter().enumerate() {
 		let (kind, supported) = match &operation {
 			Operation::CreateTable { .. } => ("CreateTable", true),
@@ -752,6 +789,7 @@ async fn migration_renderer_compatibility_matrix_covers_every_operation_variant(
 			Operation::Sequence { .. } => ("Sequence", true),
 			Operation::Identity { .. } => ("Identity", true),
 			Operation::Privilege { .. } => ("Privilege", true),
+			Operation::RowSecurity { .. } => ("RowSecurity", true),
 			// `Operation` is non-exhaustive outside reinhardt-db. A new variant
 			// must be added to the matrix above instead of being skipped here.
 			other => panic!("operation variant missing from the source matrix: {other:?}"),

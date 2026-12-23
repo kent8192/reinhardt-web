@@ -122,6 +122,7 @@ impl FilesystemRepository {
 		use crate::migrations::Operation;
 
 		match operation {
+			Operation::RowSecurity { .. } => "RowSecurity",
 			Operation::Sequence { .. } => "Sequence",
 			Operation::Identity { .. } => "Identity",
 			Operation::Privilege { .. } => "Privilege",
