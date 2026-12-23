@@ -13,8 +13,10 @@
 //! builds generate a document; on WASM the configuration is inert data with
 //! no network, filesystem, or registration side effect.
 
+mod defaults;
 mod security;
 
+pub use defaults::{DefaultResponse, OperationDefaults};
 pub use security::{ApiKeyLocation, SecurityScheme, SecuritySchemeKind};
 
 /// Document-level configuration for the generated OpenAPI document.
@@ -36,6 +38,33 @@ pub use security::{ApiKeyLocation, SecurityScheme, SecuritySchemeKind};
 pub struct OpenApiDocument {
 	require_schemas: bool,
 	security_schemes: Vec<(String, SecurityScheme)>,
+	title: Option<String>,
+	version: Option<String>,
+	description: Option<String>,
+	tags: Vec<DocumentTag>,
+	servers: Vec<DocumentServer>,
+}
+
+/// A top-level tag of the document, declared with [`OpenApiDocument::tag`].
+#[non_exhaustive]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DocumentTag {
+	/// Tag name, as operations use it.
+	pub name: String,
+	/// Tag description.
+	pub description: Option<String>,
+	/// URL of external documentation for the tag.
+	pub external_docs_url: Option<String>,
+}
+
+/// A server of the document, declared with [`OpenApiDocument::server`].
+#[non_exhaustive]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DocumentServer {
+	/// Server URL.
+	pub url: String,
+	/// Server description.
+	pub description: Option<String>,
 }
 
 impl OpenApiDocument {
@@ -92,6 +121,118 @@ impl OpenApiDocument {
 	pub fn security_schemes(&self) -> &[(String, SecurityScheme)] {
 		&self.security_schemes
 	}
+
+	/// Set the document title, `info.title`.
+	///
+	/// Without it the document is titled `API Documentation`.
+	pub fn title(mut self, title: impl Into<String>) -> Self {
+		self.title = Some(title.into());
+		self
+	}
+
+	/// Set the API version, `info.version`.
+	///
+	/// Without it the version is `1.0.0`.
+	pub fn version(mut self, version: impl Into<String>) -> Self {
+		self.version = Some(version.into());
+		self
+	}
+
+	/// Set the document description, `info.description`.
+	pub fn description(mut self, description: impl Into<String>) -> Self {
+		self.description = Some(description.into());
+		self
+	}
+
+	/// Declared title.
+	pub fn declared_title(&self) -> Option<&str> {
+		self.title.as_deref()
+	}
+
+	/// Declared API version.
+	pub fn declared_version(&self) -> Option<&str> {
+		self.version.as_deref()
+	}
+
+	/// Declared description.
+	pub fn declared_description(&self) -> Option<&str> {
+		self.description.as_deref()
+	}
+
+	/// Describe the tag `name`.
+	///
+	/// Declared tags are listed at the top level of the document in
+	/// declaration order, whether or not an operation uses them. A tag that
+	/// operations use without a declaration follows them, without a
+	/// description. Declaring a name twice replaces the description and keeps
+	/// the position.
+	///
+	/// ```rust
+	/// use reinhardt_core::openapi_document::OpenApiDocument;
+	///
+	/// let document = OpenApiDocument::new()
+	///     .tag("Threads", "Conversation threads")
+	///     .tag_external_docs("Threads", "https://docs.example.com/threads");
+	/// assert_eq!(document.tags()[0].description.as_deref(), Some("Conversation threads"));
+	/// ```
+	pub fn tag(mut self, name: impl Into<String>, description: impl Into<String>) -> Self {
+		self.tag_entry(name.into()).description = Some(description.into());
+		self
+	}
+
+	/// Link external documentation to the tag `name`, declaring the tag when
+	/// it is not declared yet.
+	pub fn tag_external_docs(mut self, name: impl Into<String>, url: impl Into<String>) -> Self {
+		self.tag_entry(name.into()).external_docs_url = Some(url.into());
+		self
+	}
+
+	fn tag_entry(&mut self, name: String) -> &mut DocumentTag {
+		let index = match self.tags.iter().position(|tag| tag.name == name) {
+			Some(index) => index,
+			None => {
+				self.tags.push(DocumentTag {
+					name,
+					description: None,
+					external_docs_url: None,
+				});
+				self.tags.len() - 1
+			}
+		};
+		&mut self.tags[index]
+	}
+
+	/// Declared tags, in declaration order.
+	pub fn tags(&self) -> &[DocumentTag] {
+		&self.tags
+	}
+
+	/// Add a server that serves the API, in declaration order.
+	///
+	/// Servers often differ per environment; build the document from the
+	/// settings the routes function reads:
+	///
+	/// ```rust
+	/// use reinhardt_core::openapi_document::OpenApiDocument;
+	///
+	/// let document = OpenApiDocument::new()
+	///     .server("https://api.example.com", "Production")
+	///     .server("http://localhost:8000", "Local development");
+	/// assert_eq!(document.servers()[1].url, "http://localhost:8000");
+	/// ```
+	pub fn server(mut self, url: impl Into<String>, description: impl Into<String>) -> Self {
+		let description = description.into();
+		self.servers.push(DocumentServer {
+			url: url.into(),
+			description: (!description.is_empty()).then_some(description),
+		});
+		self
+	}
+
+	/// Declared servers, in declaration order.
+	pub fn servers(&self) -> &[DocumentServer] {
+		&self.servers
+	}
 }
 
 #[cfg(test)]
@@ -146,6 +287,68 @@ mod tests {
 		assert_eq!(
 			document.security_schemes()[0].1,
 			SecurityScheme::http_basic()
+		);
+	}
+
+	#[rstest]
+	fn info_values_are_unset_by_default() {
+		// Act
+		let document = OpenApiDocument::new();
+
+		// Assert
+		assert_eq!(document.declared_title(), None);
+		assert_eq!(document.declared_version(), None);
+		assert_eq!(document.declared_description(), None);
+	}
+
+	#[rstest]
+	fn redeclared_tag_keeps_its_position() {
+		// Arrange
+		let document = OpenApiDocument::new()
+			.tag("Threads", "Old")
+			.tag("Messages", "Messages in a thread");
+
+		// Act
+		let document = document
+			.tag("Threads", "Conversation threads")
+			.tag_external_docs("Threads", "https://docs.example.com/threads")
+			.tag_external_docs("Users", "https://docs.example.com/users");
+
+		// Assert
+		assert_eq!(
+			document.tags(),
+			&[
+				DocumentTag {
+					name: "Threads".to_string(),
+					description: Some("Conversation threads".to_string()),
+					external_docs_url: Some("https://docs.example.com/threads".to_string()),
+				},
+				DocumentTag {
+					name: "Messages".to_string(),
+					description: Some("Messages in a thread".to_string()),
+					external_docs_url: None,
+				},
+				DocumentTag {
+					name: "Users".to_string(),
+					description: None,
+					external_docs_url: Some("https://docs.example.com/users".to_string()),
+				},
+			]
+		);
+	}
+
+	#[rstest]
+	fn server_with_empty_description_has_none() {
+		// Act
+		let document = OpenApiDocument::new().server("https://api.example.com", "");
+
+		// Assert
+		assert_eq!(
+			document.servers(),
+			&[DocumentServer {
+				url: "https://api.example.com".to_string(),
+				description: None,
+			}]
 		);
 	}
 }

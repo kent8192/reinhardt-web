@@ -65,6 +65,9 @@ pub struct EndpointDocs {
 	pub extensions: Option<ExtensionsFn>,
 	/// Status code of the success response.
 	pub status_code: u16,
+	/// Whether [`status_code`](Self::status_code) was explicitly declared on
+	/// the operation rather than left at the inferred default (`200`).
+	pub status_code_explicit: bool,
 	/// Schema of the success response body.
 	pub response: Option<TypeSchema>,
 	/// Description of the success response. `None` uses
@@ -97,6 +100,7 @@ impl EndpointDocs {
 		external_docs: None,
 		extensions: None,
 		status_code: 200,
+		status_code_explicit: false,
 		response: None,
 		response_description: None,
 		responses: &[],
@@ -161,6 +165,7 @@ impl EndpointDocs {
 	/// Set the status code of the success response.
 	pub const fn with_status_code(mut self, status_code: u16) -> Self {
 		self.status_code = status_code;
+		self.status_code_explicit = true;
 		self
 	}
 

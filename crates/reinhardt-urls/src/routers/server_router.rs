@@ -66,6 +66,8 @@ mod introspection;
 mod registration;
 mod router_impls;
 mod types;
+#[cfg(feature = "viewsets")]
+mod viewset_routes;
 
 #[cfg(test)]
 mod tests;
@@ -156,7 +158,7 @@ pub struct ServerRouter {
 
 	/// ViewSet registrations
 	#[cfg(feature = "viewsets")]
-	pub(crate) viewsets: HashMap<String, Arc<dyn reinhardt_views::viewsets::ViewSet>>,
+	pub(crate) viewsets: HashMap<String, viewset_routes::MountedViewSet>,
 
 	/// Function-based routes
 	pub(crate) functions: Vec<FunctionRoute>,
@@ -210,4 +212,8 @@ pub struct ServerRouter {
 	/// Set through [`ServerRouter::openapi_document`] on the root router.
 	/// A mounted child that declares one makes document generation fail.
 	pub(crate) openapi_document: Option<reinhardt_core::openapi_document::OpenApiDocument>,
+
+	/// Documentation applied to every documented operation beneath this
+	/// router, set through [`ServerRouter::openapi_defaults`].
+	pub(crate) openapi_defaults: Option<Arc<reinhardt_core::openapi_document::OperationDefaults>>,
 }
