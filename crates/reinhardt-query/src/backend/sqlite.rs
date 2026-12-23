@@ -4,7 +4,7 @@
 
 use super::{QueryBuilder, SqlWriter, write_binary_operand, write_not_operand};
 use crate::{
-	expr::{Condition, ConditionHolder, Keyword, SimpleExpr},
+	expr::{Condition, ConditionHolder, SimpleExpr},
 	query::{
 		AlterIndexStatement, AlterTableOperation, AlterTableStatement, CheckTableStatement,
 		CreateIndexStatement, CreateTableStatement, CreateTriggerStatement, CreateViewStatement,
@@ -405,41 +405,58 @@ impl SqliteQueryBuilder {
 		condition: &Condition,
 		parent: Option<BinOper>,
 	) {
-		use crate::expr::ConditionType;
+		let resolved = condition.resolve();
+		self.write_resolved_condition(writer, &resolved, parent);
+	}
 
-		// A chain without effective sub-conditions is a constant truth value.
-		if let Some(value) = condition.constant_value() {
-			let keyword = if value { Keyword::True } else { Keyword::False };
-			writer.push(keyword.as_str());
-			return;
-		}
-		let conditions: Vec<_> = condition.effective_conditions().collect();
+	/// Write a pre-resolved condition in a single pass.
+	fn write_resolved_condition(
+		&self,
+		writer: &mut SqlWriter,
+		condition: &crate::expr::ResolvedCondition<'_>,
+		parent: Option<BinOper>,
+	) {
+		use crate::expr::{ConditionType, ResolvedCondition};
 
-		if condition.negate {
-			writer.push("NOT ");
-		}
-
-		if let [only] = conditions.as_slice() {
-			if condition.negate {
-				writer.push("(");
-				self.write_condition_expr(writer, only, Some(BinOper::Or));
-				writer.push(")");
-			} else {
-				// A one-child condition contributes no logical operator of its own.
-				self.write_condition_expr(writer, only, parent);
+		match condition {
+			// A chain without effective sub-conditions is a constant truth value.
+			// SQLite resolves unquoted TRUE/FALSE to columns of the same name when present,
+			// so emit 1/0 to preserve constant truth semantics regardless of table schema.
+			ResolvedCondition::Constant(value) => {
+				writer.push(if *value { "1" } else { "0" });
 			}
-			return;
-		}
+			ResolvedCondition::Chain {
+				condition_type,
+				negate,
+				conditions,
+			} => {
+				if *negate {
+					writer.push("NOT ");
+				}
 
-		writer.push("(");
-		let (separator, parent) = match condition.condition_type {
-			ConditionType::All => (" AND ", BinOper::And),
-			ConditionType::Any => (" OR ", BinOper::Or),
-		};
-		writer.push_list(conditions, separator, |w, cond_expr| {
-			self.write_condition_expr(w, cond_expr, Some(parent));
-		});
-		writer.push(")");
+				if let [only] = conditions.as_slice() {
+					if *negate {
+						writer.push("(");
+						self.write_resolved_condition_expr(writer, only, Some(BinOper::Or));
+						writer.push(")");
+					} else {
+						// A one-child condition contributes no logical operator of its own.
+						self.write_resolved_condition_expr(writer, only, parent);
+					}
+					return;
+				}
+
+				writer.push("(");
+				let (separator, parent) = match condition_type {
+					ConditionType::All => (" AND ", BinOper::And),
+					ConditionType::Any => (" OR ", BinOper::Or),
+				};
+				writer.push_list(conditions.iter(), separator, |w, cond_expr| {
+					self.write_resolved_condition_expr(w, cond_expr, Some(parent));
+				});
+				writer.push(")");
+			}
+		}
 	}
 
 	/// Write a WHERE or HAVING clause, omitting it when no condition affects
@@ -450,7 +467,7 @@ impl SqliteQueryBuilder {
 		keyword: &str,
 		holder: &ConditionHolder,
 	) {
-		let conditions: Vec<_> = holder.effective_conditions().collect();
+		let conditions = holder.resolve();
 		if conditions.is_empty() {
 			return;
 		}
@@ -458,25 +475,25 @@ impl SqliteQueryBuilder {
 		writer.push_space();
 		// The clause joins its conditions with AND.
 		let parent = (conditions.len() > 1).then_some(BinOper::And);
-		writer.push_list(conditions, " AND ", |w, cond_expr| {
-			self.write_condition_expr(w, cond_expr, parent);
+		writer.push_list(conditions.iter(), " AND ", |w, cond_expr| {
+			self.write_resolved_condition_expr(w, cond_expr, parent);
 		});
 	}
 
-	/// Write a condition expression
-	fn write_condition_expr(
+	/// Write a pre-resolved condition expression.
+	fn write_resolved_condition_expr(
 		&self,
 		writer: &mut SqlWriter,
-		cond_expr: &crate::expr::ConditionExpression,
+		cond_expr: &crate::expr::ResolvedConditionExpr<'_>,
 		parent: Option<BinOper>,
 	) {
-		use crate::expr::ConditionExpression;
+		use crate::expr::ResolvedConditionExpr;
 
 		match cond_expr {
-			ConditionExpression::Condition(cond) => {
-				self.write_condition(writer, cond, parent);
+			ResolvedConditionExpr::Condition(cond) => {
+				self.write_resolved_condition(writer, cond, parent);
 			}
-			ConditionExpression::SimpleExpr(expr) => {
+			ResolvedConditionExpr::SimpleExpr(expr) => {
 				if let Some(parent) = parent {
 					self.write_binary_operand(writer, expr, parent, false);
 				} else {

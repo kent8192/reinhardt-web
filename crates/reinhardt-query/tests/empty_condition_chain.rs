@@ -34,11 +34,16 @@ impl Backend {
 		}
 	}
 
-	/// Quote identifiers in an expected SQL template written with backticks.
+	/// Quote identifiers and adapt constant boolean literals in an expected SQL
+	/// template written with backticks and `TRUE`/`FALSE`.
 	fn quote(self, template: &str) -> String {
 		match self {
 			Self::MySql => template.to_owned(),
-			Self::Postgres | Self::Sqlite => template.replace('`', "\""),
+			Self::Postgres => template.replace('`', "\""),
+			Self::Sqlite => template
+				.replace('`', "\"")
+				.replace("TRUE", "1")
+				.replace("FALSE", "0"),
 		}
 	}
 }
@@ -259,6 +264,87 @@ fn delete_with_empty_any_chain_matches_nothing(
 
 	// Assert
 	assert_eq!(sql, backend.quote("DELETE FROM `documents` WHERE FALSE"));
+}
+
+#[rstest]
+fn deeply_nested_condition_chain_renders_linearly(
+	#[values(Backend::Postgres, Backend::MySql, Backend::Sqlite)] backend: Backend,
+) {
+	// Arrange: left-folded nested chain of depth 256 (previously O(n^2) passes).
+	let mut cond = Condition::all().add(Expr::col("id").eq(0_i64));
+	for i in 1..256_i64 {
+		cond = Condition::all()
+			.add(cond)
+			.add(Condition::all())
+			.add(Expr::col("id").eq(i));
+	}
+	let query = Query::select()
+		.column("id")
+		.from("documents")
+		.cond_where(cond)
+		.to_owned();
+
+	// Act
+	let sql = backend.to_string(&query);
+
+	// Assert
+	assert!(sql.starts_with(&backend.quote("SELECT `id` FROM `documents` WHERE (")));
+	assert!(sql.contains(&backend.quote("`id` = 0")));
+	assert!(sql.contains(&backend.quote("`id` = 255")));
+}
+
+#[rstest]
+#[tokio::test]
+async fn sqlite_constant_predicates_are_not_shadowed_by_true_false_columns() {
+	// Arrange: table with columns named "true" and "false".
+	let mut connection = sqlx::SqliteConnection::connect("sqlite::memory:")
+		.await
+		.unwrap();
+	for statement in [
+		r#"CREATE TABLE "shadowed" ("id" INTEGER PRIMARY KEY, "true" INTEGER NOT NULL, "false" INTEGER NOT NULL)"#,
+		r#"CREATE TABLE "tenants" ("id" INTEGER PRIMARY KEY)"#,
+		r#"INSERT INTO "shadowed" ("id", "true", "false") VALUES (1, 0, 1), (2, 1, 0)"#,
+		r#"INSERT INTO "tenants" ("id") VALUES (1)"#,
+	] {
+		sqlx::query(statement)
+			.execute(&mut connection)
+			.await
+			.unwrap();
+	}
+
+	let delete_sql = Query::delete()
+		.from_table("shadowed")
+		.cond_where(Condition::any())
+		.to_string(SqliteQueryBuilder);
+	let join_sql = Query::select()
+		.column(("shadowed", "id"))
+		.from("shadowed")
+		.join(JoinType::InnerJoin, "tenants", Condition::all())
+		.order_by(("shadowed", "id"), Order::Asc)
+		.to_string(SqliteQueryBuilder);
+
+	// Act
+	let deleted = sqlx::query(&delete_sql)
+		.execute(&mut connection)
+		.await
+		.unwrap()
+		.rows_affected();
+	let joined_ids: Vec<i64> = sqlx::query(&join_sql)
+		.fetch_all(&mut connection)
+		.await
+		.unwrap()
+		.into_iter()
+		.map(|row| row.get::<i64, _>(0))
+		.collect();
+
+	// Assert
+	assert_eq!(delete_sql, r#"DELETE FROM "shadowed" WHERE 0"#);
+	assert_eq!(
+		join_sql,
+		r#"SELECT "shadowed"."id" FROM "shadowed" INNER JOIN "tenants" ON 1 ORDER BY "shadowed"."id" ASC"#
+	);
+	assert_eq!(deleted, 0);
+	assert_eq!(joined_ids, vec![1, 2]);
 }
 
 /// Tables `documents(id, tenant_id)` with rows (1, 1) and (2, 2), and

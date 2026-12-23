@@ -33,15 +33,24 @@ pub enum ConditionExpression {
 	Condition(Condition),
 }
 
-impl ConditionExpression {
-	/// Returns true when this term is the identity of a chain of `chain_type`,
-	/// so leaving it out does not change that chain.
-	fn is_identity_of(&self, chain_type: ConditionType) -> bool {
-		match self {
-			Self::Condition(condition) => condition.constant_value() == Some(chain_type.identity()),
-			Self::SimpleExpr(_) => false,
-		}
-	}
+/// A condition tree resolved in a single pass with identity sub-chains removed.
+pub(crate) enum ResolvedCondition<'a> {
+	/// A chain with no effective sub-conditions, carrying its constant truth value.
+	Constant(bool),
+	/// A chain with at least one effective sub-condition.
+	Chain {
+		condition_type: ConditionType,
+		negate: bool,
+		conditions: Vec<ResolvedConditionExpr<'a>>,
+	},
+}
+
+/// A single effective term inside a [`ResolvedCondition`] or resolved clause.
+pub(crate) enum ResolvedConditionExpr<'a> {
+	/// A simple expression.
+	SimpleExpr(&'a SimpleExpr),
+	/// A resolved nested condition.
+	Condition(ResolvedCondition<'a>),
 }
 
 /// A condition chain for WHERE, HAVING, or JOIN ON clauses.
@@ -55,7 +64,9 @@ impl ConditionExpression {
 /// An empty chain that is the identity of the chain or clause containing it is
 /// left out of the SQL, and a WHERE or HAVING clause with nothing left is
 /// omitted. Where a predicate is still required, such as `JOIN ... ON` or a
-/// lone empty any-chain, the chain renders as `TRUE` or `FALSE`.
+/// lone empty any-chain, the chain renders as `TRUE` or `FALSE` on PostgreSQL
+/// and MySQL, and as `1` or `0` on SQLite so columns named `true` or `false`
+/// cannot shadow the constant predicate.
 ///
 /// ```rust
 /// use reinhardt_query::{
@@ -191,24 +202,31 @@ impl Condition {
 		}
 	}
 
-	/// Returns the truth value of a chain that has no effective sub-condition,
-	/// or `None` when at least one sub-condition affects the result.
-	///
-	/// Backends render the value as a `TRUE` or `FALSE` literal where a
-	/// predicate is required.
-	pub(crate) fn constant_value(&self) -> Option<bool> {
-		match self.effective_conditions().next() {
-			Some(_) => None,
-			None => Some(self.condition_type.identity() != self.negate),
+	/// Resolves this condition tree in a single bottom-up pass, dropping empty
+	/// sub-chains that equal this chain's operator identity.
+	pub(crate) fn resolve(&self) -> ResolvedCondition<'_> {
+		let identity = self.condition_type.identity();
+		let mut effective = Vec::with_capacity(self.conditions.len());
+		for expr in &self.conditions {
+			match expr {
+				ConditionExpression::SimpleExpr(simple) => {
+					effective.push(ResolvedConditionExpr::SimpleExpr(simple));
+				}
+				ConditionExpression::Condition(child) => match child.resolve() {
+					ResolvedCondition::Constant(value) if value == identity => {}
+					resolved => effective.push(ResolvedConditionExpr::Condition(resolved)),
+				},
+			}
 		}
-	}
-
-	/// Returns the sub-conditions that affect the result, leaving out empty
-	/// chains that are the identity of this chain's operator.
-	pub(crate) fn effective_conditions(&self) -> impl Iterator<Item = &ConditionExpression> {
-		self.conditions
-			.iter()
-			.filter(|condition| !condition.is_identity_of(self.condition_type))
+		if effective.is_empty() {
+			ResolvedCondition::Constant(identity != self.negate)
+		} else {
+			ResolvedCondition::Chain {
+				condition_type: self.condition_type,
+				negate: self.negate,
+				conditions: effective,
+			}
+		}
 	}
 }
 
@@ -349,12 +367,22 @@ impl ConditionHolder {
 		self.conditions.len()
 	}
 
-	/// Returns the conditions that affect the clause. The clause joins its
-	/// conditions with AND, so empty all-chains are left out.
-	pub(crate) fn effective_conditions(&self) -> impl Iterator<Item = &ConditionExpression> {
-		self.conditions
-			.iter()
-			.filter(|condition| !condition.is_identity_of(ConditionType::All))
+	/// Resolves the conditions that affect this clause in a single pass. The
+	/// clause joins its conditions with AND, so empty all-chains are left out.
+	pub(crate) fn resolve(&self) -> Vec<ResolvedConditionExpr<'_>> {
+		let mut effective = Vec::with_capacity(self.conditions.len());
+		for expr in &self.conditions {
+			match expr {
+				ConditionExpression::SimpleExpr(simple) => {
+					effective.push(ResolvedConditionExpr::SimpleExpr(simple));
+				}
+				ConditionExpression::Condition(child) => match child.resolve() {
+					ResolvedCondition::Constant(true) => {}
+					resolved => effective.push(ResolvedConditionExpr::Condition(resolved)),
+				},
+			}
+		}
+		effective
 	}
 
 	/// Build into a single Condition.
