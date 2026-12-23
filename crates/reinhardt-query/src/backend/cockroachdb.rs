@@ -73,6 +73,33 @@ impl CockroachDBQueryBuilder {
 		Ok(self.build_analyze(statement))
 	}
 
+	/// Build a GRANT statement after validating it for CockroachDB.
+	pub fn build_grant_checked(
+		&self,
+		statement: &crate::dcl::GrantStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		crate::error::validate_grant_for_backend(statement, "CockroachDB")?;
+		Ok(self.build_grant(statement))
+	}
+
+	/// Build a REVOKE statement after validating it for CockroachDB.
+	pub fn build_revoke_checked(
+		&self,
+		statement: &crate::dcl::RevokeStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		crate::error::validate_revoke_for_backend(statement, "CockroachDB")?;
+		Ok(self.build_revoke(statement))
+	}
+
+	/// Build an ALTER DEFAULT PRIVILEGES statement after validating it for CockroachDB.
+	pub fn build_alter_default_privileges_checked(
+		&self,
+		statement: &crate::dcl::AlterDefaultPrivilegesStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		crate::error::validate_alter_default_privileges_for_backend(statement, "CockroachDB")?;
+		Ok(self.build_alter_default_privileges(statement))
+	}
+
 	/// Build a SELECT statement through the checked query-building API.
 	pub fn build_select_checked(
 		&self,
@@ -136,6 +163,36 @@ impl CockroachDBQueryBuilder {
 	) -> Result<(String, Values), crate::QueryBuildError> {
 		crate::error::validate_alter_table_for_backend(stmt, "CockroachDB")?;
 		Ok(self.build_alter_table(stmt))
+	}
+
+	/// Return [`crate::QueryBuildError::UnsupportedBackendFeature`]: row security
+	/// policies need CockroachDB 25.2, newer than the supported baseline.
+	pub fn build_create_policy_checked(
+		&self,
+		stmt: &crate::query::CreatePolicyStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		crate::error::validate_create_policy_for_backend(stmt, "CockroachDB")?;
+		Ok(self.build_create_policy(stmt))
+	}
+
+	/// Return [`crate::QueryBuildError::UnsupportedBackendFeature`]: row security
+	/// policies need CockroachDB 25.2, newer than the supported baseline.
+	pub fn build_alter_policy_checked(
+		&self,
+		stmt: &crate::query::AlterPolicyStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		crate::error::validate_alter_policy_for_backend(stmt, "CockroachDB")?;
+		Ok(self.build_alter_policy(stmt))
+	}
+
+	/// Return [`crate::QueryBuildError::UnsupportedBackendFeature`]: row security
+	/// policies need CockroachDB 25.2, newer than the supported baseline.
+	pub fn build_drop_policy_checked(
+		&self,
+		stmt: &crate::query::DropPolicyStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		crate::error::validate_drop_policy_for_backend(stmt, "CockroachDB")?;
+		Ok(self.build_drop_policy(stmt))
 	}
 
 	/// Build individually executable ALTER TABLE statements.
@@ -305,6 +362,20 @@ impl QueryBuilder for CockroachDBQueryBuilder {
 		self.postgres.build_create_trigger(stmt)
 	}
 
+	// CockroachDB 25.2 accepts the PostgreSQL row security syntax; the checked
+	// builders reject it because older supported servers do not.
+	fn build_create_policy(&self, stmt: &crate::query::CreatePolicyStatement) -> (String, Values) {
+		self.postgres.build_create_policy(stmt)
+	}
+
+	fn build_alter_policy(&self, stmt: &crate::query::AlterPolicyStatement) -> (String, Values) {
+		self.postgres.build_alter_policy(stmt)
+	}
+
+	fn build_drop_policy(&self, stmt: &crate::query::DropPolicyStatement) -> (String, Values) {
+		self.postgres.build_drop_policy(stmt)
+	}
+
 	fn build_drop_trigger(&self, stmt: &DropTriggerStatement) -> (String, Values) {
 		self.postgres.build_drop_trigger(stmt)
 	}
@@ -441,6 +512,13 @@ impl QueryBuilder for CockroachDBQueryBuilder {
 
 	fn build_revoke(&self, stmt: &RevokeStatement) -> (String, Values) {
 		self.postgres.build_revoke(stmt)
+	}
+
+	fn build_alter_default_privileges(
+		&self,
+		stmt: &crate::dcl::AlterDefaultPrivilegesStatement,
+	) -> (String, Values) {
+		self.postgres.build_alter_default_privileges(stmt)
 	}
 
 	fn build_grant_role(&self, stmt: &GrantRoleStatement) -> (String, Values) {

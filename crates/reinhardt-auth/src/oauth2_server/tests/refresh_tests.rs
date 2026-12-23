@@ -274,6 +274,8 @@ fn legacy_json_without_refresh_fields_still_deserializes() {
 		.unwrap()
 		.remove("refresh_token");
 	let token = StoredToken {
+		client_name: None,
+		metadata_document_client: false,
 		digest: "digest".into(),
 		client_id: "client-a".into(),
 		principal: TokenPrincipal::User("user-a".into()),
@@ -287,6 +289,10 @@ fn legacy_json_without_refresh_fields_still_deserializes() {
 	};
 	let mut token_json = serde_json::to_value(&token).unwrap();
 	token_json.as_object_mut().unwrap().remove("family_id");
+	token_json
+		.as_object_mut()
+		.unwrap()
+		.remove("metadata_document_client");
 
 	// Act
 	let registration: ClientRegistration = serde_json::from_value(registration).unwrap();
@@ -295,6 +301,7 @@ fn legacy_json_without_refresh_fields_still_deserializes() {
 	// Assert
 	assert!(!registration.refresh_token);
 	assert_eq!(token.family_id, None);
+	assert!(!token.metadata_document_client);
 }
 
 #[rstest]
@@ -1027,6 +1034,8 @@ async fn realtime_idle_expiry_invalidates_the_token() {
 
 fn stored_code(digest: &str) -> StoredCode {
 	StoredCode {
+		client_name: None,
+		metadata_document_client: false,
 		digest: digest.into(),
 		client_id: "client-a".into(),
 		redirect_uri: REDIRECT.into(),
@@ -1043,6 +1052,8 @@ fn stored_code(digest: &str) -> StoredCode {
 
 fn access_token(digest: &str, code_digest: &str, family_id: &str) -> StoredToken {
 	StoredToken {
+		client_name: None,
+		metadata_document_client: false,
 		digest: digest.into(),
 		client_id: "client-a".into(),
 		principal: TokenPrincipal::User("user-a".into()),
@@ -1058,6 +1069,8 @@ fn access_token(digest: &str, code_digest: &str, family_id: &str) -> StoredToken
 
 fn family(family_id: &str, code_digest: &str, absolute_expires_at: i64) -> StoredTokenFamily {
 	StoredTokenFamily {
+		client_name: None,
+		metadata_document_client: false,
 		family_id: family_id.into(),
 		client_id: "client-a".into(),
 		user_id: "user-a".into(),

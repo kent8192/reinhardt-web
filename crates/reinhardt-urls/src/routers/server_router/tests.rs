@@ -3957,3 +3957,223 @@ async fn viewset_catchall_custom_action_compiles_and_serves() {
 			.any(|op| op.resolved_path == "/articles/files/{<path:asset>}")
 	);
 }
+
+/// The fields recorded on `http.request` spans.
+#[derive(Clone, Default)]
+struct RequestSpanFields(Arc<Mutex<std::collections::BTreeMap<String, String>>>);
+
+struct SpanFieldVisitor<'a>(&'a mut std::collections::BTreeMap<String, String>);
+
+impl tracing::field::Visit for SpanFieldVisitor<'_> {
+	fn record_str(&mut self, field: &tracing::field::Field, value: &str) {
+		self.0.insert(field.name().to_owned(), value.to_owned());
+	}
+
+	fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
+		self.0.insert(field.name().to_owned(), format!("{value:?}"));
+	}
+}
+
+impl<S> tracing_subscriber::Layer<S> for RequestSpanFields
+where
+	S: tracing::Subscriber + for<'a> tracing_subscriber::registry::LookupSpan<'a>,
+{
+	fn on_new_span(
+		&self,
+		attrs: &tracing::span::Attributes<'_>,
+		_id: &tracing::span::Id,
+		_ctx: tracing_subscriber::layer::Context<'_, S>,
+	) {
+		if attrs.metadata().name() == "http.request" {
+			attrs.record(&mut SpanFieldVisitor(&mut self.0.lock().unwrap()));
+		}
+	}
+
+	fn on_record(
+		&self,
+		id: &tracing::span::Id,
+		values: &tracing::span::Record<'_>,
+		ctx: tracing_subscriber::layer::Context<'_, S>,
+	) {
+		if ctx
+			.span(id)
+			.is_some_and(|span| span.name() == "http.request")
+		{
+			values.record(&mut SpanFieldVisitor(&mut self.0.lock().unwrap()));
+		}
+	}
+}
+
+/// Dispatch `path` through `router` inside a server request span and return
+/// the fields recorded on that span.
+async fn dispatch_in_request_span(
+	router: &ServerRouter,
+	path: &str,
+) -> std::collections::BTreeMap<String, String> {
+	use tracing::Instrument;
+	use tracing_subscriber::layer::SubscriberExt;
+
+	let fields = RequestSpanFields::default();
+	let subscriber = tracing_subscriber::registry().with(fields.clone());
+	let _guard = tracing::subscriber::set_default(subscriber);
+	let entered = reinhardt_http::RequestEntry::default().enter_http(
+		&Method::GET,
+		path,
+		&mut hyper::HeaderMap::new(),
+		None,
+	);
+	let request = Request::builder()
+		.method(Method::GET)
+		.uri(path)
+		.build()
+		.unwrap();
+	entered.attach(&request);
+	let _ = router
+		.dispatch(request)
+		.instrument(entered.span().clone())
+		.await;
+	fields.0.lock().unwrap().clone()
+}
+
+#[rstest]
+#[case::parameterised(
+	ServerRouter::new().handler("/users/{id}/", MethodEchoHandler),
+	"/users/42/",
+	"/users/{id}/"
+)]
+#[case::catch_all(
+	ServerRouter::new().handler("/files/{*rest}", MethodEchoHandler),
+	"/files/a/b.txt",
+	"/files/{*rest}"
+)]
+#[case::prefixed_router(
+	ServerRouter::new().with_prefix("/api").handler("/users/{id}/", MethodEchoHandler),
+	"/api/users/42/",
+	"/api/users/{id}/"
+)]
+#[case::mounted_router(
+	ServerRouter::new().mount("/api/", ServerRouter::new().handler("/users/{id}/", MethodEchoHandler)),
+	"/api/users/42/",
+	"/api/users/{id}/"
+)]
+#[case::nested_route_group(
+	crate::routers::RouteGroup::new()
+		.with_prefix("/api/")
+		.nest(crate::routers::RouteGroup::new().with_prefix("/v1/").view("/users/{id}/", MethodEchoHandler))
+		.build(),
+	"/api/v1/users/42/",
+	"/api/v1/users/{id}/"
+)]
+fn resolved_route_template_includes_every_prefix(
+	#[case] router: ServerRouter,
+	#[case] path: &str,
+	#[case] expected: &str,
+) {
+	// Act
+	let matched = router.resolve(path, &Method::GET);
+
+	// Assert
+	assert_eq!(
+		matched.map(|route_match| route_match.route_template.into_owned()),
+		Some(expected.to_owned())
+	);
+}
+
+#[rstest]
+#[tokio::test]
+async fn matched_route_is_recorded_on_request_span() {
+	// Arrange
+	let router = ServerRouter::new().mount(
+		"/api/",
+		ServerRouter::new().handler("/users/{id}/", MethodEchoHandler),
+	);
+
+	// Act
+	let fields = dispatch_in_request_span(&router, "/api/users/42/").await;
+
+	// Assert
+	assert_eq!(
+		fields.get("http.route").map(String::as_str),
+		Some("/api/users/{id}/")
+	);
+	assert_eq!(
+		fields.get("otel.name").map(String::as_str),
+		Some("GET /api/users/{id}/")
+	);
+}
+
+#[rstest]
+#[tokio::test]
+async fn unmatched_request_leaves_route_unrecorded() {
+	// Arrange
+	let router = ServerRouter::new().handler("/users/{id}/", MethodEchoHandler);
+
+	// Act
+	let fields = dispatch_in_request_span(&router, "/missing/").await;
+
+	// Assert
+	assert_eq!(fields.get("http.route"), None);
+	assert_eq!(fields.get("otel.name").map(String::as_str), Some("GET"));
+}
+
+struct RequestlessOkHandler;
+
+impl reinhardt_http::RequestlessSyncHandler for RequestlessOkHandler {
+	fn handle_requestless_sync(&self) -> Result<Response> {
+		Ok(Response::ok().with_static_body(b"ok"))
+	}
+}
+
+#[rstest]
+#[case::exact_fast_path(
+	ServerRouter::new().handler_requestless_sync("/health", RequestlessOkHandler),
+	"/health",
+	"/health"
+)]
+#[case::mounted_resolved_path(
+	ServerRouter::new().mount(
+		"/api/",
+		ServerRouter::new().handler_requestless_sync("/health", RequestlessOkHandler),
+	),
+	"/api/health",
+	"/api/health"
+)]
+fn try_dispatch_sync_records_route_for_requestless_sync_handlers(
+	#[case] router: ServerRouter,
+	#[case] path: &str,
+	#[case] expected: &str,
+) {
+	use tracing_subscriber::layer::SubscriberExt;
+
+	// Arrange
+	let fields = RequestSpanFields::default();
+	let subscriber = tracing_subscriber::registry().with(fields.clone());
+	let _guard = tracing::subscriber::set_default(subscriber);
+	let entered = reinhardt_http::RequestEntry::default().enter_http(
+		&Method::GET,
+		path,
+		&mut hyper::HeaderMap::new(),
+		None,
+	);
+	let request = Request::builder()
+		.method(Method::GET)
+		.uri(path)
+		.build()
+		.unwrap();
+	entered.attach(&request);
+
+	// Act
+	let response = {
+		let _entered = entered.span().enter();
+		router.try_dispatch_sync(request)
+	};
+
+	// Assert
+	assert!(response.is_some_and(|result| result.is_ok()));
+	let recorded = fields.0.lock().unwrap().clone();
+	assert_eq!(recorded.get("http.route").map(String::as_str), Some(expected));
+	assert_eq!(
+		recorded.get("otel.name").map(String::as_str),
+		Some(format!("GET {expected}").as_str())
+	);
+}

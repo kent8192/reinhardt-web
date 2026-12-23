@@ -1198,6 +1198,12 @@ mod tests {
 	#[cfg(all(feature = "pgvector", feature = "sqlite"))]
 	#[async_trait::async_trait]
 	impl TransactionExecutor for SourcedFailingTransaction {
+		fn event_hooks(
+			&self,
+		) -> Option<std::sync::Arc<dyn crate::backends::events::ConnectionEventHooks>> {
+			None
+		}
+
 		fn supports_pgvector_error_hints(&self) -> bool {
 			true
 		}
@@ -1260,6 +1266,12 @@ mod tests {
 	#[cfg(all(feature = "pgvector", feature = "sqlite"))]
 	#[async_trait::async_trait]
 	impl TransactionExecutor for ContextRecordingTransaction {
+		fn event_hooks(
+			&self,
+		) -> Option<std::sync::Arc<dyn crate::backends::events::ConnectionEventHooks>> {
+			None
+		}
+
 		async fn execute(
 			&mut self,
 			_sql: &str,

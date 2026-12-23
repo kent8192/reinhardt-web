@@ -33,6 +33,7 @@ reinhardt-core = { workspace = true, optional = true }
 reinhardt-http = { workspace = true, optional = true }
 sqlx = { workspace = true, optional = true }
 reinhardt-server = { workspace = true, optional = true }
+tracing-subscriber = { workspace = true, optional = true, features = ["registry", "std", "fmt", "ansi", "env-filter"] }
 reinhardt-middleware = { workspace = true, optional = true }
 reinhardt-auth = { workspace = true, optional = true }
 reinhardt-admin = { workspace = true, optional = true }
@@ -139,7 +140,7 @@ di = ["dep:reinhardt-di"]
 openapi = ["routers", "dep:reinhardt-rest", "dep:reinhardt-http"]
 introspect = ["routers", "dep:serde_yaml"]
 openapi-router = ["dep:reinhardt-openapi", "openapi"]
-server = ["dep:reinhardt-server", "dep:reinhardt-middleware", "dep:reinhardt-core", "routers", "di", "dep:reinhardt-admin", "dep:reqwest"]
+server = ["dep:reinhardt-server", "dep:tracing-subscriber", "dep:reinhardt-middleware", "dep:reinhardt-core", "routers", "di", "dep:reinhardt-admin", "dep:reqwest"]
 autoreload = ["dep:notify", "server"]
 shell = ["dep:evcxr", "dep:unicode-ident", "dep:unicode-properties", "dep:salsa", "dep:salsa-macro-rules", "dep:rustyline", "dep:dirs", "reinhardt-db", "di"]
 reinhardt-db = ["dep:reinhardt-db"]

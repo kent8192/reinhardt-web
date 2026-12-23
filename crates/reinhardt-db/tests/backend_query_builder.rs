@@ -44,6 +44,12 @@ struct MockTransactionExecutor {
 
 #[async_trait]
 impl TransactionExecutor for MockTransactionExecutor {
+	fn event_hooks(
+		&self,
+	) -> Option<std::sync::Arc<dyn reinhardt_db::backends::events::ConnectionEventHooks>> {
+		None
+	}
+
 	fn backend(&self) -> DatabaseType {
 		self.backend
 	}

@@ -208,63 +208,6 @@ proptest! {
 }
 
 // =============================================================================
-// Request ID Properties
-// =============================================================================
-
-proptest! {
-	#![proptest_config(ProptestConfig::with_cases(20))]
-
-	/// Property: Request ID is always unique for each request.
-	#[test]
-	fn prop_request_id_unique(num_requests in 2usize..20) {
-		let rt = tokio::runtime::Runtime::new().unwrap();
-		rt.block_on(async {
-			use reinhardt_middleware::request_id::{RequestIdConfig, RequestIdMiddleware};
-			use std::collections::HashSet;
-
-			let middleware = Arc::new(RequestIdMiddleware::new(RequestIdConfig::default()));
-			let handler = Arc::new(ConfigurableTestHandler::always_success());
-
-			let mut ids = HashSet::new();
-
-			for _ in 0..num_requests {
-				let request = create_test_request("GET", "/");
-				let response = middleware.process(request, handler.clone()).await.unwrap();
-
-				if let Some(id) = response.headers.get("x-request-id") {
-					ids.insert(id.to_str().unwrap().to_string());
-				}
-			}
-
-			// All IDs should be unique
-			assert_eq!(ids.len(), num_requests, "All request IDs should be unique");
-		});
-	}
-
-	/// Property: Request ID has valid UUID format.
-	#[test]
-	fn prop_request_id_valid_format(_iteration in 0usize..10) {
-		let rt = tokio::runtime::Runtime::new().unwrap();
-		rt.block_on(async {
-			use reinhardt_middleware::request_id::{RequestIdConfig, RequestIdMiddleware};
-
-			let middleware = Arc::new(RequestIdMiddleware::new(RequestIdConfig::default()));
-			let handler = Arc::new(ConfigurableTestHandler::always_success());
-
-			let request = create_test_request("GET", "/");
-			let response = middleware.process(request, handler).await.unwrap();
-
-			if let Some(id) = response.headers.get("x-request-id") {
-				let id_str = id.to_str().unwrap();
-				// UUID v4 format: xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx (36 chars)
-				assert_eq!(id_str.len(), 36, "Request ID should be 36 characters");
-				assert_eq!(id_str.chars().filter(|c| *c == '-').count(), 4, "UUID should have 4 dashes");
-			}
-		});
-	}
-}
-
-// =============================================================================
 // Metrics Properties
 // =============================================================================
 

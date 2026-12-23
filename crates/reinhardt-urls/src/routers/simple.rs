@@ -202,6 +202,7 @@ impl super::router::Router for SimpleRouter {
 
 				if expected_id == handler_id {
 					// Add path parameters to request
+					request.record_route(&route.path);
 					request.set_path_params(params);
 					return route.handler().handle(request).await;
 				}

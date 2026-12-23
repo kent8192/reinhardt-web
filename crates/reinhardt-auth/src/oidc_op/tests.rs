@@ -1110,7 +1110,10 @@ async fn postgres_state_is_shared_and_single_use_across_instances() {
 		)
 		.await
 		.unwrap();
-	assert_eq!(applied.applied.len(), 4);
+	assert_eq!(
+		applied.applied.len(),
+		crate::oauth2_server::PostgresOAuthStore::migrations().len() + 1
+	);
 	// The published migration identities remain applied after the SQL representation changes.
 	let repeated = executor
 		.apply_migrations(
@@ -1261,7 +1264,7 @@ async fn production_nodes_complete_one_cross_instance_login() {
 	use crate::oauth2_server::PostgresOAuthStore;
 	use reinhardt_db::backends::DatabaseConnection;
 	use reinhardt_db::migrations::DatabaseMigrationExecutor;
-	use reinhardt_http::TrustedProxies;
+	use reinhardt_http::TrustedUpstreams;
 	use sqlx::PgPool;
 	use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 	use testcontainers::runners::AsyncRunner;
@@ -1362,7 +1365,7 @@ async fn production_nodes_complete_one_cross_instance_login() {
 		.header("X-Forwarded-Proto", "https")
 		.build()
 		.unwrap();
-	forwarded_request.set_trusted_proxies(TrustedProxies::new(vec![proxy]));
+	forwarded_request.set_trusted_upstreams(TrustedUpstreams::new(vec![proxy]));
 	assert_eq!(
 		discovery.handle(forwarded_request).await.unwrap().status,
 		StatusCode::OK

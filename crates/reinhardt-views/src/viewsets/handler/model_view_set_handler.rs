@@ -9,8 +9,9 @@ use super::error::ViewError;
 use reinhardt_auth::{Permission, PermissionContext};
 use reinhardt_db::orm::model::filter_value_from_field;
 use reinhardt_db::orm::{
-	CustomManager, Filter, FilterCondition, FilterOperator, FilterValue, Model, QuerySet,
-	query_types::DbBackend,
+	AtomicTransaction, CustomManager, DatabaseBackend, DatabaseConnection, Filter, FilterCondition,
+	FilterOperator, FilterValue, IsolationLevel, Model, OrmExecutor, QuerySet, Session,
+	SessionError,
 };
 use reinhardt_http::{AuthState, Request, Response};
 use reinhardt_rest::filters::FilterBackend;
@@ -436,6 +437,17 @@ fn map_scope_order_by_name<T: Model>(
 	*field_name = format!("{prefix}{mapped_name}{suffix}");
 }
 
+/// Keeps the classification of a failed flush, such as a unique violation or
+/// a listener veto, so that the response status reflects it.
+fn map_flush_error(error: SessionError) -> ViewError {
+	match error {
+		SessionError::Database { kind, message } => {
+			ViewError::Database(reinhardt_core::exception::DatabaseError::new(kind, message))
+		}
+		error => ViewError::DatabaseError(format!("Failed to flush: {error}")),
+	}
+}
+
 fn map_serializer_error(error: reinhardt_core::serializers::SerializerError) -> ViewError {
 	match error {
 		reinhardt_core::serializers::SerializerError::Database(error) => ViewError::Database(error),
@@ -443,46 +455,75 @@ fn map_serializer_error(error: reinhardt_core::serializers::SerializerError) -> 
 	}
 }
 
-fn execute_mysql_control_statement<'a>(
-	connection: &'a mut sqlx::AnyConnection,
-) -> impl std::future::Future<Output = sqlx::Result<sqlx::any::AnyQueryResult>> + Send + 'a {
-	<&'a mut sqlx::AnyConnection as sqlx::Executor<'a>>::execute(
-		connection,
-		sqlx::raw_sql("SET TRANSACTION ISOLATION LEVEL SERIALIZABLE"),
-	)
+/// Error of a handler mutation transaction: the handler's own failure, or a
+/// failure to begin, commit, or roll back the transaction.
+#[derive(Debug)]
+enum MutationError {
+	View(ViewError),
+	Transaction(reinhardt_core::exception::Error),
 }
 
-async fn begin_mysql_serializable(
-	pool: &sqlx::AnyPool,
-) -> std::result::Result<sqlx::Transaction<'static, sqlx::Any>, sqlx::Error> {
-	let mut connection = pool.acquire().await?;
-	execute_mysql_control_statement(&mut connection).await?;
-	sqlx::Transaction::begin(
-		connection,
-		Some(std::borrow::Cow::Borrowed("START TRANSACTION")),
-	)
-	.await
+impl std::fmt::Display for MutationError {
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		match self {
+			Self::View(error) => error.fmt(f),
+			Self::Transaction(error) => error.fmt(f),
+		}
+	}
 }
 
-async fn begin_mutation_transaction<T: Model>(
-	pool: &sqlx::AnyPool,
-	backend: DbBackend,
+impl std::error::Error for MutationError {}
+
+impl From<ViewError> for MutationError {
+	fn from(error: ViewError) -> Self {
+		Self::View(error)
+	}
+}
+
+impl From<reinhardt_core::exception::Error> for MutationError {
+	fn from(error: reinhardt_core::exception::Error) -> Self {
+		Self::Transaction(error)
+	}
+}
+
+impl From<MutationError> for ViewError {
+	fn from(error: MutationError) -> Self {
+		match error {
+			MutationError::View(error) => error,
+			MutationError::Transaction(reinhardt_core::exception::Error::Database(error)) => {
+				ViewError::Database(error)
+			}
+			MutationError::Transaction(error) => {
+				ViewError::DatabaseError(format!("Transaction failed: {error}"))
+			}
+		}
+	}
+}
+
+/// Runs `mutation` in one transaction on `connection`.
+///
+/// A serializable transaction is used when the authorization predicate
+/// includes a subquery, because row locks cannot protect missing rows or
+/// predicate gaps from concurrent inserts. On SQLite it is `BEGIN EXCLUSIVE`.
+async fn run_mutation_transaction<T, R, F>(
+	connection: &DatabaseConnection,
 	queryset: &QuerySet<T>,
-) -> std::result::Result<sqlx::Transaction<'static, sqlx::Any>, sqlx::Error> {
-	if !queryset.requires_serializable_transaction() {
-		return pool.begin().await;
-	}
-
-	if backend == DbBackend::Mysql {
-		return begin_mysql_serializable(pool).await;
-	}
-
-	let statement = match backend {
-		DbBackend::Postgres => "BEGIN ISOLATION LEVEL SERIALIZABLE",
-		DbBackend::Mysql => unreachable!("MySQL transactions use separate control statements"),
-		DbBackend::Sqlite => "BEGIN EXCLUSIVE",
+	mutation: F,
+) -> std::result::Result<R, ViewError>
+where
+	T: Model,
+	F: for<'txn> std::ops::AsyncFnOnce(
+			&'txn mut AtomicTransaction,
+		) -> std::result::Result<R, MutationError>,
+{
+	let result = if queryset.requires_serializable_transaction() {
+		connection
+			.atomic_with_isolation(IsolationLevel::Serializable, mutation)
+			.await
+	} else {
+		connection.atomic(mutation).await
 	};
-	pool.begin_with(statement).await
+	result.map_err(ViewError::from)
 }
 
 fn parse_length_prefixed_composite_parts<'a>(
@@ -615,7 +656,7 @@ fn primary_key_filter_for_model<T: Model>(
 				.unwrap_or_else(|| field_name.clone());
 			Ok(Filter::new(column, FilterOperator::Eq, filter_value))
 		})
-		.collect::<std::result::Result<Vec<_>, _>>()?;
+		.collect::<std::result::Result<Vec<_>, ViewError>>()?;
 
 	Ok(FilterCondition::and(
 		filters.into_iter().map(FilterCondition::from).collect(),
@@ -726,7 +767,7 @@ fn assigned_primary_key_filter<T: Model>(item: &T) -> Option<FilterCondition> {
 /// through request extensions. Reinhardt does not impose a tenant model.
 ///
 /// Providers apply to list, retrieve, update, and destroy. Create deliberately
-/// bypasses the provider, and registering one without a database pool fails
+/// bypasses the provider, and registering one without a database connection fails
 /// closed instead of falling back to static in-memory data.
 pub trait QuerySetProvider<M>: Send + Sync
 where
@@ -789,10 +830,8 @@ where
 	filter_backends: Vec<Arc<dyn FilterBackend>>,
 	queryset_provider: Option<Arc<dyn QuerySetProvider<T>>>,
 	pagination_class: Option<reinhardt_core::pagination::PaginatorImpl>,
-	pool: Option<Arc<sqlx::AnyPool>>,
+	connection: Option<DatabaseConnection>,
 	lookup_field: Option<String>,
-	/// Database backend type (default: PostgreSQL)
-	db_backend: DbBackend,
 	_phantom: PhantomData<T>,
 }
 
@@ -841,9 +880,8 @@ where
 			filter_backends: Vec::new(),
 			queryset_provider: None,
 			pagination_class: None,
-			pool: None,
+			connection: None,
 			lookup_field: None,
-			db_backend: DbBackend::Postgres, // Default to PostgreSQL
 			_phantom: PhantomData,
 		}
 	}
@@ -899,7 +937,7 @@ where
 	/// Set a request-scoped database queryset provider.
 	///
 	/// The provider is used for list, retrieve, update, and destroy actions.
-	/// Create deliberately does not invoke it. A database pool must be
+	/// Create deliberately does not invoke it. A database connection must be
 	/// configured when a provider is registered; otherwise requests fail closed.
 	/// The provider receives `Model::objects().all()` and must transform that
 	/// queryset rather than replacing its manager predicates.
@@ -956,7 +994,11 @@ where
 		self
 	}
 
-	/// Set the database connection pool for this handler
+	/// Set the database connection this handler reads and writes through.
+	///
+	/// The backend is taken from the connection. Update and destroy recheck
+	/// and write their row in one transaction on it, which the connection's
+	/// transaction listeners see.
 	///
 	/// # Examples
 	///
@@ -964,8 +1006,7 @@ where
 	/// # use reinhardt_views::viewsets::ModelViewSetHandler;
 	/// # use reinhardt_db::orm::Model;
 	/// # use serde::{Serialize, Deserialize};
-	/// # use sqlx::AnyPool;
-	/// # use std::sync::Arc;
+	/// use reinhardt_db::orm::manager::get_connection;
 	/// #
 	/// # #[derive(Debug, Clone, Serialize, Deserialize)]
 	/// # struct User {
@@ -990,53 +1031,14 @@ where
 	/// #     fn new_fields() -> Self::Fields { UserFields }
 	/// # }
 	/// # async fn example() -> Result<(), Box<dyn std::error::Error>> {
-	/// let pool = Arc::new(AnyPool::connect("postgres://localhost/mydb").await?);
+	/// let connection = get_connection().await?;
 	/// let handler = ModelViewSetHandler::<User>::new()
-	///     .with_pool(pool);
+	///     .with_connection(connection);
 	/// # Ok(())
 	/// # }
 	/// ```
-	pub fn with_pool(mut self, pool: Arc<sqlx::AnyPool>) -> Self {
-		self.pool = Some(pool);
-		self
-	}
-
-	/// Set the database backend type for this handler
-	///
-	/// # Examples
-	///
-	/// ```
-	/// # use reinhardt_views::viewsets::ModelViewSetHandler;
-	/// # use reinhardt_db::orm::{Model, query_types::DbBackend};
-	/// # use serde::{Serialize, Deserialize};
-	/// #
-	/// # #[derive(Debug, Clone, Serialize, Deserialize)]
-	/// # struct User {
-	/// #     id: Option<i64>,
-	/// #     username: String,
-	/// # }
-	/// #
-	/// # #[derive(Clone)]
-	/// # struct UserFields;
-	/// #
-	/// # impl reinhardt_db::orm::FieldSelector for UserFields {
-	/// #     fn with_alias(self, _alias: &str) -> Self { self }
-	/// # }
-	/// #
-	/// # impl Model for User {
-	/// #     type PrimaryKey = i64;
-	/// #     type Fields = UserFields;
-	/// #     type Objects = reinhardt_db::orm::Manager<Self>;
-	/// #     fn table_name() -> &'static str { "users" }
-	/// #     fn primary_key(&self) -> Option<Self::PrimaryKey> { self.id }
-	/// #     fn set_primary_key(&mut self, value: Self::PrimaryKey) { self.id = Some(value); }
-	/// #     fn new_fields() -> Self::Fields { UserFields }
-	/// # }
-	/// let handler = ModelViewSetHandler::<User>::new()
-	///     .with_db_backend(DbBackend::Sqlite);
-	/// ```
-	pub fn with_db_backend(mut self, db_backend: DbBackend) -> Self {
-		self.db_backend = db_backend;
+	pub fn with_connection(mut self, connection: DatabaseConnection) -> Self {
+		self.connection = Some(connection);
 		self
 	}
 
@@ -1101,13 +1103,19 @@ where
 		self.queryset.as_deref().unwrap_or(&[])
 	}
 
-	fn ensure_provider_pool(&self) -> std::result::Result<(), ViewError> {
-		if self.queryset_provider.is_some() && self.pool.is_none() {
+	fn ensure_provider_connection(&self) -> std::result::Result<(), ViewError> {
+		if self.queryset_provider.is_some() && self.connection.is_none() {
 			return Err(ViewError::Internal(
-				"with_queryset_provider requires a database pool".to_owned(),
+				"with_queryset_provider requires a database connection".to_owned(),
 			));
 		}
 		Ok(())
+	}
+
+	fn database_connection(&self) -> std::result::Result<&DatabaseConnection, ViewError> {
+		self.connection.as_ref().ok_or_else(|| {
+			ViewError::Internal("database queryset requires a database connection".to_owned())
+		})
 	}
 
 	fn scoped_queryset(&self, request: &Request) -> std::result::Result<QuerySet<T>, ViewError> {
@@ -1123,13 +1131,8 @@ where
 	}
 
 	fn database_queryset(&self, request: &Request) -> std::result::Result<QuerySet<T>, ViewError> {
-		self.ensure_provider_pool()?;
-		if self.pool.is_none() {
-			return Err(ViewError::Internal(
-				"database queryset requires a database pool".to_owned(),
-			));
-		}
-
+		self.ensure_provider_connection()?;
+		self.database_connection()?;
 		self.scoped_queryset(request)
 	}
 
@@ -1162,12 +1165,7 @@ where
 			.database_detail_queryset(request)?
 			.filter(self.lookup_filter(pk)?)
 			.limit(1);
-		let pool = self.pool.as_ref().ok_or_else(|| {
-			ViewError::Internal("database queryset requires a database pool".to_owned())
-		})?;
-		let session = reinhardt_db::prelude::Session::new(pool.clone(), self.db_backend)
-			.await
-			.map_err(|error| ViewError::DatabaseError(error.to_string()))?;
+		let session = Session::new(*self.database_connection()?);
 		session
 			.list(&queryset)
 			.await
@@ -1175,6 +1173,32 @@ where
 			.into_iter()
 			.next()
 			.ok_or_else(|| ViewError::NotFound(format!("Object with lookup={pk} not found")))
+	}
+
+	/// Reads the row a mutation targets inside its transaction, locking it on
+	/// backends with row locks, and fails with `NotFound` when the request can
+	/// no longer see it.
+	async fn recheck_mutation_target(
+		&self,
+		session: &Session,
+		mutation_queryset: &QuerySet<T>,
+		transaction: &mut AtomicTransaction,
+		pk: &serde_json::Value,
+	) -> std::result::Result<T, ViewError> {
+		let rechecked_items = if transaction.backend() == DatabaseBackend::Sqlite {
+			session
+				.list_with_connection(mutation_queryset, transaction)
+				.await
+		} else {
+			session
+				.list_with_connection_for_update(mutation_queryset, transaction)
+				.await
+		};
+		rechecked_items
+			.map_err(|e| ViewError::DatabaseError(format!("Failed to recheck object: {}", e)))?
+			.into_iter()
+			.next()
+			.ok_or_else(|| ViewError::NotFound(format!("Object with pk={} not found", pk)))
 	}
 
 	fn ensure_scope_values_unchanged(
@@ -1427,16 +1451,14 @@ where
 	/// ```
 	pub async fn list(&self, request: &Request) -> std::result::Result<Response, ViewError> {
 		self.check_permissions(request).await?;
-		self.ensure_provider_pool()?;
+		self.ensure_provider_connection()?;
 
 		let serializer = self.get_serializer();
 
-		// Get items from the request-scoped database queryset when a pool is set.
-		let items: Vec<T> = if let Some(pool) = &self.pool {
+		// Get items from the request-scoped database queryset when a connection is set.
+		let items: Vec<T> = if let Some(connection) = &self.connection {
 			let queryset = self.database_queryset(request)?;
-			let session = reinhardt_db::prelude::Session::new(pool.clone(), self.db_backend)
-				.await
-				.map_err(|error| ViewError::DatabaseError(error.to_string()))?;
+			let session = Session::new(*connection);
 
 			session
 				.list(&queryset)
@@ -1516,12 +1538,12 @@ where
 		pk: serde_json::Value,
 	) -> std::result::Result<Response, ViewError> {
 		self.check_permissions(request).await?;
-		self.ensure_provider_pool()?;
+		self.ensure_provider_connection()?;
 
 		let serializer = self.get_serializer();
 
 		// Apply the typed primary-key predicate to the manager/provider queryset.
-		let item: T = if self.pool.is_some() {
+		let item: T = if self.connection.is_some() {
 			self.database_object(request, &pk).await?
 		} else {
 			// Use in-memory queryset
@@ -1590,7 +1612,7 @@ where
 		self.check_permissions(request).await?;
 		// Provider registration is a database configuration contract, but create
 		// intentionally never invokes the provider or manager queryset.
-		self.ensure_provider_pool()?;
+		self.ensure_provider_connection()?;
 
 		let serializer = self.get_serializer();
 
@@ -1603,26 +1625,15 @@ where
 			.deserialize(&body_str)
 			.map_err(map_serializer_error)?;
 
-		// Save to database if pool is available
-		if let Some(pool) = &self.pool {
-			// Create a new session for this request
-			let mut session = reinhardt_db::prelude::Session::new(pool.clone(), self.db_backend)
-				.await
-				.map_err(|e| {
-					ViewError::DatabaseError(format!("Failed to create session: {}", e))
-				})?;
-
-			// Add object to session
+		// Save to the database if a connection is available
+		if let Some(connection) = &self.connection {
+			let mut session = Session::new(*connection);
 			session
 				.add_new(item.clone())
 				.await
 				.map_err(|e| ViewError::DatabaseError(format!("Failed to add object: {}", e)))?;
-
 			// Flush changes to database (generates and executes INSERT)
-			session
-				.flush()
-				.await
-				.map_err(|e| ViewError::DatabaseError(format!("Failed to flush: {}", e)))?;
+			session.flush().await.map_err(map_flush_error)?;
 
 			// Get the generated ID from the session
 			let generated_id = session.get_generated_ids().first().map(|(_, id)| *id);
@@ -1636,17 +1647,10 @@ where
 				assigned_primary_key_filter(&item)
 			};
 			if let Some(refresh_filter) = refresh_filter {
-				let fetch_session =
-					reinhardt_db::prelude::Session::new(pool.clone(), self.db_backend)
-						.await
-						.map_err(|e| {
-							ViewError::DatabaseError(format!("Failed to create session: {}", e))
-						})?;
-
 				// Refresh through a PK-only queryset so create remains independent of
 				// request-scoped providers and custom manager predicates.
 				let queryset = QuerySet::<T>::new().filter(refresh_filter).limit(1);
-				let created_item = fetch_session
+				let created_item = Session::new(*connection)
 					.list(&queryset)
 					.await
 					.map_err(|error| {
@@ -1669,7 +1673,7 @@ where
 			}
 		}
 
-		// Fallback: return the original item if no database pool
+		// Fallback: return the original item if no database connection
 		let response_body = serializer.serialize(&item).map_err(map_serializer_error)?;
 
 		Ok(Response::created().with_body(response_body))
@@ -1731,12 +1735,12 @@ where
 		pk: serde_json::Value,
 	) -> std::result::Result<Response, ViewError> {
 		self.check_permissions(request).await?;
-		self.ensure_provider_pool()?;
+		self.ensure_provider_connection()?;
 
 		let serializer = self.get_serializer();
 
 		// Get existing object from database
-		let existing_obj: T = if self.pool.is_some() {
+		let existing_obj: T = if self.connection.is_some() {
 			self.database_object(request, &pk).await?
 		} else {
 			// Fall back to queryset for non-database mode
@@ -1755,70 +1759,43 @@ where
 		let patch_data: serde_json::Value = serde_json::from_str(&body_str)
 			.map_err(|e| ViewError::Serialization(format!("Invalid JSON: {}", e)))?;
 
-		// Update database if pool is available
-		if let Some(pool) = &self.pool {
-			let pool = Arc::clone(pool);
-			// Create a new session for this request
-			let mut session = reinhardt_db::prelude::Session::new(pool.clone(), self.db_backend)
-				.await
-				.map_err(|e| {
-					ViewError::DatabaseError(format!("Failed to create session: {}", e))
-				})?;
-
+		// Update the database if a connection is available
+		if let Some(connection) = &self.connection {
+			let mut session = Session::new(*connection);
 			let mutation_queryset = self
 				.database_detail_queryset(request)?
 				.filter(self.lookup_filter(&pk)?)
 				.limit(1)
 				.without_distinct();
-			// Recheck and mutate through one dedicated transaction connection. A
-			// serializable transaction is required when the authorization predicate
-			// includes a subquery, because row locks cannot protect missing rows or
-			// predicate gaps from concurrent inserts.
-			let mut transaction =
-				begin_mutation_transaction(pool.as_ref(), self.db_backend, &mutation_queryset)
-					.await
-					.map_err(|e| {
-						ViewError::DatabaseError(format!("Failed to begin transaction: {}", e))
+			// Recheck and mutate through one transaction so the authorization
+			// predicate still holds for the row that is written.
+			let response_body =
+				run_mutation_transaction(connection, &mutation_queryset, async |transaction| {
+					let locked_item = self
+						.recheck_mutation_target(&session, &mutation_queryset, transaction, &pk)
+						.await?;
+
+					// Build the PATCH state from the row protected by the transaction lock.
+					let updated_item =
+						self.apply_patch_to_item(serializer.as_ref(), &locked_item, &patch_data)?;
+					self.ensure_scope_fields_unchanged(request, &locked_item, &updated_item)?;
+					let response_body = serializer
+						.serialize(&updated_item)
+						.map_err(map_serializer_error)?;
+
+					// Add updated object to session (marks as dirty for UPDATE)
+					session.add(updated_item).await.map_err(|e| {
+						ViewError::DatabaseError(format!("Failed to add object: {}", e))
 					})?;
-			let rechecked_items = if self.db_backend == DbBackend::Sqlite {
-				session
-					.list_with_connection(&mutation_queryset, &mut transaction)
-					.await
-			} else {
-				session
-					.list_with_connection_for_update(&mutation_queryset, &mut transaction)
-					.await
-			};
-			let locked_item = rechecked_items
-				.map_err(|e| ViewError::DatabaseError(format!("Failed to recheck object: {}", e)))?
-				.into_iter()
-				.next()
-				.ok_or_else(|| ViewError::NotFound(format!("Object with pk={} not found", pk)))?;
 
-			// Build the PATCH state from the row protected by the transaction lock.
-			let updated_item =
-				self.apply_patch_to_item(serializer.as_ref(), &locked_item, &patch_data)?;
-			self.ensure_scope_fields_unchanged(request, &locked_item, &updated_item)?;
-			let response_body = serializer
-				.serialize(&updated_item)
-				.map_err(map_serializer_error)?;
-
-			// Add updated object to session (marks as dirty for UPDATE)
-			session
-				.add(updated_item.clone())
-				.await
-				.map_err(|e| ViewError::DatabaseError(format!("Failed to add object: {}", e)))?;
-
-			// Flush changes to database (generates and executes UPDATE)
-			session
-				.flush_with_connection(&mut transaction)
-				.await
-				.map_err(|e| ViewError::DatabaseError(format!("Failed to flush: {}", e)))?;
-
-			transaction
-				.commit()
-				.await
-				.map_err(|e| ViewError::DatabaseError(format!("Failed to commit: {}", e)))?;
+					// Flush changes to database (generates and executes UPDATE)
+					session
+						.flush_with_connection(transaction)
+						.await
+						.map_err(map_flush_error)?;
+					Ok(response_body)
+				})
+				.await?;
 
 			return Ok(Response::ok().with_body(response_body));
 		}
@@ -1890,61 +1867,36 @@ where
 	) -> std::result::Result<Response, ViewError> {
 		self.check_permissions(request).await?;
 
-		if self.pool.is_none() {
+		if self.connection.is_none() {
 			self.retrieve(request, pk.clone()).await?;
 		}
 
-		// Delete from database if pool is available
-		if let Some(pool) = &self.pool {
-			let pool = Arc::clone(pool);
-			// Create a new session for this request
-			let mut session = reinhardt_db::prelude::Session::new(pool.clone(), self.db_backend)
-				.await
-				.map_err(|e| {
-					ViewError::DatabaseError(format!("Failed to create session: {}", e))
-				})?;
-
+		// Delete from the database if a connection is available
+		if let Some(connection) = &self.connection {
+			let mut session = Session::new(*connection);
 			let mutation_queryset = self
 				.database_detail_queryset(request)?
 				.filter(self.lookup_filter(&pk)?)
 				.limit(1)
 				.without_distinct();
-			let mut transaction =
-				begin_mutation_transaction(pool.as_ref(), self.db_backend, &mutation_queryset)
-					.await
-					.map_err(|e| {
-						ViewError::DatabaseError(format!("Failed to begin transaction: {}", e))
-					})?;
-			let rechecked_items = if self.db_backend == DbBackend::Sqlite {
+			run_mutation_transaction(connection, &mutation_queryset, async |transaction| {
+				let item = self
+					.recheck_mutation_target(&session, &mutation_queryset, transaction, &pk)
+					.await?;
+
+				// Mark object for deletion
+				session.delete(item).await.map_err(|e| {
+					ViewError::DatabaseError(format!("Failed to mark object for deletion: {}", e))
+				})?;
+
+				// Flush changes to database (generates and executes DELETE)
 				session
-					.list_with_connection(&mutation_queryset, &mut transaction)
+					.flush_with_connection(transaction)
 					.await
-			} else {
-				session
-					.list_with_connection_for_update(&mutation_queryset, &mut transaction)
-					.await
-			};
-			let item = rechecked_items
-				.map_err(|e| ViewError::DatabaseError(format!("Failed to recheck object: {}", e)))?
-				.into_iter()
-				.next()
-				.ok_or_else(|| ViewError::NotFound(format!("Object with pk={} not found", pk)))?;
-
-			// Mark object for deletion
-			session.delete(item).await.map_err(|e| {
-				ViewError::DatabaseError(format!("Failed to mark object for deletion: {}", e))
-			})?;
-
-			// Flush changes to database (generates and executes DELETE)
-			session
-				.flush_with_connection(&mut transaction)
-				.await
-				.map_err(|e| ViewError::DatabaseError(format!("Failed to flush: {}", e)))?;
-
-			transaction
-				.commit()
-				.await
-				.map_err(|e| ViewError::DatabaseError(format!("Failed to commit: {}", e)))?;
+					.map_err(map_flush_error)?;
+				Ok(())
+			})
+			.await?;
 		}
 
 		Ok(Response::no_content())
@@ -2396,7 +2348,7 @@ mod tests {
 
 	#[rstest]
 	#[tokio::test]
-	async fn test_queryset_provider_fails_closed_without_pool() {
+	async fn test_queryset_provider_fails_closed_without_connection() {
 		// Arrange
 		let calls = Arc::new(AtomicUsize::new(0));
 		let handler = build_model_handler(Vec::new()).with_queryset_provider(CountingProvider {

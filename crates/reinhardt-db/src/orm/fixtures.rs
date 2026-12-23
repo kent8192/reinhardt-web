@@ -3,6 +3,10 @@
 //! The fixture runtime is type-erased at the registry boundary, while each
 //! registered model still loads through its generated `Model` implementation
 //! and canonical fixture-field validation.
+//!
+//! Loading restores stored rows and many-to-many links as they were dumped. It
+//! writes them directly, without the model's manager, so it sends no write
+//! events and no relation change events.
 
 use super::connection::{DatabaseBackend, OrmExecutor, QueryValue};
 use super::manager::get_connection;
@@ -434,6 +438,9 @@ pub async fn dump_fixture_records(
 }
 
 /// Load fixture records in a single transaction.
+///
+/// The records are written directly and send no write events or relation
+/// change events; the transaction itself still sends transaction events.
 pub async fn load_fixture_records(records: &[FixtureRecord]) -> FixtureResult<usize> {
 	let ordered_records = order_records_by_dependencies(records)?;
 	let conn = get_connection().await?;

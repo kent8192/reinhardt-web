@@ -522,7 +522,7 @@ impl ServerRouter {
 	///
 	/// ```rust,no_run
 	/// use reinhardt_urls::routers::ServerRouter;
-	/// use reinhardt_middleware::LoggingMiddleware;
+	/// use reinhardt_middleware::CommonMiddleware;
 	/// # use hyper::Method;
 	/// # use reinhardt_core::endpoint::EndpointInfo;
 	/// # use reinhardt_http::{Handler, Request, Response, Result};
@@ -539,7 +539,7 @@ impl ServerRouter {
 	/// # }
 	/// let router = ServerRouter::new()
 	///     .endpoint(|| Health)
-	///     .with_route_middleware(LoggingMiddleware::new());
+	///     .with_route_middleware(CommonMiddleware::new());
 	/// ```
 	pub fn with_route_middleware<M: Middleware + 'static>(mut self, middleware: M) -> Self {
 		self.invalidate_compiled_routes();

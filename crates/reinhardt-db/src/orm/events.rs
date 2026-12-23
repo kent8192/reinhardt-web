@@ -1,910 +1,1145 @@
-use async_trait::async_trait;
-use dashmap::DashMap;
-use serde_json::Value as JsonValue;
-use std::cell::RefCell;
+//! ORM event listeners.
+//!
+//! Each registered [`DatabaseConnection`](crate::orm::connection::DatabaseConnection)
+//! carries one [`OrmEventRegistry`]. Listeners registered there receive four
+//! kinds of events, all dispatched through the connection rather than through
+//! thread-local or task-local state:
+//!
+//! - **Write events** ([`WriteEventListener`]): before and after the ORM
+//!   inserts, updates, or deletes one model instance (a *single-instance
+//!   write*): `Model::save*` / `delete*`, `Manager::create` / `update` /
+//!   `delete` and their `*_with_conn` / `*_with_executor` forms,
+//!   `QuerySet::create`, `get_or_create` / `update_or_create`, and each
+//!   instance a `Session` flush writes. *Set writes* (`bulk_create`,
+//!   `bulk_update`, `QuerySet::update_fields`, and query-based delete) never
+//!   emit write events.
+//! - **Relation change events** ([`RelationChangeListener`]): before and after
+//!   many-to-many links are added, removed, or cleared.
+//! - **Transaction events** ([`TransactionEventListener`]): the lifecycle of
+//!   transactions the application opens through `atomic*` or the backend
+//!   `begin*` methods.
+//! - **Flush events** ([`FlushEventListener`]): before and after a `Session`
+//!   flush.
+//!
+//! # Contract
+//!
+//! - Listeners run in registration order. The first listener that returns an
+//!   error stops the rest.
+//! - An error from a before event is a *veto*: the write, link change, or
+//!   commit does not happen, and the call fails with
+//!   [`DatabaseErrorKind::Vetoed`]
+//!   carrying the listener's error as its source.
+//! - An after event means the row or link was actually written. Deleting a
+//!   missing primary key, an upsert that loses its insert race, and an insert
+//!   whose stored row cannot be read back emit no after event.
+//! - Write-event and relation-change listeners receive the executor of the
+//!   write. When a table has such listeners, the write and the listeners' work
+//!   form a *write unit*: they take effect or are undone together, in a
+//!   transaction the ORM opens when the caller has none and in a savepoint
+//!   inside the caller's transaction otherwise.
+//! - A listener's own write through the executor it receives is itself a
+//!   single-instance write, so listeners cascade. A cascade nested more than
+//!   [`MAX_CASCADE_DEPTH`] levels deep fails.
+//! - `after_commit` and `after_rollback` failures are logged; the remaining
+//!   listeners still run and the caller receives the transaction's real
+//!   outcome.
+//!
+//! # Examples
+//!
+//! ```no_run
+//! use reinhardt_db::orm::events::{WriteEventContext, WriteEventListener};
+//! use reinhardt_db::orm::{DatabaseConnection, Model};
+//! use serde_json::Value as JsonValue;
+//!
+//! struct AuditInserts;
+//!
+//! #[async_trait::async_trait]
+//! impl WriteEventListener for AuditInserts {
+//!     async fn after_insert(
+//!         &self,
+//!         context: &mut WriteEventContext<'_>,
+//!         stored: &JsonValue,
+//!     ) -> reinhardt_core::exception::Result<()> {
+//!         let executor = context.executor();
+//!         // Write the audit row through `executor` so it commits or rolls
+//!         // back together with the insert.
+//!         let _ = (executor, stored);
+//!         Ok(())
+//!     }
+//! }
+//!
+//! # fn register<M: Model>(connection: DatabaseConnection) -> reinhardt_core::exception::Result<()> {
+//! connection.event_registry()?.register_write_listener::<M>(AuditInserts);
+//! # Ok(())
+//! # }
+//! ```
+
+use std::any::Any;
+use std::collections::HashMap;
+use std::fmt;
 use std::sync::Arc;
 
-/// Event hook result - continue or stop propagation
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum EventResult {
-	/// Continue processing other hooks
-	Continue,
-	/// Stop processing hooks (veto operation)
-	Veto,
+use async_trait::async_trait;
+use parking_lot::RwLock;
+use reinhardt_core::exception::{DatabaseError, DatabaseErrorKind, Error, Result};
+use serde_json::Value as JsonValue;
+
+use super::Model;
+use super::connection::{OrmExecutor, TransactionExecutor};
+use super::relationship::RelationshipType;
+use super::write_unit::{TransactionExecutorOrm, finish_write_unit};
+use crate::backends::events::ConnectionEventHooks;
+pub use crate::backends::events::TransactionId;
+use crate::backends::transaction_escape::{AtomicScopeDatabase, within_atomic_scope};
+
+/// Identifies one write or one link change.
+///
+/// The before and after events of the same write share it, so a listener can
+/// relate them. It identifies the write, not the row.
+pub type WriteId = uuid::Uuid;
+
+/// Identifies one session flush.
+pub type FlushId = uuid::Uuid;
+
+/// How many write units a listener cascade may nest before it fails.
+pub const MAX_CASCADE_DEPTH: usize = 16;
+
+/// Context of one write event.
+pub struct WriteEventContext<'a> {
+	table: &'a str,
+	primary_key: Option<&'a JsonValue>,
+	write_id: WriteId,
+	executor: &'a mut (dyn OrmExecutor + 'a),
 }
 
-/// Mapper lifecycle events (SQLAlchemy MapperEvents)
-#[async_trait]
-pub trait MapperEvents: Send + Sync {
-	/// Called before an INSERT is emitted for an instance
-	async fn before_insert(&self, _instance_id: &str, _values: &JsonValue) -> EventResult {
-		EventResult::Continue
+impl<'a> WriteEventContext<'a> {
+	/// Returns the table of the model being written.
+	pub fn table(&self) -> &str {
+		self.table
 	}
 
-	/// Called after an INSERT is emitted for an instance
-	async fn after_insert(&self, _instance_id: &str) -> EventResult {
-		EventResult::Continue
-	}
-
-	/// Called before an UPDATE is emitted for an instance
-	async fn before_update(&self, _instance_id: &str, _values: &JsonValue) -> EventResult {
-		EventResult::Continue
-	}
-
-	/// Called after an UPDATE is emitted for an instance
-	async fn after_update(&self, _instance_id: &str) -> EventResult {
-		EventResult::Continue
-	}
-
-	/// Called before a DELETE is emitted for an instance
-	async fn before_delete(&self, _instance_id: &str) -> EventResult {
-		EventResult::Continue
-	}
-
-	/// Called after a DELETE is emitted for an instance
-	async fn after_delete(&self, _instance_id: &str) -> EventResult {
-		EventResult::Continue
-	}
-
-	/// Called when an object is loaded from the database
-	async fn load(&self, _instance_id: &str, _data: &JsonValue) -> EventResult {
-		EventResult::Continue
-	}
-
-	/// Called when an object is refreshed from the database
-	async fn refresh(&self, _instance_id: &str) -> EventResult {
-		EventResult::Continue
-	}
-
-	/// Called when an object's attributes are expired
-	async fn expire(&self, _instance_id: &str, _attribute_names: &[String]) -> EventResult {
-		EventResult::Continue
-	}
-}
-
-/// Session lifecycle events (SQLAlchemy SessionEvents)
-#[async_trait]
-pub trait SessionEvents: Send + Sync {
-	/// Called before the flush process starts
-	async fn before_flush(&self, _session_id: &str, _instances: &[String]) -> EventResult {
-		EventResult::Continue
-	}
-
-	/// Called after the flush process completes
-	async fn after_flush(&self, _session_id: &str) -> EventResult {
-		EventResult::Continue
-	}
-
-	/// Called after session.flush() is called, but before commit is called
-	async fn after_flush_postexec(&self, _session_id: &str) -> EventResult {
-		EventResult::Continue
-	}
-
-	/// Called before a transaction is committed
-	async fn before_commit(&self, _session_id: &str) -> EventResult {
-		EventResult::Continue
-	}
-
-	/// Called after a transaction is committed
-	async fn after_commit(&self, _session_id: &str) -> EventResult {
-		EventResult::Continue
-	}
-
-	/// Called after a transaction is rolled back
-	async fn after_rollback(&self, _session_id: &str) -> EventResult {
-		EventResult::Continue
-	}
-
-	/// Called before a transaction begins
-	async fn after_begin(&self, _session_id: &str) -> EventResult {
-		EventResult::Continue
-	}
-
-	/// Called when session is soft-closed
-	async fn after_soft_rollback(&self, _session_id: &str) -> EventResult {
-		EventResult::Continue
-	}
-
-	/// Called before bulk insert
-	async fn before_bulk_insert(&self, _values: &[JsonValue]) -> EventResult {
-		EventResult::Continue
-	}
-
-	/// Called after bulk insert
-	async fn after_bulk_insert(&self, _count: usize) -> EventResult {
-		EventResult::Continue
-	}
-
-	/// Called before bulk update
-	async fn before_bulk_update(&self, _filter: &JsonValue, _values: &JsonValue) -> EventResult {
-		EventResult::Continue
-	}
-
-	/// Called after bulk update
-	async fn after_bulk_update(&self, _count: usize) -> EventResult {
-		EventResult::Continue
-	}
-
-	/// Called before bulk delete
-	async fn before_bulk_delete(&self, _filter: &JsonValue) -> EventResult {
-		EventResult::Continue
-	}
-
-	/// Called after bulk delete
-	async fn after_bulk_delete(&self, _count: usize) -> EventResult {
-		EventResult::Continue
-	}
-}
-
-/// Attribute-level events (SQLAlchemy AttributeEvents)
-#[async_trait]
-pub trait AttributeEvents: Send + Sync {
-	/// Called when an attribute value is set
-	async fn set(
-		&self,
-		_instance_id: &str,
-		_attribute: &str,
-		_value: &JsonValue,
-		_old_value: Option<&JsonValue>,
-	) -> EventResult {
-		EventResult::Continue
-	}
-
-	/// Called when an item is appended to a collection attribute
-	async fn append(
-		&self,
-		_instance_id: &str,
-		_attribute: &str,
-		_value: &JsonValue,
-	) -> EventResult {
-		EventResult::Continue
-	}
-
-	/// Called when an item is removed from a collection attribute
-	async fn remove(
-		&self,
-		_instance_id: &str,
-		_attribute: &str,
-		_value: &JsonValue,
-	) -> EventResult {
-		EventResult::Continue
-	}
-
-	/// Called when a scalar attribute is initialized
-	async fn init_scalar(
-		&self,
-		_instance_id: &str,
-		_attribute: &str,
-		_value: &JsonValue,
-	) -> EventResult {
-		EventResult::Continue
-	}
-
-	/// Called when a collection attribute is initialized
-	async fn init_collection(&self, _instance_id: &str, _attribute: &str) -> EventResult {
-		EventResult::Continue
-	}
-}
-
-/// Instance-level events (SQLAlchemy InstanceEvents)
-#[async_trait]
-pub trait InstanceEvents: Send + Sync {
-	/// Called when a new instance is constructed
-	async fn init(&self, _instance_id: &str) -> EventResult {
-		EventResult::Continue
-	}
-
-	/// Called after instance is fully loaded
-	async fn load(&self, _instance_id: &str) -> EventResult {
-		EventResult::Continue
-	}
-
-	/// Called before instance is refreshed
-	async fn refresh(&self, _instance_id: &str) -> EventResult {
-		EventResult::Continue
-	}
-
-	/// Called after instance is refreshed
-	async fn refresh_flush(&self, _instance_id: &str, _flush_context: &str) -> EventResult {
-		EventResult::Continue
-	}
-
-	/// Called before instance is expired
-	async fn expire(&self, _instance_id: &str, _attrs: &[String]) -> EventResult {
-		EventResult::Continue
-	}
-
-	/// Called before instance is pickled (serialized)
-	async fn pickle(&self, _instance_id: &str, _state_dict: &JsonValue) -> EventResult {
-		EventResult::Continue
-	}
-
-	/// Called after instance is unpickled (deserialized)
-	async fn unpickle(&self, _instance_id: &str, _state_dict: &JsonValue) -> EventResult {
-		EventResult::Continue
-	}
-}
-
-/// Event listener container
-#[derive(Clone)]
-pub enum EventListener {
-	/// Mapper variant.
-	Mapper(Arc<dyn MapperEvents>),
-	/// Session variant.
-	Session(Arc<dyn SessionEvents>),
-	/// Attribute variant.
-	Attribute(Arc<dyn AttributeEvents>),
-	/// Instance variant.
-	Instance(Arc<dyn InstanceEvents>),
-}
-
-/// Event registry for managing all event listeners
-pub struct EventRegistry {
-	mapper_listeners: DashMap<String, Vec<Arc<dyn MapperEvents>>>,
-	session_listeners: DashMap<String, Vec<Arc<dyn SessionEvents>>>,
-	attribute_listeners: DashMap<String, Vec<Arc<dyn AttributeEvents>>>,
-	instance_listeners: DashMap<String, Vec<Arc<dyn InstanceEvents>>>,
-}
-
-impl EventRegistry {
-	/// Create a new event registry
+	/// Returns the primary key of the instance, encoded as JSON.
 	///
-	/// # Examples
+	/// A composite primary key is an object that maps each key column to its
+	/// value.
 	///
-	/// ```
-	/// use reinhardt_db::orm::events::EventRegistry;
+	/// It is `None` before an insert whose primary key the database generates.
+	pub fn primary_key(&self) -> Option<&JsonValue> {
+		self.primary_key
+	}
+
+	/// Returns the id shared by the before and after events of this write.
+	pub fn write_id(&self) -> WriteId {
+		self.write_id
+	}
+
+	/// Returns the executor of the write.
 	///
-	/// let registry = EventRegistry::new();
-	/// assert_eq!(registry.mapper_listener_count(), 0);
-	/// ```
-	pub fn new() -> Self {
+	/// Work done through it belongs to the write unit, so it takes effect or is
+	/// undone together with the write.
+	pub fn executor(&mut self) -> &mut (dyn OrmExecutor + 'a) {
+		&mut *self.executor
+	}
+}
+
+/// Context of one relation change event.
+pub struct RelationChangeContext<'a> {
+	through_table: &'a str,
+	source_key: &'a JsonValue,
+	target_key: Option<&'a JsonValue>,
+	write_id: WriteId,
+	executor: &'a mut (dyn OrmExecutor + 'a),
+}
+
+impl<'a> RelationChangeContext<'a> {
+	/// Returns the table that stores the relation's links.
+	pub fn through_table(&self) -> &str {
+		self.through_table
+	}
+
+	/// Returns the primary key of the instance that owns the relation.
+	pub fn source_key(&self) -> &JsonValue {
+		self.source_key
+	}
+
+	/// Returns the primary key of the linked instance.
+	///
+	/// It is `None` for a clear, which removes every link of the source.
+	pub fn target_key(&self) -> Option<&JsonValue> {
+		self.target_key
+	}
+
+	/// Returns the id shared by the before and after events of this change.
+	pub fn write_id(&self) -> WriteId {
+		self.write_id
+	}
+
+	/// Returns the executor of the link change.
+	///
+	/// Work done through it takes effect or is undone together with the
+	/// change.
+	pub fn executor(&mut self) -> &mut (dyn OrmExecutor + 'a) {
+		&mut *self.executor
+	}
+}
+
+/// Context of `after_begin` and `before_commit` transaction events.
+pub struct TransactionEventContext<'a> {
+	transaction_id: TransactionId,
+	executor: &'a mut (dyn OrmExecutor + 'a),
+}
+
+impl<'a> TransactionEventContext<'a> {
+	/// Returns the id of the transaction.
+	pub fn transaction_id(&self) -> TransactionId {
+		self.transaction_id
+	}
+
+	/// Returns the executor of the transaction.
+	pub fn executor(&mut self) -> &mut (dyn OrmExecutor + 'a) {
+		&mut *self.executor
+	}
+}
+
+/// Context of one flush event.
+pub struct FlushEventContext<'a> {
+	flush_id: FlushId,
+	executor: &'a mut (dyn OrmExecutor + 'a),
+}
+
+impl<'a> FlushEventContext<'a> {
+	/// Returns the id shared by the before and after events of this flush.
+	pub fn flush_id(&self) -> FlushId {
+		self.flush_id
+	}
+
+	/// Returns the executor the session flushes through.
+	pub fn executor(&mut self) -> &mut (dyn OrmExecutor + 'a) {
+		&mut *self.executor
+	}
+}
+
+/// Receives the write events of one model's table.
+///
+/// Register it with [`OrmEventRegistry::register_write_listener`]. Every
+/// method defaults to doing nothing.
+#[async_trait]
+pub trait WriteEventListener: Send + Sync + 'static {
+	/// Called before an insert with the values about to be written.
+	///
+	/// An error vetoes the insert.
+	async fn before_insert(
+		&self,
+		_context: &mut WriteEventContext<'_>,
+		_values: &JsonValue,
+	) -> Result<()> {
+		Ok(())
+	}
+
+	/// Called after an insert with the values the database stored.
+	async fn after_insert(
+		&self,
+		_context: &mut WriteEventContext<'_>,
+		_stored: &JsonValue,
+	) -> Result<()> {
+		Ok(())
+	}
+
+	/// Called before an update with the values about to be written.
+	///
+	/// An error vetoes the update.
+	async fn before_update(
+		&self,
+		_context: &mut WriteEventContext<'_>,
+		_values: &JsonValue,
+	) -> Result<()> {
+		Ok(())
+	}
+
+	/// Called after an update with the values the database stored.
+	async fn after_update(
+		&self,
+		_context: &mut WriteEventContext<'_>,
+		_stored: &JsonValue,
+	) -> Result<()> {
+		Ok(())
+	}
+
+	/// Called before a delete.
+	///
+	/// An error vetoes the delete.
+	async fn before_delete(&self, _context: &mut WriteEventContext<'_>) -> Result<()> {
+		Ok(())
+	}
+
+	/// Called after a delete removed the row.
+	async fn after_delete(&self, _context: &mut WriteEventContext<'_>) -> Result<()> {
+		Ok(())
+	}
+}
+
+/// Receives the link changes of one many-to-many relation.
+///
+/// Register it with [`OrmEventRegistry::register_relation_listener`]. Every
+/// method defaults to doing nothing.
+#[async_trait]
+pub trait RelationChangeListener: Send + Sync + 'static {
+	/// Called before one link is added. An error vetoes the addition.
+	async fn before_add(&self, _context: &mut RelationChangeContext<'_>) -> Result<()> {
+		Ok(())
+	}
+
+	/// Called after one link was added.
+	async fn after_add(&self, _context: &mut RelationChangeContext<'_>) -> Result<()> {
+		Ok(())
+	}
+
+	/// Called before one link is removed. An error vetoes the removal.
+	async fn before_remove(&self, _context: &mut RelationChangeContext<'_>) -> Result<()> {
+		Ok(())
+	}
+
+	/// Called after one link was removed.
+	async fn after_remove(&self, _context: &mut RelationChangeContext<'_>) -> Result<()> {
+		Ok(())
+	}
+
+	/// Called before every link of the source is removed. An error vetoes the
+	/// clear.
+	async fn before_clear(&self, _context: &mut RelationChangeContext<'_>) -> Result<()> {
+		Ok(())
+	}
+
+	/// Called after every link of the source was removed.
+	async fn after_clear(&self, _context: &mut RelationChangeContext<'_>) -> Result<()> {
+		Ok(())
+	}
+}
+
+/// Receives the lifecycle of transactions the application opens.
+///
+/// Register it with [`OrmEventRegistry::register_transaction_listener`]. A
+/// write unit's own transaction emits no transaction events, and neither does
+/// a rollback caused by dropping or cancelling a transaction. Every method
+/// defaults to doing nothing.
+#[async_trait]
+pub trait TransactionEventListener: Send + Sync + 'static {
+	/// Called after a transaction has begun. An error rolls it back and fails
+	/// the call that opened it.
+	async fn after_begin(&self, _context: &mut TransactionEventContext<'_>) -> Result<()> {
+		Ok(())
+	}
+
+	/// Called before a transaction commits. An error vetoes the commit: the
+	/// transaction rolls back and the commit fails.
+	async fn before_commit(&self, _context: &mut TransactionEventContext<'_>) -> Result<()> {
+		Ok(())
+	}
+
+	/// Called after a transaction committed. An error is logged and does not
+	/// change the outcome.
+	async fn after_commit(&self, _transaction_id: TransactionId) -> Result<()> {
+		Ok(())
+	}
+
+	/// Called after a transaction rolled back. An error is logged and does not
+	/// change the outcome.
+	///
+	/// A transaction whose executor is dropped without being committed or
+	/// rolled back, for example because its future was cancelled, is rolled
+	/// back without calling this method, since the rollback cannot be awaited.
+	async fn after_rollback(&self, _transaction_id: TransactionId) -> Result<()> {
+		Ok(())
+	}
+}
+
+/// Receives the flushes of sessions built on the connection.
+///
+/// Register it with [`OrmEventRegistry::register_flush_listener`]. Each write
+/// inside a flush is its own single-instance write with its own write events;
+/// a flush as a whole is not atomic. Every method defaults to doing nothing.
+#[async_trait]
+pub trait FlushEventListener: Send + Sync + 'static {
+	/// Called before a session writes its tracked changes. An error vetoes the
+	/// flush before anything is written.
+	async fn before_flush(&self, _context: &mut FlushEventContext<'_>) -> Result<()> {
+		Ok(())
+	}
+
+	/// Called after a session wrote its tracked changes. An error fails the
+	/// flush, but the writes have already been made.
+	async fn after_flush(&self, _context: &mut FlushEventContext<'_>) -> Result<()> {
+		Ok(())
+	}
+}
+
+/// One write event, with the values it carries.
+#[derive(Clone, Copy)]
+pub(crate) enum WriteEvent<'v> {
+	BeforeInsert(&'v JsonValue),
+	AfterInsert(&'v JsonValue),
+	BeforeUpdate(&'v JsonValue),
+	AfterUpdate(&'v JsonValue),
+	BeforeDelete,
+	AfterDelete,
+}
+
+impl WriteEvent<'_> {
+	fn is_before(self) -> bool {
+		matches!(
+			self,
+			Self::BeforeInsert(_) | Self::BeforeUpdate(_) | Self::BeforeDelete
+		)
+	}
+}
+
+/// One relation change event.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RelationEvent {
+	BeforeAdd,
+	AfterAdd,
+	BeforeRemove,
+	AfterRemove,
+	BeforeClear,
+	AfterClear,
+}
+
+impl RelationEvent {
+	fn is_before(self) -> bool {
+		matches!(
+			self,
+			Self::BeforeAdd | Self::BeforeRemove | Self::BeforeClear
+		)
+	}
+}
+
+/// The listeners registered on one connection.
+///
+/// Obtain it from
+/// [`DatabaseConnection::event_registry`](super::connection::DatabaseConnection::event_registry).
+/// Cloning returns another handle to the same registry.
+#[derive(Clone, Default)]
+pub struct OrmEventRegistry {
+	inner: Arc<RegistryInner>,
+}
+
+#[derive(Default)]
+struct RegistryInner {
+	write: RwLock<HashMap<String, Vec<Arc<dyn WriteEventListener>>>>,
+	relation: RwLock<HashMap<String, Vec<Arc<dyn RelationChangeListener>>>>,
+	transaction: RwLock<Vec<Arc<dyn TransactionEventListener>>>,
+	flush: RwLock<Vec<Arc<dyn FlushEventListener>>>,
+}
+
+impl fmt::Debug for OrmEventRegistry {
+	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+		f.debug_struct("OrmEventRegistry")
+			.field("write_tables", &self.inner.write.read().len())
+			.field("relation_tables", &self.inner.relation.read().len())
+			.field(
+				"transaction_listeners",
+				&self.inner.transaction.read().len(),
+			)
+			.field("flush_listeners", &self.inner.flush.read().len())
+			.finish()
+	}
+}
+
+impl OrmEventRegistry {
+	/// Creates an empty registry.
+	pub(crate) fn new() -> Self {
+		Self::default()
+	}
+
+	/// Recovers the registry from the hooks the ORM installed on a connection.
+	pub(crate) fn from_hooks(hooks: Arc<dyn ConnectionEventHooks>) -> Option<Self> {
+		hooks
+			.into_any()
+			.downcast::<RegistryInner>()
+			.ok()
+			.map(|inner| Self { inner })
+	}
+
+	/// Returns the registry as connection hooks.
+	pub(crate) fn as_hooks(&self) -> Arc<dyn ConnectionEventHooks> {
+		self.inner.clone()
+	}
+
+	/// Registers a listener for the write events of `M`'s table.
+	pub fn register_write_listener<M: Model>(&self, listener: impl WriteEventListener) {
+		self.inner
+			.write
+			.write()
+			.entry(M::table_name().to_owned())
+			.or_default()
+			.push(Arc::new(listener));
+	}
+
+	/// Registers a listener for the link changes of `M`'s many-to-many
+	/// relation `field`.
+	///
+	/// # Errors
+	///
+	/// Returns [`DatabaseErrorKind::Query`] when `M` declares no many-to-many
+	/// relation named `field`.
+	pub fn register_relation_listener<M: Model>(
+		&self,
+		field: &str,
+		listener: impl RelationChangeListener,
+	) -> Result<()> {
+		let relation = M::relationship_metadata()
+			.into_iter()
+			.find(|relation| {
+				relation.name == field && relation.relationship_type == RelationshipType::ManyToMany
+			})
+			.ok_or_else(|| {
+				Error::from(
+					DatabaseError::new(
+						DatabaseErrorKind::Query,
+						format!(
+							"{} declares no many-to-many relation named `{field}`",
+							M::table_name()
+						),
+					)
+					.with_table(M::table_name()),
+				)
+			})?;
+		let through_table = relation
+			.through_table
+			.unwrap_or_else(|| crate::m2m_naming::default_through_table(M::table_name(), field));
+		self.inner
+			.relation
+			.write()
+			.entry(through_table)
+			.or_default()
+			.push(Arc::new(listener));
+		Ok(())
+	}
+
+	/// Registers a listener for the lifecycle of transactions the application
+	/// opens on the connection.
+	pub fn register_transaction_listener(&self, listener: impl TransactionEventListener) {
+		self.inner.transaction.write().push(Arc::new(listener));
+	}
+
+	/// Registers a listener for the flushes of sessions built on the
+	/// connection.
+	pub fn register_flush_listener(&self, listener: impl FlushEventListener) {
+		self.inner.flush.write().push(Arc::new(listener));
+	}
+
+	/// Returns whether `table` has write-event listeners.
+	pub(crate) fn has_write_listeners(&self, table: &str) -> bool {
+		self.inner
+			.write
+			.read()
+			.get(table)
+			.is_some_and(|listeners| !listeners.is_empty())
+	}
+
+	/// Returns whether the relation stored in `through_table` has listeners.
+	pub(crate) fn has_relation_listeners(&self, through_table: &str) -> bool {
+		self.inner
+			.relation
+			.read()
+			.get(through_table)
+			.is_some_and(|listeners| !listeners.is_empty())
+	}
+
+	/// Returns whether any flush listener is registered.
+	pub(crate) fn has_flush_listeners(&self) -> bool {
+		!self.inner.flush.read().is_empty()
+	}
+
+	/// Delivers one write event to `table`'s listeners in registration order.
+	///
+	/// An error from a before event is returned as a veto.
+	pub(crate) async fn dispatch_write(
+		&self,
+		event: WriteEvent<'_>,
+		table: &str,
+		primary_key: Option<&JsonValue>,
+		write_id: WriteId,
+		executor: &mut dyn OrmExecutor,
+	) -> Result<()> {
+		let listeners = self
+			.inner
+			.write
+			.read()
+			.get(table)
+			.cloned()
+			.unwrap_or_default();
+		for listener in listeners {
+			let mut context = WriteEventContext {
+				table,
+				primary_key,
+				write_id,
+				executor: &mut *executor,
+			};
+			let result = match event {
+				WriteEvent::BeforeInsert(values) => {
+					listener.before_insert(&mut context, values).await
+				}
+				WriteEvent::AfterInsert(stored) => {
+					listener.after_insert(&mut context, stored).await
+				}
+				WriteEvent::BeforeUpdate(values) => {
+					listener.before_update(&mut context, values).await
+				}
+				WriteEvent::AfterUpdate(stored) => {
+					listener.after_update(&mut context, stored).await
+				}
+				WriteEvent::BeforeDelete => listener.before_delete(&mut context).await,
+				WriteEvent::AfterDelete => listener.after_delete(&mut context).await,
+			};
+			if let Err(error) = result {
+				return Err(if event.is_before() {
+					vetoed(table, error)
+				} else {
+					error
+				});
+			}
+		}
+		Ok(())
+	}
+
+	/// Delivers one relation change event to the relation's listeners in
+	/// registration order.
+	///
+	/// An error from a before event is returned as a veto.
+	pub(crate) async fn dispatch_relation(
+		&self,
+		event: RelationEvent,
+		through_table: &str,
+		source_key: &JsonValue,
+		target_key: Option<&JsonValue>,
+		write_id: WriteId,
+		executor: &mut dyn OrmExecutor,
+	) -> Result<()> {
+		let listeners = self
+			.inner
+			.relation
+			.read()
+			.get(through_table)
+			.cloned()
+			.unwrap_or_default();
+		for listener in listeners {
+			let mut context = RelationChangeContext {
+				through_table,
+				source_key,
+				target_key,
+				write_id,
+				executor: &mut *executor,
+			};
+			let result = match event {
+				RelationEvent::BeforeAdd => listener.before_add(&mut context).await,
+				RelationEvent::AfterAdd => listener.after_add(&mut context).await,
+				RelationEvent::BeforeRemove => listener.before_remove(&mut context).await,
+				RelationEvent::AfterRemove => listener.after_remove(&mut context).await,
+				RelationEvent::BeforeClear => listener.before_clear(&mut context).await,
+				RelationEvent::AfterClear => listener.after_clear(&mut context).await,
+			};
+			if let Err(error) = result {
+				return Err(if event.is_before() {
+					vetoed(through_table, error)
+				} else {
+					error
+				});
+			}
+		}
+		Ok(())
+	}
+
+	/// Delivers a before-flush event. An error is returned as a veto.
+	pub(crate) async fn dispatch_before_flush(
+		&self,
+		flush_id: FlushId,
+		executor: &mut dyn OrmExecutor,
+	) -> Result<()> {
+		let listeners = self.inner.flush.read().clone();
+		for listener in listeners {
+			let mut context = FlushEventContext {
+				flush_id,
+				executor: &mut *executor,
+			};
+			listener
+				.before_flush(&mut context)
+				.await
+				.map_err(vetoed_flush)?;
+		}
+		Ok(())
+	}
+
+	/// Delivers an after-flush event.
+	pub(crate) async fn dispatch_after_flush(
+		&self,
+		flush_id: FlushId,
+		executor: &mut dyn OrmExecutor,
+	) -> Result<()> {
+		let listeners = self.inner.flush.read().clone();
+		for listener in listeners {
+			let mut context = FlushEventContext {
+				flush_id,
+				executor: &mut *executor,
+			};
+			listener.after_flush(&mut context).await?;
+		}
+		Ok(())
+	}
+}
+
+impl RegistryInner {
+	fn transaction_listeners(&self) -> Vec<Arc<dyn TransactionEventListener>> {
+		self.transaction.read().clone()
+	}
+}
+
+#[async_trait]
+impl ConnectionEventHooks for RegistryInner {
+	fn into_any(self: Arc<Self>) -> Arc<dyn Any + Send + Sync> {
+		self
+	}
+
+	async fn after_begin(
+		&self,
+		transaction_id: TransactionId,
+		executor: &mut dyn TransactionExecutor,
+	) -> crate::backends::error::Result<()> {
+		let mut executor = TransactionExecutorOrm::new(executor);
+		for listener in self.transaction_listeners() {
+			let mut context = TransactionEventContext {
+				transaction_id,
+				executor: &mut executor,
+			};
+			// Only before events veto; the transaction has already begun, so the
+			// listener's error is returned as it is after rolling back.
+			listener.after_begin(&mut context).await?;
+		}
+		Ok(())
+	}
+
+	async fn before_commit(
+		&self,
+		transaction_id: TransactionId,
+		executor: &mut dyn TransactionExecutor,
+	) -> crate::backends::error::Result<()> {
+		let mut executor = TransactionExecutorOrm::new(executor);
+		for listener in self.transaction_listeners() {
+			let mut context = TransactionEventContext {
+				transaction_id,
+				executor: &mut executor,
+			};
+			listener
+				.before_commit(&mut context)
+				.await
+				.map_err(|error| vetoed_commit(transaction_id, error))?;
+		}
+		Ok(())
+	}
+
+	async fn after_commit(&self, transaction_id: TransactionId) {
+		for listener in self.transaction_listeners() {
+			if let Err(error) = listener.after_commit(transaction_id).await {
+				tracing::error!(
+					%transaction_id,
+					%error,
+					"after_commit listener failed; the transaction stays committed"
+				);
+			}
+		}
+	}
+
+	async fn after_rollback(&self, transaction_id: TransactionId) {
+		for listener in self.transaction_listeners() {
+			if let Err(error) = listener.after_rollback(transaction_id).await {
+				tracing::error!(
+					%transaction_id,
+					%error,
+					"after_rollback listener failed; the transaction stays rolled back"
+				);
+			}
+		}
+	}
+}
+
+fn vetoed(table: &str, error: Error) -> Error {
+	DatabaseError::new(
+		DatabaseErrorKind::Vetoed,
+		format!("An event listener for `{table}` vetoed the operation: {error}"),
+	)
+	.with_table(table)
+	.with_source(error)
+	.into()
+}
+
+fn vetoed_flush(error: Error) -> Error {
+	DatabaseError::new(
+		DatabaseErrorKind::Vetoed,
+		format!("A flush event listener vetoed the flush: {error}"),
+	)
+	.with_source(error)
+	.into()
+}
+
+fn vetoed_commit(transaction_id: TransactionId, error: Error) -> Error {
+	DatabaseError::new(
+		DatabaseErrorKind::Vetoed,
+		format!(
+			"A transaction event listener vetoed the commit of transaction {transaction_id}: \
+			 {error}"
+		),
+	)
+	.with_source(error)
+	.into()
+}
+
+/// The event registry an executor dispatches to, and how deeply the current
+/// write is nested inside listener cascades.
+///
+/// Every [`OrmExecutor`] returns one from
+/// [`OrmExecutor::event_scope`]; a wrapping executor forwards its inner
+/// executor's scope.
+#[derive(Clone, Debug)]
+pub struct EventScope {
+	registry: OrmEventRegistry,
+	depth: usize,
+	atomic_scope_database: Option<AtomicScopeDatabase>,
+}
+
+impl EventScope {
+	pub(crate) fn new(registry: OrmEventRegistry, depth: usize) -> Self {
 		Self {
-			mapper_listeners: DashMap::new(),
-			session_listeners: DashMap::new(),
-			attribute_listeners: DashMap::new(),
-			instance_listeners: DashMap::new(),
+			registry,
+			depth,
+			atomic_scope_database: None,
 		}
 	}
-	/// Register a mapper event listener for a specific model
-	///
-	/// # Examples
-	///
-	/// ```
-	/// use reinhardt_db::orm::events::{EventRegistry, MapperEvents, EventResult};
-	/// use std::sync::Arc;
-	/// use async_trait::async_trait;
-	/// use serde_json::Value as JsonValue;
-	///
-	/// struct MyListener;
-	///
-	/// #[async_trait]
-	/// impl MapperEvents for MyListener {
-	///     async fn before_insert(&self, _id: &str, _values: &JsonValue) -> EventResult {
-	///         EventResult::Continue
-	///     }
-	/// }
-	///
-	/// let registry = EventRegistry::new();
-	/// assert_eq!(registry.mapper_listener_count(), 0);
-	/// registry.register_mapper_listener("User".to_string(), Arc::new(MyListener));
-	/// assert_eq!(registry.mapper_listener_count(), 1);
-	/// ```
-	pub fn register_mapper_listener(&self, model: String, listener: Arc<dyn MapperEvents>) {
-		self.mapper_listeners
-			.entry(model)
-			.or_default()
-			.push(listener);
-	}
-	/// Register a session event listener for a specific session
-	///
-	/// # Examples
-	///
-	/// ```
-	/// use reinhardt_db::orm::events::{EventRegistry, SessionEvents, EventResult};
-	/// use std::sync::Arc;
-	/// use async_trait::async_trait;
-	///
-	/// struct MySessionListener;
-	///
-	/// #[async_trait]
-	/// impl SessionEvents for MySessionListener {
-	///     async fn before_commit(&self, _session_id: &str) -> EventResult {
-	///         EventResult::Continue
-	///     }
-	/// }
-	///
-	/// let registry = EventRegistry::new();
-	/// assert_eq!(registry.session_listener_count(), 0);
-	/// registry.register_session_listener("session-1".to_string(), Arc::new(MySessionListener));
-	/// assert_eq!(registry.session_listener_count(), 1);
-	/// ```
-	pub fn register_session_listener(&self, session_id: String, listener: Arc<dyn SessionEvents>) {
-		self.session_listeners
-			.entry(session_id)
-			.or_default()
-			.push(listener);
-	}
-	/// Register an attribute event listener for a specific model attribute
-	///
-	/// # Examples
-	///
-	/// ```
-	/// use reinhardt_db::orm::events::{EventRegistry, AttributeEvents, EventResult};
-	/// use std::sync::Arc;
-	/// use async_trait::async_trait;
-	/// use serde_json::Value as JsonValue;
-	///
-	/// struct MyAttributeListener;
-	///
-	/// #[async_trait]
-	/// impl AttributeEvents for MyAttributeListener {
-	///     async fn set(&self, _id: &str, _attr: &str, _value: &JsonValue, _old: Option<&JsonValue>) -> EventResult {
-	///         EventResult::Continue
-	///     }
-	/// }
-	///
-	/// let registry = EventRegistry::new();
-	/// let listener = Arc::new(MyAttributeListener);
-	/// registry.register_attribute_listener("User.email".to_string(), listener.clone());
-	/// // Verify registration succeeded (no panic)
-	/// let _: &EventRegistry = &registry;
-	/// ```
-	pub fn register_attribute_listener(
-		&self,
-		model_attr: String,
-		listener: Arc<dyn AttributeEvents>,
-	) {
-		self.attribute_listeners
-			.entry(model_attr)
-			.or_default()
-			.push(listener);
-	}
-	/// Register an instance event listener for a specific instance
-	///
-	/// # Examples
-	///
-	/// ```
-	/// use reinhardt_db::orm::events::{EventRegistry, InstanceEvents, EventResult};
-	/// use std::sync::Arc;
-	/// use async_trait::async_trait;
-	///
-	/// struct MyInstanceListener;
-	///
-	/// #[async_trait]
-	/// impl InstanceEvents for MyInstanceListener {
-	///     async fn init(&self, _instance_id: &str) -> EventResult {
-	///         EventResult::Continue
-	///     }
-	/// }
-	///
-	/// let registry = EventRegistry::new();
-	/// let listener = Arc::new(MyInstanceListener);
-	/// registry.register_instance_listener("user-1".to_string(), listener.clone());
-	/// // Verify registration succeeded (no panic)
-	/// let _: &EventRegistry = &registry;
-	/// ```
-	pub fn register_instance_listener(
-		&self,
-		instance_id: String,
-		listener: Arc<dyn InstanceEvents>,
-	) {
-		self.instance_listeners
-			.entry(instance_id)
-			.or_default()
-			.push(listener);
-	}
-	/// Dispatch before_insert event to all registered listeners for a model
-	///
-	/// Returns Veto if any listener vetoes the operation
-	///
-	/// # Examples
-	///
-	/// ```
-	/// use reinhardt_db::orm::events::{EventRegistry, EventResult};
-	/// use serde_json::json;
-	///
-	/// # tokio_test::block_on(async {
-	/// let registry = EventRegistry::new();
-	/// let values = json!({"name": "John"});
-	/// let result = registry.dispatch_before_insert("User", "user-1", &values).await;
-	/// assert_eq!(result, EventResult::Continue);
-	/// # });
-	/// ```
-	pub async fn dispatch_before_insert(
-		&self,
-		model: &str,
-		instance_id: &str,
-		values: &JsonValue,
-	) -> EventResult {
-		if let Some(listeners) = self.mapper_listeners.get(model) {
-			for listener in listeners.value() {
-				match listener.before_insert(instance_id, values).await {
-					EventResult::Veto => return EventResult::Veto,
-					EventResult::Continue => continue,
-				}
-			}
-		}
-		EventResult::Continue
-	}
-	/// Dispatch after_insert event to all registered listeners for a model
-	///
-	/// # Examples
-	///
-	/// ```
-	/// use reinhardt_db::orm::events::{EventRegistry, EventResult};
-	///
-	/// # tokio_test::block_on(async {
-	/// let registry = EventRegistry::new();
-	/// let result = registry.dispatch_after_insert("User", "user-1").await;
-	/// assert_eq!(result, EventResult::Continue);
-	/// # });
-	/// ```
-	pub async fn dispatch_after_insert(&self, model: &str, instance_id: &str) -> EventResult {
-		if let Some(listeners) = self.mapper_listeners.get(model) {
-			for listener in listeners.value() {
-				listener.after_insert(instance_id).await;
-			}
-		}
-		EventResult::Continue
-	}
-	/// Dispatch before_update event to all registered listeners for a model
-	///
-	/// Returns Veto if any listener vetoes the operation
-	///
-	/// # Examples
-	///
-	/// ```
-	/// use reinhardt_db::orm::events::{EventRegistry, EventResult};
-	/// use serde_json::json;
-	///
-	/// # tokio_test::block_on(async {
-	/// let registry = EventRegistry::new();
-	/// let values = json!({"name": "Jane"});
-	/// let result = registry.dispatch_before_update("User", "user-1", &values).await;
-	/// assert_eq!(result, EventResult::Continue);
-	/// # });
-	/// ```
-	pub async fn dispatch_before_update(
-		&self,
-		model: &str,
-		instance_id: &str,
-		values: &JsonValue,
-	) -> EventResult {
-		if let Some(listeners) = self.mapper_listeners.get(model) {
-			for listener in listeners.value() {
-				match listener.before_update(instance_id, values).await {
-					EventResult::Veto => return EventResult::Veto,
-					EventResult::Continue => continue,
-				}
-			}
-		}
-		EventResult::Continue
-	}
-	/// Dispatch after_update event to all registered listeners for a model
-	///
-	/// # Examples
-	///
-	/// ```
-	/// use reinhardt_db::orm::events::{EventRegistry, EventResult};
-	///
-	/// # tokio_test::block_on(async {
-	/// let registry = EventRegistry::new();
-	/// let result = registry.dispatch_after_update("User", "user-1").await;
-	/// assert_eq!(result, EventResult::Continue);
-	/// # });
-	/// ```
-	pub async fn dispatch_after_update(&self, model: &str, instance_id: &str) -> EventResult {
-		if let Some(listeners) = self.mapper_listeners.get(model) {
-			for listener in listeners.value() {
-				listener.after_update(instance_id).await;
-			}
-		}
-		EventResult::Continue
-	}
-	/// Dispatch before_delete event to all registered listeners for a model
-	///
-	/// Returns Veto if any listener vetoes the operation
-	///
-	/// # Examples
-	///
-	/// ```
-	/// use reinhardt_db::orm::events::{EventRegistry, EventResult};
-	///
-	/// # tokio_test::block_on(async {
-	/// let registry = EventRegistry::new();
-	/// let result = registry.dispatch_before_delete("User", "user-1").await;
-	/// assert_eq!(result, EventResult::Continue);
-	/// # });
-	/// ```
-	pub async fn dispatch_before_delete(&self, model: &str, instance_id: &str) -> EventResult {
-		if let Some(listeners) = self.mapper_listeners.get(model) {
-			for listener in listeners.value() {
-				match listener.before_delete(instance_id).await {
-					EventResult::Veto => return EventResult::Veto,
-					EventResult::Continue => continue,
-				}
-			}
-		}
-		EventResult::Continue
-	}
-	/// Dispatch after_delete event to all registered listeners for a model
-	///
-	/// # Examples
-	///
-	/// ```
-	/// use reinhardt_db::orm::events::{EventRegistry, EventResult};
-	///
-	/// # tokio_test::block_on(async {
-	/// let registry = EventRegistry::new();
-	/// let result = registry.dispatch_after_delete("User", "user-1").await;
-	/// assert_eq!(result, EventResult::Continue);
-	/// # });
-	/// ```
-	pub async fn dispatch_after_delete(&self, model: &str, instance_id: &str) -> EventResult {
-		if let Some(listeners) = self.mapper_listeners.get(model) {
-			for listener in listeners.value() {
-				listener.after_delete(instance_id).await;
-			}
-		}
-		EventResult::Continue
-	}
-	/// Dispatch before_flush event to all registered listeners for a session
-	///
-	/// Returns Veto if any listener vetoes the operation
-	///
-	/// # Examples
-	///
-	/// ```
-	/// use reinhardt_db::orm::events::{EventRegistry, EventResult};
-	///
-	/// # tokio_test::block_on(async {
-	/// let registry = EventRegistry::new();
-	/// let instances = vec!["user-1".to_string(), "user-2".to_string()];
-	/// let result = registry.dispatch_before_flush("session-1", &instances).await;
-	/// assert_eq!(result, EventResult::Continue);
-	/// # });
-	/// ```
-	pub async fn dispatch_before_flush(
-		&self,
-		session_id: &str,
-		instances: &[String],
-	) -> EventResult {
-		if let Some(listeners) = self.session_listeners.get(session_id) {
-			for listener in listeners.value() {
-				match listener.before_flush(session_id, instances).await {
-					EventResult::Veto => return EventResult::Veto,
-					EventResult::Continue => continue,
-				}
-			}
-		}
-		EventResult::Continue
-	}
-	/// Dispatch after_flush event to all registered listeners for a session
-	///
-	/// # Examples
-	///
-	/// ```
-	/// use reinhardt_db::orm::events::{EventRegistry, EventResult};
-	///
-	/// # tokio_test::block_on(async {
-	/// let registry = EventRegistry::new();
-	/// let result = registry.dispatch_after_flush("session-1").await;
-	/// assert_eq!(result, EventResult::Continue);
-	/// # });
-	/// ```
-	pub async fn dispatch_after_flush(&self, session_id: &str) -> EventResult {
-		if let Some(listeners) = self.session_listeners.get(session_id) {
-			for listener in listeners.value() {
-				listener.after_flush(session_id).await;
-			}
-		}
-		EventResult::Continue
-	}
-	/// Dispatch before_commit event to all registered listeners for a session
-	///
-	/// Returns Veto if any listener vetoes the operation
-	///
-	/// # Examples
-	///
-	/// ```
-	/// use reinhardt_db::orm::events::{EventRegistry, EventResult};
-	///
-	/// # tokio_test::block_on(async {
-	/// let registry = EventRegistry::new();
-	/// let result = registry.dispatch_before_commit("session-1").await;
-	/// assert_eq!(result, EventResult::Continue);
-	/// # });
-	/// ```
-	pub async fn dispatch_before_commit(&self, session_id: &str) -> EventResult {
-		if let Some(listeners) = self.session_listeners.get(session_id) {
-			for listener in listeners.value() {
-				match listener.before_commit(session_id).await {
-					EventResult::Veto => return EventResult::Veto,
-					EventResult::Continue => continue,
-				}
-			}
-		}
-		EventResult::Continue
-	}
-	/// Dispatch after_commit event to all registered listeners for a session
-	///
-	/// # Examples
-	///
-	/// ```
-	/// use reinhardt_db::orm::events::{EventRegistry, EventResult};
-	///
-	/// # tokio_test::block_on(async {
-	/// let registry = EventRegistry::new();
-	/// let result = registry.dispatch_after_commit("session-1").await;
-	/// assert_eq!(result, EventResult::Continue);
-	/// # });
-	/// ```
-	pub async fn dispatch_after_commit(&self, session_id: &str) -> EventResult {
-		if let Some(listeners) = self.session_listeners.get(session_id) {
-			for listener in listeners.value() {
-				listener.after_commit(session_id).await;
-			}
-		}
-		EventResult::Continue
-	}
-	/// Dispatch after_rollback event to all registered listeners for a session
-	///
-	/// # Examples
-	///
-	/// ```
-	/// use reinhardt_db::orm::events::{EventRegistry, EventResult};
-	///
-	/// # tokio_test::block_on(async {
-	/// let registry = EventRegistry::new();
-	/// let result = registry.dispatch_after_rollback("session-1").await;
-	/// assert_eq!(result, EventResult::Continue);
-	/// # });
-	/// ```
-	pub async fn dispatch_after_rollback(&self, session_id: &str) -> EventResult {
-		if let Some(listeners) = self.session_listeners.get(session_id) {
-			for listener in listeners.value() {
-				listener.after_rollback(session_id).await;
-			}
-		}
-		EventResult::Continue
-	}
-	/// Dispatch attribute set event to all registered listeners for a model attribute
-	///
-	/// Returns Veto if any listener vetoes the operation
-	///
-	/// # Examples
-	///
-	/// ```
-	/// use reinhardt_db::orm::events::{EventRegistry, EventResult};
-	/// use serde_json::json;
-	///
-	/// # tokio_test::block_on(async {
-	/// let registry = EventRegistry::new();
-	/// let new_value = json!("new@example.com");
-	/// let old_value = json!("old@example.com");
-	/// let result = registry.dispatch_attribute_set(
-	///     "User.email",
-	///     "user-1",
-	///     "email",
-	///     &new_value,
-	///     Some(&old_value)
-	/// ).await;
-	/// assert_eq!(result, EventResult::Continue);
-	/// # });
-	/// ```
-	pub async fn dispatch_attribute_set(
-		&self,
-		model_attr: &str,
-		instance_id: &str,
-		attribute: &str,
-		value: &JsonValue,
-		old_value: Option<&JsonValue>,
-	) -> EventResult {
-		if let Some(listeners) = self.attribute_listeners.get(model_attr) {
-			for listener in listeners.value() {
-				match listener.set(instance_id, attribute, value, old_value).await {
-					EventResult::Veto => return EventResult::Veto,
-					EventResult::Continue => continue,
-				}
-			}
-		}
-		EventResult::Continue
-	}
-	/// Clear all registered event listeners
-	///
-	/// # Examples
-	///
-	/// ```
-	/// use reinhardt_db::orm::events::EventRegistry;
-	///
-	/// let registry = EventRegistry::new();
-	/// registry.clear();
-	/// assert_eq!(registry.mapper_listener_count(), 0);
-	/// ```
-	pub fn clear(&self) {
-		self.mapper_listeners.clear();
-		self.session_listeners.clear();
-		self.attribute_listeners.clear();
-		self.instance_listeners.clear();
-	}
-	/// Get count of registered mapper listeners
-	///
-	/// # Examples
-	///
-	/// ```
-	/// use reinhardt_db::orm::events::EventRegistry;
-	///
-	/// let registry = EventRegistry::new();
-	/// assert_eq!(registry.mapper_listener_count(), 0);
-	/// ```
-	pub fn mapper_listener_count(&self) -> usize {
-		self.mapper_listeners.len()
-	}
-	/// Get count of registered session listeners
-	///
-	/// # Examples
-	///
-	/// ```
-	/// use reinhardt_db::orm::events::EventRegistry;
-	///
-	/// let registry = EventRegistry::new();
-	/// assert_eq!(registry.session_listener_count(), 0);
-	/// ```
-	pub fn session_listener_count(&self) -> usize {
-		self.session_listeners.len()
-	}
-}
 
-impl Default for EventRegistry {
-	fn default() -> Self {
-		Self::new()
+	/// Builds the scope of an executor whose connection carries `hooks`.
+	pub(crate) fn from_hooks(
+		hooks: Option<Arc<dyn ConnectionEventHooks>>,
+		depth: usize,
+	) -> Option<Self> {
+		hooks
+			.and_then(OrmEventRegistry::from_hooks)
+			.map(|registry| Self::new(registry, depth))
 	}
-}
 
-impl Clone for EventRegistry {
-	fn clone(&self) -> Self {
+	/// Associates the owning database so write-unit listeners run inside its
+	/// transaction-escape atomic scope.
+	pub(crate) fn with_atomic_scope_database(mut self, database: AtomicScopeDatabase) -> Self {
+		self.atomic_scope_database = Some(database);
+		self
+	}
+
+	pub(crate) fn atomic_scope_database(&self) -> Option<AtomicScopeDatabase> {
+		self.atomic_scope_database.clone()
+	}
+
+	/// Returns the registry events are dispatched to.
+	pub fn registry(&self) -> &OrmEventRegistry {
+		&self.registry
+	}
+
+	/// Returns the scope of a write unit opened inside this scope.
+	pub(crate) fn nested(&self) -> Self {
 		Self {
-			mapper_listeners: self.mapper_listeners.clone(),
-			session_listeners: self.session_listeners.clone(),
-			attribute_listeners: self.attribute_listeners.clone(),
-			instance_listeners: self.instance_listeners.clone(),
+			registry: self.registry.clone(),
+			depth: self.depth + 1,
+			atomic_scope_database: self.atomic_scope_database.clone(),
 		}
+	}
+
+	/// Fails when opening another write unit would exceed
+	/// [`MAX_CASCADE_DEPTH`].
+	pub(crate) fn ensure_can_nest(&self, table: &str) -> Result<()> {
+		if self.depth >= MAX_CASCADE_DEPTH {
+			return Err(DatabaseError::new(
+				DatabaseErrorKind::Transaction,
+				format!(
+					"Event listener cascade on `{table}` exceeded {MAX_CASCADE_DEPTH} nested writes"
+				),
+			)
+			.with_table(table)
+			.into());
+		}
+		Ok(())
 	}
 }
 
-// Thread-local storage for the active EventRegistry within a scope.
-thread_local! {
-	static ACTIVE_REGISTRY: RefCell<Option<Arc<EventRegistry>>> = const { RefCell::new(None) };
+/// The event state of one single-instance write on a table with write-event
+/// listeners.
+pub(crate) struct ListenedWrite {
+	scope: EventScope,
+	table: &'static str,
+	write_id: WriteId,
 }
 
-/// Sets the active EventRegistry for the duration of the given closure.
+impl ListenedWrite {
+	/// Starts a write on `table` through `executor`.
+	///
+	/// Returns `None` when the table has no write-event listeners, in which
+	/// case the write runs without events or a write unit.
+	pub(crate) fn begin<E: OrmExecutor + ?Sized>(
+		executor: &E,
+		table: &'static str,
+	) -> Result<Option<Self>> {
+		let Some(scope) = executor.event_scope() else {
+			return Ok(None);
+		};
+		if !scope.registry().has_write_listeners(table) {
+			return Ok(None);
+		}
+		scope.ensure_can_nest(table)?;
+		Ok(Some(Self {
+			scope,
+			table,
+			write_id: WriteId::now_v7(),
+		}))
+	}
+
+	/// Starts the next write of the same operation, on the same table and
+	/// scope, with its own write id.
+	pub(crate) fn next_write(&self) -> Self {
+		Self {
+			scope: self.scope.clone(),
+			table: self.table,
+			write_id: WriteId::now_v7(),
+		}
+	}
+
+	/// Returns the table being written.
+	pub(crate) fn table(&self) -> &'static str {
+		self.table
+	}
+
+	/// Delivers one event of this write to the table's listeners.
+	pub(crate) async fn dispatch(
+		&self,
+		event: WriteEvent<'_>,
+		primary_key: Option<&JsonValue>,
+		executor: &mut dyn OrmExecutor,
+	) -> Result<()> {
+		within_atomic_scope(
+			self.scope.atomic_scope_database(),
+			self.scope.registry().dispatch_write(
+				event,
+				self.table,
+				primary_key,
+				self.write_id,
+				executor,
+			),
+		)
+		.await
+	}
+}
+
+/// A kind of many-to-many link change.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum LinkChange {
+	/// Adds one link.
+	Add,
+	/// Removes one link.
+	Remove,
+	/// Removes every link of the source.
+	Clear,
+}
+
+/// What a unique violation from a link change statement means.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum DuplicateLink {
+	/// The violation is an error and is returned.
+	Rejected,
+	/// The link already exists, so the statement changed nothing.
+	Unchanged,
+}
+
+/// Runs one many-to-many link change statement through `executor`.
 ///
-/// This allows model operations to access the EventRegistry without requiring
-/// explicit parameter passing.
-///
-/// # Examples
-///
-/// ```
-/// use reinhardt_db::orm::events::{EventRegistry, with_event_registry};
-/// use std::sync::Arc;
-///
-/// let registry = Arc::new(EventRegistry::new());
-/// with_event_registry(registry.clone(), || {
-///     // Model operations within this block will use this registry
-/// });
-/// ```
-pub fn with_event_registry<F, R>(registry: Arc<EventRegistry>, f: F) -> R
+/// When the relation stored in `through_table` has listeners, the change's
+/// before event, the statement, and its after event run as one write unit,
+/// and `keys` supplies the source and target keys the events carry. The after
+/// event is sent only when the statement changed a link, so removing or
+/// clearing links that do not exist sends just the before event.
+pub(crate) async fn execute_link_change<E, K>(
+	executor: &mut E,
+	through_table: &str,
+	change: LinkChange,
+	keys: K,
+	statement: (String, reinhardt_query::Values),
+	duplicate: DuplicateLink,
+) -> Result<()>
 where
-	F: FnOnce() -> R,
+	E: OrmExecutor + ?Sized,
+	K: FnOnce() -> Result<(JsonValue, Option<JsonValue>)>,
 {
-	ACTIVE_REGISTRY.with(|r| {
-		let prev = r.borrow_mut().replace(registry);
-		let result = f();
-		*r.borrow_mut() = prev;
-		result
+	let Some(listened) = ListenedLinkChange::begin(&*executor, through_table, change)? else {
+		run_link_statement(executor, statement, duplicate).await?;
+		return Ok(());
+	};
+	let (source_key, target_key) = keys()?;
+	let mut unit = executor.begin_write_unit().await?;
+	let result = listened
+		.run(
+			&source_key,
+			target_key.as_ref(),
+			statement,
+			duplicate,
+			&mut *unit,
+		)
+		.await;
+	finish_write_unit(unit, through_table, result).await
+}
+
+/// Runs a link change statement and returns how many links it changed.
+async fn run_link_statement<E: OrmExecutor + ?Sized>(
+	executor: &mut E,
+	statement: (String, reinhardt_query::Values),
+	duplicate: DuplicateLink,
+) -> Result<u64> {
+	match executor.execute_generated(statement, None).await {
+		Ok(result) => Ok(result.rows_affected),
+		Err(error)
+			if duplicate == DuplicateLink::Unchanged
+				&& error.database_kind() == Some(DatabaseErrorKind::UniqueViolation) =>
+		{
+			Ok(0)
+		}
+		Err(error) => Err(error),
+	}
+}
+
+/// The event state of one link change on a relation with listeners.
+struct ListenedLinkChange<'t> {
+	scope: EventScope,
+	through_table: &'t str,
+	change: LinkChange,
+	write_id: WriteId,
+}
+
+impl<'t> ListenedLinkChange<'t> {
+	/// Starts a link change on the relation stored in `through_table`.
+	///
+	/// Returns `None` when the relation has no listeners.
+	fn begin<E: OrmExecutor + ?Sized>(
+		executor: &E,
+		through_table: &'t str,
+		change: LinkChange,
+	) -> Result<Option<Self>> {
+		let Some(scope) = executor.event_scope() else {
+			return Ok(None);
+		};
+		if !scope.registry().has_relation_listeners(through_table) {
+			return Ok(None);
+		}
+		scope.ensure_can_nest(through_table)?;
+		Ok(Some(Self {
+			scope,
+			through_table,
+			change,
+			write_id: WriteId::now_v7(),
+		}))
+	}
+
+	/// Sends the before event, runs the statement, and sends the after event
+	/// when the statement changed a link.
+	async fn run(
+		&self,
+		source_key: &JsonValue,
+		target_key: Option<&JsonValue>,
+		statement: (String, reinhardt_query::Values),
+		duplicate: DuplicateLink,
+		unit: &mut dyn OrmExecutor,
+	) -> Result<()> {
+		let (before, after) = match self.change {
+			LinkChange::Add => (RelationEvent::BeforeAdd, RelationEvent::AfterAdd),
+			LinkChange::Remove => (RelationEvent::BeforeRemove, RelationEvent::AfterRemove),
+			LinkChange::Clear => (RelationEvent::BeforeClear, RelationEvent::AfterClear),
+		};
+		self.dispatch(before, source_key, target_key, unit).await?;
+		if run_link_statement(unit, statement, duplicate).await? > 0 {
+			self.dispatch(after, source_key, target_key, unit).await?;
+		}
+		Ok(())
+	}
+
+	async fn dispatch(
+		&self,
+		event: RelationEvent,
+		source_key: &JsonValue,
+		target_key: Option<&JsonValue>,
+		executor: &mut dyn OrmExecutor,
+	) -> Result<()> {
+		within_atomic_scope(
+			self.scope.atomic_scope_database(),
+			self.scope.registry().dispatch_relation(
+				event,
+				self.through_table,
+				source_key,
+				target_key,
+				self.write_id,
+				executor,
+			),
+		)
+		.await
+	}
+}
+
+/// Encodes a model as the values a write event carries.
+pub(crate) fn model_values<M: Model>(model: &M) -> Result<JsonValue> {
+	serde_json::to_value(model).map_err(|error| {
+		Error::from(
+			DatabaseError::new(DatabaseErrorKind::Serialization, error.to_string())
+				.with_table(M::table_name()),
+		)
 	})
 }
 
-/// Gets the currently active EventRegistry, if one has been set.
-///
-/// Returns `None` if no registry has been set via `with_event_registry`.
-///
-/// # Examples
-///
-/// ```
-/// use reinhardt_db::orm::events::{EventRegistry, get_active_registry, with_event_registry};
-/// use std::sync::Arc;
-///
-/// // Outside any scope, returns None
-/// assert!(get_active_registry().is_none());
-///
-/// let registry = Arc::new(EventRegistry::new());
-/// with_event_registry(registry.clone(), || {
-///     // Inside the scope, returns the active registry
-///     assert!(get_active_registry().is_some());
-/// });
-/// ```
-pub fn get_active_registry() -> Option<Arc<EventRegistry>> {
-	ACTIVE_REGISTRY.with(|r| r.borrow().clone())
+/// Encodes a primary key the way write events carry it: a single key as its
+/// value, a composite key as an object of key columns.
+pub(crate) fn primary_key_value<M: Model>(primary_key: &M::PrimaryKey) -> Result<JsonValue> {
+	let encode = || -> std::result::Result<JsonValue, super::FieldCodecError> {
+		let mut values = M::primary_key_database_values(primary_key)?;
+		if values.len() == 1
+			&& let Some((_, value)) = values.pop()
+		{
+			return value.into_json_value();
+		}
+		values
+			.into_iter()
+			.map(|(column, value)| Ok((column, value.into_json_value()?)))
+			.collect::<std::result::Result<serde_json::Map<_, _>, _>>()
+			.map(JsonValue::Object)
+	};
+	encode().map_err(|error| {
+		Error::from(
+			DatabaseError::new(DatabaseErrorKind::Serialization, error.to_string())
+				.with_table(M::table_name()),
+		)
+	})
 }
 
-/// RAII guard for active EventRegistry scope.
+/// Dependency injection support for [`OrmEventRegistry`].
 ///
-/// When the guard is dropped, the previous registry (if any) is restored.
-/// This is useful for async code where the closure-based approach doesn't work.
-///
-/// # Examples
-///
-/// ```
-/// use reinhardt_db::orm::events::{EventRegistry, set_active_registry, get_active_registry};
-/// use std::sync::Arc;
-///
-/// async fn example() {
-///     let registry = Arc::new(EventRegistry::new());
-///     let _guard = set_active_registry(registry.clone());
-///
-///     // Registry is active for the lifetime of the guard
-///     assert!(get_active_registry().is_some());
-///
-///     // Async code works correctly
-///     tokio::task::yield_now().await;
-///     assert!(get_active_registry().is_some());
-/// } // Guard dropped here, registry cleared
-/// ```
-pub struct ActiveRegistryGuard {
-	prev: Option<Arc<EventRegistry>>,
-}
-
-impl Drop for ActiveRegistryGuard {
-	fn drop(&mut self) {
-		ACTIVE_REGISTRY.with(|r| {
-			*r.borrow_mut() = self.prev.take();
-		});
-	}
-}
-
-/// Sets the active EventRegistry and returns a guard.
-///
-/// The guard restores the previous registry (if any) when dropped.
-/// This is the preferred method for async code.
-///
-/// # Examples
-///
-/// ```
-/// use reinhardt_db::orm::events::{EventRegistry, set_active_registry, get_active_registry};
-/// use std::sync::Arc;
-///
-/// let registry = Arc::new(EventRegistry::new());
-/// {
-///     let _guard = set_active_registry(registry.clone());
-///     assert!(get_active_registry().is_some());
-/// } // Guard dropped, registry cleared
-/// assert!(get_active_registry().is_none());
-/// ```
-pub fn set_active_registry(registry: Arc<EventRegistry>) -> ActiveRegistryGuard {
-	let prev = ACTIVE_REGISTRY.with(|r| r.borrow_mut().replace(registry));
-	ActiveRegistryGuard { prev }
-}
-
-/// Dependency Injection support for EventRegistry.
-///
-/// When the `di` feature is enabled, EventRegistry can be injected
-/// from an InjectionContext.
+/// The registry is resolved from the injected
+/// [`DatabaseConnection`](super::connection::DatabaseConnection).
 #[cfg(feature = "di")]
 mod di_support {
-	use super::EventRegistry;
+	use super::OrmEventRegistry;
+	use crate::orm::connection::DatabaseConnection;
 	use async_trait::async_trait;
-	use reinhardt_di::{DiResult, Injectable, InjectionContext};
+	use reinhardt_di::{DiError, DiResult, Injectable, InjectionContext};
 
 	#[async_trait]
-	impl Injectable for EventRegistry {
+	impl Injectable for OrmEventRegistry {
 		async fn inject(ctx: &InjectionContext) -> DiResult<Self> {
-			// Check if EventRegistry is available in singleton scope
-			if let Some(registry) = ctx.get_singleton::<EventRegistry>() {
-				return Ok((*registry).clone());
-			}
-			// Create a new default instance
-			Ok(EventRegistry::new())
+			let connection = DatabaseConnection::inject(ctx).await?;
+			connection
+				.event_registry()
+				.map_err(|error| DiError::NotRegistered {
+					type_name: std::any::type_name::<Self>().to_string(),
+					hint: format!("The injected DatabaseConnection has no event registry: {error}"),
+				})
 		}
 	}
 }
@@ -912,256 +1147,290 @@ mod di_support {
 #[cfg(test)]
 mod tests {
 	use super::*;
-	use std::sync::atomic::{AtomicUsize, Ordering};
+	use crate::backends::{QueryResult, QueryValue, Row};
+	use crate::orm::connection::DatabaseBackend;
+	use crate::orm::write_unit::WriteUnit;
+	use rstest::rstest;
+	use serde_json::json;
+	use std::sync::Mutex;
 
-	struct TestMapperListener {
-		before_insert_count: Arc<AtomicUsize>,
-		after_insert_count: Arc<AtomicUsize>,
-		before_update_count: Arc<AtomicUsize>,
-		should_veto: bool,
-	}
+	struct NullExecutor;
 
 	#[async_trait]
-	impl MapperEvents for TestMapperListener {
-		async fn before_insert(&self, _instance_id: &str, _values: &JsonValue) -> EventResult {
-			self.before_insert_count.fetch_add(1, Ordering::SeqCst);
-			if self.should_veto {
-				EventResult::Veto
-			} else {
-				EventResult::Continue
+	impl OrmExecutor for NullExecutor {
+		fn backend(&self) -> DatabaseBackend {
+			DatabaseBackend::Sqlite
+		}
+
+		fn event_scope(&self) -> Option<EventScope> {
+			None
+		}
+
+		async fn begin_write_unit(&mut self) -> Result<Box<dyn WriteUnit + '_>> {
+			Err(DatabaseError::new(DatabaseErrorKind::Unsupported, "no write units").into())
+		}
+
+		async fn execute(&mut self, _sql: &str, _params: Vec<QueryValue>) -> Result<QueryResult> {
+			Ok(QueryResult {
+				rows_affected: 0,
+				last_insert_id: None,
+			})
+		}
+
+		async fn fetch_one(&mut self, _sql: &str, _params: Vec<QueryValue>) -> Result<Row> {
+			Err(DatabaseError::new(DatabaseErrorKind::Query, "no rows").into())
+		}
+
+		async fn fetch_all(&mut self, _sql: &str, _params: Vec<QueryValue>) -> Result<Vec<Row>> {
+			Ok(Vec::new())
+		}
+
+		async fn fetch_optional(
+			&mut self,
+			_sql: &str,
+			_params: Vec<QueryValue>,
+		) -> Result<Option<Row>> {
+			Ok(None)
+		}
+	}
+
+	struct Recorder {
+		name: &'static str,
+		log: Arc<Mutex<Vec<String>>>,
+		fail_before_insert: bool,
+		fail_after_insert: bool,
+	}
+
+	impl Recorder {
+		fn new(name: &'static str, log: &Arc<Mutex<Vec<String>>>) -> Self {
+			Self {
+				name,
+				log: log.clone(),
+				fail_before_insert: false,
+				fail_after_insert: false,
 			}
 		}
 
-		async fn after_insert(&self, _instance_id: &str) -> EventResult {
-			self.after_insert_count.fetch_add(1, Ordering::SeqCst);
-			EventResult::Continue
+		fn record(&self, event: &str, context: &WriteEventContext<'_>) {
+			self.log.lock().unwrap().push(format!(
+				"{}:{event}:{}:{}",
+				self.name,
+				context.table(),
+				context.write_id()
+			));
 		}
-
-		async fn before_update(&self, _instance_id: &str, _values: &JsonValue) -> EventResult {
-			self.before_update_count.fetch_add(1, Ordering::SeqCst);
-			EventResult::Continue
-		}
-	}
-
-	struct TestSessionListener {
-		before_flush_count: Arc<AtomicUsize>,
-		after_commit_count: Arc<AtomicUsize>,
 	}
 
 	#[async_trait]
-	impl SessionEvents for TestSessionListener {
-		async fn before_flush(&self, _session_id: &str, _instances: &[String]) -> EventResult {
-			self.before_flush_count.fetch_add(1, Ordering::SeqCst);
-			EventResult::Continue
+	impl WriteEventListener for Recorder {
+		async fn before_insert(
+			&self,
+			context: &mut WriteEventContext<'_>,
+			_values: &JsonValue,
+		) -> Result<()> {
+			self.record("before_insert", context);
+			if self.fail_before_insert {
+				return Err(Error::Validation(format!("{} refuses", self.name)));
+			}
+			Ok(())
 		}
 
-		async fn after_commit(&self, _session_id: &str) -> EventResult {
-			self.after_commit_count.fetch_add(1, Ordering::SeqCst);
-			EventResult::Continue
+		async fn after_insert(
+			&self,
+			context: &mut WriteEventContext<'_>,
+			_stored: &JsonValue,
+		) -> Result<()> {
+			self.record("after_insert", context);
+			if self.fail_after_insert {
+				return Err(Error::Validation(format!("{} failed", self.name)));
+			}
+			Ok(())
 		}
 	}
 
-	#[tokio::test]
-	async fn test_mapper_event_dispatch() {
-		let registry = EventRegistry::new();
-
-		let before_insert = Arc::new(AtomicUsize::new(0));
-		let after_insert = Arc::new(AtomicUsize::new(0));
-		let before_update = Arc::new(AtomicUsize::new(0));
-
-		let listener = Arc::new(TestMapperListener {
-			before_insert_count: before_insert.clone(),
-			after_insert_count: after_insert.clone(),
-			before_update_count: before_update.clone(),
-			should_veto: false,
-		});
-
-		registry.register_mapper_listener("User".to_string(), listener);
-
-		let values = serde_json::json!({"name": "John"});
-
-		let result = registry
-			.dispatch_before_insert("User", "user-1", &values)
-			.await;
-		assert_eq!(result, EventResult::Continue);
-		assert_eq!(before_insert.load(Ordering::SeqCst), 1);
-
-		registry.dispatch_after_insert("User", "user-1").await;
-		assert_eq!(after_insert.load(Ordering::SeqCst), 1);
-
-		let update_values = serde_json::json!({"name": "Jane"});
+	fn register(registry: &OrmEventRegistry, table: &str, listener: Recorder) {
 		registry
-			.dispatch_before_update("User", "user-1", &update_values)
-			.await;
-		assert_eq!(before_update.load(Ordering::SeqCst), 1);
+			.inner
+			.write
+			.write()
+			.entry(table.to_owned())
+			.or_default()
+			.push(Arc::new(listener));
 	}
 
+	#[rstest]
 	#[tokio::test]
-	async fn test_mapper_event_veto() {
-		let registry = EventRegistry::new();
+	async fn write_listeners_run_in_registration_order_for_their_table() {
+		// Arrange
+		let registry = OrmEventRegistry::new();
+		let log = Arc::new(Mutex::new(Vec::new()));
+		register(&registry, "articles", Recorder::new("first", &log));
+		register(&registry, "articles", Recorder::new("second", &log));
+		register(&registry, "authors", Recorder::new("other", &log));
+		let write_id = WriteId::nil();
+		let values = json!({"title": "Hello"});
 
-		let before_insert = Arc::new(AtomicUsize::new(0));
-
-		let listener = Arc::new(TestMapperListener {
-			before_insert_count: before_insert.clone(),
-			after_insert_count: Arc::new(AtomicUsize::new(0)),
-			before_update_count: Arc::new(AtomicUsize::new(0)),
-			should_veto: true,
-		});
-
-		registry.register_mapper_listener("User".to_string(), listener);
-
-		let values = serde_json::json!({"name": "John"});
-
-		let result = registry
-			.dispatch_before_insert("User", "user-1", &values)
-			.await;
-		assert_eq!(result, EventResult::Veto);
-		assert_eq!(before_insert.load(Ordering::SeqCst), 1);
-	}
-
-	#[tokio::test]
-	async fn test_session_event_dispatch() {
-		let registry = EventRegistry::new();
-
-		let before_flush = Arc::new(AtomicUsize::new(0));
-		let after_commit = Arc::new(AtomicUsize::new(0));
-
-		let listener = Arc::new(TestSessionListener {
-			before_flush_count: before_flush.clone(),
-			after_commit_count: after_commit.clone(),
-		});
-
-		registry.register_session_listener("session-1".to_string(), listener);
-
-		let instances = vec!["user-1".to_string(), "user-2".to_string()];
-
+		// Act
 		registry
-			.dispatch_before_flush("session-1", &instances)
-			.await;
-		assert_eq!(before_flush.load(Ordering::SeqCst), 1);
+			.dispatch_write(
+				WriteEvent::BeforeInsert(&values),
+				"articles",
+				None,
+				write_id,
+				&mut NullExecutor,
+			)
+			.await
+			.unwrap();
 
-		registry.dispatch_after_commit("session-1").await;
-		assert_eq!(after_commit.load(Ordering::SeqCst), 1);
+		// Assert
+		assert_eq!(
+			*log.lock().unwrap(),
+			vec![
+				format!("first:before_insert:articles:{write_id}"),
+				format!("second:before_insert:articles:{write_id}"),
+			]
+		);
 	}
 
+	#[rstest]
 	#[tokio::test]
-	async fn test_orm_events_multiple_listeners() {
-		let registry = EventRegistry::new();
+	async fn before_event_error_is_a_veto_and_stops_later_listeners() {
+		// Arrange
+		let registry = OrmEventRegistry::new();
+		let log = Arc::new(Mutex::new(Vec::new()));
+		let mut refusing = Recorder::new("refusing", &log);
+		refusing.fail_before_insert = true;
+		register(&registry, "articles", refusing);
+		register(&registry, "articles", Recorder::new("later", &log));
+		let values = json!({});
 
-		let count1 = Arc::new(AtomicUsize::new(0));
-		let count2 = Arc::new(AtomicUsize::new(0));
+		// Act
+		let error = registry
+			.dispatch_write(
+				WriteEvent::BeforeInsert(&values),
+				"articles",
+				None,
+				WriteId::nil(),
+				&mut NullExecutor,
+			)
+			.await
+			.unwrap_err();
 
-		let listener1 = Arc::new(TestMapperListener {
-			before_insert_count: count1.clone(),
-			after_insert_count: Arc::new(AtomicUsize::new(0)),
-			before_update_count: Arc::new(AtomicUsize::new(0)),
-			should_veto: false,
-		});
-
-		let listener2 = Arc::new(TestMapperListener {
-			before_insert_count: count2.clone(),
-			after_insert_count: Arc::new(AtomicUsize::new(0)),
-			before_update_count: Arc::new(AtomicUsize::new(0)),
-			should_veto: false,
-		});
-
-		registry.register_mapper_listener("User".to_string(), listener1);
-		registry.register_mapper_listener("User".to_string(), listener2);
-
-		let values = serde_json::json!({"name": "John"});
-
-		registry
-			.dispatch_before_insert("User", "user-1", &values)
-			.await;
-
-		assert_eq!(count1.load(Ordering::SeqCst), 1);
-		assert_eq!(count2.load(Ordering::SeqCst), 1);
+		// Assert
+		let database_error = error.database_error().expect("veto is a database error");
+		assert_eq!(database_error.kind(), DatabaseErrorKind::Vetoed);
+		assert_eq!(database_error.table(), Some("articles"));
+		let source = std::error::Error::source(database_error)
+			.and_then(|source| source.downcast_ref::<Error>())
+			.expect("veto keeps the listener error as its source");
+		assert_eq!(
+			source.to_string(),
+			Error::Validation("refusing refuses".into()).to_string()
+		);
+		assert_eq!(log.lock().unwrap().len(), 1);
 	}
 
+	#[rstest]
 	#[tokio::test]
-	async fn test_clear_listeners() {
-		let registry = EventRegistry::new();
+	async fn after_event_error_is_returned_unchanged() {
+		// Arrange
+		let registry = OrmEventRegistry::new();
+		let log = Arc::new(Mutex::new(Vec::new()));
+		let mut failing = Recorder::new("failing", &log);
+		failing.fail_after_insert = true;
+		register(&registry, "articles", failing);
+		let stored = json!({"id": 1});
 
-		let listener = Arc::new(TestMapperListener {
-			before_insert_count: Arc::new(AtomicUsize::new(0)),
-			after_insert_count: Arc::new(AtomicUsize::new(0)),
-			before_update_count: Arc::new(AtomicUsize::new(0)),
-			should_veto: false,
-		});
+		// Act
+		let error = registry
+			.dispatch_write(
+				WriteEvent::AfterInsert(&stored),
+				"articles",
+				Some(&json!(1)),
+				WriteId::nil(),
+				&mut NullExecutor,
+			)
+			.await
+			.unwrap_err();
 
-		registry.register_mapper_listener("User".to_string(), listener);
-		assert_eq!(registry.mapper_listener_count(), 1);
-
-		registry.clear();
-		assert_eq!(registry.mapper_listener_count(), 0);
+		// Assert
+		assert!(matches!(error, Error::Validation(ref message) if message == "failing failed"));
 	}
 
-	#[tokio::test]
-	async fn test_active_registry_scoping() {
-		// Outside any scope, get_active_registry returns None
-		assert!(get_active_registry().is_none());
+	#[rstest]
+	fn registry_round_trips_through_connection_hooks() {
+		// Arrange
+		let registry = OrmEventRegistry::new();
+		let log = Arc::new(Mutex::new(Vec::new()));
+		register(&registry, "articles", Recorder::new("first", &log));
 
-		let registry = Arc::new(EventRegistry::new());
+		// Act
+		let recovered = OrmEventRegistry::from_hooks(registry.as_hooks()).unwrap();
 
-		let count = Arc::new(AtomicUsize::new(0));
-
-		let listener = Arc::new(TestMapperListener {
-			before_insert_count: count.clone(),
-			after_insert_count: Arc::new(AtomicUsize::new(0)),
-			before_update_count: Arc::new(AtomicUsize::new(0)),
-			should_veto: false,
-		});
-
-		registry.register_mapper_listener("ScopedTest".to_string(), listener);
-
-		// Use with_event_registry to set the active registry
-		with_event_registry(registry.clone(), || {
-			// Inside the scope, get_active_registry returns the registry
-			let active = get_active_registry();
-			assert!(active.is_some());
-
-			// The active registry is the same one we set
-			assert_eq!(active.unwrap().mapper_listener_count(), 1);
-		});
-
-		// After the scope, get_active_registry returns None again
-		assert!(get_active_registry().is_none());
+		// Assert
+		assert!(recovered.has_write_listeners("articles"));
+		assert!(!recovered.has_write_listeners("authors"));
 	}
 
+	struct CountingTransactionListener {
+		commits: Arc<Mutex<Vec<&'static str>>>,
+		name: &'static str,
+		fail_after_commit: bool,
+	}
+
+	#[async_trait]
+	impl TransactionEventListener for CountingTransactionListener {
+		async fn after_commit(&self, _transaction_id: TransactionId) -> Result<()> {
+			self.commits.lock().unwrap().push(self.name);
+			if self.fail_after_commit {
+				return Err(Error::Internal("outbox unavailable".into()));
+			}
+			Ok(())
+		}
+	}
+
+	#[rstest]
 	#[tokio::test]
-	async fn test_nested_registry_scoping() {
-		let outer_registry = Arc::new(EventRegistry::new());
-		let inner_registry = Arc::new(EventRegistry::new());
-
-		// Register listeners in outer registry
-		let outer_listener = Arc::new(TestMapperListener {
-			before_insert_count: Arc::new(AtomicUsize::new(0)),
-			after_insert_count: Arc::new(AtomicUsize::new(0)),
-			before_update_count: Arc::new(AtomicUsize::new(0)),
-			should_veto: false,
+	async fn after_commit_failure_does_not_stop_later_listeners() {
+		// Arrange
+		let registry = OrmEventRegistry::new();
+		let commits = Arc::new(Mutex::new(Vec::new()));
+		registry.register_transaction_listener(CountingTransactionListener {
+			commits: commits.clone(),
+			name: "failing",
+			fail_after_commit: true,
 		});
-		outer_registry.register_mapper_listener("OuterModel".to_string(), outer_listener);
-
-		// Register different listeners in inner registry
-		let inner_listener = Arc::new(TestMapperListener {
-			before_insert_count: Arc::new(AtomicUsize::new(0)),
-			after_insert_count: Arc::new(AtomicUsize::new(0)),
-			before_update_count: Arc::new(AtomicUsize::new(0)),
-			should_veto: false,
+		registry.register_transaction_listener(CountingTransactionListener {
+			commits: commits.clone(),
+			name: "later",
+			fail_after_commit: false,
 		});
-		inner_registry.register_mapper_listener("InnerModel".to_string(), inner_listener);
 
-		with_event_registry(outer_registry.clone(), || {
-			assert_eq!(get_active_registry().unwrap().mapper_listener_count(), 1);
+		// Act
+		registry.as_hooks().after_commit(TransactionId::nil()).await;
 
-			// Nested scope replaces the active registry
-			with_event_registry(inner_registry.clone(), || {
-				assert_eq!(get_active_registry().unwrap().mapper_listener_count(), 1);
-			});
+		// Assert
+		assert_eq!(*commits.lock().unwrap(), vec!["failing", "later"]);
+	}
 
-			// After inner scope, outer registry is restored
-			assert_eq!(get_active_registry().unwrap().mapper_listener_count(), 1);
-		});
+	#[rstest]
+	fn cascade_depth_limit_is_enforced() {
+		// Arrange
+		let at_limit = EventScope::new(OrmEventRegistry::new(), MAX_CASCADE_DEPTH);
+		let below_limit = EventScope::new(OrmEventRegistry::new(), MAX_CASCADE_DEPTH - 1);
+
+		// Act
+		let refused = at_limit.ensure_can_nest("articles");
+		let allowed = below_limit.ensure_can_nest("articles");
+
+		// Assert
+		assert_eq!(
+			refused
+				.unwrap_err()
+				.database_error()
+				.map(DatabaseError::kind),
+			Some(DatabaseErrorKind::Transaction)
+		);
+		assert!(allowed.is_ok());
 	}
 }

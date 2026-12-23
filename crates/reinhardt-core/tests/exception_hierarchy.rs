@@ -245,6 +245,7 @@ fn framework_error_exposes_database_classification() {
 #[rstest]
 #[case::connection(DatabaseErrorKind::Connection, 503)]
 #[case::timeout(DatabaseErrorKind::Timeout, 503)]
+#[case::lock_lost(DatabaseErrorKind::LockLost, 503)]
 #[case::unique_violation(DatabaseErrorKind::UniqueViolation, 409)]
 #[case::foreign_key_violation(DatabaseErrorKind::ForeignKeyViolation, 409)]
 #[case::not_null_violation(DatabaseErrorKind::NotNullViolation, 400)]
@@ -257,6 +258,7 @@ fn framework_error_exposes_database_classification() {
 #[case::serialization(DatabaseErrorKind::Serialization, 500)]
 #[case::unsupported(DatabaseErrorKind::Unsupported, 500)]
 #[case::query(DatabaseErrorKind::Query, 500)]
+#[case::transaction_escape(DatabaseErrorKind::TransactionEscape, 500)]
 fn database_error_kind_status_code(
 	#[case] database_kind: DatabaseErrorKind,
 	#[case] expected_status: u16,

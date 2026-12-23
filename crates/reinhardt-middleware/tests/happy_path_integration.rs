@@ -35,13 +35,10 @@ use reinhardt_middleware::etag::{ETagConfig, ETagMiddleware};
 #[cfg(feature = "compression")]
 use reinhardt_middleware::gzip::GZipMiddleware;
 use reinhardt_middleware::locale::LocaleMiddleware;
-use reinhardt_middleware::logging::LoggingMiddleware;
 use reinhardt_middleware::metrics::{MetricsConfig, MetricsMiddleware};
 #[cfg(feature = "rate-limit")]
 use reinhardt_middleware::rate_limit::{RateLimitConfig, RateLimitMiddleware, RateLimitStrategy};
-use reinhardt_middleware::request_id::{RequestIdConfig, RequestIdMiddleware};
 use reinhardt_middleware::session::SessionMiddleware;
-use reinhardt_middleware::tracing::{TracingConfig, TracingMiddleware};
 use rstest::rstest;
 use serial_test::serial;
 use std::sync::Arc;
@@ -419,76 +416,6 @@ async fn test_session_creates_new_session(
 }
 
 // ============================================================================
-// RequestId Middleware Tests
-// ============================================================================
-
-/// Test: RequestId middleware generates unique request IDs
-#[rstest]
-#[tokio::test]
-#[serial(request_id)]
-async fn test_request_id_generates_unique_ids() {
-	// Setup: Create RequestId middleware with default configuration
-	let middleware = Arc::new(RequestIdMiddleware::new(RequestIdConfig::default()));
-	let handler = Arc::new(ConfigurableTestHandler::always_success());
-
-	// Execute: Send two requests
-	let request1 = create_test_request("GET", "/api/1");
-	let response1 = middleware.process(request1, handler.clone()).await.unwrap();
-
-	let request2 = create_test_request("GET", "/api/2");
-	let response2 = middleware.process(request2, handler.clone()).await.unwrap();
-
-	// Verify: Both responses have X-Request-ID header with different values
-	assert_has_header(&response1, "x-request-id");
-	assert_has_header(&response2, "x-request-id");
-
-	let id1 = response1
-		.headers
-		.get("x-request-id")
-		.unwrap()
-		.to_str()
-		.unwrap();
-	let id2 = response2
-		.headers
-		.get("x-request-id")
-		.unwrap()
-		.to_str()
-		.unwrap();
-
-	assert_ne!(id1, id2, "Request IDs should be unique");
-	// Verify: IDs are valid UUIDs (36 characters with hyphens)
-	assert_eq!(id1.len(), 36, "Request ID should be UUID format");
-	assert_eq!(id2.len(), 36, "Request ID should be UUID format");
-}
-
-// ============================================================================
-// Logging Middleware Tests
-// ============================================================================
-
-/// Test: Logging middleware processes request without affecting response
-#[rstest]
-#[tokio::test]
-#[serial(logging)]
-async fn test_logging_middleware_transparent() {
-	// Setup: Create Logging middleware with default configuration
-	let middleware = Arc::new(LoggingMiddleware::new());
-
-	// Create handler with specific status and body
-	let handler = Arc::new(
-		ConfigurableTestHandler::always_success()
-			.with_body(Bytes::from("Response body"))
-			.with_success_status(200),
-	);
-
-	// Execute: Send request
-	let request = create_test_request("GET", "/api/resource");
-	let response = middleware.process(request, handler).await.unwrap();
-
-	// Verify: Response is unchanged by logging middleware
-	assert_status(&response, 200);
-}
-
-// ============================================================================
 // Metrics Middleware Tests
 // ============================================================================
 
@@ -511,29 +438,6 @@ async fn test_metrics_tracks_request_count() {
 	let store = middleware.store();
 	let total = store.total_requests();
 	assert_eq!(total, 5, "Expected 5 requests tracked, got {}", total);
-}
-
-// ============================================================================
-// Tracing Middleware Tests
-// ============================================================================
-
-/// Test: Tracing middleware adds trace headers
-#[rstest]
-#[tokio::test]
-#[serial(tracing)]
-async fn test_tracing_adds_trace_headers() {
-	// Setup: Create Tracing middleware
-	let config = TracingConfig::default();
-	let middleware = Arc::new(TracingMiddleware::new(config));
-	let handler = Arc::new(ConfigurableTestHandler::always_success());
-
-	// Execute: Send request
-	let request = create_test_request("GET", "/api/resource");
-	let response = middleware.process(request, handler).await.unwrap();
-
-	// Verify: Trace headers are present
-	assert_status(&response, 200);
-	assert_has_header(&response, "x-trace-id");
 }
 
 // ============================================================================

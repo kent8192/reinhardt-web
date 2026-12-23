@@ -16,21 +16,21 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 // Global counters for testing receiver invocation
-static SAVE_HANDLER_CALLS: AtomicUsize = AtomicUsize::new(0);
-static DELETE_HANDLER_CALLS: AtomicUsize = AtomicUsize::new(0);
+static PLACED_HANDLER_CALLS: AtomicUsize = AtomicUsize::new(0);
+static CANCELLED_HANDLER_CALLS: AtomicUsize = AtomicUsize::new(0);
 static CUSTOM_HANDLER_CALLS: AtomicUsize = AtomicUsize::new(0);
 
 // Test basic receiver registration
 // Note: Receivers must accept Arc<dyn Any + Send + Sync> for type erasure
-#[receiver(signal = "post_save")]
-async fn on_save_handler(_instance: Arc<dyn Any + Send + Sync>) -> Result<(), SignalError> {
-	SAVE_HANDLER_CALLS.fetch_add(1, Ordering::SeqCst);
+#[receiver(signal = "order_placed")]
+async fn on_order_placed(_instance: Arc<dyn Any + Send + Sync>) -> Result<(), SignalError> {
+	PLACED_HANDLER_CALLS.fetch_add(1, Ordering::SeqCst);
 	Ok(())
 }
 
-#[receiver(signal = "pre_delete", priority = 10)]
-async fn on_delete_handler(_instance: Arc<dyn Any + Send + Sync>) -> Result<(), SignalError> {
-	DELETE_HANDLER_CALLS.fetch_add(1, Ordering::SeqCst);
+#[receiver(signal = "order_cancelled", priority = 10)]
+async fn on_order_cancelled(_instance: Arc<dyn Any + Send + Sync>) -> Result<(), SignalError> {
+	CANCELLED_HANDLER_CALLS.fetch_add(1, Ordering::SeqCst);
 	Ok(())
 }
 
@@ -60,8 +60,8 @@ async fn test_auto_connect_receivers() {
 #[serial(receiver_registry)]
 async fn test_receiver_invocation_via_signal() {
 	// Reset counters
-	SAVE_HANDLER_CALLS.store(0, Ordering::SeqCst);
-	DELETE_HANDLER_CALLS.store(0, Ordering::SeqCst);
+	PLACED_HANDLER_CALLS.store(0, Ordering::SeqCst);
+	CANCELLED_HANDLER_CALLS.store(0, Ordering::SeqCst);
 	CUSTOM_HANDLER_CALLS.store(0, Ordering::SeqCst);
 
 	// Auto-connect all receivers
@@ -70,21 +70,21 @@ async fn test_receiver_invocation_via_signal() {
 	// Get signals and send data
 	type AnyData = Arc<dyn Any + Send + Sync>;
 
-	// Test post_save signal
-	let post_save_signal = get_signal_with_string::<AnyData>("post_save");
+	// Test order_placed signal
+	let order_placed_signal = get_signal_with_string::<AnyData>("order_placed");
 	let test_data: Arc<dyn Any + Send + Sync> = Arc::new(String::from("test_data"));
-	post_save_signal.send(test_data).await.unwrap();
+	order_placed_signal.send(test_data).await.unwrap();
 
-	// Verify save handler was called
-	assert_eq!(SAVE_HANDLER_CALLS.load(Ordering::SeqCst), 1);
+	// Verify order placed handler was called
+	assert_eq!(PLACED_HANDLER_CALLS.load(Ordering::SeqCst), 1);
 
-	// Test pre_delete signal
-	let pre_delete_signal = get_signal_with_string::<AnyData>("pre_delete");
+	// Test order_cancelled signal
+	let order_cancelled_signal = get_signal_with_string::<AnyData>("order_cancelled");
 	let test_data2: Arc<dyn Any + Send + Sync> = Arc::new(String::from("test_data2"));
-	pre_delete_signal.send(test_data2).await.unwrap();
+	order_cancelled_signal.send(test_data2).await.unwrap();
 
-	// Verify delete handler was called
-	assert_eq!(DELETE_HANDLER_CALLS.load(Ordering::SeqCst), 1);
+	// Verify order cancelled handler was called
+	assert_eq!(CANCELLED_HANDLER_CALLS.load(Ordering::SeqCst), 1);
 
 	// Test custom signal
 	let custom_signal = get_signal_with_string::<AnyData>("custom_signal");
@@ -106,9 +106,9 @@ async fn test_receiver_priority_ordering() {
 	// Auto-connect receivers
 	auto_connect_receivers();
 
-	// Get pre_delete signal (has priority 10 receiver)
+	// Get order_cancelled signal (has priority 10 receiver)
 	type AnyData = Arc<dyn Any + Send + Sync>;
-	let signal = get_signal_with_string::<AnyData>("pre_delete");
+	let signal = get_signal_with_string::<AnyData>("order_cancelled");
 
 	// Add lower priority receiver
 	let call_order_clone: Arc<Mutex<Vec<&'static str>>> = Arc::clone(&call_order);

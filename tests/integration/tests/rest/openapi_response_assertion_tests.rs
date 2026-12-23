@@ -7,7 +7,7 @@ use async_trait::async_trait;
 use hyper::StatusCode;
 use reinhardt::{OpenApiRouter, OperationDefaults};
 use reinhardt_core::endpoint::{EndpointDocs, EndpointInfo, TypeSchema};
-use reinhardt_http::{Handler, Request, Response, ViewResult};
+use reinhardt_http::{ACCESS_LOG_TARGET, Handler, Request, Response, ViewResult};
 use reinhardt_macros::get;
 use reinhardt_rest::openapi::ToSchema;
 use reinhardt_test::client::APIClient;
@@ -560,4 +560,110 @@ async fn empty_json_200_fails_while_valid_json_and_bodyless_head_and_204_pass() 
 			..
 		} if operation == "GET /api/threads/empty/ (operationId `thread-empty`)"
 	));
+}
+
+#[derive(Clone, Default)]
+struct AccessLogRouteCapture {
+	events: Arc<std::sync::Mutex<Vec<std::collections::BTreeMap<String, String>>>>,
+}
+
+struct EventFieldMap<'a>(&'a mut std::collections::BTreeMap<String, String>);
+
+impl tracing::field::Visit for EventFieldMap<'_> {
+	fn record_str(&mut self, field: &tracing::field::Field, value: &str) {
+		self.0.insert(field.name().to_owned(), value.to_owned());
+	}
+
+	fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
+		self.0.insert(field.name().to_owned(), format!("{value:?}"));
+	}
+}
+
+impl<S> tracing_subscriber::Layer<S> for AccessLogRouteCapture
+where
+	S: tracing::Subscriber + for<'a> tracing_subscriber::registry::LookupSpan<'a>,
+{
+	fn enabled(
+		&self,
+		metadata: &tracing::Metadata<'_>,
+		_ctx: tracing_subscriber::layer::Context<'_, S>,
+	) -> bool {
+		metadata.target() == ACCESS_LOG_TARGET
+	}
+
+	fn on_event(
+		&self,
+		event: &tracing::Event<'_>,
+		_ctx: tracing_subscriber::layer::Context<'_, S>,
+	) {
+		if event.metadata().target() == ACCESS_LOG_TARGET {
+			let mut map = std::collections::BTreeMap::new();
+			event.record(&mut EventFieldMap(&mut map));
+			self.events.lock().unwrap().push(map);
+		}
+	}
+}
+
+#[rstest]
+#[tokio::test]
+async fn canonical_route_identity_matches_between_openapi_contract_and_access_log() {
+	use tracing::instrument::WithSubscriber;
+	use tracing_subscriber::layer::SubscriberExt;
+
+	// Arrange: child `/users/{id}/` takes precedence over root `/users/me/`.
+	let build_router = || {
+		let users_child = ServerRouter::new().endpoint(child_user_detail);
+		ServerRouter::new()
+			.mount("/users/", users_child)
+			.endpoint(root_user_me)
+	};
+	let wrapped = OpenApiRouter::wrap(build_router()).expect("document generation succeeds");
+	let doc_request = Request::builder()
+		.uri("/api/openapi.json")
+		.build()
+		.expect("request is valid");
+	let doc_response = wrapped.handle(doc_request).await.expect("document served");
+	let contract = OpenApiContract::new(
+		serde_json::from_slice(&doc_response.body).expect("document is JSON"),
+	)
+	.validate_bodies();
+	let client = APIClient::from_handler(build_router());
+	let capture = AccessLogRouteCapture::default();
+	let subscriber = tracing_subscriber::registry().with(capture.clone());
+
+	// Act: serve a matched mounted-child request and an unmatched request while spans are filtered.
+	let (matched_response, unmatched_response) = async {
+		let matched = client.get("/users/me/").await.expect("matched request succeeds");
+		let unmatched = client
+			.get("/does-not-exist/")
+			.await
+			.expect("unmatched request returns 404");
+		(matched, unmatched)
+	}
+	.with_subscriber(subscriber)
+	.await;
+
+	// Assert: both OpenAPI assertion and access log see identical `/users/{id}/`, and unmatched leaves both absent.
+	assert_eq!(matched_response.status_code(), 200);
+	matched_response.assert_documented(&contract);
+	assert_eq!(unmatched_response.status_code(), 404);
+	assert!(matches!(
+		contract.check(&hyper::Method::GET, "/does-not-exist/", &unmatched_response),
+		Err(ContractViolation::UndocumentedOperation { .. })
+	));
+
+	let events = capture.events.lock().unwrap().clone();
+	let matched_event = events
+		.iter()
+		.find(|event| event.get("url.path").map(String::as_str) == Some("/users/me/"))
+		.expect("matched request emits access log");
+	assert_eq!(
+		matched_event.get("http.route").map(String::as_str),
+		Some("/users/{id}/")
+	);
+	let unmatched_event = events
+		.iter()
+		.find(|event| event.get("url.path").map(String::as_str) == Some("/does-not-exist/"))
+		.expect("unmatched request emits access log");
+	assert_eq!(unmatched_event.get("http.route"), None);
 }

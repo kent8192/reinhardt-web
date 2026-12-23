@@ -119,13 +119,6 @@ use reinhardt::rest::{PaginatedResponse};
   - `UserRateThrottle` - Rate limiting for authenticated users
   - `ScopedRateThrottle` - Per-endpoint rate limiting
 
-#### Signals/Hooks (from `reinhardt-dispatch`)
-
-- **Model Signals**:
-  - `pre_save`, `post_save` - Model save signals
-  - `pre_delete`, `post_delete` - Model delete signals
-  - `m2m_changed` - Many-to-many relationship signals
-
 ## Testing
 
 This crate does not contain tests. All functionality is tested in the underlying specialized crates:
@@ -672,6 +665,8 @@ let child = context.child_context()?;
 - **`ManyToManyManager`**: Junction table operations
 - **Bulk Operations**: Efficient batch insert/delete
 - **Set Operations**: Replace all relationships through a caller-owned executor
+- **No relation change events**: each call is one set write against the junction
+  table; use the ORM's `ManyToManyAccessor` when listeners must see each link
 
 ```rust
 use reinhardt::db::orm::DatabaseConnection;

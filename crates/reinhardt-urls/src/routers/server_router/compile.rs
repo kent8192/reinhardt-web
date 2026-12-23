@@ -155,13 +155,13 @@ impl ServerRouter {
 			let (route_path, path_type_params) =
 				PathPattern::normalize_matchit_pattern_with_path_params(&route_path_owned);
 			let route_handler = RouteHandler {
-				template: Arc::from(route_path.as_str()),
 				handler: func_route.handler.clone(),
 				sync_handler: func_route.sync_handler.clone(),
 				requestless_sync_handler: func_route.requestless_sync_handler.clone(),
 				middleware: func_route.middleware.clone(),
 				param_names: extract_path_param_names(&route_path),
 				path_type_params,
+				template: Arc::from(route_path.as_str()),
 			};
 
 			// Match normalized converters while retaining the immutable route table.
@@ -186,14 +186,15 @@ impl ServerRouter {
 			let route_path_owned = Self::strip_prefix_normalized(&self.prefix, &view_route.path)
 				.unwrap_or_else(|| Cow::Borrowed(&view_route.path));
 			let route_path: &str = &route_path_owned;
+
 			let route_handler = RouteHandler {
-				template: Arc::from(route_path),
 				path_type_params: Vec::new(),
 				handler: view_route.handler.clone(),
 				sync_handler: view_route.sync_handler.clone(),
 				requestless_sync_handler: view_route.requestless_sync_handler.clone(),
 				middleware: view_route.middleware.clone(),
 				param_names: extract_path_param_names(&view_route.path),
+				template: Arc::from(route_path),
 			};
 
 			for e in insert_method_agnostic_route(
@@ -215,14 +216,15 @@ impl ServerRouter {
 			let route_path_owned = Self::strip_prefix_normalized(&self.prefix, &route.path)
 				.unwrap_or_else(|| Cow::Borrowed(&route.path));
 			let route_path: &str = &route_path_owned;
+
 			let route_handler = RouteHandler {
-				template: Arc::from(route_path),
 				path_type_params: Vec::new(),
 				handler: route.handler_arc(),
 				sync_handler: route.sync_handler_arc(),
 				requestless_sync_handler: route.requestless_sync_handler_arc(),
 				middleware: route.middleware.clone(),
 				param_names: extract_path_param_names(&route.path),
+				template: Arc::from(route_path),
 			};
 
 			for e in insert_method_agnostic_route(
@@ -263,13 +265,13 @@ impl ServerRouter {
 					}),
 				};
 				let route_handler = RouteHandler {
-					template: Arc::from(path.as_str()),
 					path_type_params,
 					handler,
 					sync_handler: None,
 					requestless_sync_handler: None,
 					middleware: Vec::new(),
 					param_names: extract_path_param_names(&path),
+					template: Arc::from(path.as_str()),
 				};
 				if let Err(e) = insert_compiled_route(compiled, &route.method, &path, route_handler)
 				{

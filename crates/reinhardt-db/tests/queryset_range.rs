@@ -4,14 +4,20 @@
 
 use std::{collections::HashMap, sync::Arc, time::Duration};
 
+use reinhardt_db::backends::backend::DatabaseBackend as NativeBackend;
+use reinhardt_db::backends::{MySqlBackend, SqliteBackend};
+use reinhardt_db::orm::connection::{BackendsConnection, DatabaseConnectionLease};
 use reinhardt_db::orm::inspection::FieldInfo;
 use reinhardt_db::orm::query::Filter;
-use reinhardt_db::orm::query_types::DbBackend;
 use reinhardt_db::orm::session::Session;
-use reinhardt_db::orm::{FieldSelector, FilterOperator, FilterValue, Manager, Model, QuerySet};
+use reinhardt_db::orm::{
+	DatabaseBackend, DatabaseConnection, FieldSelector, FilterOperator, FilterValue, Manager,
+	Model, QuerySet, QueryValue,
+};
 use rstest::{fixture, rstest};
 use serde::{Deserialize, Serialize};
-use sqlx::{AnyPool, Row, any::AnyPoolOptions};
+use sqlx::mysql::MySqlPoolOptions;
+use sqlx::sqlite::SqlitePoolOptions;
 use testcontainers::{ContainerAsync, ImageExt, runners::AsyncRunner};
 use testcontainers_modules::mysql::Mysql;
 
@@ -71,19 +77,18 @@ impl Model for RangeRow {
 }
 
 struct RangeDatabase {
-	pool: Arc<AnyPool>,
-	backend: DbBackend,
+	_lease: DatabaseConnectionLease,
+	connection: DatabaseConnection,
 	_container: Option<ContainerAsync<Mysql>>,
 }
 
 #[fixture]
 async fn range_database(
-	#[default(DbBackend::Sqlite)] backend: DbBackend,
+	#[default(DatabaseBackend::Sqlite)] backend: DatabaseBackend,
 	#[default(false)] no_backslash_escapes: bool,
 ) -> RangeDatabase {
-	sqlx::any::install_default_drivers();
-	let (url, container, quoted_column) = match backend {
-		DbBackend::Mysql => {
+	let (native, container, quoted_column): (Arc<dyn NativeBackend>, _, _) = match backend {
+		DatabaseBackend::MySql => {
 			let image = Mysql::default()
 				.with_tag("8.0")
 				.with_startup_timeout(Duration::from_secs(180));
@@ -100,47 +105,65 @@ async fn range_database(
 				container.get_host().await.unwrap(),
 				container.get_host_port_ipv4(3306).await.unwrap(),
 			);
-			(url, Some(container), "`quoted\"id```")
-		}
-		DbBackend::Sqlite => ("sqlite::memory:".into(), None, "\"quoted\"\"id`\""),
-		DbBackend::Postgres => panic!("this fixture covers MySQL and SQLite"),
-	};
-	let database = RangeDatabase {
-		pool: Arc::new(
-			AnyPoolOptions::new()
+			let pool = MySqlPoolOptions::new()
 				.max_connections(1)
 				.connect(&url)
 				.await
-				.unwrap(),
-		),
-		backend,
+				.unwrap();
+			(
+				Arc::new(MySqlBackend::new(pool)),
+				Some(container),
+				"`quoted\"id```",
+			)
+		}
+		DatabaseBackend::Sqlite => {
+			let pool = SqlitePoolOptions::new()
+				.max_connections(1)
+				.connect("sqlite::memory:")
+				.await
+				.unwrap();
+			(
+				Arc::new(SqliteBackend::new(pool)),
+				None,
+				"\"quoted\"\"id`\"",
+			)
+		}
+		DatabaseBackend::Postgres => panic!("this fixture covers MySQL and SQLite"),
+	};
+	let lease = DatabaseConnectionLease::register(BackendsConnection::new(native)).unwrap();
+	let database = RangeDatabase {
+		connection: lease.handle(),
+		_lease: lease,
 		_container: container,
 	};
-	sqlx::query(&format!(
-		"CREATE TABLE range_rows ({quoted_column} BIGINT PRIMARY KEY)"
-	))
-	.execute(database.pool.as_ref())
-	.await
-	.unwrap();
-	for id in [1_i64, 9_007_199_254_740_993] {
-		sqlx::query(&format!(
-			"INSERT INTO range_rows ({quoted_column}) VALUES (?)"
-		))
-		.bind(id)
-		.execute(database.pool.as_ref())
+	database
+		.connection
+		.execute(
+			&format!("CREATE TABLE range_rows ({quoted_column} BIGINT PRIMARY KEY)"),
+			Vec::new(),
+		)
 		.await
 		.unwrap();
+	for id in [1_i64, 9_007_199_254_740_993] {
+		database
+			.connection
+			.execute(
+				&format!("INSERT INTO range_rows ({quoted_column}) VALUES (?)"),
+				vec![QueryValue::Int(id)],
+			)
+			.await
+			.unwrap();
 	}
 	database
 }
 
 #[rstest]
-#[case::mysql(DbBackend::Mysql, false)]
-#[case::mysql_no_backslash_escapes(DbBackend::Mysql, true)]
-#[case::sqlite(DbBackend::Sqlite, false)]
+#[case::mysql(DatabaseBackend::MySql, false)]
+#[case::mysql_no_backslash_escapes(DatabaseBackend::MySql, true)]
+#[case::sqlite(DatabaseBackend::Sqlite, false)]
 #[tokio::test]
 async fn session_range_includes_each_boundary_and_preserves_wide_integers(
-	#[case] backend: DbBackend,
+	#[case] backend: DatabaseBackend,
 	#[case] no_backslash_escapes: bool,
 	#[with(backend, no_backslash_escapes)]
 	#[future]
@@ -148,15 +171,14 @@ async fn session_range_includes_each_boundary_and_preserves_wide_integers(
 ) {
 	// Arrange
 	let database = range_database.await;
-	let session = Session::new(database.pool.clone(), database.backend)
-		.await
-		.unwrap();
-	if backend == DbBackend::Mysql {
-		let mode: String = sqlx::query("SELECT @@SESSION.sql_mode")
-			.fetch_one(database.pool.as_ref())
+	let session = Session::new(database.connection);
+	if backend == DatabaseBackend::MySql {
+		let rows = database
+			.connection
+			.query("SELECT @@SESSION.sql_mode AS sql_mode", Vec::new())
 			.await
-			.unwrap()
-			.get(0);
+			.unwrap();
+		let mode: String = rows[0].get("sql_mode").unwrap();
 		assert!(!mode.split(',').any(|mode| mode == "ANSI_QUOTES"));
 		assert_eq!(
 			mode.split(',').any(|mode| mode == "NO_BACKSLASH_ESCAPES"),

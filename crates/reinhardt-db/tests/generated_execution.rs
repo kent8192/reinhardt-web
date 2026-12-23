@@ -6,15 +6,120 @@
 	any(feature = "sqlite", feature = "postgres", feature = "mysql")
 ))]
 mod associations {
+	use std::sync::{Arc, Mutex};
+
+	use reinhardt_core::exception::Result;
 	use reinhardt_db::{
 		associations::many_to_many_manager::ManyToManyManager,
 		backends::{QueryValue, sql_build_helpers},
+		orm::Manager,
 		orm::connection::DatabaseConnection,
+		orm::events::{RelationChangeContext, RelationChangeListener},
+		orm::inspection::RelationInfo,
+		orm::model::{FieldSelector, Model},
+		orm::relationship::RelationshipType,
 	};
 	use reinhardt_query::{ColumnDef, Query};
+	use serde::{Deserialize, Serialize};
+
+	/// The source side of the `links` relation, declared so relation
+	/// listeners can be registered for it.
+	#[derive(Clone, Debug, Serialize, Deserialize)]
+	struct LinkSource {
+		id: Option<String>,
+	}
+
+	#[derive(Clone)]
+	struct LinkSourceFields;
+
+	impl FieldSelector for LinkSourceFields {
+		fn with_alias(self, _alias: &str) -> Self {
+			self
+		}
+	}
+
+	impl Model for LinkSource {
+		type PrimaryKey = String;
+		type Fields = LinkSourceFields;
+		type Objects = Manager<Self>;
+
+		fn table_name() -> &'static str {
+			"link_sources"
+		}
+
+		fn new_fields() -> Self::Fields {
+			LinkSourceFields
+		}
+
+		fn primary_key(&self) -> Option<Self::PrimaryKey> {
+			self.id.clone()
+		}
+
+		fn set_primary_key(&mut self, value: Self::PrimaryKey) {
+			self.id = Some(value);
+		}
+
+		fn relationship_metadata() -> Vec<RelationInfo> {
+			vec![
+				RelationInfo::new("targets", RelationshipType::ManyToMany, "Target")
+					.with_through_table("links")
+					.with_source_field("source")
+					.with_target_field("target"),
+			]
+		}
+	}
+
+	/// Records the name of every relation change event it receives.
+	struct EventNames {
+		names: Arc<Mutex<Vec<&'static str>>>,
+	}
+
+	impl EventNames {
+		fn push(&self, name: &'static str) -> Result<()> {
+			self.names.lock().unwrap().push(name);
+			Ok(())
+		}
+	}
+
+	#[async_trait::async_trait]
+	impl RelationChangeListener for EventNames {
+		async fn before_add(&self, _context: &mut RelationChangeContext<'_>) -> Result<()> {
+			self.push("before_add")
+		}
+
+		async fn after_add(&self, _context: &mut RelationChangeContext<'_>) -> Result<()> {
+			self.push("after_add")
+		}
+
+		async fn before_remove(&self, _context: &mut RelationChangeContext<'_>) -> Result<()> {
+			self.push("before_remove")
+		}
+
+		async fn after_remove(&self, _context: &mut RelationChangeContext<'_>) -> Result<()> {
+			self.push("after_remove")
+		}
+
+		async fn before_clear(&self, _context: &mut RelationChangeContext<'_>) -> Result<()> {
+			self.push("before_clear")
+		}
+
+		async fn after_clear(&self, _context: &mut RelationChangeContext<'_>) -> Result<()> {
+			self.push("after_clear")
+		}
+	}
 
 	pub(super) async fn verify_manager_lifecycle(db: &mut DatabaseConnection) {
 		// Arrange
+		let events = Arc::new(Mutex::new(Vec::new()));
+		db.event_registry()
+			.unwrap()
+			.register_relation_listener::<LinkSource>(
+				"targets",
+				EventNames {
+					names: events.clone(),
+				},
+			)
+			.unwrap();
 		let backend = match db.backend() {
 			reinhardt_db::orm::connection::DatabaseBackend::Postgres => {
 				reinhardt_db::backends::DatabaseType::Postgres
@@ -132,6 +237,27 @@ mod associations {
 		);
 		assert_eq!(other.count_with_db(db).await.unwrap(), 1);
 		assert!(other.contains_with_db(db, target).await.unwrap());
+
+		// Every link change sends its before event; only the changes that
+		// wrote a link send an after event.
+		assert_eq!(
+			*events.lock().unwrap(),
+			vec![
+				"before_add",
+				"after_add",
+				"before_add",
+				"before_add",
+				"after_add",
+				"before_add",
+				"after_add",
+				"before_remove",
+				"after_remove",
+				"before_remove",
+				"before_clear",
+				"after_clear",
+				"before_clear",
+			]
+		);
 	}
 }
 

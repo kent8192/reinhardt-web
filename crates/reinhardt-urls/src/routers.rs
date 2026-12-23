@@ -67,7 +67,7 @@
 //!
 //! ```rust,no_run
 //! use reinhardt_urls::routers::UnifiedRouter;
-//! use reinhardt_middleware::LoggingMiddleware;
+//! use reinhardt_middleware::CommonMiddleware;
 //! # use hyper::Method;
 //! # use reinhardt_core::endpoint::EndpointInfo;
 //! # use reinhardt_http::{Handler, Request, Response, Result};
@@ -84,14 +84,14 @@
 //! # }
 //! let router = UnifiedRouter::new()
 //!     .endpoint(|| Users)
-//!     .with_middleware(LoggingMiddleware::new());
+//!     .with_middleware(CommonMiddleware::new());
 //! ```
 //!
 //! ## Route Group Middleware
 //!
 //! ```rust,no_run
 //! use reinhardt_urls::routers::RouteGroup;
-//! use reinhardt_middleware::LoggingMiddleware;
+//! use reinhardt_middleware::CommonMiddleware;
 //! # use hyper::Method;
 //! # use reinhardt_core::endpoint::EndpointInfo;
 //! # use reinhardt_http::{Handler, Request, Response, Result};
@@ -119,7 +119,7 @@
 //! // Create a group with middleware
 //! let group = RouteGroup::new()
 //!     .with_prefix("/api/v1")
-//!     .with_middleware(LoggingMiddleware::new())
+//!     .with_middleware(CommonMiddleware::new())
 //!     .endpoint(|| UsersList)
 //!     .endpoint(|| UsersDetail);
 //!

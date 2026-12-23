@@ -7,7 +7,7 @@ use crate::viewsets::pagination_support::{PaginatedViewSet, PaginationConfig};
 use async_trait::async_trait;
 use hyper::Method;
 use reinhardt_auth::Permission;
-use reinhardt_db::orm::{Model, query_types::DbBackend};
+use reinhardt_db::orm::{DatabaseConnection, Model};
 use reinhardt_http::{Request, Response, Result};
 use reinhardt_rest::filters::FilterBackend;
 use reinhardt_rest::serializers::Serializer;
@@ -504,18 +504,12 @@ where
 		self
 	}
 
-	/// Set the database connection pool used by CRUD handlers.
+	/// Set the database connection used by CRUD handlers.
 	///
-	/// Without a pool, list/retrieve fall back to the in-memory queryset (if
-	/// any), and create/update/destroy will operate only on the queryset.
-	pub fn with_pool(mut self, pool: Arc<sqlx::AnyPool>) -> Self {
-		self.handler = std::mem::take(&mut self.handler).with_pool(pool);
-		self
-	}
-
-	/// Set the database backend type (PostgreSQL, MySQL, SQLite).
-	pub fn with_db_backend(mut self, backend: DbBackend) -> Self {
-		self.handler = std::mem::take(&mut self.handler).with_db_backend(backend);
+	/// Without a connection, list/retrieve fall back to the in-memory queryset
+	/// (if any), and create/update/destroy will operate only on the queryset.
+	pub fn with_connection(mut self, connection: DatabaseConnection) -> Self {
+		self.handler = std::mem::take(&mut self.handler).with_connection(connection);
 		self
 	}
 
@@ -754,15 +748,9 @@ where
 		self
 	}
 
-	/// Set the database connection pool used by read handlers.
-	pub fn with_pool(mut self, pool: Arc<sqlx::AnyPool>) -> Self {
-		self.handler = std::mem::take(&mut self.handler).with_pool(pool);
-		self
-	}
-
-	/// Set the database backend type (PostgreSQL, MySQL, SQLite).
-	pub fn with_db_backend(mut self, backend: DbBackend) -> Self {
-		self.handler = std::mem::take(&mut self.handler).with_db_backend(backend);
+	/// Set the database connection used by read handlers.
+	pub fn with_connection(mut self, connection: DatabaseConnection) -> Self {
+		self.handler = std::mem::take(&mut self.handler).with_connection(connection);
 		self
 	}
 

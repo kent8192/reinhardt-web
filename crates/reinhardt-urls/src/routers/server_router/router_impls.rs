@@ -157,8 +157,7 @@ macro_rules! dispatch_router_request {
 			}
 		};
 
-		req.record_matched_route_slot(route_match.route_template.as_ref());
-
+		req.record_route(&route_match.route_template);
 		if let Some(params) = route_match.params {
 			req.set_path_params(params);
 		} else if exception_handler.is_some() || !req.path_params.is_empty() {
@@ -267,20 +266,18 @@ impl ServerRouter {
 			if let Some(requestless_handler) = route_handler.requestless_sync_handler.as_ref()
 				&& self.di_context.is_none()
 			{
-				let full_template = prefixed_route_template(
+				req.record_route(&prefixed_route_template(
 					&self.prefix,
-					Cow::Borrowed(route_handler.template.as_ref()),
-				);
-				req.record_matched_route_slot(full_template.as_ref());
+					Cow::Borrowed(&route_handler.template),
+				));
 				return Some(requestless_handler.handle_requestless_sync());
 			}
 
 			if let Some(sync_handler) = route_handler.sync_handler.as_ref() {
-				let full_template = prefixed_route_template(
+				req.record_route(&prefixed_route_template(
 					&self.prefix,
-					Cow::Borrowed(route_handler.template.as_ref()),
-				);
-				req.record_matched_route_slot(full_template.as_ref());
+					Cow::Borrowed(&route_handler.template),
+				));
 				if !req.path_params.is_empty() {
 					req.path_params = Default::default();
 				}
@@ -315,13 +312,12 @@ impl ServerRouter {
 		}
 
 		if let Some(requestless_handler) = route_match.requestless_sync_handler {
-			req.record_matched_route_slot(route_match.route_template.as_ref());
+			req.record_route(&route_match.route_template);
 			return Some(requestless_handler.handle_requestless_sync());
 		}
 
 		let sync_handler = route_match.sync_handler?;
-		req.record_matched_route_slot(route_match.route_template.as_ref());
-
+		req.record_route(&route_match.route_template);
 		if let Some(params) = route_match.params {
 			req.path_params = params;
 		} else if !req.path_params.is_empty() {

@@ -100,6 +100,7 @@ pub mod insert;
 pub mod maintenance;
 pub mod materialized_view;
 pub mod on_conflict;
+pub mod policy;
 pub mod procedure;
 pub mod reindex;
 pub mod returning;
@@ -145,6 +146,10 @@ pub use materialized_view::{
 	RefreshMaterializedViewStatement,
 };
 pub use on_conflict::{OnConflict, OnConflictAction, OnConflictTarget};
+pub use policy::{
+	AlterPolicyStatement, CreatePolicyStatement, DropPolicyStatement, PolicyCommand, PolicyKind,
+	PolicyRole,
+};
 pub use procedure::{AlterProcedureStatement, CreateProcedureStatement, DropProcedureStatement};
 pub use reindex::{ReindexStatement, ReindexTarget};
 pub use returning::ReturningClause;
@@ -454,6 +459,37 @@ impl Query {
 	/// ```
 	pub fn drop_trigger() -> DropTriggerStatement {
 		DropTriggerStatement::new()
+	}
+
+	/// Construct a new [`CreatePolicyStatement`] for a PostgreSQL row security policy.
+	///
+	/// # Examples
+	///
+	/// ```rust
+	/// use reinhardt_query::prelude::*;
+	///
+	/// let mut stmt = Query::create_policy();
+	/// stmt.name("own_rows")
+	///     .on_table("notes")
+	///     .command(PolicyCommand::Select)
+	///     .using(Expr::cust("owner = current_user"));
+	/// assert_eq!(
+	///     stmt.to_string(PostgresQueryBuilder::new()),
+	///     r#"CREATE POLICY "own_rows" ON "notes" FOR SELECT USING (owner = current_user)"#
+	/// );
+	/// ```
+	pub fn create_policy() -> CreatePolicyStatement {
+		CreatePolicyStatement::new()
+	}
+
+	/// Construct a new [`AlterPolicyStatement`] for a PostgreSQL row security policy.
+	pub fn alter_policy() -> AlterPolicyStatement {
+		AlterPolicyStatement::new()
+	}
+
+	/// Construct a new [`DropPolicyStatement`] for a PostgreSQL row security policy.
+	pub fn drop_policy() -> DropPolicyStatement {
+		DropPolicyStatement::new()
 	}
 
 	/// Construct a new [`AlterIndexStatement`]
@@ -1358,6 +1394,25 @@ impl Query {
 	/// ```
 	pub fn revoke() -> crate::dcl::RevokeStatement {
 		crate::dcl::RevokeStatement::new()
+	}
+
+	/// Construct a new ALTER DEFAULT PRIVILEGES statement (PostgreSQL)
+	///
+	/// # Examples
+	///
+	/// ```rust
+	/// use reinhardt_query::dcl::{DefaultPrivilegeObject, Privilege};
+	/// use reinhardt_query::Query;
+	///
+	/// let stmt = Query::alter_default_privileges()
+	///     .for_role("app_owner")
+	///     .grant([Privilege::Usage, Privilege::Select])
+	///     .on(DefaultPrivilegeObject::Sequences)
+	///     .to("app_server");
+	/// assert!(stmt.validate().is_ok());
+	/// ```
+	pub fn alter_default_privileges() -> crate::dcl::AlterDefaultPrivilegesStatement {
+		crate::dcl::AlterDefaultPrivilegesStatement::new()
 	}
 
 	/// Construct a new CREATE ROLE statement

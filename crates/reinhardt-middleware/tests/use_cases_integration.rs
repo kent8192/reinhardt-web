@@ -10,9 +10,8 @@
 //! - CDN integration with caching (ETag + Cache + GZip)
 //! - API Gateway protection (RateLimit + CircuitBreaker + Metrics)
 //! - Security headers stack (CSP + XFrame + CORS)
-//! - Login throttling (RateLimit + Logging)
+//! - Login throttling (RateLimit)
 //! - Content delivery with compression (GZip + Brotli + ETag)
-//! - Request tracing workflow (RequestId + Tracing + Metrics)
 
 // The deprecated `CorsConfig` is exercised here during the compatibility window.
 #![allow(deprecated)]
@@ -405,11 +404,9 @@ async fn use_case_cors_api_access() {
 ///
 /// Flow:
 /// 1. Rate limit applies stricter limits to /login
-/// 2. Logging captures login attempts
 #[cfg(feature = "rate-limit")]
 #[tokio::test]
 async fn use_case_login_throttling() {
-	use reinhardt_middleware::logging::LoggingMiddleware;
 	use reinhardt_middleware::rate_limit::{
 		RateLimitConfig, RateLimitMiddleware, RateLimitStrategy,
 	};
@@ -442,12 +439,6 @@ async fn use_case_login_throttling() {
 		429,
 		"6th attempt should be rate limited"
 	);
-
-	// Logging middleware captures the attempt
-	let logging = Arc::new(LoggingMiddleware::new());
-	let log_request = create_test_request("POST", "/login");
-	let log_response = logging.process(log_request, handler.clone()).await.unwrap();
-	assert_eq!(log_response.status.as_u16(), 200);
 }
 
 // =============================================================================
@@ -519,74 +510,7 @@ async fn use_case_brotli_compression() {
 }
 
 // =============================================================================
-// Use Case 8: Request Tracing Workflow
-// =============================================================================
-
-/// Tests request tracing for distributed systems.
-///
-/// Scenario: Track request through multiple services
-///
-/// Flow:
-/// 1. RequestId generates unique ID
-/// 2. Tracing propagates context
-/// 3. Metrics records timing
-#[tokio::test]
-async fn use_case_request_tracing_workflow() {
-	use reinhardt_middleware::metrics::{MetricsConfig, MetricsMiddleware};
-	use reinhardt_middleware::request_id::{RequestIdConfig, RequestIdMiddleware};
-	use reinhardt_middleware::tracing::TracingMiddleware;
-
-	let handler = Arc::new(ConfigurableTestHandler::always_success());
-
-	// Step 1: Generate request ID
-	let request_id = Arc::new(RequestIdMiddleware::new(RequestIdConfig::default()));
-	let id_request = create_test_request("GET", "/api/trace");
-	let id_response = request_id
-		.process(id_request, handler.clone())
-		.await
-		.unwrap();
-
-	assert_eq!(id_response.status.as_u16(), 200);
-	assert!(
-		id_response.headers.contains_key("x-request-id"),
-		"X-Request-Id should be set"
-	);
-
-	let generated_id = id_response
-		.headers
-		.get("x-request-id")
-		.map(|v| v.to_str().unwrap().to_string())
-		.unwrap();
-
-	// Verify UUID format (36 chars with 4 dashes)
-	assert_eq!(generated_id.len(), 36, "Request ID should be UUID format");
-	assert_eq!(
-		generated_id.chars().filter(|c| *c == '-').count(),
-		4,
-		"UUID should have 4 dashes"
-	);
-
-	// Step 2: Tracing middleware
-	let tracing = Arc::new(TracingMiddleware::default());
-	let trace_request = create_test_request("GET", "/api/trace");
-	let trace_response = tracing
-		.process(trace_request, handler.clone())
-		.await
-		.unwrap();
-	assert_eq!(trace_response.status.as_u16(), 200);
-
-	// Step 3: Metrics collection
-	let metrics = Arc::new(MetricsMiddleware::new(MetricsConfig::default()));
-	let metrics_request = create_test_request("GET", "/api/trace");
-	let metrics_response = metrics
-		.process(metrics_request, handler.clone())
-		.await
-		.unwrap();
-	assert_eq!(metrics_response.status.as_u16(), 200);
-}
-
-// =============================================================================
-// Use Case 9: Timeout Protection
+// Use Case 8: Timeout Protection
 // =============================================================================
 
 /// Tests timeout protection for slow endpoints.
@@ -632,7 +556,7 @@ async fn use_case_slow_request_timeout() {
 }
 
 // =============================================================================
-// Use Case 10: Session-based Flash Messages
+// Use Case 9: Session-based Flash Messages
 // =============================================================================
 
 /// Tests session-based flash message workflow.
@@ -662,7 +586,7 @@ async fn use_case_flash_messages() {
 }
 
 // =============================================================================
-// Use Case 11: HTTPS Redirect
+// Use Case 10: HTTPS Redirect
 // =============================================================================
 
 /// Tests HTTPS redirect for security.
@@ -670,7 +594,7 @@ async fn use_case_flash_messages() {
 /// Scenario: Ensure all traffic uses HTTPS
 #[tokio::test]
 async fn use_case_https_redirect() {
-	use reinhardt_http::TrustedProxies;
+	use reinhardt_http::TrustedUpstreams;
 	use reinhardt_middleware::https_redirect::HttpsRedirectMiddleware;
 	use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 
@@ -683,7 +607,7 @@ async fn use_case_https_redirect() {
 	let mut request =
 		create_request_with_headers("GET", "/secure", &[("X-Forwarded-Proto", "https")]);
 	request.remote_addr = Some(SocketAddr::new(proxy_ip, 8080));
-	request.set_trusted_proxies(TrustedProxies::new(vec![proxy_ip]));
+	request.set_trusted_upstreams(TrustedUpstreams::new(vec![proxy_ip]));
 
 	let response = https_redirect.process(request, handler).await.unwrap();
 
@@ -692,7 +616,7 @@ async fn use_case_https_redirect() {
 }
 
 // =============================================================================
-// Use Case 12: Complete E-Commerce Flow
+// Use Case 11: Complete E-Commerce Flow
 // =============================================================================
 
 /// Tests a complete e-commerce checkout flow.

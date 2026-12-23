@@ -236,7 +236,7 @@ impl Route {
 	/// ```
 	/// use reinhardt_urls::routers::Route;
 	/// use reinhardt_http::Handler;
-	/// use reinhardt_middleware::LoggingMiddleware;
+	/// use reinhardt_middleware::CommonMiddleware;
 	/// use std::sync::Arc;
 	///
 	/// # use async_trait::async_trait;
@@ -250,7 +250,7 @@ impl Route {
 	/// # }
 	/// let handler = Arc::new(DummyHandler);
 	/// let route = Route::new("/users/", handler)
-	///     .with_middleware(Arc::new(LoggingMiddleware::new()));
+	///     .with_middleware(Arc::new(CommonMiddleware::new()));
 	/// assert_eq!(route.middleware.len(), 1);
 	/// ```
 	pub fn with_middleware(mut self, middleware: Arc<dyn Middleware>) -> Self {

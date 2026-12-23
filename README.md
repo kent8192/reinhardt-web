@@ -542,7 +542,7 @@ are not lost when native server handlers are erased for browser builds.
 - HTTP: `StatusCode`
 
 **Feature-Dependent:**
-- **`core` feature**: `Request`, `Response`, `Handler`, `Middleware`, Signals (`post_save`, `pre_save`, etc.)
+- **`core` feature**: `Request`, `Response`, `Handler`, `Middleware`, `Signal` (with the `signals` feature)
 - **`routing` feature**: `Router`, `DefaultRouter`, `ServerRouter`
 - **`api`, `standard`, or `api-only` features**: `View`, `ListView`, `DetailView`, `ViewSet`, `ModelViewSet`, `ReadOnlyModelViewSet`
 - **`database` feature**: `Model`, `DatabaseConnection`, `AtomicTransaction`, `OrmExecutor`, `F`, `Q`, `Transaction`, Database functions (`Concat`, `Upper`, `Lower`, `Now`, `CurrentDate`), Window functions (`Window`, `RowNumber`, `Rank`, `DenseRank`), Constraints (`UniqueConstraint`, `CheckConstraint`, `ForeignKeyConstraint`)

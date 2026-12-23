@@ -4,7 +4,7 @@
 //! method/path matchit lookup used by the `Handler` implementation.
 
 use super::ServerRouter;
-use super::types::{RouteMatch, prefixed_route_template};
+use super::types::RouteMatch;
 use hyper::Method;
 use reinhardt_di::InjectionContext;
 use reinhardt_http::PathParams;
@@ -65,32 +65,32 @@ impl ServerRouter {
 
 	/// Resolve a request path using only the routing tables for `method`.
 	fn resolve_method(&self, path: &str, method: &Method) -> Option<RouteMatch<'_>> {
+		let mut route_match = self.resolve_method_unprefixed(path, method)?;
+		route_match.prepend_prefix(&self.prefix);
+		Some(route_match)
+	}
+
+	/// [`Self::resolve_method`] with the route template relative to this
+	/// router's prefix.
+	fn resolve_method_unprefixed(&self, path: &str, method: &Method) -> Option<RouteMatch<'_>> {
 		// 1. Check prefix and normalize remaining path (ensures leading `/`)
 		let remaining_path = Self::strip_prefix_normalized(&self.prefix, path)?;
 
 		if self.children.is_empty() && self.middleware.is_empty() {
-			return self
-				.match_own_routes_with_context(
-					&remaining_path,
-					method,
-					Vec::new(),
-					self.di_context.clone(),
-				)
-				.map(|mut route_match| {
-					route_match.route_template =
-						prefixed_route_template(&self.prefix, route_match.route_template);
-					route_match
-				});
+			return self.match_own_routes_with_context(
+				&remaining_path,
+				method,
+				Vec::new(),
+				self.di_context.clone(),
+			);
 		}
 
 		// 2. Try child routers first
 		let own_middleware = self.build_middleware_with_exclusions();
 		for child in &self.children {
-			if let Some(mut route_match) =
+			if let Some(route_match) =
 				child.resolve_internal(&remaining_path, method, &own_middleware, &self.di_context)
 			{
-				route_match.route_template =
-					prefixed_route_template(&self.prefix, route_match.route_template);
 				return Some(route_match);
 			}
 		}
@@ -102,15 +102,25 @@ impl ServerRouter {
 			own_middleware,
 			self.di_context.clone(),
 		)
-		.map(|mut route_match| {
-			route_match.route_template =
-				prefixed_route_template(&self.prefix, route_match.route_template);
-			route_match
-		})
 	}
 
 	/// Internal route resolution with middleware and DI context inheritance
 	pub(crate) fn resolve_internal(
+		&self,
+		path: &str,
+		method: &Method,
+		parent_middleware: &[Arc<dyn Middleware>],
+		parent_di: &Option<Arc<InjectionContext>>,
+	) -> Option<RouteMatch<'_>> {
+		let mut route_match =
+			self.resolve_internal_unprefixed(path, method, parent_middleware, parent_di)?;
+		route_match.prepend_prefix(&self.prefix);
+		Some(route_match)
+	}
+
+	/// [`Self::resolve_internal`] with the route template relative to this
+	/// router's prefix.
+	fn resolve_internal_unprefixed(
 		&self,
 		path: &str,
 		method: &Method,
@@ -129,22 +139,15 @@ impl ServerRouter {
 
 		// Try child routers
 		for child in &self.children {
-			if let Some(mut route_match) =
+			if let Some(route_match) =
 				child.resolve_internal(&remaining_path, method, &middleware_stack, &di_context)
 			{
-				route_match.route_template =
-					prefixed_route_template(&self.prefix, route_match.route_template);
 				return Some(route_match);
 			}
 		}
 
 		// Try own routes
 		self.match_own_routes_with_context(&remaining_path, method, middleware_stack, di_context)
-			.map(|mut route_match| {
-				route_match.route_template =
-					prefixed_route_template(&self.prefix, route_match.route_template);
-				route_match
-			})
 	}
 
 	/// Match routes in this router (without context)
@@ -192,13 +195,13 @@ impl ServerRouter {
 				combined_middleware.extend(route_handler.middleware.iter().cloned());
 
 				return Some(RouteMatch {
-					route_template: Cow::Borrowed(route_handler.template.as_ref()),
 					handler: &route_handler.handler,
 					sync_handler: route_handler.sync_handler.as_ref(),
 					requestless_sync_handler: route_handler.requestless_sync_handler.as_ref(),
 					params: $params,
 					middleware_stack: combined_middleware,
 					di_context,
+					route_template: Cow::Borrowed(&route_handler.template),
 				});
 			}};
 		}

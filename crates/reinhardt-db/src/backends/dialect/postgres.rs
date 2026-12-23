@@ -4,8 +4,11 @@ use async_trait::async_trait;
 use futures::StreamExt;
 use sqlx::{Column, PgPool, Postgres, Transaction, TypeInfo, postgres::PgRow};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use uuid::Uuid;
 
+#[cfg(feature = "orm")]
+use crate::backends::advisory_lock::PinnedTransaction;
 use crate::backends::{
 	backend::DatabaseBackend,
 	error::{
@@ -600,18 +603,79 @@ fn transaction_consumed_error() -> DatabaseError {
 	)
 }
 
+/// Connection that a [`PgTransactionExecutor`] runs its transaction on.
+enum PgTransactionConnection {
+	/// A SQLx transaction that returns its connection to the pool when it ends.
+	Pooled(Transaction<'static, Postgres>),
+	/// A transaction on a session that an advisory lock guard keeps out of the
+	/// pool; the session goes back to the guard when the transaction ends.
+	#[cfg(feature = "orm")]
+	Pinned(PinnedTransaction),
+}
+
+impl std::ops::Deref for PgTransactionConnection {
+	type Target = sqlx::PgConnection;
+
+	fn deref(&self) -> &Self::Target {
+		match self {
+			Self::Pooled(transaction) => transaction,
+			#[cfg(feature = "orm")]
+			Self::Pinned(transaction) => transaction,
+		}
+	}
+}
+
+impl std::ops::DerefMut for PgTransactionConnection {
+	fn deref_mut(&mut self) -> &mut Self::Target {
+		match self {
+			Self::Pooled(transaction) => transaction,
+			#[cfg(feature = "orm")]
+			Self::Pinned(transaction) => transaction,
+		}
+	}
+}
+
+fn transaction_poisoned_error() -> DatabaseError {
+	DatabaseError::new(
+		DatabaseErrorKind::Transaction,
+		"Transaction was poisoned by a cancelled savepoint operation and must be rolled back",
+	)
+}
+
 /// PostgreSQL transaction executor
 ///
 /// This struct wraps a SQLx `Transaction` to ensure all queries
 /// within a transaction run on the same physical database connection.
 pub struct PgTransactionExecutor {
-	tx: Option<Transaction<'static, Postgres>>,
+	tx: Option<PgTransactionConnection>,
+	poisoned: Arc<AtomicBool>,
 }
 
 impl PgTransactionExecutor {
 	/// Creates a new instance.
 	pub fn new(tx: Transaction<'static, Postgres>) -> Self {
-		Self { tx: Some(tx) }
+		Self {
+			tx: Some(PgTransactionConnection::Pooled(tx)),
+			poisoned: Arc::new(AtomicBool::new(false)),
+		}
+	}
+
+	/// Runs on a session pinned by an advisory lock guard.
+	#[cfg(feature = "orm")]
+	pub(crate) fn pinned(transaction: PinnedTransaction) -> Self {
+		Self {
+			tx: Some(PgTransactionConnection::Pinned(transaction)),
+			poisoned: Arc::new(AtomicBool::new(false)),
+		}
+	}
+
+	fn active_tx(&mut self) -> Result<&mut PgTransactionConnection> {
+		if self.poisoned.load(Ordering::Acquire) {
+			return Err(transaction_poisoned_error().into());
+		}
+		self.tx
+			.as_mut()
+			.ok_or_else(|| transaction_consumed_error().into())
 	}
 
 	fn bind_value<'q>(
@@ -834,6 +898,12 @@ impl PostgresBackend {
 
 #[async_trait]
 impl TransactionExecutor for PgTransactionExecutor {
+	fn event_hooks(
+		&self,
+	) -> Option<std::sync::Arc<dyn crate::backends::events::ConnectionEventHooks>> {
+		None
+	}
+
 	fn fetch_stream_generated<'a>(
 		&'a mut self,
 		built: (String, reinhardt_query::Values),
@@ -847,12 +917,7 @@ impl TransactionExecutor for PgTransactionExecutor {
 			)
 			.into());
 		}
-		let tx = self.tx.as_mut().ok_or_else(|| {
-			DatabaseError::new(
-				DatabaseErrorKind::Transaction,
-				"Transaction already consumed",
-			)
-		})?;
+		let tx = self.active_tx()?;
 		let (sql, values) = built;
 		let arguments = crate::backends::generated::postgres::arguments(values)?;
 		Ok(Box::pin(async_stream::stream! {
@@ -884,12 +949,7 @@ impl TransactionExecutor for PgTransactionExecutor {
 		built: (String, reinhardt_query::Values),
 		context: Option<crate::backends::error::PgvectorOperationKind>,
 	) -> Result<QueryResult> {
-		let tx = self.tx.as_mut().ok_or_else(|| {
-			DatabaseError::new(
-				DatabaseErrorKind::Transaction,
-				"Transaction already consumed",
-			)
-		})?;
+		let tx = self.active_tx()?;
 		let (sql, values) = built;
 		let arguments = crate::backends::generated::postgres::arguments(values)?;
 		let query = crate::backends::generated::uncached_postgres_query(tx, &sql, arguments)
@@ -910,12 +970,7 @@ impl TransactionExecutor for PgTransactionExecutor {
 		built: (String, reinhardt_query::Values),
 		context: Option<crate::backends::error::PgvectorOperationKind>,
 	) -> Result<Row> {
-		let tx = self.tx.as_mut().ok_or_else(|| {
-			DatabaseError::new(
-				DatabaseErrorKind::Transaction,
-				"Transaction already consumed",
-			)
-		})?;
+		let tx = self.active_tx()?;
 		let (sql, values) = built;
 		let arguments = crate::backends::generated::postgres::arguments(values)?;
 		let query = crate::backends::generated::uncached_postgres_query(tx, &sql, arguments)
@@ -933,12 +988,7 @@ impl TransactionExecutor for PgTransactionExecutor {
 		built: (String, reinhardt_query::Values),
 		context: Option<crate::backends::error::PgvectorOperationKind>,
 	) -> Result<Vec<Row>> {
-		let tx = self.tx.as_mut().ok_or_else(|| {
-			DatabaseError::new(
-				DatabaseErrorKind::Transaction,
-				"Transaction already consumed",
-			)
-		})?;
+		let tx = self.active_tx()?;
 		let (sql, values) = built;
 		let arguments = crate::backends::generated::postgres::arguments(values)?;
 		let query = crate::backends::generated::uncached_postgres_query(tx, &sql, arguments)
@@ -956,12 +1006,7 @@ impl TransactionExecutor for PgTransactionExecutor {
 		built: (String, reinhardt_query::Values),
 		context: Option<crate::backends::error::PgvectorOperationKind>,
 	) -> Result<Option<Row>> {
-		let tx = self.tx.as_mut().ok_or_else(|| {
-			DatabaseError::new(
-				DatabaseErrorKind::Transaction,
-				"Transaction already consumed",
-			)
-		})?;
+		let tx = self.active_tx()?;
 		let (sql, values) = built;
 		let arguments = crate::backends::generated::postgres::arguments(values)?;
 		let query = crate::backends::generated::uncached_postgres_query(tx, &sql, arguments)
@@ -983,7 +1028,7 @@ impl TransactionExecutor for PgTransactionExecutor {
 	) -> Result<Row> {
 		let result: Result<Row> = async {
 			let arguments = crate::backends::generated::postgres::arguments(values)?;
-			let connection = self.tx.as_mut().ok_or_else(transaction_consumed_error)?;
+			let connection = self.active_tx()?;
 			let query = uncached_postgres_query(connection, sqlx::query_with(sql, arguments))
 				.await
 				.map_err(map_sqlx_error)?;
@@ -1008,7 +1053,7 @@ impl TransactionExecutor for PgTransactionExecutor {
 	) -> Result<Vec<Row>> {
 		let result: Result<Vec<Row>> = async {
 			let arguments = crate::backends::generated::postgres::arguments(values)?;
-			let connection = self.tx.as_mut().ok_or_else(transaction_consumed_error)?;
+			let connection = self.active_tx()?;
 			let query = uncached_postgres_query(connection, sqlx::query_with(sql, arguments))
 				.await
 				.map_err(map_sqlx_error)?;
@@ -1041,7 +1086,7 @@ impl TransactionExecutor for PgTransactionExecutor {
 	) -> Result<QueryResult> {
 		let result: Result<QueryResult> = async {
 			let arguments = crate::backends::generated::postgres::arguments(values)?;
-			let connection = self.tx.as_mut().ok_or_else(transaction_consumed_error)?;
+			let connection = self.active_tx()?;
 			let query = uncached_postgres_query(connection, sqlx::query_with(sql, arguments))
 				.await
 				.map_err(map_sqlx_error)?;
@@ -1069,12 +1114,7 @@ impl TransactionExecutor for PgTransactionExecutor {
 		params: Vec<QueryValue>,
 		context: Option<PgvectorOperationKind>,
 	) -> Result<QueryResult> {
-		let tx = self.tx.as_mut().ok_or_else(|| {
-			DatabaseError::new(
-				DatabaseErrorKind::Transaction,
-				"Transaction already consumed",
-			)
-		})?;
+		let tx = self.active_tx()?;
 
 		let mut query = sqlx::query(sql);
 		for param in &params {
@@ -1103,12 +1143,7 @@ impl TransactionExecutor for PgTransactionExecutor {
 		params: Vec<QueryValue>,
 		context: Option<PgvectorOperationKind>,
 	) -> Result<Row> {
-		let tx = self.tx.as_mut().ok_or_else(|| {
-			DatabaseError::new(
-				DatabaseErrorKind::Transaction,
-				"Transaction already consumed",
-			)
-		})?;
+		let tx = self.active_tx()?;
 
 		let mut query = sqlx::query(sql);
 		for param in &params {
@@ -1134,12 +1169,7 @@ impl TransactionExecutor for PgTransactionExecutor {
 		params: Vec<QueryValue>,
 		context: Option<PgvectorOperationKind>,
 	) -> Result<Vec<Row>> {
-		let tx = self.tx.as_mut().ok_or_else(|| {
-			DatabaseError::new(
-				DatabaseErrorKind::Transaction,
-				"Transaction already consumed",
-			)
-		})?;
+		let tx = self.active_tx()?;
 
 		let mut query = sqlx::query(sql);
 		for param in &params {
@@ -1178,12 +1208,7 @@ impl TransactionExecutor for PgTransactionExecutor {
 			)
 			.into());
 		}
-		let tx = self.tx.as_mut().ok_or_else(|| {
-			DatabaseError::new(
-				DatabaseErrorKind::Transaction,
-				"Transaction already consumed",
-			)
-		})?;
+		let tx = self.active_tx()?;
 		Ok(Box::pin(async_stream::stream! {
 			let mut query = sqlx::query(&sql);
 			for param in &params {
@@ -1219,12 +1244,7 @@ impl TransactionExecutor for PgTransactionExecutor {
 		params: Vec<QueryValue>,
 		context: Option<PgvectorOperationKind>,
 	) -> Result<Option<Row>> {
-		let tx = self.tx.as_mut().ok_or_else(|| {
-			DatabaseError::new(
-				DatabaseErrorKind::Transaction,
-				"Transaction already consumed",
-			)
-		})?;
+		let tx = self.active_tx()?;
 
 		let mut query = sqlx::query(sql);
 		for param in &params {
@@ -1240,14 +1260,25 @@ impl TransactionExecutor for PgTransactionExecutor {
 		row.map(Self::convert_row).transpose()
 	}
 
+	fn __cancellation_poison(&self) -> Option<Arc<AtomicBool>> {
+		Some(self.poisoned.clone())
+	}
+
 	async fn commit(mut self: Box<Self>) -> Result<()> {
+		if self.poisoned.load(Ordering::Acquire) {
+			return Err(transaction_poisoned_error().into());
+		}
 		let tx = self.tx.take().ok_or_else(|| {
 			DatabaseError::new(
 				DatabaseErrorKind::Transaction,
 				"Transaction already consumed",
 			)
 		})?;
-		tx.commit().await.map_err(map_sqlx_error)?;
+		match tx {
+			PgTransactionConnection::Pooled(tx) => tx.commit().await.map_err(map_sqlx_error)?,
+			#[cfg(feature = "orm")]
+			PgTransactionConnection::Pinned(tx) => tx.commit().await?,
+		}
 		Ok(())
 	}
 
@@ -1258,17 +1289,16 @@ impl TransactionExecutor for PgTransactionExecutor {
 				"Transaction already consumed",
 			)
 		})?;
-		tx.rollback().await.map_err(map_sqlx_error)?;
+		match tx {
+			PgTransactionConnection::Pooled(tx) => tx.rollback().await.map_err(map_sqlx_error)?,
+			#[cfg(feature = "orm")]
+			PgTransactionConnection::Pinned(tx) => tx.rollback().await?,
+		}
 		Ok(())
 	}
 
 	async fn savepoint(&mut self, name: &str) -> Result<()> {
-		let tx = self.tx.as_mut().ok_or_else(|| {
-			DatabaseError::new(
-				DatabaseErrorKind::Transaction,
-				"Transaction already consumed",
-			)
-		})?;
+		let tx = self.active_tx()?;
 
 		let sp = Savepoint::new(name);
 		sqlx::query(&sp.to_sql())
@@ -1279,12 +1309,7 @@ impl TransactionExecutor for PgTransactionExecutor {
 	}
 
 	async fn release_savepoint(&mut self, name: &str) -> Result<()> {
-		let tx = self.tx.as_mut().ok_or_else(|| {
-			DatabaseError::new(
-				DatabaseErrorKind::Transaction,
-				"Transaction already consumed",
-			)
-		})?;
+		let tx = self.active_tx()?;
 
 		let sp = Savepoint::new(name);
 		sqlx::query(&sp.release_sql())
@@ -1295,12 +1320,7 @@ impl TransactionExecutor for PgTransactionExecutor {
 	}
 
 	async fn rollback_to_savepoint(&mut self, name: &str) -> Result<()> {
-		let tx = self.tx.as_mut().ok_or_else(|| {
-			DatabaseError::new(
-				DatabaseErrorKind::Transaction,
-				"Transaction already consumed",
-			)
-		})?;
+		let tx = self.active_tx()?;
 
 		let sp = Savepoint::new(name);
 		sqlx::query(&sp.rollback_sql())
@@ -1341,7 +1361,10 @@ mod tests {
 
 	#[test]
 	fn test_transaction_executor_reports_postgres_backend() {
-		let executor = PgTransactionExecutor { tx: None };
+		let executor = PgTransactionExecutor {
+			tx: None,
+			poisoned: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
+		};
 
 		assert_eq!(executor.backend(), DatabaseType::Postgres);
 	}

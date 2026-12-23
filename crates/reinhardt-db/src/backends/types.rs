@@ -829,6 +829,15 @@ pub trait TransactionExecutor: Send + Sync {
 		false
 	}
 
+	/// Returns the event hooks of the connection that opened this transaction.
+	///
+	/// The ORM reads its event registry from these hooks, so an executor that
+	/// wraps another executor must return the wrapped executor's hooks.
+	/// Executors that are not opened through a
+	/// [`DatabaseConnection`](super::connection::DatabaseConnection) return `None`,
+	/// which means no ORM listener can observe writes made through them.
+	fn event_hooks(&self) -> Option<std::sync::Arc<dyn super::events::ConnectionEventHooks>>;
+
 	/// Internal generated-SQL dispatch on this transaction's dedicated connection.
 	#[doc(hidden)]
 	async fn __execute_generated(
@@ -972,6 +981,13 @@ pub trait TransactionExecutor: Send + Sync {
 
 	/// Commit the transaction
 	async fn commit(self: Box<Self>) -> super::error::Result<()>;
+
+	/// Shared poison flag for operations that open an internal savepoint and
+	/// cannot leave the transaction in a known state if cancelled mid-flight.
+	#[doc(hidden)]
+	fn __cancellation_poison(&self) -> Option<std::sync::Arc<std::sync::atomic::AtomicBool>> {
+		None
+	}
 
 	/// Rollback the transaction
 	async fn rollback(self: Box<Self>) -> super::error::Result<()>;
@@ -1221,6 +1237,12 @@ mod tests {
 
 	#[async_trait::async_trait]
 	impl TransactionExecutor for ContextErrorTransactionWithoutCapability {
+		fn event_hooks(
+			&self,
+		) -> Option<std::sync::Arc<dyn crate::backends::events::ConnectionEventHooks>> {
+			None
+		}
+
 		fn backend(&self) -> DatabaseType {
 			self.backend
 		}
@@ -1277,6 +1299,12 @@ mod tests {
 
 	#[async_trait::async_trait]
 	impl TransactionExecutor for LegacyExecutor {
+		fn event_hooks(
+			&self,
+		) -> Option<std::sync::Arc<dyn crate::backends::events::ConnectionEventHooks>> {
+			None
+		}
+
 		async fn execute(
 			&mut self,
 			_sql: &str,

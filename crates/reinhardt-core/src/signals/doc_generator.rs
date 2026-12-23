@@ -9,12 +9,12 @@
 //! use reinhardt_core::signals::{Signal, SignalName};
 //! use reinhardt_core::signals::doc_generator::{SignalDocGenerator, SignalDocumentation};
 //!
-//! let signal = Signal::<String>::new(SignalName::PRE_SAVE);
+//! let signal = Signal::<String>::new(SignalName::custom("user_registered"));
 //!
 //! let mut generator = SignalDocGenerator::new();
 //! generator.add_signal_doc(SignalDocumentation {
-//!     signal_name: "pre_save".to_string(),
-//!     description: "Sent before a model is saved".to_string(),
+//!     signal_name: "user_registered".to_string(),
+//!     description: "Sent after a user registers".to_string(),
 //!     receivers: vec![],
 //!     example_usage: None,
 //! });

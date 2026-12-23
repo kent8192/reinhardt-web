@@ -16,6 +16,7 @@ use reinhardt_di::InjectionContext;
 use reinhardt_http::{Handler, PathParams, RequestlessSyncHandler, SyncHandler};
 use reinhardt_middleware::Middleware;
 use serde::{Deserialize, Serialize};
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -32,17 +33,17 @@ use std::sync::Arc;
 /// use reinhardt_urls::routers::server_router::MiddlewareInfo;
 ///
 /// let info = MiddlewareInfo {
-///     name: "LoggingMiddleware".to_string(),
-///     type_name: "reinhardt_middleware::LoggingMiddleware".to_string(),
+///     name: "CommonMiddleware".to_string(),
+///     type_name: "reinhardt_middleware::CommonMiddleware".to_string(),
 /// };
-/// assert_eq!(info.name, "LoggingMiddleware");
+/// assert_eq!(info.name, "CommonMiddleware");
 /// ```
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct MiddlewareInfo {
 	/// Short name of the middleware (last segment of the type path)
 	pub name: String,
 
-	/// Full type path (e.g., `"reinhardt_middleware::logging::LoggingMiddleware"`)
+	/// Full type path (e.g., `"reinhardt_middleware::common::CommonMiddleware"`)
 	pub type_name: String,
 }
 
@@ -319,12 +320,25 @@ pub(crate) fn join_path(prefix: &str, suffix: &str) -> String {
 	result
 }
 
+/// Join a router prefix and a route template relative to it.
+///
+/// Router prefixes ending in `/` consume the template's leading `/`, the
+/// same way request paths are stripped during resolution.
+pub(crate) fn prefixed_route_template<'a>(prefix: &str, template: Cow<'a, str>) -> Cow<'a, str> {
+	if prefix.is_empty() {
+		return template;
+	}
+	let rest = if prefix.ends_with('/') {
+		template.trim_start_matches('/')
+	} else {
+		&template
+	};
+	Cow::Owned(format!("{prefix}{rest}"))
+}
+
 /// Handler information stored in matchit router
 #[derive(Clone)]
 pub(crate) struct RouteHandler {
-	/// Declared route template relative to this router's prefix.
-	pub(crate) template: Arc<str>,
-
 	/// Typed path captures that require traversal validation before dispatch.
 	pub(crate) path_type_params: Vec<String>,
 
@@ -342,6 +356,10 @@ pub(crate) struct RouteHandler {
 
 	/// Path parameter names in URL pattern declaration order.
 	pub(crate) param_names: Arc<[String]>,
+
+	/// The route pattern relative to the owning router's prefix, in matchit
+	/// form (`/users/{id}`).
+	pub(crate) template: Arc<str>,
 }
 
 impl RouteHandler {
@@ -355,9 +373,6 @@ impl RouteHandler {
 
 /// Route match result with metadata
 pub(crate) struct RouteMatch<'a> {
-	/// Matched route template including every mounted router prefix.
-	pub route_template: std::borrow::Cow<'a, str>,
-
 	/// Matched handler
 	pub handler: &'a Arc<dyn Handler>,
 
@@ -378,9 +393,20 @@ pub(crate) struct RouteMatch<'a> {
 
 	/// DI context
 	pub di_context: Option<Arc<InjectionContext>>,
+
+	/// The matched route pattern including every router prefix on the
+	/// resolution path (`/api/users/{id}`).
+	pub route_template: Cow<'a, str>,
 }
 
 impl RouteMatch<'_> {
+	/// Prefix the route template with the prefix of a router the match was
+	/// resolved through.
+	pub(crate) fn prepend_prefix(&mut self, prefix: &str) {
+		let template = std::mem::take(&mut self.route_template);
+		self.route_template = prefixed_route_template(prefix, template);
+	}
+
 	/// Look up a path parameter by name.
 	///
 	/// `params` is stored in declaration order (see issue #4013) so this helper
@@ -408,18 +434,6 @@ pub(crate) struct FunctionRoute {
 	pub metadata: RouteContractMetadata,
 	/// Middleware stack for this route
 	pub middleware: Vec<Arc<dyn Middleware>>,
-}
-
-/// Prepend `prefix` to a matched route template when `prefix` is non-empty.
-pub(crate) fn prefixed_route_template<'a>(
-	prefix: &str,
-	template: std::borrow::Cow<'a, str>,
-) -> std::borrow::Cow<'a, str> {
-	if prefix.is_empty() {
-		template
-	} else {
-		std::borrow::Cow::Owned(join_path(prefix, template.as_ref()))
-	}
 }
 
 /// Class-based view route

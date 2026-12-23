@@ -15,7 +15,11 @@ use thiserror::Error;
 use tokio::sync::RwLock;
 
 use reinhardt_di::InjectionContext;
-use reinhardt_http::{Handler as HttpHandler, Request as HttpRequest, Response as HttpResponse};
+use reinhardt_http::{
+	Handler as HttpHandler, Request as HttpRequest, RequestEntry, Response as HttpResponse,
+};
+use std::net::SocketAddr;
+use tracing::Instrument;
 
 use crate::response::TestResponse;
 
@@ -252,6 +256,8 @@ pub struct APIClientBuilder {
 	cookie_store: bool,
 	framework_handler: Option<Arc<dyn HttpHandler>>,
 	di_context: Option<Arc<InjectionContext>>,
+	request_entry: RequestEntry,
+	remote_addr: Option<SocketAddr>,
 }
 
 impl APIClientBuilder {
@@ -265,6 +271,8 @@ impl APIClientBuilder {
 			cookie_store: false,
 			framework_handler: None,
 			di_context: None,
+			request_entry: RequestEntry::default(),
+			remote_addr: None,
 		}
 	}
 
@@ -331,6 +339,26 @@ impl APIClientBuilder {
 		self.framework_handler.is_some()
 	}
 
+	/// Set the request entry step for in-process handler requests.
+	///
+	/// In-process dispatch runs the same entry step as the HTTP servers: it
+	/// assigns the request id, opens the request span, and attaches the
+	/// trusted upstreams. Configure it like the server under test, for example
+	/// with [`RequestEntry::with_trusted_upstreams`].
+	pub fn request_entry(mut self, request_entry: RequestEntry) -> Self {
+		self.request_entry = request_entry;
+		self
+	}
+
+	/// Set the peer address of in-process handler requests.
+	///
+	/// Without one, requests have no peer address, so no inbound request id
+	/// or forwarded client address is trusted.
+	pub fn remote_addr(mut self, remote_addr: SocketAddr) -> Self {
+		self.remote_addr = Some(remote_addr);
+		self
+	}
+
 	/// Set a DI context for in-process handler requests.
 	///
 	/// The context is injected into every reinhardt `Request` before
@@ -358,6 +386,8 @@ impl APIClientBuilder {
 			handler: None,
 			async_handler: None,
 			handler_di_context: None,
+			request_entry: Arc::new(self.request_entry),
+			remote_addr: self.remote_addr,
 			http_client,
 			transport,
 		};
@@ -424,6 +454,12 @@ pub struct APIClient {
 
 	/// DI context injected into requests when using async_handler
 	handler_di_context: Option<Arc<InjectionContext>>,
+
+	/// Entry step run before in-process dispatch, as the HTTP servers do
+	request_entry: Arc<RequestEntry>,
+
+	/// Peer address of in-process requests
+	remote_addr: Option<SocketAddr>,
 
 	/// Reusable HTTP client with connection pooling
 	http_client: reqwest::Client,
@@ -541,7 +577,6 @@ impl APIClient {
 	/// # });
 	/// ```
 	pub async fn fork(&self) -> APIClient {
-		let http_client = self.transport.build_client();
 		APIClient {
 			base_url: self.base_url.clone(),
 			default_headers: Arc::new(RwLock::new(self.default_headers.read().await.clone())),
@@ -550,7 +585,9 @@ impl APIClient {
 			handler: self.handler.clone(),
 			async_handler: self.async_handler.clone(),
 			handler_di_context: self.handler_di_context.clone(),
-			http_client,
+			request_entry: Arc::clone(&self.request_entry),
+			remote_addr: self.remote_addr,
+			http_client: self.transport.build_client(),
 			transport: self.transport.clone(),
 		}
 	}
@@ -1016,7 +1053,15 @@ impl APIClient {
 		// Execute request
 		let response = if let Some(async_handler) = &self.async_handler {
 			// In-process dispatch via framework Handler trait
-			let (parts, body) = request.into_parts();
+			let (mut parts, body) = request.into_parts();
+			let entered = self.request_entry.enter_http(
+				&parts.method,
+				parts.uri.path(),
+				&mut parts.headers,
+				self.remote_addr.map(|addr| addr.ip()),
+			);
+			// Dropped as aborted if the handler or the body stream fails.
+			let mut access_log = entered.access_log(parts.version);
 			let body_bytes = body
 				.collect()
 				.await
@@ -1028,16 +1073,14 @@ impl APIClient {
 				.uri(parts.uri)
 				.version(parts.version)
 				.headers(parts.headers)
-				.body(body_bytes)
+				.body(body_bytes);
+			if let Some(remote_addr) = self.remote_addr {
+				fw_request = fw_request.remote_addr(remote_addr);
+			}
+			let mut fw_request = fw_request
 				.build()
 				.expect("Failed to build reinhardt request");
-
-			#[cfg(feature = "openapi")]
-			let matched_slot = Arc::new(std::sync::Mutex::new(None::<String>));
-			#[cfg(feature = "openapi")]
-			fw_request
-				.extensions
-				.insert(reinhardt_http::MatchedRouteSlot(Arc::clone(&matched_slot)));
+			entered.attach(&fw_request);
 
 			if let Some(ctx) = &self.handler_di_context {
 				fw_request.set_di_context(Arc::clone(ctx));
@@ -1045,15 +1088,18 @@ impl APIClient {
 
 			let mut fw_response = async_handler
 				.handle(fw_request)
+				.instrument(entered.span().clone())
 				.await
 				.unwrap_or_else(HttpResponse::from);
+			entered.finish_response(fw_response.status, &mut fw_response.headers);
+			access_log.set_status(fw_response.status);
 
 			#[cfg(feature = "openapi")]
 			if let crate::response::RecordedRequest::Exact {
 				matched_template, ..
 			} = &mut recorded_request
 			{
-				*matched_template = matched_slot.lock().unwrap_or_else(|e| e.into_inner()).clone();
+				*matched_template = entered.matched_route();
 			}
 
 			let mut builder = http::Response::builder().status(fw_response.status);
@@ -1063,15 +1109,20 @@ impl APIClient {
 			let body = if let Some(mut stream) = fw_response.take_stream_body() {
 				use futures::StreamExt;
 				let mut body = bytes::BytesMut::new();
-				while let Some(chunk) = stream.next().await {
+				while let Some(chunk) = stream
+					.next()
+					.instrument(entered.span().clone())
+					.await
+				{
 					let chunk =
 						chunk.map_err(|error| ClientError::RequestFailed(error.to_string()))?;
+					access_log.record_bytes(chunk.len() as u64);
 					body.extend_from_slice(&chunk);
 				}
 				body.freeze()
 			} else if let Some(source) = fw_response.file_body().cloned() {
 				// The test client buffers its result, but file I/O must stay off the executor.
-				tokio::task::spawn_blocking(move || {
+				let body = tokio::task::spawn_blocking(move || {
 					let mut body = bytes::BytesMut::new();
 					let mut position = 0;
 					while position < source.len() {
@@ -1083,10 +1134,14 @@ impl APIClient {
 				})
 				.await
 				.map_err(|error| ClientError::RequestFailed(error.to_string()))?
-				.map_err(|error| ClientError::RequestFailed(error.to_string()))?
+				.map_err(|error| ClientError::RequestFailed(error.to_string()))?;
+				access_log.record_bytes(body.len() as u64);
+				body
 			} else {
+				access_log.record_bytes(fw_response.body.len() as u64);
 				fw_response.body
 			};
+			access_log.finish(false);
 			builder
 				.body(Full::new(body))
 				.expect("Failed to build http::Response")
@@ -2397,6 +2452,117 @@ mod tests {
 			}
 			Ok(response)
 		}
+	}
+
+	/// Handler that echoes the request id it observes.
+	struct RequestIdEchoHandler;
+
+	#[async_trait]
+	impl HttpHandler for RequestIdEchoHandler {
+		async fn handle(&self, request: HttpRequest) -> HttpResult<HttpResponse> {
+			let request_id = request
+				.request_id()
+				.expect("entry step assigns a request id");
+			Ok(HttpResponse::ok().with_body(request_id.as_str().to_owned()))
+		}
+	}
+
+	#[rstest]
+	#[tokio::test]
+	async fn in_process_dispatch_assigns_the_request_id() {
+		// Arrange
+		let client = APIClient::from_handler(RequestIdEchoHandler);
+
+		// Act
+		let response = client
+			.request(Method::GET, "/")
+			.header("X-Request-Id", "edge-1")
+			.send()
+			.await
+			.unwrap();
+
+		// Assert
+		let response_id = response.header("x-request-id").unwrap().to_owned();
+		assert_ne!(response_id, "edge-1");
+		assert_eq!(
+			uuid::Uuid::try_parse(&response_id)
+				.unwrap()
+				.get_version_num(),
+			7
+		);
+		assert_eq!(response.text(), response_id);
+	}
+
+	#[rstest]
+	#[tokio::test]
+	async fn in_process_dispatch_adopts_ids_from_trusted_upstreams() {
+		// Arrange
+		let client = APIClientBuilder::new()
+			.handler(RequestIdEchoHandler)
+			.request_entry(RequestEntry::default().with_trusted_upstreams(
+				reinhardt_http::TrustedUpstreams::parse(["10.0.0.0/8"]).unwrap(),
+			))
+			.remote_addr("10.1.2.3:443".parse().unwrap())
+			.build();
+
+		// Act
+		let response = client
+			.request(Method::GET, "/")
+			.header("X-Request-Id", "edge-1")
+			.send()
+			.await
+			.unwrap();
+
+		// Assert
+		assert_eq!(response.header("x-request-id"), Some("edge-1"));
+		assert_eq!(response.text(), "edge-1");
+	}
+
+	/// Counts access log events and remembers their aborted flags.
+	#[derive(Clone, Default)]
+	struct AccessEvents(Arc<std::sync::Mutex<Vec<String>>>);
+
+	impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for AccessEvents {
+		fn on_event(
+			&self,
+			event: &tracing::Event<'_>,
+			_ctx: tracing_subscriber::layer::Context<'_, S>,
+		) {
+			struct Aborted(Option<bool>);
+			impl tracing::field::Visit for Aborted {
+				fn record_bool(&mut self, field: &tracing::field::Field, value: bool) {
+					if field.name() == "aborted" {
+						self.0 = Some(value);
+					}
+				}
+				fn record_debug(&mut self, _: &tracing::field::Field, _: &dyn std::fmt::Debug) {}
+			}
+			if event.metadata().target() == reinhardt_http::ACCESS_LOG_TARGET {
+				let mut aborted = Aborted(None);
+				event.record(&mut aborted);
+				self.0
+					.lock()
+					.unwrap()
+					.push(format!("aborted={:?}", aborted.0));
+			}
+		}
+	}
+
+	#[rstest]
+	#[tokio::test]
+	async fn in_process_dispatch_emits_one_access_log_event() {
+		// Arrange
+		use tracing_subscriber::layer::SubscriberExt;
+		let events = AccessEvents::default();
+		let _guard =
+			tracing::subscriber::set_default(tracing_subscriber::registry().with(events.clone()));
+		let client = APIClient::from_handler(RequestIdEchoHandler);
+
+		// Act
+		client.get("/").await.unwrap();
+
+		// Assert
+		assert_eq!(*events.0.lock().unwrap(), ["aborted=Some(false)"]);
 	}
 
 	/// Handler that always returns an error.

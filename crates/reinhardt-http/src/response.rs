@@ -1023,12 +1023,27 @@ impl From<crate::Error> for Response {
 		let status =
 			StatusCode::from_u16(error.status_code()).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
 
-		// Log the full error for server-side debugging
-		tracing::error!(
-			status = status.as_u16(),
-			error = %error,
-			"Request error"
-		);
+		// Server failures are operator problems; client errors are expected
+		// traffic and only interesting while debugging. Emit only bounded,
+		// non-request-derived status and error kind so arbitrary error messages
+		// never leak raw request values into default logs.
+		if status.is_server_error() {
+			tracing::event!(
+				target: crate::ERROR_DETAIL_TARGET,
+				tracing::Level::ERROR,
+				http.response.status_code = status.as_u16(),
+				error.r#type = ?error.kind(),
+				"request failed",
+			);
+		} else {
+			tracing::event!(
+				target: crate::ERROR_DETAIL_TARGET,
+				tracing::Level::DEBUG,
+				http.response.status_code = status.as_u16(),
+				error.r#type = ?error.kind(),
+				"request failed",
+			);
+		}
 
 		let mut response = SafeErrorResponse::new(status);
 
