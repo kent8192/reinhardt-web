@@ -849,13 +849,17 @@ impl DatabaseConnection {
 	async fn begin_atomic(&self) -> Result<AtomicTransaction> {
 		let owner = self.resolve()?;
 		let (executor, commit_rolled_back) = owner.begin_tracked().await?;
-		Ok(AtomicTransaction::new(executor).with_commit_rolled_back(commit_rolled_back))
+		Ok(AtomicTransaction::new(executor)
+			.on_database(owner.atomic_scope_database())
+			.with_commit_rolled_back(commit_rolled_back))
 	}
 
 	async fn begin_atomic_write(&self) -> Result<AtomicTransaction> {
 		let owner = self.resolve()?;
 		let (executor, commit_rolled_back) = owner.begin_write_tracked().await?;
-		Ok(AtomicTransaction::new_write(executor).with_commit_rolled_back(commit_rolled_back))
+		Ok(AtomicTransaction::new_write(executor)
+			.on_database(owner.atomic_scope_database())
+			.with_commit_rolled_back(commit_rolled_back))
 	}
 
 	async fn begin_atomic_with_isolation(
@@ -866,13 +870,26 @@ impl DatabaseConnection {
 		let (executor, commit_rolled_back) = owner
 			.begin_with_isolation_tracked(level.to_backends_level())
 			.await?;
-		Ok(AtomicTransaction::new(executor).with_commit_rolled_back(commit_rolled_back))
+		Ok(AtomicTransaction::new(executor)
+			.on_database(owner.atomic_scope_database())
+			.with_commit_rolled_back(commit_rolled_back))
 	}
 
 	/// Runs a closure inside one dedicated transaction connection.
 	///
 	/// Successful callbacks commit the transaction. Callback errors roll it back,
 	/// while a rollback failure takes precedence over the callback error.
+	///
+	/// The closure is an atomic scope. Work that should join the transaction
+	/// must go through the transaction it receives, for example the
+	/// `*_with_conn(transaction, ..)` forms. Work in the same task that reaches
+	/// this database through the pool instead, such as `Manager::create` or a
+	/// handle captured before this call, is a transaction escape: it is not
+	/// rolled back with the transaction and can wait on the transaction's own
+	/// locks. Escapes are handled by the process-wide
+	/// [`TransactionEscapePolicy`](crate::backends::TransactionEscapePolicy),
+	/// which logs them by default; wrap deliberate out-of-transaction work in
+	/// [`independent`](crate::backends::independent).
 	pub async fn atomic<F, T, E>(&self, f: F) -> std::result::Result<T, E>
 	where
 		F: for<'txn> std::ops::AsyncFnOnce(
@@ -921,13 +938,17 @@ impl OrmExecutor for DatabaseConnection {
 	fn event_scope(&self) -> Option<EventScope> {
 		let owner = self.resolve().ok()?;
 		EventScope::from_hooks(owner.event_hooks().cloned(), 0)
+			.map(|scope| scope.with_atomic_scope_database(owner.atomic_scope_database()))
 	}
 
 	async fn begin_write_unit(&mut self) -> Result<Box<dyn WriteUnit + '_>> {
 		let owner = self.resolve()?;
 		let executor = owner.begin_write_unreported().await?;
 		// The unit is nested one level inside this connection's scope.
-		Ok(Box::new(AtomicTransaction::new_write_unit(executor, 1)))
+		Ok(Box::new(
+			AtomicTransaction::new_write_unit(executor, 1)
+				.on_database(owner.atomic_scope_database()),
+		))
 	}
 
 	async fn execute_generated(

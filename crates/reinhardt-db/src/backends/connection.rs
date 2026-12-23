@@ -10,6 +10,7 @@ use super::{
 	error::Result,
 	events::{ConnectionEventHooks, TransactionId},
 	query_builder::{DeleteBuilder, InsertBuilder, SelectBuilder, UpdateBuilder},
+	transaction_escape::{self, AtomicScopeDatabase, EscapeOperation},
 	types::{
 		DatabaseType, QueryResult, QueryValue, Row, RowLockCapabilities, RowStream,
 		TransactionExecutor,
@@ -129,6 +130,9 @@ struct FlavoredTransactionExecutor {
 	/// `before_commit` veto, allowing `AtomicTransaction` to publish
 	/// `ROLLED_BACK` instead of `UNKNOWN`.
 	commit_rolled_back: Option<Arc<AtomicBool>>,
+	/// Database tracked by an enclosing `atomic*` scope so `after_begin` and
+	/// `before_commit` hooks run inside that scope while the transaction is open.
+	atomic_scope: Option<AtomicScopeDatabase>,
 }
 
 impl FlavoredTransactionExecutor {
@@ -290,7 +294,16 @@ impl TransactionExecutor for FlavoredTransactionExecutor {
 			return this.inner.commit().await;
 		};
 		let transaction_id = this.transaction_id;
-		if let Err(error) = hooks.before_commit(transaction_id, &mut this).await {
+		let before_commit_result = if let Some(scope_db) = this.atomic_scope.clone() {
+			transaction_escape::within_atomic_scope(
+				Some(scope_db),
+				hooks.before_commit(transaction_id, &mut this),
+			)
+			.await
+		} else {
+			hooks.before_commit(transaction_id, &mut this).await
+		};
+		if let Err(error) = before_commit_result {
 			match this.inner.rollback().await {
 				Ok(()) => {
 					if let Some(rolled_back) = &this.commit_rolled_back {
@@ -913,6 +926,28 @@ impl DatabaseConnection {
 		self.backend.clone()
 	}
 
+	/// Applies the transaction escape policy before work takes a pooled connection.
+	fn check_transaction_escape(&self, operation: EscapeOperation) -> Result<()> {
+		transaction_escape::check(&self.backend, operation)
+	}
+
+	/// Defers the transaction escape check for `rows` until the stream yields its
+	/// first `Poll::Ready`, retaining the check across `Poll::Pending` polls.
+	///
+	/// Native backends take a pooled connection when a row stream is polled, not
+	/// when it is created. Retaining the check across pending polls catches a
+	/// stream whose initial poll waited for a saturated pool slot outside an
+	/// atomic scope and was later resumed inside one.
+	fn check_transaction_escape_on_poll<'a>(&'a self, rows: RowStream<'a>) -> RowStream<'a> {
+		transaction_escape::check_stream_on_poll(&self.backend, rows)
+	}
+
+	/// Identifies this connection's database for an atomic scope.
+	#[cfg(feature = "orm")]
+	pub(crate) fn atomic_scope_database(&self) -> AtomicScopeDatabase {
+		AtomicScopeDatabase::of(&self.backend)
+	}
+
 	/// Get the database type
 	pub fn database_type(&self) -> super::types::DatabaseType {
 		self.backend.database_type()
@@ -1027,8 +1062,10 @@ impl DatabaseConnection {
 		chunk_size: usize,
 		context: Option<super::error::PgvectorOperationKind>,
 	) -> Result<RowStream<'a>> {
-		self.backend
-			.fetch_stream_generated(built, chunk_size, context)
+		let rows = self
+			.backend
+			.fetch_stream_generated(built, chunk_size, context)?;
+		Ok(self.check_transaction_escape_on_poll(rows))
 	}
 
 	/// Execute a generated statement using its exact owned SQL/Values pair (native-only, P0).
@@ -1040,6 +1077,7 @@ impl DatabaseConnection {
 		built: (String, reinhardt_query::Values),
 		context: Option<super::error::PgvectorOperationKind>,
 	) -> Result<QueryResult> {
+		self.check_transaction_escape(EscapeOperation::Execute)?;
 		self.backend.execute_generated(built, context).await
 	}
 
@@ -1052,6 +1090,7 @@ impl DatabaseConnection {
 		built: (String, reinhardt_query::Values),
 		context: Option<super::error::PgvectorOperationKind>,
 	) -> Result<Row> {
+		self.check_transaction_escape(EscapeOperation::Fetch)?;
 		self.backend.fetch_one_generated(built, context).await
 	}
 
@@ -1064,6 +1103,7 @@ impl DatabaseConnection {
 		built: (String, reinhardt_query::Values),
 		context: Option<super::error::PgvectorOperationKind>,
 	) -> Result<Vec<Row>> {
+		self.check_transaction_escape(EscapeOperation::Fetch)?;
 		self.backend.fetch_all_generated(built, context).await
 	}
 
@@ -1076,6 +1116,7 @@ impl DatabaseConnection {
 		built: (String, reinhardt_query::Values),
 		context: Option<super::error::PgvectorOperationKind>,
 	) -> Result<Option<Row>> {
+		self.check_transaction_escape(EscapeOperation::Fetch)?;
 		self.backend.fetch_optional_generated(built, context).await
 	}
 
@@ -1085,6 +1126,7 @@ impl DatabaseConnection {
 		sql: &str,
 		params: Vec<super::types::QueryValue>,
 	) -> Result<super::types::QueryResult> {
+		self.check_transaction_escape(EscapeOperation::Execute)?;
 		self.backend.execute(sql, params).await
 	}
 
@@ -1095,6 +1137,7 @@ impl DatabaseConnection {
 		params: Vec<super::types::QueryValue>,
 		context: Option<super::error::PgvectorOperationKind>,
 	) -> Result<super::types::QueryResult> {
+		self.check_transaction_escape(EscapeOperation::Execute)?;
 		self.backend
 			.execute_with_context(sql, params, context)
 			.await
@@ -1106,6 +1149,7 @@ impl DatabaseConnection {
 		sql: &str,
 		params: Vec<super::types::QueryValue>,
 	) -> Result<super::types::Row> {
+		self.check_transaction_escape(EscapeOperation::Fetch)?;
 		self.backend.fetch_one(sql, params).await
 	}
 
@@ -1116,6 +1160,7 @@ impl DatabaseConnection {
 		params: Vec<super::types::QueryValue>,
 		context: Option<super::error::PgvectorOperationKind>,
 	) -> Result<super::types::Row> {
+		self.check_transaction_escape(EscapeOperation::Fetch)?;
 		self.backend
 			.fetch_one_with_context(sql, params, context)
 			.await
@@ -1127,6 +1172,7 @@ impl DatabaseConnection {
 		sql: &str,
 		params: Vec<super::types::QueryValue>,
 	) -> Result<Vec<super::types::Row>> {
+		self.check_transaction_escape(EscapeOperation::Fetch)?;
 		self.backend.fetch_all(sql, params).await
 	}
 
@@ -1137,7 +1183,8 @@ impl DatabaseConnection {
 		params: Vec<super::types::QueryValue>,
 		chunk_size: usize,
 	) -> Result<RowStream<'_>> {
-		self.backend.fetch_stream(sql, params, chunk_size)
+		let rows = self.backend.fetch_stream(sql, params, chunk_size)?;
+		Ok(self.check_transaction_escape_on_poll(rows))
 	}
 
 	#[cfg(feature = "orm")]
@@ -1148,8 +1195,10 @@ impl DatabaseConnection {
 		chunk_size: usize,
 		context: Option<super::error::PgvectorOperationKind>,
 	) -> Result<RowStream<'_>> {
-		self.backend
-			.fetch_stream_with_context(sql, params, chunk_size, context)
+		let rows = self
+			.backend
+			.fetch_stream_with_context(sql, params, chunk_size, context)?;
+		Ok(self.check_transaction_escape_on_poll(rows))
 	}
 
 	#[cfg(feature = "orm")]
@@ -1164,6 +1213,7 @@ impl DatabaseConnection {
 		params: Vec<super::types::QueryValue>,
 		context: Option<super::error::PgvectorOperationKind>,
 	) -> Result<Vec<super::types::Row>> {
+		self.check_transaction_escape(EscapeOperation::Fetch)?;
 		self.backend
 			.fetch_all_with_context(sql, params, context)
 			.await
@@ -1175,6 +1225,7 @@ impl DatabaseConnection {
 		sql: &str,
 		params: Vec<super::types::QueryValue>,
 	) -> Result<Option<super::types::Row>> {
+		self.check_transaction_escape(EscapeOperation::Fetch)?;
 		self.backend.fetch_optional(sql, params).await
 	}
 
@@ -1185,6 +1236,7 @@ impl DatabaseConnection {
 		params: Vec<super::types::QueryValue>,
 		context: Option<super::error::PgvectorOperationKind>,
 	) -> Result<Option<super::types::Row>> {
+		self.check_transaction_escape(EscapeOperation::Fetch)?;
 		self.backend
 			.fetch_optional_with_context(sql, params, context)
 			.await
@@ -1217,8 +1269,9 @@ impl DatabaseConnection {
 	/// # }
 	/// ```
 	pub async fn begin(&self) -> Result<Box<dyn super::types::TransactionExecutor>> {
+		self.check_transaction_escape(EscapeOperation::Begin)?;
 		let inner = self.backend.begin().await?;
-		self.open_transaction(inner, true, None).await
+		self.open_transaction(inner, true, None, None).await
 	}
 
 	/// Begins a transaction and returns a flag that turns `true` if `commit()`
@@ -1227,10 +1280,16 @@ impl DatabaseConnection {
 	pub(crate) async fn begin_tracked(
 		&self,
 	) -> Result<(Box<dyn super::types::TransactionExecutor>, Arc<AtomicBool>)> {
+		self.check_transaction_escape(EscapeOperation::Begin)?;
 		let inner = self.backend.begin().await?;
 		let commit_rolled_back = Arc::new(AtomicBool::new(false));
 		let executor = self
-			.open_transaction(inner, true, Some(commit_rolled_back.clone()))
+			.open_transaction(
+				inner,
+				true,
+				Some(commit_rolled_back.clone()),
+				Some(self.atomic_scope_database()),
+			)
 			.await?;
 		Ok((executor, commit_rolled_back))
 	}
@@ -1244,14 +1303,16 @@ impl DatabaseConnection {
 	pub(crate) async fn begin_write_unreported(
 		&self,
 	) -> Result<Box<dyn super::types::TransactionExecutor>> {
+		self.check_transaction_escape(EscapeOperation::Begin)?;
 		let inner = self.backend.begin_write().await?;
-		self.open_transaction(inner, false, None).await
+		self.open_transaction(inner, false, None, None).await
 	}
 
 	/// Begins a transaction that acquires write intent before reading.
 	pub async fn begin_write(&self) -> Result<Box<dyn super::types::TransactionExecutor>> {
+		self.check_transaction_escape(EscapeOperation::Begin)?;
 		let inner = self.backend.begin_write().await?;
-		self.open_transaction(inner, true, None).await
+		self.open_transaction(inner, true, None, None).await
 	}
 
 	/// Begins a write-intent transaction and returns a flag that turns `true`
@@ -1260,10 +1321,16 @@ impl DatabaseConnection {
 	pub(crate) async fn begin_write_tracked(
 		&self,
 	) -> Result<(Box<dyn super::types::TransactionExecutor>, Arc<AtomicBool>)> {
+		self.check_transaction_escape(EscapeOperation::Begin)?;
 		let inner = self.backend.begin_write().await?;
 		let commit_rolled_back = Arc::new(AtomicBool::new(false));
 		let executor = self
-			.open_transaction(inner, true, Some(commit_rolled_back.clone()))
+			.open_transaction(
+				inner,
+				true,
+				Some(commit_rolled_back.clone()),
+				Some(self.atomic_scope_database()),
+			)
 			.await?;
 		Ok((executor, commit_rolled_back))
 	}
@@ -1289,8 +1356,9 @@ impl DatabaseConnection {
 		&self,
 		level: super::types::IsolationLevel,
 	) -> Result<Box<dyn super::types::TransactionExecutor>> {
+		self.check_transaction_escape(EscapeOperation::Begin)?;
 		let inner = self.backend.begin_with_isolation(level).await?;
-		self.open_transaction(inner, true, None).await
+		self.open_transaction(inner, true, None, None).await
 	}
 
 	/// Begins a transaction at `level` and returns a flag that turns `true` if
@@ -1300,10 +1368,16 @@ impl DatabaseConnection {
 		&self,
 		level: super::types::IsolationLevel,
 	) -> Result<(Box<dyn super::types::TransactionExecutor>, Arc<AtomicBool>)> {
+		self.check_transaction_escape(EscapeOperation::Begin)?;
 		let inner = self.backend.begin_with_isolation(level).await?;
 		let commit_rolled_back = Arc::new(AtomicBool::new(false));
 		let executor = self
-			.open_transaction(inner, true, Some(commit_rolled_back.clone()))
+			.open_transaction(
+				inner,
+				true,
+				Some(commit_rolled_back.clone()),
+				Some(self.atomic_scope_database()),
+			)
 			.await?;
 		Ok((executor, commit_rolled_back))
 	}
@@ -1317,6 +1391,7 @@ impl DatabaseConnection {
 		inner: Box<dyn TransactionExecutor>,
 		reports_lifecycle: bool,
 		commit_rolled_back: Option<Arc<AtomicBool>>,
+		atomic_scope: Option<AtomicScopeDatabase>,
 	) -> Result<Box<dyn super::types::TransactionExecutor>> {
 		let mut executor = FlavoredTransactionExecutor {
 			inner,
@@ -1326,10 +1401,20 @@ impl DatabaseConnection {
 			transaction_id: uuid::Uuid::now_v7(),
 			reports_lifecycle,
 			commit_rolled_back,
+			atomic_scope,
 		};
 		if let Some(hooks) = executor.lifecycle_hooks() {
 			let transaction_id = executor.transaction_id;
-			if let Err(error) = hooks.after_begin(transaction_id, &mut executor).await {
+			let after_begin_result = if let Some(scope_db) = executor.atomic_scope.clone() {
+				transaction_escape::within_atomic_scope(
+					Some(scope_db),
+					hooks.after_begin(transaction_id, &mut executor),
+				)
+				.await
+			} else {
+				hooks.after_begin(transaction_id, &mut executor).await
+			};
+			if let Err(error) = after_begin_result {
 				match executor.inner.rollback().await {
 					Ok(()) => hooks.after_rollback(transaction_id).await,
 					Err(rollback_error) => tracing::error!(

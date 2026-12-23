@@ -90,6 +90,7 @@ use super::relationship::RelationshipType;
 use super::write_unit::{TransactionExecutorOrm, finish_write_unit};
 use crate::backends::events::ConnectionEventHooks;
 pub use crate::backends::events::TransactionId;
+use crate::backends::transaction_escape::{AtomicScopeDatabase, within_atomic_scope};
 
 /// Identifies one write or one link change.
 ///
@@ -802,11 +803,16 @@ fn vetoed_commit(transaction_id: TransactionId, error: Error) -> Error {
 pub struct EventScope {
 	registry: OrmEventRegistry,
 	depth: usize,
+	atomic_scope_database: Option<AtomicScopeDatabase>,
 }
 
 impl EventScope {
 	pub(crate) fn new(registry: OrmEventRegistry, depth: usize) -> Self {
-		Self { registry, depth }
+		Self {
+			registry,
+			depth,
+			atomic_scope_database: None,
+		}
 	}
 
 	/// Builds the scope of an executor whose connection carries `hooks`.
@@ -819,6 +825,17 @@ impl EventScope {
 			.map(|registry| Self::new(registry, depth))
 	}
 
+	/// Associates the owning database so write-unit listeners run inside its
+	/// transaction-escape atomic scope.
+	pub(crate) fn with_atomic_scope_database(mut self, database: AtomicScopeDatabase) -> Self {
+		self.atomic_scope_database = Some(database);
+		self
+	}
+
+	pub(crate) fn atomic_scope_database(&self) -> Option<AtomicScopeDatabase> {
+		self.atomic_scope_database.clone()
+	}
+
 	/// Returns the registry events are dispatched to.
 	pub fn registry(&self) -> &OrmEventRegistry {
 		&self.registry
@@ -826,7 +843,11 @@ impl EventScope {
 
 	/// Returns the scope of a write unit opened inside this scope.
 	pub(crate) fn nested(&self) -> Self {
-		Self::new(self.registry.clone(), self.depth + 1)
+		Self {
+			registry: self.registry.clone(),
+			depth: self.depth + 1,
+			atomic_scope_database: self.atomic_scope_database.clone(),
+		}
 	}
 
 	/// Fails when opening another write unit would exceed
@@ -899,10 +920,17 @@ impl ListenedWrite {
 		primary_key: Option<&JsonValue>,
 		executor: &mut dyn OrmExecutor,
 	) -> Result<()> {
-		self.scope
-			.registry()
-			.dispatch_write(event, self.table, primary_key, self.write_id, executor)
-			.await
+		within_atomic_scope(
+			self.scope.atomic_scope_database(),
+			self.scope.registry().dispatch_write(
+				event,
+				self.table,
+				primary_key,
+				self.write_id,
+				executor,
+			),
+		)
+		.await
 	}
 }
 
@@ -1042,17 +1070,18 @@ impl<'t> ListenedLinkChange<'t> {
 		target_key: Option<&JsonValue>,
 		executor: &mut dyn OrmExecutor,
 	) -> Result<()> {
-		self.scope
-			.registry()
-			.dispatch_relation(
+		within_atomic_scope(
+			self.scope.atomic_scope_database(),
+			self.scope.registry().dispatch_relation(
 				event,
 				self.through_table,
 				source_key,
 				target_key,
 				self.write_id,
 				executor,
-			)
-			.await
+			),
+		)
+		.await
 	}
 }
 

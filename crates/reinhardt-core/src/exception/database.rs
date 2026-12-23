@@ -38,6 +38,10 @@ pub enum DatabaseErrorKind {
 	/// about to happen. The refused operation did not take place; the
 	/// listener's error is retained as the source.
 	Vetoed,
+	/// Database work reached the connection pool while an atomic transaction on
+	/// the same database was open in the calling task, and the transaction
+	/// escape policy refused it.
+	TransactionEscape,
 }
 
 /// Structured database failure retained by the framework error boundary.
@@ -219,6 +223,25 @@ mod tests {
 			"The injected database connection is no longer available because its DI scope has ended"
 		);
 		assert_eq!(crate::exception::Error::from(error).status_code(), 500);
+	}
+
+	#[rstest::rstest]
+	fn transaction_escape_is_a_server_error() {
+		// Arrange
+		let error = DatabaseError::new(
+			DatabaseErrorKind::TransactionEscape,
+			"Database work reached the connection pool while an atomic transaction is open",
+		);
+
+		// Act
+		let error = crate::exception::Error::from(error);
+
+		// Assert
+		assert_eq!(
+			error.database_kind(),
+			Some(DatabaseErrorKind::TransactionEscape)
+		);
+		assert_eq!(error.status_code(), 500);
 	}
 
 	#[test]

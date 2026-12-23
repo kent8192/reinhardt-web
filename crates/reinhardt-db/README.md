@@ -349,6 +349,9 @@ repeated `LIMIT`/`OFFSET` pagination for this API.
   - Mutable executor ownership for transaction-scoped ORM work
   - Typed callback errors with automatic conversion from framework failures
   - Typed, transaction-safe `QuerySet::select_for_update` row locking
+  - Transaction escape detection: pool work on a database whose atomic transaction is open in
+    the same task is logged by default, refused under `TransactionEscapePolicy::Error`, and
+    allowed inside `independent(..)`
   - Transaction-scoped PostgreSQL advisory locks on any `TransactionExecutor`
 
 - **Structured Database Errors**

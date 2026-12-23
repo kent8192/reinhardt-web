@@ -95,6 +95,9 @@
 //!   nullable foreign-key omission, and PostgreSQL sequence handling
 //! - **Typed Relation Traversal**: Compile-time checked relation paths for SELECT filters and eager loading
 //! - **Transaction-safe Row Locking**: Typed `select_for_update` targets and caller-owned transaction execution
+//! - **Transaction Escape Detection**: Pool work on a database whose atomic transaction is
+//!   open in the same task is logged by default or refused under
+//!   `TransactionEscapePolicy::Error`; `independent(..)` marks deliberate out-of-transaction work
 //! - **Scoped N+1 Detection**: Opt-in query shape detection for focused diagnostics and tests
 //! - **Typed JSON Key Lookups**: Parameterized `.key()` and `.index()` path lookups,
 //!   type-guarded scalar projections (`.as_text()`, `.as_f64()`, `.as_i64()`, `.as_bool()`,

@@ -57,6 +57,7 @@ use std::sync::{Arc, Mutex};
 use super::connection::{
 	DatabaseBackend, OrmExecutor, QueryResult, QueryValue, Row, RowStream, TransactionExecutor,
 };
+use crate::backends::transaction_escape::{AtomicScopeDatabase, within_atomic_scope};
 use crate::backends::types::DatabaseType;
 
 /// Transaction isolation levels
@@ -646,8 +647,14 @@ impl Default for Transaction {
 /// [`super::connection::DatabaseConnection::atomic_write`] and are finalized by
 /// their lifecycle runner. Nested calls create savepoints on the same executor
 /// instead of acquiring another database connection.
+///
+/// The closure runs as an atomic scope: work in the same task that reaches this
+/// transaction's database through the connection pool instead of through this
+/// transaction is a transaction escape, handled by the
+/// [`TransactionEscapePolicy`](crate::backends::TransactionEscapePolicy).
 pub struct AtomicTransaction {
 	executor: Option<Box<dyn TransactionExecutor>>,
+	database: Option<AtomicScopeDatabase>,
 	backend: DatabaseBackend,
 	is_cockroachdb: bool,
 	write_intent: bool,
@@ -667,6 +674,7 @@ impl AtomicTransaction {
 		let is_cockroachdb = executor.is_cockroachdb();
 		Self {
 			executor: Some(executor),
+			database: None,
 			backend,
 			is_cockroachdb,
 			write_intent: false,
@@ -688,6 +696,13 @@ impl AtomicTransaction {
 		let mut transaction = Self::new(executor);
 		transaction.write_intent = true;
 		transaction
+	}
+
+	/// Records the database this transaction was opened on, so that its atomic
+	/// scope can recognize transaction escapes.
+	pub(crate) fn on_database(mut self, database: AtomicScopeDatabase) -> Self {
+		self.database = Some(database);
+		self
 	}
 
 	/// Wraps the transaction the ORM opened around one write and its
@@ -811,7 +826,8 @@ impl AtomicTransaction {
 		if self.poisoned.load(Ordering::Acquire) {
 			return self.rollback_cancelled_scope().await;
 		}
-		match std::panic::AssertUnwindSafe(f(&mut self))
+		let database = self.database.clone();
+		match std::panic::AssertUnwindSafe(within_atomic_scope(database, f(&mut self)))
 			.catch_unwind()
 			.await
 		{
@@ -1054,6 +1070,10 @@ impl OrmExecutor for AtomicTransaction {
 				.and_then(|executor| executor.event_hooks()),
 			self.event_depth,
 		)
+		.map(|scope| match &self.database {
+			Some(database) => scope.with_atomic_scope_database(database.clone()),
+			None => scope,
+		})
 	}
 
 	async fn begin_write_unit(

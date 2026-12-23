@@ -154,6 +154,7 @@ pub mod optimization;
 pub mod query_builder;
 /// Database schema editing and DDL generation.
 pub mod schema;
+pub mod transaction_escape;
 pub mod types;
 
 // Re-export commonly used types
@@ -167,6 +168,10 @@ pub use backend::DatabaseBackend;
 pub use connection::DatabaseConnection;
 pub use events::{ConnectionEventHooks, TransactionId};
 pub use query_builder::{AnalyzeBuilder, InsertBuilder, SelectBuilder, UpdateBuilder};
+pub use transaction_escape::{
+	TRANSACTION_ESCAPE_TARGET, TransactionEscapePolicy, in_atomic_scope, independent,
+	set_transaction_escape_policy, transaction_escape_policy,
+};
 pub use types::{
 	DatabaseType, IsolationLevel, QueryResult, QueryValue, Row, Savepoint, TransactionExecutor,
 };
