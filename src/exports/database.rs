@@ -23,6 +23,9 @@ pub use reinhardt_db::orm::{
 	IsolationLevel, QueryValue, Savepoint, Transaction, TransactionExecutor,
 };
 
+// Advisory locks
+pub use reinhardt_db::orm::{AdvisoryKey, AdvisoryLockExt, AdvisoryLockMode, AdvisoryNamespace};
+
 // Database functions
 pub use reinhardt_db::orm::func;
 pub use reinhardt_db::orm::{

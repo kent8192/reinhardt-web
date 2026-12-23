@@ -254,6 +254,10 @@ impl TransactionExecutor for FlavoredTransactionExecutor {
 		self.inner.commit().await
 	}
 
+	fn __cancellation_poison(&self) -> Option<std::sync::Arc<std::sync::atomic::AtomicBool>> {
+		self.inner.__cancellation_poison()
+	}
+
 	async fn rollback(self: Box<Self>) -> Result<()> {
 		self.inner.rollback().await
 	}
