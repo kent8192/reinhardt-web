@@ -661,6 +661,28 @@ async fn later_errors_redirect_to_the_validated_redirect_uri(#[case] scope: Opti
 
 #[rstest]
 #[tokio::test]
+async fn unsupported_response_type_redirects_after_validating_metadata_document_client() {
+	// Arrange
+	let harness = harness(FakeFetcher::serving(document(serde_json::json!({})), None)).await;
+	let mut input = cimd_request(LOOPBACK);
+	input.response_type = "token".into();
+
+	// Act
+	let failure = harness.begin(input).await.unwrap_err();
+
+	// Assert
+	assert_eq!(failure.error, OAuthError::UnsupportedResponseType);
+	assert_eq!(failure.rejection, None);
+	let location = url::Url::parse(failure.redirect.as_deref().unwrap()).unwrap();
+	assert!(location.as_str().starts_with(LOOPBACK));
+	let pairs: HashMap<_, _> = location.query_pairs().into_owned().collect();
+	assert_eq!(pairs["error"], "unsupported_response_type");
+	assert_eq!(pairs["state"], "state-1");
+	assert_eq!(pairs["iss"], "https://auth.example");
+}
+
+#[rstest]
+#[tokio::test]
 async fn code_flow_issues_audience_bound_tokens_with_the_document_name() {
 	// Arrange
 	let harness = harness(FakeFetcher::serving(document(serde_json::json!({})), None)).await;

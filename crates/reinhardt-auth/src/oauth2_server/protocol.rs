@@ -965,13 +965,7 @@ impl OAuthServer {
 		browser_session: &str,
 		oidc: bool,
 	) -> Result<PendingAuthorization, AuthorizationFailure> {
-		if request.response_type != "code" {
-			return Err(OAuthError::UnsupportedResponseType.into());
-		}
-		if browser_session.is_empty()
-			|| request.code_challenge_method != "S256"
-			|| !valid_challenge(&request.code_challenge)
-		{
+		if browser_session.is_empty() {
 			return Err(OAuthError::InvalidRequest.into());
 		}
 		let revocation_generation = self
@@ -989,6 +983,12 @@ impl OAuthServer {
 				self.error_location(&request.redirect_uri, request.state.as_deref(), error)
 			}),
 		};
+		if request.response_type != "code" {
+			return Err(redirectable(OAuthError::UnsupportedResponseType));
+		}
+		if request.code_challenge_method != "S256" || !valid_challenge(&request.code_challenge) {
+			return Err(redirectable(OAuthError::InvalidRequest));
+		}
 		let scopes = choose_scopes(&client, request.scope.as_deref()).map_err(redirectable)?;
 		if (oidc && (!client.oidc_enabled || scopes.len() != 1 || scopes[0] != "openid"))
 			|| (!oidc && scopes.iter().any(|scope| scope == "openid"))

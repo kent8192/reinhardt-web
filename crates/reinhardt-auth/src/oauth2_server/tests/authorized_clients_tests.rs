@@ -1467,10 +1467,31 @@ mod postgres {
 	async fn postgres_expired_family_with_live_access_token_preserves_client_name_and_ordering(
 		#[future] database: Database,
 	) {
-		expired_family_with_live_access_token_preserves_client_name_and_ordering(
-			&database.await.first,
-		)
-		.await;
+		let database = database.await;
+		expired_family_with_live_access_token_preserves_client_name_and_ordering(&database.first)
+			.await;
+
+		// Purging at NOW must retain the expired families that still have live access tokens
+		// so `authorized_clients` keeps ranking by the original approval timestamp.
+		database.first.purge_expired(NOW).await.unwrap();
+		let listed_after_purge = database.first.authorized_clients(USER, NOW).await.unwrap();
+		assert_eq!(
+			listed_after_purge,
+			vec![
+				AuthorizedClient {
+					client_id: CLIENT.into(),
+					client_name: Some("Fresh Name".into()),
+					first_authorized_at: 10,
+					last_refreshed_at: None,
+				},
+				AuthorizedClient {
+					client_id: OTHER_CLIENT.into(),
+					client_name: Some("New Name".into()),
+					first_authorized_at: 40,
+					last_refreshed_at: None,
+				},
+			]
+		);
 	}
 
 	#[rstest]

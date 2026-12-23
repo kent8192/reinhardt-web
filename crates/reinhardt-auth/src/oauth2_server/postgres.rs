@@ -588,9 +588,10 @@ impl PostgresOAuthStore {
 	/// Delete expired pending requests, tokens, token families, codes, and Device
 	/// Authorizations in one transaction. Run this periodically from a host maintenance job.
 	///
-	/// A token family is deleted once its absolute lifetime has passed, together with
-	/// its refresh tokens (rotated ones are kept until then for reuse detection). Codes
-	/// referenced by a remaining token or family are retained.
+	/// A token family is deleted once its absolute lifetime has passed and no unrevoked,
+	/// unexpired access token still references it, together with its refresh tokens
+	/// (rotated ones are kept until the family's absolute deadline for reuse detection).
+	/// Codes referenced by a remaining token or family are retained.
 	pub async fn purge_expired(&self, now: i64) -> Result<u64, String> {
 		let mut tx = self.pool.begin().await.map_err(|e| e.to_string())?;
 		let mut deleted = 0;
@@ -621,6 +622,20 @@ impl PostgresOAuthStore {
 					query.and_where(
 						Expr::col(Alias::new("absolute_expires_at").into_iden()).lte(now),
 					);
+					// Retain expired families while an unrevoked live access token still
+					// references them so `authorized_clients` keeps the original approval time.
+					let mut live_tokens = Query::select();
+					live_tokens
+						.column(Alias::new("family_id"))
+						.from(Alias::new("oauth_server_tokens"))
+						.and_where(
+							Expr::col(("oauth_server_tokens", "family_id"))
+								.eq(Expr::col((FAMILIES, "family_id"))),
+						)
+						.and_where(
+							Expr::col(("oauth_server_tokens", "revoked")).eq(false),
+						);
+					query.and_where(Expr::not_exists(live_tokens));
 				}
 				_ => {
 					query.and_where(Expr::col(Alias::new("expires_at").into_iden()).lte(now));
