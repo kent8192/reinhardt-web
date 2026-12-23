@@ -125,6 +125,7 @@ impl FilesystemRepository {
 			Operation::RowSecurity { .. } => "RowSecurity",
 			Operation::Sequence { .. } => "Sequence",
 			Operation::Identity { .. } => "Identity",
+			Operation::Privilege { .. } => "Privilege",
 			Operation::CreateTable { .. } => "CreateTable",
 			Operation::DropTable { .. } => "DropTable",
 			Operation::AddColumn { .. } => "AddColumn",
@@ -145,6 +146,8 @@ impl FilesystemRepository {
 			Operation::DropIndex { .. } => "DropIndex",
 			Operation::DropNamedIndex { .. } => "DropNamedIndex",
 			Operation::RunSQL { .. } => "RunSQL",
+			// RunRust is deprecated but stays handled until its removal in 0.4.0.
+			#[allow(deprecated)]
 			Operation::RunRust { .. } => "RunRust",
 			Operation::AlterTableComment { .. } => "AlterTableComment",
 			Operation::AlterUniqueTogether { .. } => "AlterUniqueTogether",
@@ -1248,6 +1251,7 @@ mod tests {
 	}
 
 	#[test]
+	#[allow(deprecated)] // Exercises the deprecated RunRust variant on purpose.
 	fn render_round_trips_run_rust_operations() {
 		// Arrange
 		let repository = FilesystemRepository::new(TempDir::new().unwrap().path());

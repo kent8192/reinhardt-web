@@ -1396,6 +1396,25 @@ impl Query {
 		crate::dcl::RevokeStatement::new()
 	}
 
+	/// Construct a new ALTER DEFAULT PRIVILEGES statement (PostgreSQL)
+	///
+	/// # Examples
+	///
+	/// ```rust
+	/// use reinhardt_query::dcl::{DefaultPrivilegeObject, Privilege};
+	/// use reinhardt_query::Query;
+	///
+	/// let stmt = Query::alter_default_privileges()
+	///     .for_role("app_owner")
+	///     .grant([Privilege::Usage, Privilege::Select])
+	///     .on(DefaultPrivilegeObject::Sequences)
+	///     .to("app_server");
+	/// assert!(stmt.validate().is_ok());
+	/// ```
+	pub fn alter_default_privileges() -> crate::dcl::AlterDefaultPrivilegesStatement {
+		crate::dcl::AlterDefaultPrivilegesStatement::new()
+	}
+
 	/// Construct a new CREATE ROLE statement
 	///
 	/// # Examples

@@ -416,6 +416,9 @@ impl ToTokens for Operation {
 			Operation::Identity { operation } => {
 				tokens.extend(quote! { Operation::Identity { operation: #operation } })
 			}
+			Operation::Privilege { operation } => {
+				tokens.extend(quote! { Operation::Privilege { operation: #operation } })
+			}
 			Operation::RowSecurity { operation } => {
 				tokens.extend(quote! { Operation::RowSecurity { operation: #operation } })
 			}
@@ -885,6 +888,8 @@ impl ToTokens for Operation {
 					}
 				});
 			}
+			// RunRust is deprecated but stays handled until its removal in 0.4.0.
+			#[allow(deprecated)]
 			Operation::RunRust { code, reverse_code } => {
 				let reverse_code_token = match reverse_code {
 					Some(s) => quote! { Some(#s.to_string()) },
@@ -2587,6 +2592,7 @@ mod tests {
 	}
 
 	#[test]
+	#[allow(deprecated)] // Exercises the deprecated RunRust variant on purpose.
 	fn index_and_data_operations_preserve_optional_values() {
 		let create_index = Operation::CreateIndex {
 			table: "bookings".to_string(),

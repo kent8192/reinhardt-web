@@ -131,6 +131,31 @@ fn validate_roles(roles: &[PolicyRole]) -> Result<(), String> {
 	Ok(())
 }
 
+fn validate_table_target(table: &TableRef) -> Result<(), String> {
+	let check_part = |part: &DynIden, label: &str| {
+		if part.to_string().trim().is_empty() {
+			Err(format!("{label} cannot be empty or whitespace only"))
+		} else {
+			Ok(())
+		}
+	};
+	match table {
+		TableRef::Table(table) => check_part(table, "policy table"),
+		TableRef::SchemaTable(schema, table) => {
+			check_part(schema, "policy table schema")?;
+			check_part(table, "policy table")
+		}
+		TableRef::DatabaseSchemaTable(database, schema, table) => {
+			check_part(database, "policy table database")?;
+			check_part(schema, "policy table schema")?;
+			check_part(table, "policy table")
+		}
+		TableRef::TableAlias(..) | TableRef::SchemaTableAlias(..) | TableRef::SubQuery(..) => {
+			Err("policy table cannot be an alias or subquery".to_string())
+		}
+	}
+}
+
 fn validate_identity(name: &Option<DynIden>, table: &Option<TableRef>) -> Result<(), String> {
 	match name {
 		None => return Err("policy name is required".to_string()),
@@ -139,8 +164,9 @@ fn validate_identity(name: &Option<DynIden>, table: &Option<TableRef>) -> Result
 		}
 		Some(_) => {}
 	}
-	if table.is_none() {
-		return Err("policy table is required".to_string());
+	match table {
+		None => return Err("policy table is required".to_string()),
+		Some(table) => validate_table_target(table)?,
 	}
 	Ok(())
 }

@@ -29,7 +29,7 @@ for the schema editor's connection and cleanup guarantees.
 
 ### DML (Data Manipulation Language)
 - **Type-safe query construction** - SELECT, INSERT, UPDATE, DELETE, and plan-only EXPLAIN
-- **DCL (Data Control Language) support** - GRANT and REVOKE statements
+- **DCL (Data Control Language) support** - GRANT and REVOKE statements, column privileges, and ALTER DEFAULT PRIVILEGES
 - **Expression system** - Arithmetic, comparison, logical, and pattern matching operators
 - **Advanced SQL** - JOINs, GROUP BY, HAVING, DISTINCT, UNION, CTEs, Window functions
 - **Typed row locking** - Lock strengths, wait behavior, and table targets without raw SQL
@@ -63,6 +63,18 @@ for the schema editor's connection and cleanup guarantees.
 through a typed expression with a signed integer result. Reset, insert, and read
 must share one executor. Checked non-MySQL builders and plan-only MySQL EXPLAIN
 reject this stateful expression. Both native and WASM can build it.
+
+`AdvisoryKey` identifies a PostgreSQL advisory lock. A named key, built from a
+`const AdvisoryNamespace` and a discriminator, renders
+`hashtextextended('<namespace>:<discriminator>', 0)`, the same key hand-written
+SQL uses, and requires PostgreSQL 11 or newer. `from_i64` and `pair` keep locks
+established under fixed numbers. `Func::pg_advisory_xact_lock`,
+`pg_advisory_xact_lock_shared`, `pg_try_advisory_xact_lock`, and
+`pg_try_advisory_xact_lock_shared` render the transaction-level lock functions;
+checked builders for MySQL, SQLite, and CockroachDB reject them. Session-level
+lock functions are intentionally not exposed as expressions, because a session
+lock taken through a connection pool stays on whichever pooled session ran it.
+Both native and WASM can build these expressions.
 
 `ExprTrait::cast_as_text` and `cast_as_signed_integer` use each backend's
 built-in type grammar while retaining bound values and escaped source identifiers.
@@ -572,6 +584,44 @@ let (sql, values) = builder.build_revoke(&stmt);
 // sql = r#"REVOKE INSERT ON TABLE "users" FROM "app_user" CASCADE"#
 ```
 
+### Column Privileges (DCL)
+
+Each privilege carries its own optional column list, so table privileges and
+column privileges can be granted in one statement. Column privileges accept only
+`SELECT`, `INSERT`, `UPDATE`, and `REFERENCES`, and the statement must target
+exactly one table. The checked builders reject backends without column grants.
+
+```rust
+use reinhardt_query::prelude::*;
+
+let stmt = Query::grant()
+    .privilege(Privilege::Select)
+    .privilege_on_columns(Privilege::Update, ["email"])
+    .on_table("users")
+    .to("app_user");
+
+let builder = PostgresQueryBuilder::new();
+let (sql, values) = builder.build_grant_checked(&stmt).unwrap();
+// sql = r#"GRANT SELECT, UPDATE ("email") ON TABLE "users" TO "app_user""#
+```
+
+### ALTER DEFAULT PRIVILEGES (DCL)
+
+```rust
+use reinhardt_query::prelude::*;
+
+let stmt = Query::alter_default_privileges()
+    .for_role("app_owner")
+    .in_schema("public")
+    .grant([Privilege::Select, Privilege::Insert])
+    .on(DefaultPrivilegeObject::Tables)
+    .to("app_server");
+
+let builder = PostgresQueryBuilder::new();
+let (sql, values) = builder.build_alter_default_privileges_checked(&stmt).unwrap();
+// sql = r#"ALTER DEFAULT PRIVILEGES FOR ROLE "app_owner" IN SCHEMA "public" GRANT SELECT, INSERT ON TABLES TO "app_server""#
+```
+
 ### GRANT Role Membership (DCL)
 
 ```rust
@@ -675,6 +725,8 @@ Supported object types: Function, Procedure, Routine, Type, Domain, ForeignDataW
 | Feature | PostgreSQL | MySQL | SQLite | CockroachDB |
 |---------|-----------|-------|--------|-------------|
 | GRANT/REVOKE | ✅ | ✅ | ❌ | ✅ |
+| Column privileges | ✅ | ✅ | ❌ | ❌ |
+| ALTER DEFAULT PRIVILEGES | ✅ | ❌ | ❌ | ✅ (no `FUNCTIONS`) |
 
 ## SQL Generation Notes
 

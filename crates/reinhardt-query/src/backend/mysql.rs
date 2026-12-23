@@ -191,6 +191,33 @@ impl MySqlQueryBuilder {
 		Ok(self.build_analyze(statement))
 	}
 
+	/// Build a GRANT statement after validating it for MySQL.
+	pub fn build_grant_checked(
+		&self,
+		statement: &crate::dcl::GrantStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		crate::error::validate_grant_for_backend(statement, "MySQL")?;
+		Ok(self.build_grant(statement))
+	}
+
+	/// Build a REVOKE statement after validating it for MySQL.
+	pub fn build_revoke_checked(
+		&self,
+		statement: &crate::dcl::RevokeStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		crate::error::validate_revoke_for_backend(statement, "MySQL")?;
+		Ok(self.build_revoke(statement))
+	}
+
+	/// Build an ALTER DEFAULT PRIVILEGES statement after validating it for MySQL.
+	pub fn build_alter_default_privileges_checked(
+		&self,
+		statement: &crate::dcl::AlterDefaultPrivilegesStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		crate::error::validate_alter_default_privileges_for_backend(statement, "MySQL")?;
+		Ok(self.build_alter_default_privileges(statement))
+	}
+
 	/// Build a SELECT statement after rejecting PostgreSQL-only vector features.
 	pub fn build_select_checked(
 		&self,
@@ -709,6 +736,9 @@ impl MySqlQueryBuilder {
 			}
 			SimpleExpr::PgExtractEpoch(_) => {
 				panic!("PostgreSQL numeric epoch extraction is not supported by mysql")
+			}
+			SimpleExpr::PgAdvisoryXactLock(_) => {
+				panic!("PostgreSQL advisory locks are not supported by mysql")
 			}
 			SimpleExpr::MySqlLastInsertId(value) => {
 				writer.push("CAST(LAST_INSERT_ID(");
@@ -2708,9 +2738,16 @@ impl QueryBuilder for MySqlQueryBuilder {
 		writer.push("GRANT");
 		writer.push_space();
 
-		// Privileges
-		writer.push_list(&stmt.privileges, ", ", |w, privilege| {
-			w.push(privilege.as_sql());
+		// Privileges, each optionally limited to columns
+		writer.push_list(&stmt.privileges, ", ", |w, spec| {
+			w.push(spec.privilege().as_sql());
+			if let Some(columns) = spec.columns() {
+				w.push(" (");
+				w.push_list(columns, ", ", |w, column| {
+					w.push_identifier(&column.to_string(), |s| self.escape_iden(s));
+				});
+				w.push(")");
+			}
 		});
 
 		// ON clause
@@ -2783,9 +2820,16 @@ impl QueryBuilder for MySqlQueryBuilder {
 			writer.push_space();
 		}
 
-		// Privileges
-		writer.push_list(&stmt.privileges, ", ", |w, privilege| {
-			w.push(privilege.as_sql());
+		// Privileges, each optionally limited to columns
+		writer.push_list(&stmt.privileges, ", ", |w, spec| {
+			w.push(spec.privilege().as_sql());
+			if let Some(columns) = spec.columns() {
+				w.push(" (");
+				w.push_list(columns, ", ", |w, column| {
+					w.push_identifier(&column.to_string(), |s| self.escape_iden(s));
+				});
+				w.push(")");
+			}
 		});
 
 		// ON clause
@@ -2834,6 +2878,15 @@ impl QueryBuilder for MySqlQueryBuilder {
 		// Silently ignore cascade flag
 
 		writer.finish()
+	}
+
+	fn build_alter_default_privileges(
+		&self,
+		_stmt: &crate::dcl::AlterDefaultPrivilegesStatement,
+	) -> (String, Values) {
+		panic!(
+			"MySQL does not support ALTER DEFAULT PRIVILEGES; use build_alter_default_privileges_checked to get an error"
+		);
 	}
 
 	fn build_grant_role(&self, stmt: &crate::dcl::GrantRoleStatement) -> (String, Values) {

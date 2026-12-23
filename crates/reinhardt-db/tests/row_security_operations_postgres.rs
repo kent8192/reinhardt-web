@@ -253,3 +253,162 @@ async fn migrations_apply_alter_and_roll_back_row_security() {
 	assert_eq!(removed, (Vec::new(), (false, false)));
 	assert_eq!(reader_rows_after_rollback, 3);
 }
+
+#[rstest]
+#[tokio::test]
+async fn database_only_row_security_migration_is_rejected_without_mutating_catalog() {
+	// Arrange
+	let fixture = postgres().await;
+	let table = Migration::new("0001_documents", "docs").add_operation(Operation::CreateTable {
+		name: "documents".into(),
+		columns: vec![
+			ColumnDefinition::new("id", FieldType::Integer).with_not_null(true),
+			ColumnDefinition::new("tenant_id", FieldType::Integer).with_not_null(true),
+		],
+		constraints: Vec::new(),
+		without_rowid: None,
+		interleave_in_parent: None,
+		partition: None,
+	});
+	let mut db_only = Migration::new("0002_db_only_rls", "docs")
+		.add_dependency("docs", "0001_documents")
+		.add_operation(Operation::RowSecurity {
+			operation: RowSecurityOperation::SetTableRowSecurity {
+				table: "documents".into(),
+				enabled: Some(true),
+				forced: None,
+			},
+		});
+	db_only.database_only = true;
+	let mut executor = DatabaseMigrationExecutor::new(fixture.connection.clone())
+		.with_migration_history(vec![table.clone(), db_only.clone()]);
+	executor
+		.apply_migrations(std::slice::from_ref(&table))
+		.await
+		.unwrap();
+
+	// Act
+	let error = executor
+		.apply_migrations(std::slice::from_ref(&db_only))
+		.await
+		.expect_err("database_only row security must be rejected before DDL")
+		.to_string();
+
+	// Assert: catalog flags and migration history are untouched.
+	assert!(error.contains("database_only"), "{error}");
+	assert_eq!(row_security_flags(&fixture.pool).await, (false, false));
+	let recorded: i64 = sqlx::query_scalar(
+		"SELECT count(*) FROM reinhardt_migrations WHERE app = 'docs' AND name = '0002_db_only_rls'",
+	)
+	.fetch_one(&fixture.pool)
+	.await
+	.unwrap();
+	assert_eq!(recorded, 0);
+}
+
+#[rstest]
+#[tokio::test]
+async fn privilege_and_row_security_round_trip_apply_and_roll_back_together() {
+	use reinhardt_db::migrations::{
+		FilesystemRepository, FilesystemSource, MigrationRenderOptions, MigrationSource,
+		ObjectPrivileges, PrivilegeEntry, PrivilegeGrantee, PrivilegeKind, PrivilegeOperation,
+		PrivilegeTarget,
+	};
+	use tempfile::TempDir;
+
+	// Arrange
+	let fixture = postgres().await;
+	sqlx::query(r#"CREATE ROLE "app_reader""#)
+		.execute(&fixture.pool)
+		.await
+		.unwrap();
+	let table = Migration::new("0001_documents", "docs").add_operation(Operation::CreateTable {
+		name: "documents".into(),
+		columns: vec![
+			ColumnDefinition::new("id", FieldType::Integer).with_not_null(true),
+			ColumnDefinition::new("tenant_id", FieldType::Integer).with_not_null(true),
+		],
+		constraints: Vec::new(),
+		without_rowid: None,
+		interleave_in_parent: None,
+		partition: None,
+	});
+	let combined = Migration::new("0002_grants_and_rls", "docs")
+		.add_dependency("docs", "0001_documents")
+		.add_operation(Operation::Privilege {
+			operation: PrivilegeOperation::Grant {
+				definition: ObjectPrivileges::new(
+					PrivilegeTarget::table("documents"),
+					vec![PrivilegeEntry::new(PrivilegeKind::Select)],
+					vec![PrivilegeGrantee::role("app_reader")],
+				),
+			},
+		})
+		.add_operation(Operation::RowSecurity {
+			operation: RowSecurityOperation::CreatePolicy {
+				definition: tenant_reads(),
+			},
+		})
+		.add_operation(Operation::RowSecurity {
+			operation: RowSecurityOperation::SetTableRowSecurity {
+				table: "documents".into(),
+				enabled: Some(true),
+				forced: None,
+			},
+		});
+
+	// Round-trip the combined migration through generated Rust source and strict parser.
+	let temp_dir = TempDir::new().unwrap();
+	let repo = FilesystemRepository::new(temp_dir.path());
+	let source = repo
+		.render(
+			&combined,
+			MigrationRenderOptions {
+				include_header: false,
+			},
+		)
+		.unwrap();
+	repo.create_new_source("docs", "0002_grants_and_rls", &source)
+		.unwrap();
+	let loaded = FilesystemSource::new(temp_dir.path())
+		.all_migrations()
+		.await
+		.unwrap();
+	let round_tripped = loaded
+		.into_iter()
+		.find(|m| m.name == "0002_grants_and_rls")
+		.expect("combined migration reloaded from source");
+	assert_eq!(round_tripped.operations, combined.operations);
+
+	let mut executor = DatabaseMigrationExecutor::new(fixture.connection.clone())
+		.with_migration_history(vec![table.clone(), round_tripped.clone()]);
+
+	// Act
+	executor
+		.apply_migrations(&[table, round_tripped.clone()])
+		.await
+		.unwrap();
+	sqlx::query("INSERT INTO documents VALUES (1, 1), (2, 2)")
+		.execute(&fixture.pool)
+		.await
+		.unwrap();
+	let during = (
+		visible_rows(&fixture.pool, "app_reader").await,
+		row_security_flags(&fixture.pool).await,
+		policies(&fixture.pool).await.len(),
+	);
+	executor.rollback_migrations(&[round_tripped]).await.unwrap();
+	let after_flags = row_security_flags(&fixture.pool).await;
+	let after_policies = policies(&fixture.pool).await;
+	let reader_still_has_select: bool =
+		sqlx::query_scalar("SELECT has_table_privilege('app_reader', 'documents', 'SELECT')")
+			.fetch_one(&fixture.pool)
+			.await
+			.unwrap();
+
+	// Assert
+	assert_eq!(during, (1, (true, false), 1));
+	assert_eq!(after_flags, (false, false));
+	assert!(after_policies.is_empty());
+	assert!(!reader_still_has_select);
+}

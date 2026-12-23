@@ -345,8 +345,27 @@ fn sql_mentions_identifier(sql: &str, identifier: &str) -> bool {
 	let quoted = format!("\"{}\"", identifier.replace('"', "\"\""));
 	sql.contains(&quoted)
 		|| sql
-			.split(|character: char| !(character.is_alphanumeric() || character == '_'))
+			.split(|character: char| {
+				!(character.is_alphanumeric() || character == '_' || character == '$')
+			})
 			.any(|word| word.eq_ignore_ascii_case(identifier))
+}
+
+/// Rejects `Operation::RowSecurity` in `database_only` migrations, because
+/// row security validation and exact rollback require `ProjectState` tracking.
+pub(crate) fn reject_database_only(migration: &super::Migration) -> Result<()> {
+	if migration.database_only
+		&& migration
+			.operations
+			.iter()
+			.any(|op| matches!(op, super::Operation::RowSecurity { .. }))
+	{
+		return Err(MigrationError::InvalidMigration(format!(
+			"migration '{}' cannot use Operation::RowSecurity in a database_only migration because row security validation and exact rollback require ProjectState tracking",
+			migration.id()
+		)));
+	}
+	Ok(())
 }
 
 /// A table's row security flags.

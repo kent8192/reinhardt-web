@@ -5,10 +5,10 @@
 
 use crate::{
 	dcl::{
-		AlterRoleStatement, AlterUserStatement, CreateRoleStatement, CreateUserStatement,
-		DropRoleStatement, DropUserStatement, GrantRoleStatement, GrantStatement,
-		RenameUserStatement, ResetRoleStatement, RevokeRoleStatement, RevokeStatement,
-		SetDefaultRoleStatement, SetRoleStatement,
+		AlterDefaultPrivilegesStatement, AlterRoleStatement, AlterUserStatement,
+		CreateRoleStatement, CreateUserStatement, DropRoleStatement, DropUserStatement,
+		GrantRoleStatement, GrantStatement, RenameUserStatement, ResetRoleStatement,
+		RevokeRoleStatement, RevokeStatement, SetDefaultRoleStatement, SetRoleStatement,
 	},
 	expr::{JsonContainsValue, JsonPathSegment, SimpleExpr},
 	query::{
@@ -505,6 +505,25 @@ pub trait QueryBuilder {
 	///
 	/// A tuple of (SQL string, parameter values)
 	fn build_revoke(&self, stmt: &RevokeStatement) -> (String, Values);
+
+	/// Build ALTER DEFAULT PRIVILEGES statement
+	///
+	/// Generates SQL for an ALTER DEFAULT PRIVILEGES statement. Only
+	/// PostgreSQL and CockroachDB have this statement; the other backends
+	/// panic. Use the backend's `build_alter_default_privileges_checked` to get
+	/// a [`crate::QueryBuildError`] instead.
+	///
+	/// # Arguments
+	///
+	/// * `stmt` - The ALTER DEFAULT PRIVILEGES statement to build
+	///
+	/// # Returns
+	///
+	/// A tuple of (SQL string, parameter values)
+	fn build_alter_default_privileges(
+		&self,
+		stmt: &AlterDefaultPrivilegesStatement,
+	) -> (String, Values);
 
 	/// Build GRANT role membership statement
 	///

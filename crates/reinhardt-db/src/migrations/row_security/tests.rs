@@ -965,3 +965,21 @@ fn squash_keeps_a_policy_between_a_created_and_dropped_table() {
 	// Assert
 	assert_eq!(optimized, operations);
 }
+
+#[rstest]
+fn rename_rejects_dollar_identifiers_mentioned_by_policy_expressions() {
+	// Arrange
+	let policy = RowSecurityPolicy::new(
+		"docs$tbl",
+		"dollar_policy",
+		PolicyKind::Permissive,
+		PolicyCommand::Select,
+		vec![PolicyRole::Public],
+	)
+	.with_using("tenant$id = 1");
+
+	// Assert
+	assert!(policy.mentions("tenant$id"));
+	assert!(!policy.mentions("tenant"));
+	assert!(!policy.mentions("id"));
+}

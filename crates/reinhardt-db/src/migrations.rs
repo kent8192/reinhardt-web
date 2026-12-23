@@ -163,6 +163,7 @@ pub mod model_registry;
 pub mod operation_trait;
 pub mod operations;
 pub mod plan;
+pub mod privileges;
 pub mod recorder;
 pub mod registry;
 pub mod repository;
@@ -253,10 +254,11 @@ pub use auto_migration::{
 	AutoMigrationError, AutoMigrationGenerator, AutoMigrationResult, ValidationResult,
 };
 pub use catalog::{AppliedMigration, MigrationCatalog, MigrationSnapshot, SquashRange};
+// Keeps the deprecated RunCode importable until its removal in 0.4.0.
+#[allow(deprecated)]
 pub use operations::{
-	AddField, AlterField, CreateCollation, CreateExtension, CreateModel, DeleteModel,
-	DropExtension, FieldDefinition, MoveModel, RemoveField, RenameField, RenameModel, RunCode,
-	RunSQL, StateOperation, special::DataMigration,
+	AddField, AlterField, CreateExtension, CreateModel, DeleteModel, DropExtension,
+	FieldDefinition, MoveModel, RemoveField, RenameField, RenameModel, RunCode, RunSQL,
 };
 pub use recorder::{DatabaseMigrationRecorder, MigrationRecorder};
 pub use repository::{
@@ -602,6 +604,10 @@ mod tests {
 /// Prelude module.
 pub mod prelude {
 	pub use super::fields::prelude::*;
+	pub use super::privileges::{
+		DefaultPrivilegeTarget, DefaultPrivileges, ObjectPrivileges, PrivilegeEntry,
+		PrivilegeGrantee, PrivilegeKind, PrivilegeOperation, PrivilegeTarget,
+	};
 	pub use super::row_security::{
 		PolicyCommand, PolicyKind, PolicyRole, RowSecurityOperation, RowSecurityPolicy,
 		TableRowSecurity,
@@ -620,6 +626,10 @@ pub mod prelude {
 	pub use crate::field_domain::{FieldDomain, ModelEnumRepr, ModelEnumValue};
 }
 
+pub use privileges::{
+	DefaultPrivilegeTarget, DefaultPrivileges, ObjectPrivileges, PrivilegeEntry, PrivilegeGrantee,
+	PrivilegeKind, PrivilegeOperation, PrivilegeTarget,
+};
 pub use row_security::{
 	PolicyCommand, PolicyKind, PolicyRole, RowSecurityOperation, RowSecurityPolicy,
 	TableRowSecurity,

@@ -647,3 +647,110 @@ async fn postgres_row_security_filters_rows_for_roles_and_forced_owners(
 	assert_eq!(owner_rows_after_force, 2);
 	assert_eq!(flags, (true, true));
 }
+
+#[rstest]
+fn policy_renders_subquery_and_nested_line_comment_inline() {
+	// Arrange
+	let builder = PostgresQueryBuilder::new();
+	let membership = Query::select()
+		.expr(Expr::val(1_i32))
+		.from("memberships")
+		.and_where(Expr::col("tenant_id").eq(42_i32))
+		.to_owned();
+	let mut stmt = Query::create_policy();
+	stmt.name("member_access")
+		.on_table("documents")
+		.using(Expr::exists(membership))
+		.with_check(Expr::col("tenant_id").eq(Expr::cust("1 -- keep closing paren")));
+
+	// Act
+	let (sql, values) = builder.build_create_policy_checked(&stmt).unwrap();
+
+	// Assert
+	assert!(values.is_empty());
+	assert!(
+		sql.contains(r#"USING (EXISTS (SELECT 1 FROM "memberships" WHERE "tenant_id" = 42))"#),
+		"{sql}"
+	);
+	assert!(
+		sql.ends_with("WITH CHECK (\"tenant_id\" = 1 -- keep closing paren\n)"),
+		"{sql}"
+	);
+}
+
+#[cfg(feature = "pgvector")]
+#[rstest]
+fn policy_preserves_pgvector_literals_inline() {
+	// Arrange
+	let builder = PostgresQueryBuilder::new();
+	let mut stmt = Query::create_policy();
+	stmt.name("embedding_filter")
+		.on_table("documents")
+		.using(
+			Expr::col("embedding").eq(SimpleExpr::Value(reinhardt_query::Value::Vector(Some(
+				Box::new(vec![1.0_f32, 2.0_f32]),
+			)))),
+		);
+
+	// Act
+	let (sql, values) = builder.build_create_policy_checked(&stmt).unwrap();
+
+	// Assert
+	assert!(values.is_empty());
+	assert!(sql.contains(r#"USING ("embedding" = '[1,2]')"#), "{sql}");
+}
+
+#[rstest]
+fn checked_policy_rejects_unsupported_expr_window_and_invalid_table_targets() {
+	// Arrange
+	let builder = PostgresQueryBuilder::new();
+	let mut mysql_fn = Query::create_policy();
+	mysql_fn
+		.name("bad_fn")
+		.on_table("documents")
+		.using(Func::mysql_last_insert_id(None));
+	let mut window_policy = Query::alter_policy();
+	window_policy.name("bad_win").on_table("documents").using(
+		SimpleExpr::WindowNamed {
+			func: Box::new(Expr::cust("row_number()").into_simple_expr()),
+			name: Alias::new("w").into_iden(),
+		},
+	);
+	let mut blank_table = Query::create_policy();
+	blank_table
+		.name("blank_tbl")
+		.on_table(" ")
+		.using(Expr::cust("true"));
+	let mut aliased_table = Query::create_policy();
+	aliased_table
+		.name("alias_tbl")
+		.on_table(TableRef::table_alias("documents", "d"))
+		.using(Expr::cust("true"));
+	let mut subquery_table = Query::drop_policy();
+	subquery_table.name("sub_tbl").on_table(TableRef::SubQuery(
+		Box::new(Query::select().expr(Expr::val(1_i32)).to_owned()),
+		Alias::new("s").into_iden(),
+	));
+
+	// Act & Assert
+	assert!(matches!(
+		builder.build_create_policy_checked(&mysql_fn),
+		Err(reinhardt_query::QueryBuildError::UnsupportedBackendFeature { .. })
+	));
+	assert!(matches!(
+		builder.build_alter_policy_checked(&window_policy),
+		Err(reinhardt_query::QueryBuildError::InvalidPolicyStatement { .. })
+	));
+	assert!(matches!(
+		builder.build_create_policy_checked(&blank_table),
+		Err(reinhardt_query::QueryBuildError::InvalidPolicyStatement { .. })
+	));
+	assert!(matches!(
+		builder.build_create_policy_checked(&aliased_table),
+		Err(reinhardt_query::QueryBuildError::InvalidPolicyStatement { .. })
+	));
+	assert!(matches!(
+		builder.build_drop_policy_checked(&subquery_table),
+		Err(reinhardt_query::QueryBuildError::InvalidPolicyStatement { .. })
+	));
+}
