@@ -17,7 +17,7 @@ Acceptance criteria:
 - <observable result, including an important error/boundary case>
 - <compatibility or target requirement>
 Scope: <included components and any explicit exclusions>.
-Delivery: <local changes / commit and push / Draft PR / Ready PR>.
+Delivery: <local changes / commit and push / PR / PR held in Draft>.
 Preserve the accepted design. Make routine choices within scope and continue
 through the relevant checks. Ask only for decisions that materially affect the
 result or require permission not already supplied by this task and repository.
@@ -25,7 +25,7 @@ Report acceptance results, changed files, validation, and remaining work.
 ```
 
 If delivery is unspecified, use the repository's standing authorization and task
-context. Preserve explicit local-only, Draft, no-push, or no-comment constraints.
+context. Preserve explicit local-only, hold-in-Draft, no-push, or no-comment constraints.
 
 ## Review Without Modification
 
