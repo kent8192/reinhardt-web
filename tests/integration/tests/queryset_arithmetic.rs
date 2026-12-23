@@ -5,13 +5,15 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use reinhardt_db::orm::QuerySet;
+use reinhardt_db::backends::backend::DatabaseBackend as NativeBackend;
+use reinhardt_db::backends::{MySqlBackend, PostgresBackend, SqliteBackend};
 use reinhardt_db::orm::annotation::{AnnotationValue as AV, Expression, Value as Scalar, When};
+use reinhardt_db::orm::connection::{BackendsConnection, DatabaseConnectionLease};
 use reinhardt_db::orm::expressions::{F, Q};
 use reinhardt_db::orm::query::{Filter, FilterOperator, FilterValue, UpdateValue};
 use reinhardt_db::orm::query_fields::{TypedExpression, case_when, literal};
-use reinhardt_db::orm::query_types::DbBackend;
 use reinhardt_db::orm::session::Session;
+use reinhardt_db::orm::{DatabaseBackend, DatabaseConnection, OrmExecutor, QuerySet, QueryValue};
 use reinhardt_query::prelude::{
 	MySqlQueryBuilder, PostgresQueryBuilder, QueryBuilder, SqliteQueryBuilder, Values,
 };
@@ -19,7 +21,9 @@ use reinhardt_query::value::Value;
 use reinhardt_test::fixtures::{mysql_container, postgres_container};
 use rstest::*;
 use serde::{Deserialize, Serialize};
-use sqlx::{Row, any::AnyPoolOptions};
+use sqlx::mysql::MySqlPoolOptions;
+use sqlx::postgres::PgPoolOptions;
+use sqlx::sqlite::SqlitePoolOptions;
 use testcontainers::{ContainerAsync, GenericImage};
 
 #[reinhardt::model(
@@ -32,52 +36,86 @@ struct Item {
 	id: i64,
 }
 
+/// One-connection database, so session settings reach every later statement.
 struct ArithmeticDatabase {
-	pool: Arc<sqlx::AnyPool>,
+	connection: DatabaseConnection,
+	_lease: DatabaseConnectionLease,
 	_container: Option<ContainerAsync<GenericImage>>,
 }
 
 #[fixture]
 async fn arithmetic_database(
-	#[default(DbBackend::Sqlite)] backend: DbBackend,
+	#[default(DatabaseBackend::Sqlite)] backend: DatabaseBackend,
 ) -> ArithmeticDatabase {
-	let (url, container) = match backend {
-		DbBackend::Mysql => {
+	let (native, container): (Arc<dyn NativeBackend>, _) = match backend {
+		DatabaseBackend::MySql => {
 			let (container, _pool, _port, url) = mysql_container().await;
-			(url, Some(container))
-		}
-		DbBackend::Postgres => {
-			let (container, _pool, _port, url) = postgres_container().await;
-			(url, Some(container))
-		}
-		DbBackend::Sqlite => ("sqlite::memory:".into(), None),
-	};
-	sqlx::any::install_default_drivers();
-	let database = ArithmeticDatabase {
-		pool: Arc::new(
-			AnyPoolOptions::new()
+			let pool = MySqlPoolOptions::new()
 				.max_connections(1)
 				.connect(&url)
 				.await
-				.unwrap(),
-		),
+				.unwrap();
+			(Arc::new(MySqlBackend::new(pool)), Some(container))
+		}
+		DatabaseBackend::Postgres => {
+			let (container, _pool, _port, url) = postgres_container().await;
+			let pool = PgPoolOptions::new()
+				.max_connections(1)
+				.connect(&url)
+				.await
+				.unwrap();
+			(Arc::new(PostgresBackend::new(pool)), Some(container))
+		}
+		DatabaseBackend::Sqlite => {
+			let pool = SqlitePoolOptions::new()
+				.max_connections(1)
+				.connect("sqlite::memory:")
+				.await
+				.unwrap();
+			(Arc::new(SqliteBackend::new(pool)), None)
+		}
+	};
+	let lease = DatabaseConnectionLease::register(BackendsConnection::new(native)).unwrap();
+	let database = ArithmeticDatabase {
+		connection: lease.handle(),
+		_lease: lease,
 		_container: container,
 	};
-	sqlx::query("CREATE TABLE session_insensitive (id BIGINT PRIMARY KEY, name TEXT)")
-		.execute(database.pool.as_ref())
+	database
+		.connection
+		.execute(
+			"CREATE TABLE session_insensitive (id BIGINT PRIMARY KEY, name TEXT)",
+			Vec::new(),
+		)
 		.await
 		.unwrap();
 	let insert = match backend {
-		DbBackend::Postgres => "INSERT INTO session_insensitive (id, name) VALUES ($1, $2)",
+		DatabaseBackend::Postgres => "INSERT INTO session_insensitive (id, name) VALUES ($1, $2)",
 		_ => "INSERT INTO session_insensitive (id, name) VALUES (?, ?)",
 	};
-	sqlx::query(insert)
-		.bind(1_i64)
-		.bind("quotes' \\ ? $7 雪")
-		.execute(database.pool.as_ref())
+	database
+		.connection
+		.execute(
+			insert,
+			vec![
+				QueryValue::Int(1),
+				QueryValue::String("quotes' \\ ? $7 雪".into()),
+			],
+		)
 		.await
 		.unwrap();
 	database
+}
+
+/// Executes one generated statement and returns the affected row count.
+async fn execute_generated(database: &ArithmeticDatabase, built: (String, Values)) -> u64 {
+	database
+		.connection
+		.clone()
+		.execute_generated(built, None)
+		.await
+		.unwrap()
+		.rows_affected
 }
 
 fn field() -> Box<AV> {
@@ -111,9 +149,10 @@ fn case_identity() -> Expression {
 	}
 }
 
-async fn assert_native_arithmetic(database: &ArithmeticDatabase, backend: DbBackend) {
+async fn assert_native_arithmetic(database: &ArithmeticDatabase) {
 	// Arrange: each arithmetic node must retain its grouping and typed constants.
-	let reader = Session::new(database.pool.clone(), backend).await.unwrap();
+	let backend = database.connection.backend();
+	let reader = Session::new(database.connection);
 	for (expression, expected) in [
 		(Expression::Add(field(), number(0)), vec![Item { id: 1 }]),
 		(
@@ -160,22 +199,26 @@ async fn assert_native_arithmetic(database: &ArithmeticDatabase, backend: DbBack
 			.unwrap();
 		// Annotations are row projections; Session::list accepts model-shaped queries.
 		let statement = annotated.select_related_query().unwrap();
-		let (sql, values) = match backend {
-			DbBackend::Postgres => PostgresQueryBuilder.build_select(&statement),
-			DbBackend::Mysql => MySqlQueryBuilder.build_select(&statement),
-			DbBackend::Sqlite => SqliteQueryBuilder.build_select(&statement),
+		let built = match backend {
+			DatabaseBackend::Postgres => PostgresQueryBuilder.build_select(&statement),
+			DatabaseBackend::MySql => MySqlQueryBuilder.build_select(&statement),
+			DatabaseBackend::Sqlite => SqliteQueryBuilder.build_select(&statement),
 		};
-		let mut query = sqlx::query(&sql);
-		for value in values.0 {
-			let Value::BigInt(Some(value)) = value else {
-				panic!("typed arithmetic binds must remain i64")
-			};
-			query = query.bind(value);
+		for value in &built.1.0 {
+			assert!(
+				matches!(value, Value::BigInt(Some(_))),
+				"typed arithmetic binds must remain i64: {value:?}"
+			);
 		}
-		let rows = query.fetch_all(database.pool.as_ref()).await.unwrap();
+		let rows = database
+			.connection
+			.clone()
+			.fetch_all_generated(built, None)
+			.await
+			.unwrap();
 		assert_eq!(rows.len(), 1);
-		assert_eq!(rows[0].get::<i64, _>("id"), 1);
-		assert_eq!(rows[0].get::<i64, _>("identity"), 1);
+		assert_eq!(rows[0].get::<i64>("id").unwrap(), 1);
+		assert_eq!(rows[0].get::<i64>("identity").unwrap(), 1);
 	}
 
 	for (expression, operands) in [
@@ -197,40 +240,27 @@ async fn assert_native_arithmetic(database: &ArithmeticDatabase, backend: DbBack
 				UpdateValue::Expression(expression),
 			)]))
 			.unwrap();
-		let (sql, values) = match backend {
-			DbBackend::Postgres => PostgresQueryBuilder.build_update(&statement),
-			DbBackend::Mysql => MySqlQueryBuilder.build_update(&statement),
-			DbBackend::Sqlite => SqliteQueryBuilder.build_update(&statement),
+		let built = match backend {
+			DatabaseBackend::Postgres => PostgresQueryBuilder.build_update(&statement),
+			DatabaseBackend::MySql => MySqlQueryBuilder.build_update(&statement),
+			DatabaseBackend::Sqlite => SqliteQueryBuilder.build_update(&statement),
 		};
 		let expected = operands
 			.into_iter()
 			.chain([1_i64])
 			.map(Into::into)
 			.collect();
-		assert_eq!(values, Values(expected));
-		let mut query = sqlx::query(&sql);
-		for value in values.0 {
-			let Value::BigInt(Some(value)) = value else {
-				panic!("arithmetic binds must remain i64")
-			};
-			query = query.bind(value);
-		}
+		assert_eq!(built.1, Values(expected));
 		// Act / Assert: bind each generated argument once, including the WHERE key.
-		assert_eq!(
-			query
-				.execute(database.pool.as_ref())
-				.await
-				.unwrap()
-				.rows_affected(),
-			1
-		);
+		assert_eq!(execute_generated(database, built).await, 1);
 		assert_eq!(reader.list(&queryset).await.unwrap(), vec![Item { id: 1 }]);
 	}
 }
 
-async fn assert_case_conditions_bind(database: &ArithmeticDatabase, backend: DbBackend) {
+async fn assert_case_conditions_bind(database: &ArithmeticDatabase) {
 	// Arrange: CASE predicates must compare runtime text with the stored name as data.
-	let reader = Session::new(database.pool.clone(), backend).await.unwrap();
+	let backend = database.connection.backend();
+	let reader = Session::new(database.connection);
 	let stored = "quotes' \\ ? $7 雪";
 	for (condition, expected) in [
 		(Q::new("name", "=", "missing"), vec![]),
@@ -299,32 +329,27 @@ async fn assert_case_conditions_bind(database: &ArithmeticDatabase, backend: DbB
 				}),
 			)]))
 			.expect("CASE update statement should build");
-		let (sql, values) = match backend {
-			DbBackend::Postgres => PostgresQueryBuilder.build_update(&statement),
-			DbBackend::Mysql => MySqlQueryBuilder.build_update(&statement),
-			DbBackend::Sqlite => SqliteQueryBuilder.build_update(&statement),
+		let built = match backend {
+			DatabaseBackend::Postgres => PostgresQueryBuilder.build_update(&statement),
+			DatabaseBackend::MySql => MySqlQueryBuilder.build_update(&statement),
+			DatabaseBackend::Sqlite => SqliteQueryBuilder.build_update(&statement),
 		};
-		let texts = values
+		let texts = built
+			.1
 			.0
 			.iter()
 			.filter(|value| matches!(value, Value::String(_)))
 			.cloned()
 			.collect::<Vec<_>>();
-		assert_eq!(texts, vec![Value::from(name.clone())], "{sql}");
-		let mut query = sqlx::query(&sql);
-		for value in values.0 {
-			query = match value {
-				Value::BigInt(Some(value)) => query.bind(value),
-				Value::String(Some(value)) => query.bind(*value),
-				other => panic!("unexpected CASE argument: {other:?}"),
-			};
+		assert_eq!(texts, vec![Value::from(name.clone())], "{}", built.0);
+		for value in &built.1.0 {
+			assert!(
+				matches!(value, Value::BigInt(Some(_)) | Value::String(Some(_))),
+				"unexpected CASE argument: {value:?}"
+			);
 		}
 		// Act
-		let affected = query
-			.execute(database.pool.as_ref())
-			.await
-			.unwrap()
-			.rows_affected();
+		let affected = execute_generated(database, built).await;
 		// Assert: the stored text equals the bound result exactly.
 		assert_eq!(affected, 1);
 		let renamed = QuerySet::<Item>::new().filter(Filter::new(
@@ -337,12 +362,12 @@ async fn assert_case_conditions_bind(database: &ArithmeticDatabase, backend: DbB
 }
 
 #[rstest]
-#[case::mysql(DbBackend::Mysql)]
-#[case::postgres(DbBackend::Postgres)]
-#[case::sqlite(DbBackend::Sqlite)]
+#[case::mysql(DatabaseBackend::MySql)]
+#[case::postgres(DatabaseBackend::Postgres)]
+#[case::sqlite(DatabaseBackend::Sqlite)]
 #[tokio::test]
 async fn legacy_case_conditions_execute_with_bound_runtime_values(
-	#[case] backend: DbBackend,
+	#[case] backend: DatabaseBackend,
 	#[with(backend)]
 	#[future]
 	arithmetic_database: ArithmeticDatabase,
@@ -350,58 +375,57 @@ async fn legacy_case_conditions_execute_with_bound_runtime_values(
 	// Arrange: the fixture owns the disposable database and its single-connection pool.
 	let database = arithmetic_database.await;
 	// Act / Assert
-	assert_case_conditions_bind(&database, backend).await;
-	if backend == DbBackend::Mysql {
+	assert_case_conditions_bind(&database).await;
+	if backend == DatabaseBackend::MySql {
 		// Fixed modes affect only this RAII-owned container and connection.
 		for mode in [
 			"SET SESSION sql_mode = 'NO_BACKSLASH_ESCAPES'",
 			"SET SESSION sql_mode = ''",
 		] {
-			sqlx::query(mode)
-				.execute(database.pool.as_ref())
-				.await
-				.unwrap();
-			assert_case_conditions_bind(&database, backend).await;
+			database.connection.execute(mode, Vec::new()).await.unwrap();
+			assert_case_conditions_bind(&database).await;
 		}
 	}
 }
 
 #[rstest]
-#[case::mysql(DbBackend::Mysql)]
-#[case::postgres(DbBackend::Postgres)]
-#[case::sqlite(DbBackend::Sqlite)]
+#[case::mysql(DatabaseBackend::MySql)]
+#[case::postgres(DatabaseBackend::Postgres)]
+#[case::sqlite(DatabaseBackend::Sqlite)]
 #[tokio::test]
 async fn legacy_arithmetic_executes_with_native_quotes_and_binds(
-	#[case] backend: DbBackend,
+	#[case] backend: DatabaseBackend,
 	#[with(backend)]
 	#[future]
 	arithmetic_database: ArithmeticDatabase,
 ) {
 	// Arrange: the fixture owns the disposable database and its single-connection pool.
 	let database = arithmetic_database.await;
-	let control: (i64,) = sqlx::query_as("SELECT id FROM session_insensitive WHERE id = (id + 0)")
-		.fetch_one(database.pool.as_ref())
+	let control = database
+		.connection
+		.query_one(
+			"SELECT id FROM session_insensitive WHERE id = (id + 0)",
+			Vec::new(),
+		)
 		.await
 		.unwrap();
-	assert_eq!(control.0, 1);
+	assert_eq!(control.get::<i64>("id"), Some(1));
 	// Act / Assert
-	assert_native_arithmetic(&database, backend).await;
-	if backend == DbBackend::Mysql {
-		let mode: (String,) = sqlx::query_as("SELECT @@SESSION.sql_mode")
-			.fetch_one(database.pool.as_ref())
+	assert_native_arithmetic(&database).await;
+	if backend == DatabaseBackend::MySql {
+		let mode = database
+			.connection
+			.query_one("SELECT @@SESSION.sql_mode AS sql_mode", Vec::new())
 			.await
 			.unwrap();
-		assert!(mode.0.contains("STRICT_"));
+		assert!(mode.get::<String>("sql_mode").unwrap().contains("STRICT_"));
 		// Fixed modes affect only this RAII-owned container and connection.
 		for mode in [
 			"SET SESSION sql_mode = 'NO_BACKSLASH_ESCAPES'",
 			"SET SESSION sql_mode = ''",
 		] {
-			sqlx::query(mode)
-				.execute(database.pool.as_ref())
-				.await
-				.unwrap();
-			assert_native_arithmetic(&database, backend).await;
+			database.connection.execute(mode, Vec::new()).await.unwrap();
+			assert_native_arithmetic(&database).await;
 		}
 	}
 }

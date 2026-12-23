@@ -92,8 +92,8 @@ mod tests {
 		let registry = SignalRegistry::new();
 
 		// Act
-		let signal1 = registry.get_or_create::<String>(SignalName::PRE_SAVE);
-		let signal2 = registry.get_or_create::<String>(SignalName::PRE_SAVE);
+		let signal1 = registry.get_or_create::<String>(SignalName::REQUEST_STARTED);
+		let signal2 = registry.get_or_create::<String>(SignalName::REQUEST_STARTED);
 
 		// Assert
 		assert_eq!(signal1.receiver_count(), signal2.receiver_count());

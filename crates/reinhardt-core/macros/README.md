@@ -194,7 +194,7 @@ Provides compile-time code generation for common patterns.
   - Django-style `@receiver` decorator functionality
   - Supports signal and sender parameters
   - Marker macro for signal registration
-  - Example: `#[receiver(signal = post_save::<User>())]`
+  - Example: `#[receiver(signal = "user_registered")]`
 
 #### Type-safe Query Fields
 

@@ -2,10 +2,7 @@
 //!
 //! Tests actual DDL execution on PostgreSQL for composite primary key tables.
 
-use reinhardt_db::backends::schema::BaseDatabaseSchemaEditor;
-use reinhardt_db::migrations::FieldType;
-use reinhardt_db::migrations::operations::FieldDefinition;
-use reinhardt_db::migrations::operations::models::CreateModel;
+use reinhardt_db::migrations::{ColumnDefinition, Constraint, FieldType, Operation, SqlDialect};
 use reinhardt_test::fixtures::postgres_container;
 use rstest::*;
 use serial_test::serial;
@@ -27,50 +24,28 @@ async fn test_composite_pk_create_table_execution_postgresql(
 	// Not intent: SQL generation verification, error cases, data manipulation
 	let (_container, pool, _port, _url) = postgres_container.await;
 
-	// Create migration operation
-	let create_model = CreateModel::new(
-		"post_tags",
-		vec![
-			FieldDefinition::new("post_id", FieldType::BigInteger, true, false, None::<&str>),
-			FieldDefinition::new("tag_id", FieldType::BigInteger, true, false, None::<&str>),
-			FieldDefinition::new(
-				"description",
-				FieldType::VarChar(200),
-				false,
-				false,
-				None::<&str>,
-			),
+	// Arrange
+	let create_table = Operation::CreateTable {
+		name: "post_tags".to_string(),
+		columns: vec![
+			ColumnDefinition::new("post_id", FieldType::BigInteger).with_not_null(true),
+			ColumnDefinition::new("tag_id", FieldType::BigInteger).with_not_null(true),
+			ColumnDefinition::new("description", FieldType::VarChar(200)),
 		],
-	)
-	.with_composite_primary_key(vec!["post_id".to_string(), "tag_id".to_string()])
-	.expect("Valid composite primary key");
-
-	// Create mock schema editor (migrations use database_forwards which returns SQL)
-	struct MockEditor;
-
-	#[async_trait::async_trait]
-	impl BaseDatabaseSchemaEditor for MockEditor {
-		async fn execute(
-			&mut self,
-			_sql: &str,
-		) -> Result<(), reinhardt_db::backends::schema::SchemaEditorError> {
-			Ok(())
-		}
-
-		fn database_type(&self) -> reinhardt_db::backends::DatabaseType {
-			reinhardt_db::backends::DatabaseType::Postgres
-		}
-	}
-
-	let schema_editor = MockEditor;
-
-	// Generate SQL
-	let sql_statements = create_model.database_forwards(&schema_editor);
-	assert_eq!(sql_statements.len(), 1);
-	let create_table_sql = &sql_statements[0];
+		constraints: vec![Constraint::PrimaryKey {
+			name: "post_tags_pkey".to_string(),
+			columns: vec!["post_id".to_string(), "tag_id".to_string()],
+		}],
+		without_rowid: None,
+		interleave_in_parent: None,
+		partition: None,
+	};
+	let create_table_sql = create_table
+		.try_to_sql(&SqlDialect::Postgres)
+		.expect("PostgreSQL supports CREATE TABLE");
 
 	// Execute CREATE TABLE on real database
-	sqlx::query(create_table_sql)
+	sqlx::query(&create_table_sql)
 		.execute(&*pool)
 		.await
 		.expect("Failed to execute CREATE TABLE");

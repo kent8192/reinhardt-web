@@ -108,6 +108,8 @@ impl Grant {
 
 	fn stored_code(&self) -> StoredCode {
 		StoredCode {
+			client_name: None,
+			metadata_document_client: false,
 			digest: self.code.into(),
 			client_id: self.client.into(),
 			redirect_uri: REDIRECT.into(),
@@ -124,6 +126,8 @@ impl Grant {
 
 	fn family(&self) -> StoredTokenFamily {
 		StoredTokenFamily {
+			client_name: None,
+			metadata_document_client: false,
 			family_id: self.family.into(),
 			client_id: self.client.into(),
 			user_id: self.user.into(),
@@ -149,6 +153,8 @@ impl Grant {
 
 	fn access_token(&self) -> StoredToken {
 		StoredToken {
+			client_name: None,
+			metadata_document_client: false,
 			digest: self.access.into(),
 			client_id: self.client.into(),
 			principal: TokenPrincipal::User(self.user.into()),
@@ -304,13 +310,13 @@ async fn migration_0003_applies_on_top_of_earlier_migrations_and_keeps_existing_
 	.await
 	.unwrap();
 
-	// Act: apply the full migration list, then apply it again.
+	// Act: apply the migrations through 0003, then apply them again.
 	let upgraded = executor
-		.apply_migrations(&PostgresOAuthStore::migrations())
+		.apply_migrations(&PostgresOAuthStore::migrations()[..3])
 		.await
 		.unwrap();
 	let repeated = executor
-		.apply_migrations(&PostgresOAuthStore::migrations())
+		.apply_migrations(&PostgresOAuthStore::migrations()[..3])
 		.await
 		.unwrap();
 
@@ -482,6 +488,43 @@ async fn inconsistent_family_redemptions_are_rejected(#[future] harness: Harness
 		0
 	);
 	assert!(harness.first.token("access-0").await.unwrap().is_none());
+}
+
+#[rstest]
+#[tokio::test]
+async fn approved_client_name_persists_on_code_family_and_access_token(#[future] harness: Harness) {
+	// Arrange: a grant whose code, family, and first access token record the client name.
+	let harness = harness.await;
+	let grant = Grant::default();
+	let name = Some("Example MCP Client".to_owned());
+	harness
+		.first
+		.put_code(StoredCode {
+			client_name: name.clone(),
+			..grant.stored_code()
+		})
+		.await
+		.unwrap();
+	let mut redemption = grant.family_redemption();
+	redemption.family.client_name = name.clone();
+	redemption.redemption.token.client_name = name.clone();
+
+	// Act: redeem on one instance, then read everything back on the other.
+	let outcome = harness
+		.first
+		.redeem_code_and_store_tokens(redemption)
+		.await
+		.unwrap();
+	let inspected = inspect(&harness.second, grant.refresh, 20).await;
+	let access = harness.second.token(grant.access).await.unwrap().unwrap();
+
+	// Assert
+	assert!(matches!(outcome, CodeRedemption::Valid(_)));
+	let RefreshInspection::Active(_, family) = inspected else {
+		panic!("expected the family to be active");
+	};
+	assert_eq!(family.client_name, name);
+	assert_eq!(access.client_name, name);
 }
 
 #[rstest]

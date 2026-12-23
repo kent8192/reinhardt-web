@@ -169,6 +169,33 @@ impl SqliteQueryBuilder {
 		Ok(self.build_analyze(statement))
 	}
 
+	/// Build a GRANT statement after validating it for SQLite.
+	pub fn build_grant_checked(
+		&self,
+		statement: &crate::dcl::GrantStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		crate::error::validate_grant_for_backend(statement, "SQLite")?;
+		Ok(self.build_grant(statement))
+	}
+
+	/// Build a REVOKE statement after validating it for SQLite.
+	pub fn build_revoke_checked(
+		&self,
+		statement: &crate::dcl::RevokeStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		crate::error::validate_revoke_for_backend(statement, "SQLite")?;
+		Ok(self.build_revoke(statement))
+	}
+
+	/// Build an ALTER DEFAULT PRIVILEGES statement after validating it for SQLite.
+	pub fn build_alter_default_privileges_checked(
+		&self,
+		statement: &crate::dcl::AlterDefaultPrivilegesStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		crate::error::validate_alter_default_privileges_for_backend(statement, "SQLite")?;
+		Ok(self.build_alter_default_privileges(statement))
+	}
+
 	/// Build a SELECT statement after rejecting PostgreSQL-only vector features.
 	pub fn build_select_checked(
 		&self,
@@ -232,6 +259,33 @@ impl SqliteQueryBuilder {
 	) -> Result<(String, Values), crate::QueryBuildError> {
 		crate::error::validate_alter_table_for_backend(stmt, "SQLite")?;
 		Ok(self.build_alter_table(stmt))
+	}
+
+	/// Return [`crate::QueryBuildError::UnsupportedBackendFeature`]: SQLite has no row security policies.
+	pub fn build_create_policy_checked(
+		&self,
+		stmt: &crate::query::CreatePolicyStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		crate::error::validate_create_policy_for_backend(stmt, "SQLite")?;
+		Ok(self.build_create_policy(stmt))
+	}
+
+	/// Return [`crate::QueryBuildError::UnsupportedBackendFeature`]: SQLite has no row security policies.
+	pub fn build_alter_policy_checked(
+		&self,
+		stmt: &crate::query::AlterPolicyStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		crate::error::validate_alter_policy_for_backend(stmt, "SQLite")?;
+		Ok(self.build_alter_policy(stmt))
+	}
+
+	/// Return [`crate::QueryBuildError::UnsupportedBackendFeature`]: SQLite has no row security policies.
+	pub fn build_drop_policy_checked(
+		&self,
+		stmt: &crate::query::DropPolicyStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		crate::error::validate_drop_policy_for_backend(stmt, "SQLite")?;
+		Ok(self.build_drop_policy(stmt))
 	}
 
 	/// Escape an identifier for SQLite
@@ -650,6 +704,9 @@ impl SqliteQueryBuilder {
 			}
 			SimpleExpr::PgExtractEpoch(_) => {
 				panic!("PostgreSQL numeric epoch extraction is not supported by sqlite")
+			}
+			SimpleExpr::PgAdvisoryXactLock(_) => {
+				panic!("PostgreSQL advisory locks are not supported by sqlite")
 			}
 			SimpleExpr::MySqlLastInsertId(_) => {
 				panic!("MySQL last insert ID is not supported by sqlite")
@@ -1881,6 +1938,12 @@ impl QueryBuilder for SqliteQueryBuilder {
 				| AlterTableOperation::DropIdentity { .. } => {
 					panic!("sqlite does not support PostgreSQL identity operations");
 				}
+				AlterTableOperation::EnableRowLevelSecurity
+				| AlterTableOperation::DisableRowLevelSecurity
+				| AlterTableOperation::ForceRowLevelSecurity
+				| AlterTableOperation::NoForceRowLevelSecurity => {
+					panic!("SQLite does not support row security");
+				}
 				AlterTableOperation::RenameTable(new_name) => {
 					writer.push("RENAME TO");
 					writer.push_space();
@@ -2239,6 +2302,18 @@ impl QueryBuilder for SqliteQueryBuilder {
 		writer.finish()
 	}
 
+	fn build_create_policy(&self, _stmt: &crate::query::CreatePolicyStatement) -> (String, Values) {
+		panic!("SQLite does not support row security policies");
+	}
+
+	fn build_alter_policy(&self, _stmt: &crate::query::AlterPolicyStatement) -> (String, Values) {
+		panic!("SQLite does not support row security policies");
+	}
+
+	fn build_drop_policy(&self, _stmt: &crate::query::DropPolicyStatement) -> (String, Values) {
+		panic!("SQLite does not support row security policies");
+	}
+
 	fn build_drop_trigger(&self, stmt: &DropTriggerStatement) -> (String, Values) {
 		// SQLite does not support CASCADE/RESTRICT
 		if stmt.cascade || stmt.restrict {
@@ -2342,6 +2417,15 @@ impl QueryBuilder for SqliteQueryBuilder {
 	fn build_revoke(&self, _stmt: &crate::dcl::RevokeStatement) -> (String, Values) {
 		panic!(
 			"SQLite does not support DCL (GRANT/REVOKE) statements. Use file-based permissions instead."
+		);
+	}
+
+	fn build_alter_default_privileges(
+		&self,
+		_stmt: &crate::dcl::AlterDefaultPrivilegesStatement,
+	) -> (String, Values) {
+		panic!(
+			"SQLite does not support ALTER DEFAULT PRIVILEGES; use build_alter_default_privileges_checked to get an error"
 		);
 	}
 

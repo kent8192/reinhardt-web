@@ -8536,7 +8536,33 @@ pub(crate) fn model_derive_impl(mut input: DeriveInput) -> Result<TokenStream> {
 		}
 	});
 	let primary_key_database_value = if is_composite_pk {
-		quote! {}
+		let key_values = pk_fields.iter().map(|field| {
+			let name = &field.name;
+			let (_, inner_ty) = extract_option_type(&field.ty);
+			let column = field
+				.config
+				.db_column
+				.clone()
+				.unwrap_or_else(|| ident_to_wire_name(name));
+			quote! {
+				(
+					::std::string::String::from(#column),
+					<<#inner_ty as #orm_crate::DatabaseField>::Storage as #orm_crate::DatabaseScalar>::into_database_value(
+						<#inner_ty as #orm_crate::DatabaseField>::encode_database(&pk.#name)?
+					),
+				)
+			}
+		});
+		quote! {
+			fn primary_key_database_values(
+				pk: &Self::PrimaryKey,
+			) -> ::core::result::Result<
+				::std::vec::Vec<(::std::string::String, #orm_crate::DatabaseValue)>,
+				#orm_crate::FieldCodecError,
+			> {
+				::core::result::Result::Ok(::std::vec![#(#key_values),*])
+			}
+		}
 	} else {
 		quote! {
 			fn primary_key_database_value(

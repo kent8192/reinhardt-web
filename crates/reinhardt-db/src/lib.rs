@@ -67,6 +67,9 @@
 //! - **Database-Specific Implementations**: PostgreSQL, MySQL, SQLite support
 //! - **DDL Operations**: CREATE TABLE, ALTER TABLE, CREATE INDEX, etc.
 //! - **Query Builder**: Type-safe query construction
+//! - **Advisory Locks**: PostgreSQL transaction-scoped locks on any
+//!   `TransactionExecutor` (`AdvisoryLockExt`) and session-scoped locks held by
+//!   `AdvisoryLockGuard`
 //!
 //! ### Connection Pooling (`pool` module)
 //!
@@ -95,6 +98,9 @@
 //!   nullable foreign-key omission, and PostgreSQL sequence handling
 //! - **Typed Relation Traversal**: Compile-time checked relation paths for SELECT filters and eager loading
 //! - **Transaction-safe Row Locking**: Typed `select_for_update` targets and caller-owned transaction execution
+//! - **Transaction Escape Detection**: Pool work on a database whose atomic transaction is
+//!   open in the same task is logged by default or refused under
+//!   `TransactionEscapePolicy::Error`; `independent(..)` marks deliberate out-of-transaction work
 //! - **Scoped N+1 Detection**: Opt-in query shape detection for focused diagnostics and tests
 //! - **Typed JSON Key Lookups**: Parameterized `.key()` and `.index()` path lookups,
 //!   type-guarded scalar projections (`.as_text()`, `.as_f64()`, `.as_i64()`, `.as_bool()`,
@@ -336,7 +342,7 @@
 //!     let mut migration = generated.pop().ok_or("Document migration was not generated")?;
 //!     migration.operations.insert(
 //!         0,
-//!         CreateExtension::new("vector").into_operation()?,
+//!         CreateExtension::new("vector").into_operation(),
 //!     );
 //!     assert!(matches!(
 //!         migration.operations.first(),
@@ -562,6 +568,13 @@
 //! result
 //! # }
 //! ```
+//!
+//! ## Planned Features
+//!
+//! - **MySQL session advisory locks**: an `AdvisoryLockGuard` counterpart built
+//!   on MySQL's `GET_LOCK`. MySQL lock names are strings of at most 64
+//!   characters rather than hashed keys, and MySQL has no shared lock mode, so
+//!   it needs its own key mapping and an exclusive-only API.
 //!
 //! ## Architecture
 //!

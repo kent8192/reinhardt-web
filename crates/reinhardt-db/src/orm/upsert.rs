@@ -61,6 +61,15 @@ pub use assignment::{UpsertCreate, UpsertWrite};
 ///
 /// A successful insert returns `true`. If another invocation wins a concurrent
 /// insert race, this builder reloads that row and returns `false`.
+///
+/// # Write events
+///
+/// Finding an existing row writes nothing and sends no write events. Creating
+/// the row sends `before_insert` with the values to insert, after
+/// [`CustomManager::before_upsert_write`], and `after_insert` with the stored
+/// row. On a table with write-event listeners the INSERT and the listeners'
+/// work run as one write unit. An INSERT that loses a race to a concurrent
+/// writer sends `before_insert` but no `after_insert`.
 pub struct GetOrCreateBuilder<C: CustomManager> {
 	manager: C,
 	lookup: Vec<TypedAssignment<C::Model>>,
@@ -173,6 +182,16 @@ impl<C: CustomManager> GetOrCreateBuilder<C> {
 /// Existing rows are locked before their update values and manager hook are
 /// applied. If another invocation wins a concurrent insert race, this builder
 /// locks and updates the winner, then returns `false`.
+///
+/// # Write events
+///
+/// After [`CustomManager::before_upsert_write`], updating the row sends
+/// `before_update` and `after_update`, and creating it sends `before_insert`
+/// and `after_insert`. A matched row whose values do not change is not written
+/// and sends no events. An INSERT that loses a race sends `before_insert` but
+/// no `after_insert`; the update of the winning row is a separate write with
+/// its own events and write id. On a table with write-event listeners the
+/// whole operation runs as one write unit.
 ///
 /// # Example
 ///

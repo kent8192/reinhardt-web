@@ -23,8 +23,13 @@ use file_identity::FileIdentity;
 /// SQL assets are confined to the selected root and cached by file identity for
 /// this context's lifetime without retaining source or asset file handles.
 /// Create a new context for the next load to observe deployed asset changes.
-/// Only `RunSQL.sql` and `RunSQL.reverse_sql` resolve
-/// literal, unqualified `include_str!` expressions; arbitrary Rust is not run.
+/// Only the SQL payload fields listed below resolve literal, unqualified
+/// `include_str!` expressions; arbitrary Rust is not run:
+///
+/// - `RunSQL.sql` and `RunSQL.reverse_sql`;
+/// - the using and check expressions of a row security policy, written as the
+///   arguments of `RowSecurityPolicy::with_using` and `with_check`.
+///
 /// API parity: P0 (native filesystem only), following the existing migration
 /// filesystem boundary. This type is available only on Unix and Windows targets
 /// and cannot be named by browser-WASM applications.
@@ -215,12 +220,41 @@ impl SqlAssetContext {
 	}
 }
 
+/// The migration source fields that may hold an SQL asset.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SqlPayloadField {
+	/// `RunSQL.sql`.
+	RunSql,
+	/// `RunSQL.reverse_sql`.
+	RunSqlReverse,
+	/// `RowSecurityPolicy::with_using`.
+	PolicyUsing,
+	/// `RowSecurityPolicy::with_check`.
+	PolicyCheck,
+}
+
+impl SqlPayloadField {
+	fn name(self) -> &'static str {
+		match self {
+			Self::RunSql => "sql",
+			Self::RunSqlReverse => "reverse_sql",
+			Self::PolicyUsing => "using",
+			Self::PolicyCheck => "check",
+		}
+	}
+}
+
+/// Reads one allowlisted SQL payload: a string literal or a literal relative
+/// `include_str!`, resolved through the asset scope.
 pub(crate) fn parse_sql_payload(
 	expression: &syn::Expr,
-	field: &str,
+	payload: SqlPayloadField,
+	context: &str,
 	scope: &mut Option<SqlAssetScope<'_>>,
 ) -> Result<String> {
 	use syn::{Expr, Lit, Token, punctuated::Punctuated};
+	let field = format!("{context}.{}", payload.name());
+	let field = field.as_str();
 	let coordinate = scope
 		.as_ref()
 		.map(|scope| format!("{}: ", scope.source.display()))

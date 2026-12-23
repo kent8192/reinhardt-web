@@ -11,7 +11,9 @@ use std::sync::Arc;
 use reinhardt_core::exception::{DatabaseError, DatabaseErrorKind, Result};
 
 use super::connection_registry::{self, ConnectionSlot, Generation, RegisteredConnection};
+use super::events::{EventScope, OrmEventRegistry};
 use super::transaction::AtomicTransaction;
+use super::write_unit::WriteUnit;
 
 /// Re-export backends types
 pub use crate::backends::connection::DatabaseConnection as BackendsConnection;
@@ -51,10 +53,45 @@ pub struct QueryRow {
 	json_null_fields: std::collections::HashSet<String>,
 	#[serde(skip)]
 	native_json_fields: std::collections::HashSet<String>,
-	// Allow dead_code: field reserved for future connection metadata tracking
-	#[allow(dead_code)]
+	/// Backend carriers, which keep bytes that the JSON bridge base64-encodes.
 	#[serde(skip)]
 	inner: Option<Row>,
+}
+
+/// Model field types whose values are UTF-8 text.
+const TEXT_FIELD_TYPES: [&str; 5] = [
+	"CharField",
+	"TextField",
+	"SlugField",
+	"EmailField",
+	"URLField",
+];
+
+/// Returns whether a field stores UTF-8 text.
+///
+/// Fields without generated storage metadata fall back to their model field type.
+fn is_text_field(field: &super::inspection::FieldInfo) -> bool {
+	match field.storage_kind {
+		Some(kind) => kind == super::DatabaseStorageKind::String,
+		None => TEXT_FIELD_TYPES
+			.iter()
+			.any(|text_type| field.field_type.rsplit('.').next() == Some(*text_type)),
+	}
+}
+
+/// Model field types whose values are raw bytes.
+const BYTE_FIELD_TYPES: [&str; 1] = ["BinaryField"];
+
+/// Returns whether a field stores raw bytes.
+///
+/// Fields without generated storage metadata fall back to their model field type.
+fn is_byte_field(field: &super::inspection::FieldInfo) -> bool {
+	match field.storage_kind {
+		Some(kind) => kind == super::DatabaseStorageKind::Bytes,
+		None => BYTE_FIELD_TYPES
+			.iter()
+			.any(|byte_type| field.field_type.rsplit('.').next() == Some(*byte_type)),
+	}
 }
 
 fn float_array_json(values: impl IntoIterator<Item = Option<f64>>) -> serde_json::Value {
@@ -218,6 +255,7 @@ impl QueryRow {
 	) -> std::result::Result<M, super::FieldCodecError> {
 		let mut data = self.data.clone();
 		if let serde_json::Value::Object(values) = &mut data {
+			self.decode_mismatched_carriers::<M>(values)?;
 			for field in M::field_metadata()
 				.into_iter()
 				.filter(|field| field.storage_kind == Some(super::DatabaseStorageKind::DateTime))
@@ -238,6 +276,53 @@ impl QueryRow {
 			self.json_null_fields.clone(),
 			self.native_json_fields.clone(),
 		)
+	}
+
+	/// Re-encodes the fields whose driver carrier does not match their storage.
+	///
+	/// Drivers can return a text column as bytes, such as a MySQL `BLOB` or a
+	/// PostgreSQL `BYTEA` that backs a character field. The JSON bridge encodes
+	/// bytes as base64, which would otherwise hydrate the text field with the
+	/// encoding instead of the stored characters. Bytes that are not UTF-8 are
+	/// rejected rather than decoded lossily.
+	///
+	/// In the other direction, the MySQL backend returns stored bytes that
+	/// happen to be UTF-8 as text, and SQLite returns a text value stored in a
+	/// byte column as text. A byte field would then decode that text as
+	/// base64, so its bytes are encoded instead.
+	fn decode_mismatched_carriers<M: super::Model>(
+		&self,
+		values: &mut serde_json::Map<String, serde_json::Value>,
+	) -> std::result::Result<(), super::FieldCodecError> {
+		use base64::Engine;
+
+		let Some(row) = &self.inner else {
+			return Ok(());
+		};
+		for field in M::field_metadata() {
+			let column = field.db_column.as_deref().unwrap_or(&field.name);
+			match row.data.get(column) {
+				Some(QueryValue::Bytes(bytes)) if is_text_field(&field) => {
+					let text = std::str::from_utf8(bytes).map_err(|error| {
+						super::FieldCodecError::Serialization(format!(
+							"table `{}`, field `{}`, column `{column}`: invalid UTF-8: {error}",
+							M::table_name(),
+							field.name,
+						))
+					})?;
+					values.insert(
+						column.to_owned(),
+						serde_json::Value::String(text.to_owned()),
+					);
+				}
+				Some(QueryValue::String(text)) if is_byte_field(&field) => {
+					let encoded = base64::engine::general_purpose::STANDARD.encode(text.as_bytes());
+					values.insert(column.to_owned(), serde_json::Value::String(encoded));
+				}
+				_ => {}
+			}
+		}
+		Ok(())
 	}
 
 	/// Database columns returned as native JSON values.
@@ -406,6 +491,22 @@ pub trait OrmExecutor: Send {
 
 	/// Returns the backend used to generate SQL for this executor.
 	fn backend(&self) -> DatabaseBackend;
+
+	/// Returns the event registry this executor's writes dispatch to.
+	///
+	/// Executors backed by a registered connection return its registry. A
+	/// wrapping executor must forward its inner executor's scope; returning
+	/// `None` means no write event, relation change event, or flush event is
+	/// ever dispatched for work done through this executor.
+	fn event_scope(&self) -> Option<super::events::EventScope>;
+
+	/// Opens a write unit for one single-instance write and its listeners.
+	///
+	/// A pool-backed connection opens a transaction that reports no
+	/// transaction events; an executor inside a transaction opens a savepoint.
+	/// The ORM calls this only for tables with write-event or relation-change
+	/// listeners. A wrapping executor must forward it to its inner executor.
+	async fn begin_write_unit(&mut self) -> Result<Box<dyn super::write_unit::WriteUnit + '_>>;
 
 	/// Returns whether contextual pgvector error hints are supported.
 	fn supports_pgvector_error_hints(&self) -> bool {
@@ -682,6 +783,32 @@ impl DatabaseConnection {
 		Ok(connection_registry::resolve(self.slot, self.generation)?)
 	}
 
+	/// Returns the event registry of this connection.
+	///
+	/// Every registered connection has one registry, created when the
+	/// connection is registered. Listeners registered on it observe all work
+	/// done through this connection, its transactions, and the sessions built
+	/// on it.
+	///
+	/// # Errors
+	///
+	/// Returns `DatabaseErrorKind::ConnectionHandleExpired` when the lease that
+	/// registered the connection has been dropped.
+	pub fn event_registry(&self) -> Result<OrmEventRegistry> {
+		let owner = self.resolve()?;
+		owner
+			.event_hooks()
+			.cloned()
+			.and_then(OrmEventRegistry::from_hooks)
+			.ok_or_else(|| {
+				DatabaseError::new(
+					DatabaseErrorKind::Configuration,
+					"The connection was registered without an ORM event registry",
+				)
+				.into()
+			})
+	}
+
 	/// Performs the backend operation.
 	pub fn backend(&self) -> DatabaseBackend {
 		self.backend
@@ -721,14 +848,18 @@ impl DatabaseConnection {
 
 	async fn begin_atomic(&self) -> Result<AtomicTransaction> {
 		let owner = self.resolve()?;
-		let executor = owner.begin().await?;
-		Ok(AtomicTransaction::new(executor))
+		let (executor, commit_rolled_back) = owner.begin_tracked().await?;
+		Ok(AtomicTransaction::new(executor)
+			.on_database(owner.atomic_scope_database())
+			.with_commit_rolled_back(commit_rolled_back))
 	}
 
 	async fn begin_atomic_write(&self) -> Result<AtomicTransaction> {
 		let owner = self.resolve()?;
-		let executor = owner.begin_write().await?;
-		Ok(AtomicTransaction::new_write(executor))
+		let (executor, commit_rolled_back) = owner.begin_write_tracked().await?;
+		Ok(AtomicTransaction::new_write(executor)
+			.on_database(owner.atomic_scope_database())
+			.with_commit_rolled_back(commit_rolled_back))
 	}
 
 	async fn begin_atomic_with_isolation(
@@ -736,16 +867,70 @@ impl DatabaseConnection {
 		level: super::transaction::IsolationLevel,
 	) -> Result<AtomicTransaction> {
 		let owner = self.resolve()?;
-		let executor = owner
-			.begin_with_isolation(level.to_backends_level())
+		let (executor, commit_rolled_back) = owner
+			.begin_with_isolation_tracked(level.to_backends_level())
 			.await?;
-		Ok(AtomicTransaction::new(executor))
+		Ok(AtomicTransaction::new(executor)
+			.on_database(owner.atomic_scope_database())
+			.with_commit_rolled_back(commit_rolled_back))
+	}
+
+	/// Takes a PostgreSQL session-level advisory lock, waiting until it is granted.
+	///
+	/// See [`BackendsConnection::session_advisory_lock`] and
+	/// [`AdvisoryLockGuard`](crate::backends::AdvisoryLockGuard) for the guard,
+	/// backend support, and errors.
+	#[cfg(feature = "postgres")]
+	pub async fn session_advisory_lock(
+		&self,
+		key: &crate::backends::AdvisoryKey,
+		mode: crate::backends::AdvisoryLockMode,
+	) -> Result<crate::backends::AdvisoryLockGuard> {
+		self.resolve()?.session_advisory_lock(key, mode).await
+	}
+
+	/// Takes a PostgreSQL session-level advisory lock only if it is free right now.
+	///
+	/// See [`BackendsConnection::try_session_advisory_lock`].
+	#[cfg(feature = "postgres")]
+	pub async fn try_session_advisory_lock(
+		&self,
+		key: &crate::backends::AdvisoryKey,
+		mode: crate::backends::AdvisoryLockMode,
+	) -> Result<Option<crate::backends::AdvisoryLockGuard>> {
+		self.resolve()?.try_session_advisory_lock(key, mode).await
+	}
+
+	/// Waits up to `timeout` for a PostgreSQL session-level advisory lock.
+	///
+	/// See [`BackendsConnection::session_advisory_lock_timeout`].
+	#[cfg(feature = "postgres")]
+	pub async fn session_advisory_lock_timeout(
+		&self,
+		key: &crate::backends::AdvisoryKey,
+		mode: crate::backends::AdvisoryLockMode,
+		timeout: std::time::Duration,
+	) -> Result<Option<crate::backends::AdvisoryLockGuard>> {
+		self.resolve()?
+			.session_advisory_lock_timeout(key, mode, timeout)
+			.await
 	}
 
 	/// Runs a closure inside one dedicated transaction connection.
 	///
 	/// Successful callbacks commit the transaction. Callback errors roll it back,
 	/// while a rollback failure takes precedence over the callback error.
+	///
+	/// The closure is an atomic scope. Work that should join the transaction
+	/// must go through the transaction it receives, for example the
+	/// `*_with_conn(transaction, ..)` forms. Work in the same task that reaches
+	/// this database through the pool instead, such as `Manager::create` or a
+	/// handle captured before this call, is a transaction escape: it is not
+	/// rolled back with the transaction and can wait on the transaction's own
+	/// locks. Escapes are handled by the process-wide
+	/// [`TransactionEscapePolicy`](crate::backends::TransactionEscapePolicy),
+	/// which logs them by default; wrap deliberate out-of-transaction work in
+	/// [`independent`](crate::backends::independent).
 	pub async fn atomic<F, T, E>(&self, f: F) -> std::result::Result<T, E>
 	where
 		F: for<'txn> std::ops::AsyncFnOnce(
@@ -791,6 +976,22 @@ impl DatabaseConnection {
 
 #[async_trait]
 impl OrmExecutor for DatabaseConnection {
+	fn event_scope(&self) -> Option<EventScope> {
+		let owner = self.resolve().ok()?;
+		EventScope::from_hooks(owner.event_hooks().cloned(), 0)
+			.map(|scope| scope.with_atomic_scope_database(owner.atomic_scope_database()))
+	}
+
+	async fn begin_write_unit(&mut self) -> Result<Box<dyn WriteUnit + '_>> {
+		let owner = self.resolve()?;
+		let executor = owner.begin_write_unreported().await?;
+		// The unit is nested one level inside this connection's scope.
+		Ok(Box::new(
+			AtomicTransaction::new_write_unit(executor, 1)
+				.on_database(owner.atomic_scope_database()),
+		))
+	}
+
 	async fn execute_generated(
 		&mut self,
 		built: (String, reinhardt_query::Values),

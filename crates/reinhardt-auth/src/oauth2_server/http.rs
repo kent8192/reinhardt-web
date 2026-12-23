@@ -1,8 +1,8 @@
 //! Routable HTTP endpoints for the OAuth server.
 
 use super::protocol::{
-	AuthorizationRequest, DEVICE_CODE_GRANT, OAuthError, OAuthServer, PendingAuthorization,
-	TokenPrincipal,
+	AuthorizationFailure, AuthorizationRequest, DEVICE_CODE_GRANT, OAuthError, OAuthServer,
+	PendingAuthorization, TokenPrincipal,
 };
 use async_trait::async_trait;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
@@ -25,6 +25,22 @@ pub trait OAuthConsentPresenter: Send + Sync {
 		request: Request,
 		pending: PendingAuthorization,
 	) -> reinhardt_core::exception::Result<Response>;
+	/// Present an authorization error that cannot be redirected to the client, such as
+	/// an unknown client, a mismatched redirect URI, or a refused client metadata
+	/// document (`failure.rejection`). The client never sees this page.
+	///
+	/// The default answers with the OAuth error as JSON.
+	async fn present_error(
+		&self,
+		request: Request,
+		failure: AuthorizationFailure,
+	) -> reinhardt_core::exception::Result<Response> {
+		let _ = request;
+		Ok(oauth_error(
+			failure.error,
+			authorization_error_status(failure.error),
+		))
+	}
 }
 
 /// An OAuth endpoint to mount at the URL advertised in metadata.
@@ -112,29 +128,39 @@ impl OAuthHandler {
 		let binding = browser_session.0.clone();
 		match self
 			.server
-			.begin_authorization(input.clone(), &binding)
+			.begin_authorization_detailed(input.clone(), &binding)
 			.await
 		{
 			Ok(pending) => presenter.present(request, pending).await.map(no_store),
-			Err(error) => {
-				if let Some(location) = self
-					.server
-					.authorization_error_redirect(
-						&input.client_id,
-						&input.redirect_uri,
-						input.state.as_deref(),
-						error,
-					)
-					.await
-				{
+			Err(failure) => {
+				let location = match failure.redirect.clone() {
+					Some(location) => Some(location),
+					None if failure.rejection.is_none() => {
+						self.server
+							.authorization_error_redirect(
+								&input.client_id,
+								&input.redirect_uri,
+								input.state.as_deref(),
+								failure.error,
+							)
+							.await
+					}
+					None => None,
+				};
+				if let Some(location) = location {
 					Ok(redirect(&location))
 				} else {
-					let status = if error == OAuthError::ServerError {
-						StatusCode::INTERNAL_SERVER_ERROR
-					} else {
-						StatusCode::BAD_REQUEST
-					};
-					Ok(oauth_error(error, status))
+					if let Some(rejection) = failure.rejection {
+						tracing::info!(
+							client_id = %input.client_id,
+							%rejection,
+							"refused client metadata document"
+						);
+					}
+					presenter
+						.present_error(request, failure)
+						.await
+						.map(no_store)
 				}
 			}
 		}
@@ -344,10 +370,12 @@ impl OAuthHandler {
 					TokenPrincipal::User(id) => (id, "user"),
 					TokenPrincipal::Client(id) => (id, "client"),
 				};
-				json_response(
-					StatusCode::OK,
-					json!({"active":true,"client_id":info.client_id,"sub":sub,"token_principal":kind,"scope":info.scopes.join(" "),"aud":info.audience,"iss":self.server.config().issuer,"iat":info.issued_at,"exp":info.expires_at,"token_type":"Bearer"}),
-				)
+				let mut body = json!({"active":true,"client_id":info.client_id,"sub":sub,"token_principal":kind,"scope":info.scopes.join(" "),"aud":info.audience,"iss":self.server.config().issuer,"iat":info.issued_at,"exp":info.expires_at,"token_type":"Bearer"});
+				// RFC 7662 section 2.2 permits extension members; omit the name when unknown.
+				if let Some(name) = info.client_name {
+					body["client_name"] = json!(name);
+				}
+				json_response(StatusCode::OK, body)
 			}
 			Ok(None) => json_response(StatusCode::OK, json!({"active":false})),
 			Err(error) => oauth_error(
@@ -366,7 +394,11 @@ impl OAuthHandler {
 		}
 		let c = self.server.config();
 		let mut grant_types = vec!["authorization_code", "client_credentials"];
-		if c.refresh_tokens.is_some() {
+		if c.refresh_tokens.is_some()
+			|| c.metadata_document_clients
+				.as_ref()
+				.is_some_and(|policy| policy.refresh_tokens.is_some())
+		{
 			grant_types.push("refresh_token");
 		}
 		if c.device_authorization.is_some() {
@@ -375,6 +407,9 @@ impl OAuthHandler {
 		let mut metadata = json!({"issuer":c.issuer,"authorization_endpoint":c.authorization_endpoint,"token_endpoint":c.token_endpoint,"revocation_endpoint":c.revocation_endpoint,"introspection_endpoint":c.introspection_endpoint,"response_types_supported":["code"],"grant_types_supported":grant_types,"token_endpoint_auth_methods_supported":["client_secret_basic","none"],"revocation_endpoint_auth_methods_supported":["client_secret_basic","none"],"introspection_endpoint_auth_methods_supported":["client_secret_basic"],"code_challenge_methods_supported":["S256"],"authorization_response_iss_parameter_supported":true});
 		if let Some(device) = &c.device_authorization {
 			metadata["device_authorization_endpoint"] = json!(device.endpoint);
+		}
+		if c.metadata_document_clients.is_some() {
+			metadata["client_id_metadata_document_supported"] = json!(true);
 		}
 		let response = json_response(StatusCode::OK, metadata);
 		self.registered_origin(response, &request).await
@@ -578,6 +613,13 @@ fn json_response(status: StatusCode, value: serde_json::Value) -> Response {
 			.with_json(&value)
 			.expect("serializing a JSON value cannot fail"),
 	)
+}
+fn authorization_error_status(error: OAuthError) -> StatusCode {
+	if error == OAuthError::ServerError {
+		StatusCode::INTERNAL_SERVER_ERROR
+	} else {
+		StatusCode::BAD_REQUEST
+	}
 }
 fn oauth_error(error: OAuthError, status: StatusCode) -> Response {
 	let response = json_response(status, json!({"error":error.as_str()}));
