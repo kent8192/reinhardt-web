@@ -1423,8 +1423,19 @@ impl TransactionExecutor for AtomicTransaction {
 			.await
 	}
 
+	fn __cancellation_poison(&self) -> Option<Arc<AtomicBool>> {
+		Some(self.poisoned.clone())
+	}
+
 	async fn commit(self: Box<Self>) -> reinhardt_core::exception::Result<()> {
 		let mut transaction = *self;
+		if transaction.poisoned.load(Ordering::Acquire) {
+			return Err(DatabaseError::new(
+				DatabaseErrorKind::Transaction,
+				"Transaction was poisoned by a cancelled savepoint operation and must be rolled back",
+			)
+			.into());
+		}
 		transaction
 			.executor
 			.take()
