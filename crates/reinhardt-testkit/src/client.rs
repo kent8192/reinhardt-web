@@ -1200,11 +1200,16 @@ impl APIClient {
 			{
 				let followed_redirect = redirected.load(std::sync::atomic::Ordering::Relaxed);
 				let final_url = reqwest_response.url().to_string();
+				let matched_template = reqwest_response
+					.headers()
+					.get(reinhardt_http::REQUEST_ID_HEADER)
+					.and_then(|value| value.to_str().ok())
+					.and_then(crate::openapi::take_network_matched_route);
 				recorded_request = match self.transport.redirect_policy {
 					RedirectPolicy::Never => crate::response::RecordedRequest::Exact {
 						method: parts.method.clone(),
 						path: final_url,
-						matched_template: None,
+						matched_template,
 					},
 					RedirectPolicy::Follow { .. } => {
 						if parts.method == Method::GET
@@ -1214,7 +1219,7 @@ impl APIClient {
 							crate::response::RecordedRequest::Exact {
 								method: parts.method.clone(),
 								path: final_url,
-								matched_template: None,
+								matched_template,
 							}
 						} else {
 							crate::response::RecordedRequest::RedirectedNonIdempotent

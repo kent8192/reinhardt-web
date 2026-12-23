@@ -44,7 +44,86 @@
 use crate::response::{RecordedRequest, TestResponse};
 use http::Method;
 use serde_json::{Map, Value};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::sync::{Arc, LazyLock, Mutex};
+
+const MAX_RECORDED_NETWORK_ROUTES: usize = 2048;
+
+struct NetworkRouteRegistry {
+	entries: HashMap<String, String>,
+	order: VecDeque<String>,
+}
+
+static NETWORK_MATCHED_ROUTES: LazyLock<Mutex<NetworkRouteRegistry>> = LazyLock::new(|| {
+	Mutex::new(NetworkRouteRegistry {
+		entries: HashMap::new(),
+		order: VecDeque::new(),
+	})
+});
+
+pub(crate) fn record_network_matched_route(request_id: String, template: String) {
+	let mut registry = NETWORK_MATCHED_ROUTES
+		.lock()
+		.unwrap_or_else(|e| e.into_inner());
+	if registry
+		.entries
+		.insert(request_id.clone(), template)
+		.is_none()
+	{
+		registry.order.push_back(request_id);
+		while registry.order.len() > MAX_RECORDED_NETWORK_ROUTES {
+			if let Some(oldest) = registry.order.pop_front() {
+				registry.entries.remove(&oldest);
+			}
+		}
+	}
+}
+
+pub(crate) fn take_network_matched_route(request_id: &str) -> Option<String> {
+	let mut registry = NETWORK_MATCHED_ROUTES
+		.lock()
+		.unwrap_or_else(|e| e.into_inner());
+	registry.entries.remove(request_id)
+}
+
+/// Wraps a test-server handler so each handled request's canonical
+/// matched route template is correlated with its `x-request-id` for
+/// network `APIClient` OpenAPI contract assertions without modifying
+/// HTTP response headers or bodies.
+pub(crate) struct RouteRecordingHandler {
+	inner: Arc<dyn reinhardt_http::Handler>,
+}
+
+impl RouteRecordingHandler {
+	pub(crate) fn wrap(
+		inner: Arc<dyn reinhardt_http::Handler>,
+	) -> Arc<dyn reinhardt_http::Handler> {
+		Arc::new(Self { inner })
+	}
+}
+
+#[async_trait::async_trait]
+impl reinhardt_http::Handler for RouteRecordingHandler {
+	async fn handle(
+		&self,
+		request: reinhardt_http::Request,
+	) -> reinhardt_http::Result<reinhardt_http::Response> {
+		let request_id = request.request_id().map(|id| id.as_str().to_owned());
+		let route_handle = request.matched_route_handle();
+		let result = self.inner.handle(request).await;
+		if let (Some(request_id), Some(route_handle)) = (request_id, route_handle) {
+			let template = route_handle
+				.lock()
+				.unwrap_or_else(|e| e.into_inner())
+				.as_deref()
+				.map(str::to_owned);
+			if let Some(template) = template {
+				record_network_matched_route(request_id, template);
+			}
+		}
+		result
+	}
+}
 
 /// The operations and responses of an OpenAPI document, for checking test
 /// responses.
