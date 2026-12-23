@@ -762,8 +762,9 @@ Retire the legacy helper only after its existing callers have moved.
 #### Redirect URIs and Consent Screens
 
 Redirect URIs match exactly, with one exception: a loopback redirect URI
-(`http://127.0.0.1`, `http://[::1]`, or `http://localhost`) may use any port
-at authorization time when it was registered with a port. Its host, path, and
+(`http://127.0.0.1`, `http://[::1]`, or `http://localhost`) may use any
+explicit non-default port at authorization time (whether registered with or
+without a port), or match the registered URI verbatim. Its host, path, and
 query must still match the registered value, and `localhost` and the IP
 literals each match only themselves. `localhost` is accepted even though
 RFC 8252 section 8.3 does not recommend it, because MCP clients publish

@@ -27,6 +27,8 @@
 //! - **[`DatabaseBackend`]**: Main trait for database operations (execute, fetch, etc.)
 //! - **[`DatabaseConnection`]**: Connection management and transaction handling
 //! - **[`BaseDatabaseSchemaEditor`]**: Schema modification operations (DDL)
+//! - **[`AdvisoryLockExt`]**: Transaction-scoped PostgreSQL advisory locks on any
+//!   [`TransactionExecutor`]
 //!
 //! ## Optimization Features
 //!
@@ -138,17 +140,21 @@
 //! - **`sqlite`**: SQLite support for embedded databases
 //! - **`cockroachdb-backend`**: CockroachDB distributed SQL support
 
+pub mod advisory_lock;
 pub mod backend;
 pub mod connection;
 pub mod dialect;
 /// Database-specific driver implementations (PostgreSQL, MySQL, SQLite, CockroachDB).
 pub mod drivers;
 pub mod error;
+/// Connection-scoped transaction lifecycle hooks.
+pub mod events;
 pub(crate) mod generated;
 pub mod optimization;
 pub mod query_builder;
 /// Database schema editing and DDL generation.
 pub mod schema;
+pub mod transaction_escape;
 pub mod types;
 
 // Re-export commonly used types
@@ -157,9 +163,17 @@ pub use error::{DatabaseError, DatabaseErrorKind, Result};
 pub use schema::{BaseDatabaseSchemaEditor, SchemaEditorError, SchemaEditorResult};
 
 // Re-export query abstraction types
+#[cfg(feature = "postgres")]
+pub use advisory_lock::AdvisoryLockGuard;
+pub use advisory_lock::{AdvisoryKey, AdvisoryLockExt, AdvisoryLockMode, AdvisoryNamespace};
 pub use backend::DatabaseBackend;
 pub use connection::DatabaseConnection;
+pub use events::{ConnectionEventHooks, TransactionId};
 pub use query_builder::{AnalyzeBuilder, InsertBuilder, SelectBuilder, UpdateBuilder};
+pub use transaction_escape::{
+	TRANSACTION_ESCAPE_TARGET, TransactionEscapePolicy, in_atomic_scope, independent,
+	set_transaction_escape_policy, transaction_escape_policy,
+};
 pub use types::{
 	DatabaseType, IsolationLevel, QueryResult, QueryValue, Row, Savepoint, TransactionExecutor,
 };

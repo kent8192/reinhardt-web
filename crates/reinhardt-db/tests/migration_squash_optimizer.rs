@@ -225,6 +225,7 @@ fn optimizer_coalesces_only_alters_adjacent_in_the_original_segment() {
 }
 
 #[test]
+#[allow(deprecated)] // Exercises the deprecated RunRust variant on purpose.
 fn optimizer_does_not_reduce_across_barriers() {
 	struct Case {
 		name: &'static str,
@@ -405,6 +406,7 @@ fn squash_range_rejects_publicly_constructed_cross_app_ranges() {
 }
 
 #[test]
+#[allow(deprecated)] // Exercises the deprecated RunRust variant on purpose.
 fn squash_range_without_optimization_preserves_exact_source_order() {
 	let operations = vec![
 		add_column("accounts", "temporary", FieldType::Integer),

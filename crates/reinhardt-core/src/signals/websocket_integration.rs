@@ -7,21 +7,25 @@
 //!
 //! ```rust,no_run
 //! use reinhardt_core::signals::websocket_integration::WebSocketSignalBridge;
-//! use reinhardt_core::signals::post_save;
+//! use reinhardt_core::signals::{Signal, SignalName, get_signal};
 //!
 //! # #[tokio::main]
 //! # async fn main() -> Result<(), reinhardt_core::signals::SignalError> {
 //! # #[derive(Clone, serde::Serialize)]
 //! # struct User;
 //! # let user = User;
+//! fn user_registered() -> Signal<User> {
+//!     get_signal::<User>(SignalName::custom("user_registered"))
+//! }
+//!
 //! // Create a WebSocket bridge
 //! let bridge = WebSocketSignalBridge::new();
 //!
 //! // Connect signals to WebSocket broadcast
-//! bridge.connect_signal(post_save::<User>(), "user.saved").await;
+//! bridge.connect_signal(user_registered(), "user.registered").await;
 //!
 //! // When a signal is emitted, it will be broadcast to WebSocket clients
-//! post_save::<User>().send(user).await?;
+//! user_registered().send(user).await?;
 //! # Ok(())
 //! # }
 //! ```
@@ -319,7 +323,7 @@ impl WebSocketSignalBridge {
 	///
 	/// ```rust,no_run
 	/// use reinhardt_core::signals::websocket_integration::WebSocketSignalBridge;
-	/// use reinhardt_core::signals::post_save;
+	/// use reinhardt_core::signals::{SignalName, get_signal};
 	/// # use serde::{Serialize, Deserialize};
 	///
 	/// # #[tokio::main]
@@ -327,7 +331,8 @@ impl WebSocketSignalBridge {
 	/// # #[derive(Debug, Clone, Serialize, Deserialize)]
 	/// # struct User { id: Option<i64> }
 	/// let bridge = WebSocketSignalBridge::new();
-	/// bridge.connect_signal(post_save::<User>(), "user.saved").await;
+	/// let user_registered = get_signal::<User>(SignalName::custom("user_registered"));
+	/// bridge.connect_signal(user_registered, "user.registered").await;
 	/// # }
 	/// ```
 	pub async fn connect_signal<T>(&self, signal: Signal<T>, event_type: impl Into<String>)

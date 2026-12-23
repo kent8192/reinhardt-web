@@ -1,41 +1,28 @@
 //! Migration operations
 //!
-//! This module provides various migration operations inspired by Django's migration system.
-//! Operations are organized into three categories:
+//! [`Operation`] is the single executable representation of a schema change.
+//! It updates project state, renders SQL, computes reversals, and round-trips
+//! through migration sources.
 //!
-//! - **Model operations** (`models`): Create, delete, and rename models (tables)
-//! - **Field operations** (`fields`): Add, remove, alter, and rename fields (columns)
-//! - **Special operations** (`special`): Run raw SQL or custom code
+//! The submodules describe changes in other vocabularies and carry data only:
+//!
+//! - **Model descriptions** (`models`): create, delete, rename, and move models (tables)
+//! - **Field descriptions** (`fields`): add, remove, alter, and rename fields (columns)
+//! - **PostgreSQL extensions** (`postgres`): convert into [`Operation::CreateExtension`]
+//!   and [`Operation::DropExtension`]
+//! - **Special operations** (`special`): run raw SQL or custom code
 //!
 //! # Example
 //!
 //! ```rust
-//! use reinhardt_db::migrations::operations::{
-//!     models::{CreateModel, DeleteModel},
-//!     fields::{AddField, RemoveField},
-//!     special::RunSQL,
-//!     FieldDefinition,
-//! };
-//! use reinhardt_db::migrations::{ProjectState, FieldType};
+//! use reinhardt_db::migrations::{Operation, ProjectState};
 //!
 //! let mut state = ProjectState::new();
-//!
-//! // Create a model
-//! let create = CreateModel::new(
-//!     "User",
-//!     vec![
-//!         FieldDefinition::new("id", FieldType::Integer, true, false, Option::<&str>::None),
-//!         FieldDefinition::new("name", FieldType::VarChar(100), false, false, Option::<&str>::None),
-//!     ],
-//! );
-//! create.state_forwards("myapp", &mut state);
-//!
-//! // Add a field
-//! let add = AddField::new("User", FieldDefinition::new("email", FieldType::VarChar(255), false, false, Option::<&str>::None));
-//! add.state_forwards("myapp", &mut state);
-//!
-//! // Run custom SQL
-//! let sql = RunSQL::new("CREATE INDEX idx_email ON myapp_user(email)");
+//! let operation = Operation::RunSQL {
+//!     sql: "CREATE INDEX idx_email ON myapp_user(email)".to_string(),
+//!     reverse_sql: Some("DROP INDEX idx_email".to_string()),
+//! };
+//! operation.state_forwards("myapp", &mut state);
 //! ```
 
 pub mod fields;
@@ -47,8 +34,10 @@ mod to_tokens;
 // Re-export commonly used types for convenience
 pub use fields::{AddField, AlterField, RemoveField, RenameField};
 pub use models::{CreateModel, DeleteModel, FieldDefinition, MoveModel, RenameModel};
-pub use postgres::{CreateCollation, CreateExtension, DropExtension};
-pub use special::{RunCode, RunSQL, StateOperation};
+pub use postgres::{CreateExtension, DropExtension};
+// Keeps the deprecated RunCode importable until its removal in 0.4.0.
+#[allow(deprecated)]
+pub use special::{RunCode, RunSQL};
 
 // Legacy types for backward compatibility
 // These are maintained from the original operations.rs
@@ -1675,6 +1664,14 @@ pub enum Operation {
 		reverse_sql: Option<String>,
 	},
 	/// RunRust variant.
+	///
+	/// Never executes: migration files are parsed, not compiled, so `code` stays
+	/// a string. Applying a migration that contains it fails, and rolling one
+	/// back skips it as an unexecuted operation.
+	#[deprecated(
+		since = "0.4.0-alpha.24",
+		note = "RunRust never executes because migration files are parsed, not compiled; use `RunSQL` instead. It will be removed in 0.4.0."
+	)]
 	RunRust {
 		/// The code.
 		code: String,
@@ -1879,6 +1876,12 @@ pub enum Operation {
 		#[serde(default, skip_serializing_if = "Option::is_none")]
 		constraint_name: Option<String>,
 	},
+	/// PostgreSQL row security policy or table row security change, recorded
+	/// in `ProjectState`.
+	RowSecurity {
+		/// Structured operation.
+		operation: super::RowSecurityOperation,
+	},
 	/// Independent PostgreSQL sequence schema or explicit position operation.
 	Sequence {
 		/// Structured operation.
@@ -1888,6 +1891,12 @@ pub enum Operation {
 	Identity {
 		/// Structured operation.
 		operation: super::IdentityOperation,
+	},
+	/// PostgreSQL GRANT, REVOKE, or default-privilege change guarded by an
+	/// ownership check. It has no `ProjectState` effect.
+	Privilege {
+		/// Structured operation.
+		operation: super::PrivilegeOperation,
 	},
 	/// Drop a PostgreSQL extension without implicitly deleting dependent objects.
 	///
@@ -2243,8 +2252,10 @@ impl Operation {
 	/// Apply this operation to the project state (forward)
 	pub fn state_forwards(&self, app_label: &str, state: &mut ProjectState) {
 		match self {
+			Operation::RowSecurity { operation } => operation.state_forwards(state),
 			Operation::Sequence { operation } => operation.state_forwards(state),
 			Operation::Identity { operation } => operation.state_forwards(state),
+			Operation::Privilege { .. } => {}
 			Operation::CreateTable {
 				name,
 				columns,
@@ -2275,6 +2286,7 @@ impl Operation {
 			}
 			Operation::DropTable { name } => {
 				super::sequences::remove_owned_sequences(state, name, None);
+				super::row_security::forget_table(state, name);
 				state.remove_model_by_table_name(app_label, name);
 			}
 			Operation::AddColumn { table, column, .. } => {
@@ -2501,6 +2513,8 @@ impl Operation {
 						}));
 				}
 			}
+			// RunRust is deprecated but stays handled until its removal in 0.4.0.
+			#[allow(deprecated)]
 			Operation::RestoreIndexOnRollback { .. }
 			| Operation::RunRust { .. }
 			| Operation::AlterTableComment { .. }
@@ -3213,8 +3227,10 @@ impl Operation {
 	/// Generate forward SQL
 	pub fn to_sql(&self, dialect: &SqlDialect) -> String {
 		match self {
+			Operation::RowSecurity { operation } => operation.to_sql(),
 			Operation::Sequence { operation } => operation.to_sql(),
 			Operation::Identity { operation } => operation.to_sql(),
+			Operation::Privilege { operation } => operation.to_sql(),
 			Operation::CreateTable {
 				name,
 				columns,
@@ -3771,6 +3787,8 @@ impl Operation {
 				}
 			},
 			Operation::RunSQL { sql, .. } => sql.to_string(),
+			// RunRust is deprecated but stays handled until its removal in 0.4.0.
+			#[allow(deprecated)]
 			Operation::RunRust { code, .. } => {
 				// For SQL generation, RunRust is a no-op comment
 				format!("-- RunRust: {}", code.lines().next().unwrap_or(""))
@@ -3980,6 +3998,8 @@ impl Operation {
 		dialect: &SqlDialect,
 	) -> super::Result<PlannedOperationOutput> {
 		match self {
+			// RunRust is deprecated but stays handled until its removal in 0.4.0.
+			#[allow(deprecated)]
 			Operation::RunRust { code, .. } => Ok(PlannedOperationOutput::Comment(format!(
 				"RunRust: {}",
 				code.lines().next().unwrap_or("")
@@ -4089,6 +4109,27 @@ impl Operation {
 		state: &ProjectState,
 		allow_unknown_table: bool,
 	) -> super::Result<()> {
+		// Recorded policy expressions are SQL text, so renaming what they name
+		// would leave the recorded definitions stale.
+		match self {
+			Self::RowSecurity { operation } => {
+				operation.validate_for_state(state, allow_unknown_table)?;
+			}
+			Self::RenameColumn {
+				table, old_name, ..
+			} => super::row_security::validate_column_rename(state, table, old_name)?,
+			Self::RenameTable { old_name, .. } => {
+				super::row_security::validate_table_rename(state, old_name)?;
+			}
+			Self::MoveModel {
+				rename_table: true,
+				old_table_name: Some(old_name),
+				new_table_name: Some(_),
+				..
+			} => super::row_security::validate_table_rename(state, old_name)?,
+			_ => {}
+		}
+
 		#[cfg(feature = "pgvector")]
 		if let Self::CreateIndex {
 			table,
@@ -4130,9 +4171,6 @@ impl Operation {
 			}
 		}
 
-		#[cfg(not(feature = "pgvector"))]
-		let _ = (state, allow_unknown_table);
-
 		Ok(())
 	}
 
@@ -4157,12 +4195,20 @@ impl Operation {
 		}
 
 		match self {
+			Self::RowSecurity { operation } => {
+				super::row_security::validate_backend(dialect)?;
+				operation.validate()?;
+			}
 			Self::Sequence { operation } => {
 				super::sequences::validate_backend(dialect)?;
 				operation.validate()?;
 			}
 			Self::Identity { operation } => {
 				super::sequences::validate_backend(dialect)?;
+				operation.validate()?;
+			}
+			Self::Privilege { operation } => {
+				super::privileges::validate_backend(dialect)?;
 				operation.validate()?;
 			}
 			_ => {}
@@ -4675,6 +4721,12 @@ impl Operation {
 					.map(|operation| operation.try_to_sql(dialect).map(|sql| vec![sql]))
 					.transpose()
 			}
+			Operation::RowSecurity { operation } => {
+				super::row_security::validate_backend(dialect)?;
+				let inverse = operation.reverse();
+				inverse.validate()?;
+				Ok(Some(vec![inverse.to_sql()]))
+			}
 			Operation::Sequence { operation } => {
 				super::sequences::validate_backend(dialect)?;
 				let inverse = operation.reverse()?;
@@ -4701,6 +4753,12 @@ impl Operation {
 				inverse.validate()?;
 				Ok(Some(vec![inverse.to_sql()]))
 			}
+			Operation::Privilege { operation } => {
+				super::privileges::validate_backend(dialect)?;
+				let inverse = operation.reverse()?;
+				inverse.validate()?;
+				Ok(Some(vec![inverse.to_sql()]))
+			}
 			Operation::CreateTable { name, .. } => Ok(Some(vec![format!(
 				"DROP TABLE {};",
 				Self::quote_schema_identifier(name, dialect)
@@ -4713,12 +4771,13 @@ impl Operation {
 			Operation::RunSQL { reverse_sql, .. } => {
 				Ok(reverse_sql.as_ref().map(|s| vec![s.to_string()]))
 			}
-			Operation::RunRust { reverse_code, .. } => Ok(reverse_code.as_ref().map(|code| {
-				vec![format!(
-					"-- RunRust (reverse): {}",
-					code.lines().next().unwrap_or("")
-				)]
-			})),
+			// RunRust code never ran, so its reverse is a comment whatever
+			// `reverse_code` holds. The variant is deprecated until its removal in 0.4.0.
+			#[allow(deprecated)]
+			Operation::RunRust { .. } => Ok(Some(vec![
+				"-- RunRust (unexecuted operation): its code never ran, so there is nothing to reverse"
+					.to_string(),
+			])),
 			// Phase 1: Simple reverse operations
 			Operation::RenameTable { old_name, new_name } => Ok(Some(vec![format!(
 				"ALTER TABLE {} RENAME TO {};",
@@ -5228,12 +5287,14 @@ impl Operation {
 	/// is applied to generate proper reverse SQL.
 	pub fn state_backwards(&self, app_label: &str, state: &mut ProjectState) {
 		match self {
+			Operation::RowSecurity { operation } => operation.reverse().state_forwards(state),
 			Operation::Sequence { operation } => {
 				if let Ok(inverse) = operation.reverse() {
 					inverse.state_forwards(state);
 				}
 			}
 			Operation::Identity { operation } => operation.reverse().state_forwards(state),
+			Operation::Privilege { .. } => {}
 			Operation::CreateTable { name, .. } => {
 				// Reverse: Remove the model from state
 				state
@@ -6852,11 +6913,17 @@ impl Operation {
 					"Cannot automatically reverse DROP EXTENSION {name}: the original schema and version are unknown"
 				)))
 			}
+			Operation::RowSecurity { operation } => Ok(Some(Operation::RowSecurity {
+				operation: operation.reverse(),
+			})),
 			Operation::Sequence { operation } => Ok(Some(Operation::Sequence {
 				operation: operation.reverse()?,
 			})),
 			Operation::Identity { operation } => Ok(Some(Operation::Identity {
 				operation: operation.reverse(),
+			})),
+			Operation::Privilege { operation } => Ok(Some(Operation::Privilege {
+				operation: operation.reverse()?,
 			})),
 			Operation::CreateTable { name, .. } => {
 				Ok(Some(Operation::DropTable { name: name.clone() }))
@@ -7103,9 +7170,9 @@ impl Operation {
 				}))
 			}
 			// Operations that are not reversible as Operations
-			Operation::RunSQL { .. } | Operation::RunRust { .. } | Operation::BulkLoad { .. } => {
-				Ok(None)
-			}
+			// RunRust is deprecated but stays handled until its removal in 0.4.0.
+			#[allow(deprecated)]
+			Operation::RunSQL { .. } | Operation::RunRust { .. } | Operation::BulkLoad { .. } => Ok(None),
 			// Other operations - not reversible via to_reverse_operation
 			_ => Ok(None),
 		}
@@ -7285,7 +7352,10 @@ impl Operation {
 		}
 
 		match self {
-			Operation::Sequence { .. } | Operation::Identity { .. } => {
+			Operation::Sequence { .. }
+			| Operation::Identity { .. }
+			| Operation::Privilege { .. }
+			| Operation::RowSecurity { .. } => {
 				OperationStatement::DialectOperation(Box::new(self.clone()))
 			}
 			Operation::CreateTable {
@@ -7445,6 +7515,8 @@ impl Operation {
 				OperationStatement::IndexDrop(self.build_drop_index(name))
 			}
 			Operation::RunSQL { sql, .. } => OperationStatement::RawSql(sql.to_string()),
+			// RunRust is deprecated but stays handled until its removal in 0.4.0.
+			#[allow(deprecated)]
 			Operation::RunRust { code, .. } => {
 				// RunRust operations don't produce SQL
 				OperationStatement::RawSql(format!(
@@ -8071,8 +8143,22 @@ use super::operation_trait::MigrationOperation;
 impl MigrationOperation for Operation {
 	fn migration_name_fragment(&self) -> Option<String> {
 		match self {
+			Operation::RowSecurity { operation } => Some(match operation {
+				super::RowSecurityOperation::SetTableRowSecurity { table, .. } => {
+					format!("{}_row_security", table.to_lowercase())
+				}
+				_ => format!("{}_policy", operation.table().to_lowercase()),
+			}),
 			Operation::Sequence { .. } => Some("sequence".into()),
 			Operation::Identity { .. } => Some("identity".into()),
+			Operation::Privilege { operation } => Some(
+				match operation {
+					super::PrivilegeOperation::GrantDefault { .. }
+					| super::PrivilegeOperation::RevokeDefault { .. } => "default_privileges",
+					_ => "privileges",
+				}
+				.into(),
+			),
 			Operation::CreateTable { name, .. } => Some(name.to_lowercase()),
 			Operation::DropTable { name } => Some(format!("delete_{}", name.to_lowercase())),
 			Operation::AddColumn { table, column, .. } => Some(format!(
@@ -8142,7 +8228,9 @@ impl MigrationOperation for Operation {
 			Operation::DropNamedIndex { name, .. } => {
 				Some(format!("drop_index_{}", name.to_lowercase()))
 			}
-			Operation::RunSQL { .. } => None,  // Triggers auto-naming
+			Operation::RunSQL { .. } => None, // Triggers auto-naming
+			// RunRust is deprecated but stays handled until its removal in 0.4.0.
+			#[allow(deprecated)]
 			Operation::RunRust { .. } => None, // Triggers auto-naming
 			Operation::AlterTableComment { table, .. } => {
 				Some(format!("alter_comment_{}", table.to_lowercase()))
@@ -8199,8 +8287,10 @@ impl MigrationOperation for Operation {
 
 	fn describe(&self) -> String {
 		match self {
+			Operation::RowSecurity { operation } => format!("RowSecurity {operation:?}"),
 			Operation::Sequence { operation } => format!("Sequence {operation:?}"),
 			Operation::Identity { operation } => format!("Identity {operation:?}"),
+			Operation::Privilege { operation } => format!("Privilege {operation:?}"),
 			Operation::CreateTable { name, .. } => format!("Create table {}", name),
 			Operation::DropTable { name } => format!("Drop table {}", name),
 			Operation::AddColumn { table, column, .. } => {
@@ -8262,6 +8352,8 @@ impl MigrationOperation for Operation {
 				};
 				format!("RunSQL: {}", preview)
 			}
+			// RunRust is deprecated but stays handled until its removal in 0.4.0.
+			#[allow(deprecated)]
 			Operation::RunRust { code, .. } => {
 				let preview = if code.len() > 50 {
 					format!("{}...", &code[..50])

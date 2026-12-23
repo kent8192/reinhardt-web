@@ -1,32 +1,21 @@
-//! PostgreSQL-specific migration operations
+//! PostgreSQL extension requests for migrations
 //!
-//! This module provides PostgreSQL-specific operations inspired by Django's
-//! `django/contrib/postgres/operations.py`. These operations allow you to:
-//!
-//! - Create and manage PostgreSQL extensions
-//! - Use PostgreSQL-specific index types (GIN, GiST, BRIN, etc.)
-//! - Work with PostgreSQL functions and triggers
+//! These types describe PostgreSQL extensions to create or drop. They carry no
+//! SQL generation of their own: convert them into an [`Operation`] to execute,
+//! preview, or reverse them.
 //!
 //! # Example
 //!
 //! ```rust
-//! use reinhardt_db::migrations::operations::postgres::{CreateExtension, CreateCollation};
+//! use reinhardt_db::migrations::Operation;
+//! use reinhardt_db::migrations::operations::postgres::CreateExtension;
 //!
-//! // Create the hstore extension
-//! let ext = CreateExtension::new("hstore");
-//!
-//! // Create a custom collation
-//! let collation = CreateCollation::new("german", "de_DE");
+//! let operation: Operation = CreateExtension::new("hstore").into();
+//! assert!(matches!(operation, Operation::CreateExtension { .. }));
 //! ```
 
-use crate::backends::schema::BaseDatabaseSchemaEditor;
-use crate::migrations::{MigrationError, Operation, ProjectState};
-use pg_escape::quote_literal;
+use crate::migrations::Operation;
 use serde::{Deserialize, Serialize};
-
-fn quote_postgres_identifier(identifier: &str) -> String {
-	format!("\"{}\"", identifier.replace('"', "\"\""))
-}
 
 /// Create a PostgreSQL extension
 ///
@@ -37,13 +26,9 @@ fn quote_postgres_identifier(identifier: &str) -> String {
 ///
 /// ```rust
 /// use reinhardt_db::migrations::operations::postgres::CreateExtension;
-/// use reinhardt_db::migrations::ProjectState;
 ///
-/// let mut state = ProjectState::new();
-/// let ext = CreateExtension::new("hstore");
-///
-/// // Extensions don't modify project state
-/// ext.state_forwards("myapp", &mut state);
+/// let ext = CreateExtension::new("hstore").with_schema("public");
+/// assert_eq!(ext.schema.as_deref(), Some("public"));
 /// ```
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CreateExtension {
@@ -51,8 +36,6 @@ pub struct CreateExtension {
 	pub name: String,
 	/// The schema.
 	pub schema: Option<String>,
-	/// The version.
-	pub version: Option<String>,
 	/// Whether to tolerate an existing extension. Automatic rollback is only
 	/// safe when this is false, because then successful creation proves ownership.
 	#[serde(default = "default_if_not_exists")]
@@ -79,7 +62,6 @@ impl CreateExtension {
 		Self {
 			name: name.into(),
 			schema: None,
-			version: None,
 			if_not_exists: true,
 		}
 	}
@@ -94,12 +76,6 @@ impl CreateExtension {
 		self
 	}
 
-	/// Set a specific version of the extension
-	pub fn with_version(mut self, version: impl Into<String>) -> Self {
-		self.version = Some(version.into());
-		self
-	}
-
 	/// Choose whether to tolerate an existing extension (P0: native only).
 	///
 	/// Set this to false for a migration-owned extension that must be removed
@@ -110,102 +86,18 @@ impl CreateExtension {
 	}
 
 	/// Convert this PostgreSQL extension request into an executable migration operation.
-	///
-	/// Version-pinned extension requests cannot be represented by the legacy
-	/// [`Operation`] shape and are rejected instead of silently discarding the version.
-	pub fn into_operation(self) -> crate::migrations::Result<Operation> {
-		self.try_into()
-	}
-
-	/// Apply to project state (extensions don't modify state)
-	pub fn state_forwards(&self, _app_label: &str, _state: &mut ProjectState) {
-		// Extensions are database-level and don't affect the application schema
-	}
-
-	/// Generate SQL using schema editor
-	///
-	/// # Example
-	///
-	/// ```rust,no_run
-	/// use reinhardt_db::migrations::operations::postgres::CreateExtension;
-	/// use reinhardt_db::backends::schema::factory::{SchemaEditorFactory, DatabaseType};
-	///
-	/// let ext = CreateExtension::new("hstore").with_schema("public");
-	/// let factory = SchemaEditorFactory::new();
-	/// let editor = factory.create_for_database(DatabaseType::PostgreSQL);
-	///
-	/// let sql = ext.database_forwards(editor.as_ref());
-	/// assert_eq!(sql.len(), 1);
-	/// assert!(sql[0].contains("CREATE EXTENSION"));
-	/// assert!(sql[0].contains("hstore"));
-	/// ```
-	pub fn database_forwards(&self, _schema_editor: &dyn BaseDatabaseSchemaEditor) -> Vec<String> {
-		let mut parts = vec![if self.if_not_exists {
-			"CREATE EXTENSION IF NOT EXISTS".to_string()
-		} else {
-			"CREATE EXTENSION".to_string()
-		}];
-		parts.push(quote_postgres_identifier(&self.name));
-
-		if let Some(ref schema) = self.schema {
-			parts.push("SCHEMA".to_string());
-			parts.push(quote_postgres_identifier(schema));
-		}
-
-		if let Some(ref version) = self.version {
-			parts.push("VERSION".to_string());
-			parts.push(quote_literal(version));
-		}
-
-		vec![format!("{};", parts.join(" "))]
-	}
-
-	/// Generate reverse SQL for a migration-owned extension.
-	///
-	/// Returns no statements when `if_not_exists` is true to protect pre-existing
-	/// extensions. Conversion to [`Operation`] instead rejects automatic rollback
-	/// in that case, leaving its applied-migration record intact.
-	///
-	/// # Example
-	///
-	/// ```rust,no_run
-	/// use reinhardt_db::migrations::operations::postgres::CreateExtension;
-	/// use reinhardt_db::backends::schema::factory::{SchemaEditorFactory, DatabaseType};
-	///
-	/// let ext = CreateExtension::new("hstore").with_if_not_exists(false);
-	/// let factory = SchemaEditorFactory::new();
-	/// let editor = factory.create_for_database(DatabaseType::PostgreSQL);
-	///
-	/// let sql = ext.database_backwards(editor.as_ref());
-	/// assert_eq!(sql.len(), 1);
-	/// assert!(sql[0].contains("DROP EXTENSION"));
-	/// ```
-	pub fn database_backwards(&self, _schema_editor: &dyn BaseDatabaseSchemaEditor) -> Vec<String> {
-		if self.if_not_exists {
-			return vec![];
-		}
-		vec![format!(
-			"DROP EXTENSION {};",
-			quote_postgres_identifier(&self.name)
-		)]
+	pub fn into_operation(self) -> Operation {
+		self.into()
 	}
 }
 
-impl TryFrom<CreateExtension> for Operation {
-	type Error = MigrationError;
-
-	fn try_from(extension: CreateExtension) -> Result<Self, Self::Error> {
-		if extension.version.is_some() {
-			return Err(MigrationError::InvalidMigration(
-				"extension versions cannot be represented by Migration operations".to_string(),
-			));
-		}
-
-		Ok(Self::CreateExtension {
+impl From<CreateExtension> for Operation {
+	fn from(extension: CreateExtension) -> Self {
+		Self::CreateExtension {
 			name: extension.name,
 			if_not_exists: extension.if_not_exists,
 			schema: extension.schema,
-		})
+		}
 	}
 }
 
@@ -232,37 +124,9 @@ impl DropExtension {
 
 	/// Convert to a filesystem-representable migration operation (P0: native only).
 	///
-	/// Dropping an extension is irreversible without its original schema/version.
+	/// Dropping an extension is irreversible without its original schema.
 	pub fn into_operation(self) -> Operation {
 		self.into()
-	}
-
-	/// Apply to project state (extensions don't modify state)
-	pub fn state_forwards(&self, _app_label: &str, _state: &mut ProjectState) {}
-
-	/// Generate SQL
-	///
-	/// # Example
-	///
-	/// ```rust,no_run
-	/// use reinhardt_db::migrations::operations::postgres::DropExtension;
-	/// use reinhardt_db::backends::schema::factory::{SchemaEditorFactory, DatabaseType};
-	///
-	/// let drop = DropExtension::new("hstore");
-	/// let factory = SchemaEditorFactory::new();
-	/// let editor = factory.create_for_database(DatabaseType::PostgreSQL);
-	///
-	/// let sql = drop.database_forwards(editor.as_ref());
-	/// assert_eq!(sql.len(), 1);
-	/// assert!(sql[0].contains("DROP EXTENSION"));
-	/// ```
-	pub fn database_forwards(&self, _schema_editor: &dyn BaseDatabaseSchemaEditor) -> Vec<String> {
-		vec![format!("DROP EXTENSION IF EXISTS \"{}\";", self.name)]
-	}
-
-	/// Generate reverse SQL (recreate extension)
-	pub fn database_backwards(&self, _schema_editor: &dyn BaseDatabaseSchemaEditor) -> Vec<String> {
-		vec![format!("CREATE EXTENSION IF NOT EXISTS \"{}\";", self.name)]
 	}
 }
 
@@ -273,95 +137,6 @@ impl From<DropExtension> for Operation {
 			if_exists: true,
 			cascade: false,
 		}
-	}
-}
-
-/// Create a PostgreSQL collation
-///
-/// Collations define how text is sorted and compared in the database.
-///
-/// # Example
-///
-/// ```rust
-/// use reinhardt_db::migrations::operations::postgres::CreateCollation;
-///
-/// let collation = CreateCollation::new("german", "de_DE");
-/// ```
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct CreateCollation {
-	/// The name.
-	pub name: String,
-	/// The locale.
-	pub locale: String,
-	/// The provider.
-	pub provider: Option<String>,
-}
-
-impl CreateCollation {
-	/// Create a new collation
-	///
-	/// # Example
-	///
-	/// ```rust
-	/// use reinhardt_db::migrations::operations::postgres::CreateCollation;
-	///
-	/// let collation = CreateCollation::new("german", "de_DE");
-	/// assert_eq!(collation.name, "german");
-	/// assert_eq!(collation.locale, "de_DE");
-	/// ```
-	pub fn new(name: impl Into<String>, locale: impl Into<String>) -> Self {
-		Self {
-			name: name.into(),
-			locale: locale.into(),
-			provider: None,
-		}
-	}
-
-	/// Set the collation provider (icu or libc)
-	pub fn with_provider(mut self, provider: impl Into<String>) -> Self {
-		self.provider = Some(provider.into());
-		self
-	}
-
-	/// Apply to project state
-	pub fn state_forwards(&self, _app_label: &str, _state: &mut ProjectState) {}
-
-	/// Generate SQL
-	///
-	/// # Example
-	///
-	/// ```rust,no_run
-	/// use reinhardt_db::migrations::operations::postgres::CreateCollation;
-	/// use reinhardt_db::backends::schema::factory::{SchemaEditorFactory, DatabaseType};
-	///
-	/// let collation = CreateCollation::new("german", "de_DE");
-	/// let factory = SchemaEditorFactory::new();
-	/// let editor = factory.create_for_database(DatabaseType::PostgreSQL);
-	///
-	/// let sql = collation.database_forwards(editor.as_ref());
-	/// assert_eq!(sql.len(), 1);
-	/// assert!(sql[0].contains("CREATE COLLATION"));
-	/// assert!(sql[0].contains("german"));
-	/// ```
-	pub fn database_forwards(&self, _schema_editor: &dyn BaseDatabaseSchemaEditor) -> Vec<String> {
-		// Always use double quotes for PostgreSQL identifier safety
-		let mut sql = format!(
-			"CREATE COLLATION IF NOT EXISTS \"{}\" (LOCALE = {}",
-			self.name,
-			quote_literal(&self.locale)
-		);
-
-		if let Some(ref provider) = self.provider {
-			sql.push_str(&format!(", PROVIDER = {}", quote_literal(provider)));
-		}
-
-		sql.push_str(");");
-		vec![sql]
-	}
-
-	/// Generate reverse SQL
-	pub fn database_backwards(&self, _schema_editor: &dyn BaseDatabaseSchemaEditor) -> Vec<String> {
-		vec![format!("DROP COLLATION IF EXISTS \"{}\";", self.name)]
 	}
 }
 
@@ -419,100 +194,32 @@ pub mod extensions {
 	}
 }
 
-// MigrationOperation trait implementation for Django-style naming
-use crate::migrations::operation_trait::MigrationOperation;
-
-impl MigrationOperation for CreateExtension {
-	fn migration_name_fragment(&self) -> Option<String> {
-		Some(format!("create_extension_{}", self.name.to_lowercase()))
-	}
-
-	fn describe(&self) -> String {
-		format!("Create PostgreSQL extension {}", self.name)
-	}
-}
-
-impl MigrationOperation for DropExtension {
-	fn migration_name_fragment(&self) -> Option<String> {
-		Some(format!("drop_extension_{}", self.name.to_lowercase()))
-	}
-
-	fn describe(&self) -> String {
-		format!("Drop PostgreSQL extension {}", self.name)
-	}
-}
-
-impl MigrationOperation for CreateCollation {
-	fn migration_name_fragment(&self) -> Option<String> {
-		Some(format!("create_collation_{}", self.name.to_lowercase()))
-	}
-
-	fn describe(&self) -> String {
-		format!("Create collation {}", self.name)
-	}
-}
-
 #[cfg(test)]
 mod tests {
 	use super::*;
+	use crate::migrations::ProjectState;
+	use crate::migrations::operations::SqlDialect;
+	use rstest::rstest;
 
-	#[test]
-	fn test_create_extension_basic() {
+	#[rstest]
+	fn create_extension_defaults_to_tolerating_an_existing_extension() {
+		// Act
 		let ext = CreateExtension::new("hstore");
+
+		// Assert
 		assert_eq!(ext.name, "hstore");
-		assert!(ext.schema.is_none());
-		assert!(ext.version.is_none());
+		assert_eq!(ext.schema, None);
+		assert!(ext.if_not_exists);
 	}
 
-	#[test]
-	fn test_create_extension_with_schema() {
-		let ext = CreateExtension::new("hstore").with_schema("public");
-		assert_eq!(ext.name, "hstore");
-		assert_eq!(ext.schema, Some("public".to_string()));
-	}
-
-	#[test]
-	fn test_create_extension_with_version() {
-		let ext = CreateExtension::new("postgis").with_version("3.0.0");
-		assert_eq!(ext.version, Some("3.0.0".to_string()));
-	}
-
-	#[cfg(feature = "postgres")]
-	#[test]
-	fn test_create_extension_database_forwards() {
-		use crate::backends::schema::test_utils::MockSchemaEditor;
-
-		let ext = CreateExtension::new("hstore");
-		let editor = MockSchemaEditor::new();
-
-		let sql = ext.database_forwards(&editor);
-		assert_eq!(sql.len(), 1);
-		assert!(sql[0].contains("CREATE EXTENSION IF NOT EXISTS"));
-		assert!(sql[0].contains("\"hstore\""));
-	}
-
-	#[cfg(feature = "postgres")]
-	#[test]
-	fn create_vector_extension_emits_explicit_setup_sql() {
-		use crate::backends::schema::test_utils::MockSchemaEditor;
-
-		let editor = MockSchemaEditor::new();
-
-		assert_eq!(
-			CreateExtension::new("vector").database_forwards(&editor),
-			vec!["CREATE EXTENSION IF NOT EXISTS \"vector\";"]
-		);
-	}
-
-	#[test]
+	#[rstest]
 	fn create_extension_converts_to_an_executable_migration_operation() {
-		use crate::migrations::operations::Operation;
-
+		// Act
 		let operation = CreateExtension::new("vector")
 			.with_schema("extensions")
-			.into_operation()
-			.expect("an unversioned extension should be representable");
+			.into_operation();
 
+		// Assert
 		assert_eq!(
 			operation,
 			Operation::CreateExtension {
@@ -523,93 +230,75 @@ mod tests {
 		);
 	}
 
-	#[test]
-	fn create_extension_rejects_version_when_converting_to_legacy_operation() {
-		let error = CreateExtension::new("vector")
-			.with_version("0.8.0")
-			.into_operation()
-			.expect_err("the legacy operation cannot represent an extension version");
+	#[rstest]
+	fn create_vector_extension_emits_explicit_setup_sql() {
+		// Arrange
+		let operation = CreateExtension::new("vector").into_operation();
 
+		// Act
+		let sql = operation
+			.try_to_sql(&SqlDialect::Postgres)
+			.expect("PostgreSQL supports extension migrations");
+
+		// Assert
+		assert_eq!(sql, "CREATE EXTENSION IF NOT EXISTS vector;");
+	}
+
+	#[rstest]
+	fn owned_extension_sql_quotes_unsafe_identifiers_in_both_directions() {
+		// Arrange
+		let operation = CreateExtension::new("vector\"; DROP TABLE documents; --")
+			.with_schema("extension\"schema")
+			.with_if_not_exists(false)
+			.into_operation();
+
+		// Act
+		let forward = operation
+			.try_to_sql(&SqlDialect::Postgres)
+			.expect("PostgreSQL supports extension migrations");
+		let reverse = operation
+			.to_reverse_sql(&SqlDialect::Postgres, &ProjectState::new())
+			.expect("an owned extension has a typed inverse");
+
+		// Assert
 		assert_eq!(
-			error.to_string(),
-			"Invalid migration: extension versions cannot be represented by Migration operations"
+			forward,
+			"CREATE EXTENSION \"vector\"\"; DROP TABLE documents; --\" SCHEMA \"extension\"\"schema\";"
+		);
+		assert_eq!(
+			reverse,
+			Some(vec![
+				"DROP EXTENSION \"vector\"\"; DROP TABLE documents; --\";".to_string()
+			])
 		);
 	}
 
-	#[test]
-	fn create_extension_sql_quotes_unsafe_identifiers() {
-		use crate::backends::schema::test_utils::MockSchemaEditor;
+	#[rstest]
+	fn drop_extension_converts_to_a_tolerant_non_cascading_drop() {
+		// Act
+		let operation = DropExtension::new("hstore").into_operation();
 
-		let editor = MockSchemaEditor::new();
-		let extension = CreateExtension::new("vector\"; DROP TABLE documents; --")
-			.with_schema("extension\"schema");
-
+		// Assert
 		assert_eq!(
-			extension.database_forwards(&editor),
-			vec![
-				"CREATE EXTENSION IF NOT EXISTS \"vector\"\"; DROP TABLE documents; --\" SCHEMA \"extension\"\"schema\";"
-			]
-		);
-		assert_eq!(extension.database_backwards(&editor), Vec::<String>::new());
-		assert_eq!(
-			extension
-				.with_if_not_exists(false)
-				.database_backwards(&editor),
-			vec!["DROP EXTENSION \"vector\"\"; DROP TABLE documents; --\";"]
+			operation,
+			Operation::DropExtension {
+				name: "hstore".to_string(),
+				if_exists: true,
+				cascade: false,
+			}
 		);
 	}
 
-	#[cfg(feature = "postgres")]
-	#[test]
-	fn test_create_extension_with_schema_sql() {
-		use crate::backends::schema::test_utils::MockSchemaEditor;
-
-		let ext = CreateExtension::new("hstore").with_schema("public");
-		let editor = MockSchemaEditor::new();
-
-		let sql = ext.database_forwards(&editor);
-		assert!(sql[0].contains("SCHEMA"));
-		assert!(sql[0].contains("\"public\""));
-	}
-
-	#[cfg(feature = "postgres")]
-	#[test]
-	fn test_drop_extension() {
-		use crate::backends::schema::test_utils::MockSchemaEditor;
-
-		let drop = DropExtension::new("hstore");
-		let editor = MockSchemaEditor::new();
-
-		let sql = drop.database_forwards(&editor);
-		assert_eq!(sql.len(), 1);
-		assert!(sql[0].contains("DROP EXTENSION IF EXISTS"));
-		assert!(sql[0].contains("\"hstore\""));
-	}
-
-	#[cfg(feature = "postgres")]
-	#[test]
-	fn test_create_collation() {
-		use crate::backends::schema::test_utils::MockSchemaEditor;
-
-		let collation = CreateCollation::new("german", "de_DE");
-		let editor = MockSchemaEditor::new();
-
-		let sql = collation.database_forwards(&editor);
-		assert_eq!(sql.len(), 1);
-		assert!(sql[0].contains("CREATE COLLATION IF NOT EXISTS"));
-		assert!(sql[0].contains("\"german\""));
-		assert!(sql[0].contains("de_DE"));
-	}
-
-	#[test]
-	fn test_extension_helpers() {
-		let hstore = extensions::hstore();
-		assert_eq!(hstore.name, "hstore");
-
-		let pg_trgm = extensions::pg_trgm();
-		assert_eq!(pg_trgm.name, "pg_trgm");
-
-		let postgis = extensions::postgis();
-		assert_eq!(postgis.name, "postgis");
+	#[rstest]
+	#[case(extensions::hstore(), "hstore")]
+	#[case(extensions::pg_trgm(), "pg_trgm")]
+	#[case(extensions::uuid_ossp(), "uuid-ossp")]
+	#[case(extensions::postgis(), "postgis")]
+	fn extension_helpers_name_the_extension(
+		#[case] extension: CreateExtension,
+		#[case] expected_name: &str,
+	) {
+		// Assert
+		assert_eq!(extension.name, expected_name);
 	}
 }

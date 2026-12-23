@@ -71,5 +71,9 @@ mod collectstatic_admin_integration;
 #[path = "commands/migrate_target_sqlite_e2e.rs"]
 mod migrate_target_sqlite_e2e;
 
+// SQLite-backed `migrate` tests for migration files that contain RunRust.
+#[path = "commands/migrate_run_rust_sqlite_e2e.rs"]
+mod migrate_run_rust_sqlite_e2e;
+
 #[path = "commands/migration_source_upgrade.rs"]
 mod migration_source_upgrade;

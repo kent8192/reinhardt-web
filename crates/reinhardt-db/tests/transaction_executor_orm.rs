@@ -5,8 +5,8 @@
 //! hidden global connection.
 
 use std::collections::{HashMap, VecDeque};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use rstest::rstest;
@@ -24,7 +24,6 @@ use reinhardt_db::orm::connection::{
 };
 use reinhardt_db::orm::cte::CTE;
 use reinhardt_db::orm::custom_manager::CustomManager;
-use reinhardt_db::orm::events::{EventRegistry, EventResult, MapperEvents, set_active_registry};
 use reinhardt_db::orm::execution::{QueryExecution, SelectExecution};
 use reinhardt_db::orm::expressions::{F, OrderingField, UniqueFieldRef};
 use reinhardt_db::orm::inspection::FieldInfo;
@@ -72,6 +71,7 @@ struct RecordingExecutor {
 struct RecordingTransactionExecutor {
 	backend: reinhardt_db::backends::types::DatabaseType,
 	calls: Vec<RecordedCall>,
+	execute_results: VecDeque<QueryResult>,
 	fetch_one_rows: VecDeque<Row>,
 	fetch_all_rows: VecDeque<Vec<Row>>,
 }
@@ -81,9 +81,15 @@ impl RecordingTransactionExecutor {
 		Self {
 			backend,
 			calls: Vec::new(),
+			execute_results: VecDeque::new(),
 			fetch_one_rows: VecDeque::new(),
 			fetch_all_rows: VecDeque::new(),
 		}
+	}
+
+	fn with_execute_result(mut self, result: QueryResult) -> Self {
+		self.execute_results.push_back(result);
+		self
 	}
 
 	fn with_fetch_one(mut self, row: Row) -> Self {
@@ -107,6 +113,12 @@ impl RecordingTransactionExecutor {
 
 #[async_trait]
 impl TransactionExecutor for RecordingTransactionExecutor {
+	fn event_hooks(
+		&self,
+	) -> Option<std::sync::Arc<dyn reinhardt_db::backends::events::ConnectionEventHooks>> {
+		None
+	}
+
 	fn backend(&self) -> reinhardt_db::backends::types::DatabaseType {
 		self.backend
 	}
@@ -117,10 +129,10 @@ impl TransactionExecutor for RecordingTransactionExecutor {
 		params: Vec<QueryValue>,
 	) -> reinhardt_db::backends::Result<QueryResult> {
 		self.record("execute", sql, params);
-		Ok(QueryResult {
+		Ok(self.execute_results.pop_front().unwrap_or(QueryResult {
 			rows_affected: 0,
 			last_insert_id: None,
-		})
+		}))
 	}
 
 	async fn fetch_one(
@@ -211,6 +223,20 @@ impl RecordingExecutor {
 
 #[async_trait]
 impl OrmExecutor for RecordingExecutor {
+	fn event_scope(&self) -> Option<reinhardt_db::orm::EventScope> {
+		None
+	}
+
+	async fn begin_write_unit(
+		&mut self,
+	) -> reinhardt_core::exception::Result<Box<dyn reinhardt_db::orm::WriteUnit + '_>> {
+		Err(reinhardt_core::exception::DatabaseError::new(
+			reinhardt_core::exception::DatabaseErrorKind::Unsupported,
+			"test executor does not open write units",
+		)
+		.into())
+	}
+
 	fn backend(&self) -> DatabaseBackend {
 		self.backend
 	}
@@ -290,6 +316,12 @@ impl RowLockTransactionExecutor {
 
 #[async_trait]
 impl TransactionExecutor for RowLockTransactionExecutor {
+	fn event_hooks(
+		&self,
+	) -> Option<std::sync::Arc<dyn reinhardt_db::backends::events::ConnectionEventHooks>> {
+		None
+	}
+
 	fn backend(&self) -> reinhardt_db::backends::DatabaseType {
 		self.backend
 	}
@@ -588,38 +620,6 @@ impl CustomManager for ExecutorBorrowingArticleManager {
 			model.title = format!("hooked-{}", model.title);
 		}
 		Ok(())
-	}
-}
-
-struct VetoInsert;
-
-#[async_trait]
-impl MapperEvents for VetoInsert {
-	async fn before_insert(&self, _instance_id: &str, _values: &serde_json::Value) -> EventResult {
-		EventResult::Veto
-	}
-}
-
-struct OrderedInsertEvents {
-	events: Arc<Mutex<Vec<&'static str>>>,
-}
-
-#[async_trait]
-impl MapperEvents for OrderedInsertEvents {
-	async fn before_insert(&self, _instance_id: &str, _values: &serde_json::Value) -> EventResult {
-		self.events
-			.lock()
-			.expect("event log mutex should not be poisoned")
-			.push("before_insert");
-		EventResult::Continue
-	}
-
-	async fn after_insert(&self, _instance_id: &str) -> EventResult {
-		self.events
-			.lock()
-			.expect("event log mutex should not be poisoned")
-			.push("after_insert");
-		EventResult::Continue
 	}
 }
 
@@ -1477,15 +1477,14 @@ async fn mysql_create_uses_exact_insert_result_and_physical_primary_key_reload()
 
 #[rstest]
 #[tokio::test]
-async fn mysql_transaction_create_preserves_reset_insert_read_reload_order() {
+async fn mysql_transaction_create_reloads_the_row_with_the_reported_insert_id() {
 	// Arrange
-	let id_row = |id| Row {
-		data: HashMap::from([("generated_id".into(), QueryValue::Int(id))]),
-	};
 	let mut executor =
 		RecordingTransactionExecutor::new(reinhardt_db::backends::DatabaseType::Mysql)
-			.with_fetch_one(id_row(0))
-			.with_fetch_one(id_row(43))
+			.with_execute_result(QueryResult {
+				rows_affected: 1,
+				last_insert_id: Some(43),
+			})
 			.with_fetch_one(article_row(43, "bound' ? $99"));
 	// Act
 	let created = Manager::<Article>::new()
@@ -1501,32 +1500,17 @@ async fn mysql_transaction_create_preserves_reset_insert_read_reload_order() {
 	// Assert
 	assert_eq!(created.id, Some(43));
 	assert_eq!(created.title, "bound' ? $99");
-	assert_eq!(executor.calls.len(), 4);
+	assert_eq!(executor.calls.len(), 2);
+	assert_eq!(executor.calls[0].kind, "execute");
+	assert!(executor.calls[0].sql.starts_with("INSERT"));
+	assert!(!executor.calls[0].sql.contains("LAST_INSERT_ID"));
 	assert_eq!(
-		executor.calls[0],
-		RecordedCall {
-			kind: "fetch_one",
-			sql: "SELECT CAST(LAST_INSERT_ID(?) AS SIGNED) AS `generated_id`".into(),
-			params: vec![QueryValue::Int(0)],
-		}
-	);
-	assert_eq!(executor.calls[1].kind, "execute");
-	assert!(executor.calls[1].sql.starts_with("INSERT"));
-	assert_eq!(
-		executor.calls[1].params,
+		executor.calls[0].params,
 		vec![QueryValue::String("bound' ? $99".into())]
 	);
-	assert_eq!(
-		executor.calls[2],
-		RecordedCall {
-			kind: "fetch_one",
-			sql: "SELECT CAST(LAST_INSERT_ID() AS SIGNED) AS `generated_id`".into(),
-			params: vec![],
-		}
-	);
-	assert_eq!(executor.calls[3].kind, "fetch_one");
-	assert!(executor.calls[3].sql.contains("article_id"));
-	assert_eq!(executor.calls[3].params, vec![QueryValue::Int(43)]);
+	assert_eq!(executor.calls[1].kind, "fetch_one");
+	assert!(executor.calls[1].sql.contains("article_id"));
+	assert_eq!(executor.calls[1].params, vec![QueryValue::Int(43)]);
 }
 
 #[tokio::test]
@@ -1889,7 +1873,7 @@ async fn queryset_count_and_exists_record_orm_instrumentation() {
 }
 
 #[tokio::test]
-async fn custom_manager_override_and_model_veto_preserve_caller_owned_executor() {
+async fn custom_manager_override_preserves_caller_owned_executor() {
 	let mut executor = RecordingExecutor::new(DatabaseBackend::Postgres)
 		.with_fetch_one(article_row(8, "custom-draft"));
 	let created = PrefixingArticleManager::new()
@@ -1908,55 +1892,6 @@ async fn custom_manager_override_and_model_veto_preserve_caller_owned_executor()
 			.params
 			.contains(&QueryValue::String("custom-draft".to_string()))
 	);
-
-	let registry = Arc::new(EventRegistry::new());
-	registry.register_mapper_listener("articles".to_string(), Arc::new(VetoInsert));
-	let _guard = set_active_registry(registry);
-	let mut vetoed = Article {
-		id: None,
-		title: "blocked".to_string(),
-	};
-	let mut veto_executor = RecordingExecutor::new(DatabaseBackend::Postgres);
-	let error = vetoed
-		.save_with_conn(&mut veto_executor)
-		.await
-		.expect_err("a vetoed event must stop before SQL execution");
-	assert_eq!(error.database_kind(), Some(DatabaseErrorKind::Query));
-	assert!(veto_executor.calls.is_empty());
-}
-
-#[tokio::test]
-async fn model_events_wrap_the_same_executor_backed_insert() {
-	let events = Arc::new(Mutex::new(Vec::new()));
-	let registry = Arc::new(EventRegistry::new());
-	registry.register_mapper_listener(
-		"articles".to_string(),
-		Arc::new(OrderedInsertEvents {
-			events: Arc::clone(&events),
-		}),
-	);
-	let _guard = set_active_registry(registry);
-	let mut executor =
-		RecordingExecutor::new(DatabaseBackend::Postgres).with_fetch_one(article_row(15, "events"));
-	let mut article = Article {
-		id: None,
-		title: "events".to_string(),
-	};
-
-	article
-		.save_with_conn(&mut executor)
-		.await
-		.expect("eventful save should use the caller-owned executor");
-
-	assert_eq!(article.id, Some(15));
-	assert_eq!(
-		*events
-			.lock()
-			.expect("event log mutex should not be poisoned"),
-		vec!["before_insert", "after_insert"]
-	);
-	assert_eq!(executor.calls.len(), 1);
-	assert_eq!(executor.calls[0].kind, "fetch_one");
 }
 
 #[rstest]

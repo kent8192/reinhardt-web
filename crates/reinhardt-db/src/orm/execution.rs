@@ -395,7 +395,8 @@ pub(crate) fn array_values_to_json(values: &[SV]) -> serde_json::Value {
 	serde_json::Value::Array(values.iter().map(query_value_to_json).collect())
 }
 
-fn query_value_to_json(value: &SV) -> serde_json::Value {
+/// Converts one query value to JSON.
+pub(crate) fn query_value_to_json(value: &SV) -> serde_json::Value {
 	match value {
 		SV::Bool(value) => serde_json::json!(value),
 		SV::TinyInt(value) => serde_json::json!(value),
@@ -1290,6 +1291,20 @@ mod tests {
 	#[cfg(feature = "pgvector")]
 	#[async_trait::async_trait]
 	impl OrmExecutor for DefaultContextErrorExecutor {
+		fn event_scope(&self) -> Option<crate::orm::events::EventScope> {
+			None
+		}
+
+		async fn begin_write_unit(
+			&mut self,
+		) -> reinhardt_core::exception::Result<Box<dyn crate::orm::write_unit::WriteUnit + '_>> {
+			Err(reinhardt_core::exception::DatabaseError::new(
+				reinhardt_core::exception::DatabaseErrorKind::Unsupported,
+				"test executor does not open write units",
+			)
+			.into())
+		}
+
 		fn backend(&self) -> DatabaseBackend {
 			self.backend
 		}
@@ -1341,6 +1356,20 @@ mod tests {
 	#[cfg(feature = "pgvector")]
 	#[async_trait::async_trait]
 	impl OrmExecutor for DistanceEvidenceErrorExecutor {
+		fn event_scope(&self) -> Option<crate::orm::events::EventScope> {
+			None
+		}
+
+		async fn begin_write_unit(
+			&mut self,
+		) -> reinhardt_core::exception::Result<Box<dyn crate::orm::write_unit::WriteUnit + '_>> {
+			Err(reinhardt_core::exception::DatabaseError::new(
+				reinhardt_core::exception::DatabaseErrorKind::Unsupported,
+				"test executor does not open write units",
+			)
+			.into())
+		}
+
 		fn backend(&self) -> DatabaseBackend {
 			DatabaseBackend::Postgres
 		}
@@ -1392,6 +1421,20 @@ mod tests {
 	#[cfg(feature = "pgvector")]
 	#[async_trait::async_trait]
 	impl OrmExecutor for InsertEvidenceErrorExecutor {
+		fn event_scope(&self) -> Option<crate::orm::events::EventScope> {
+			None
+		}
+
+		async fn begin_write_unit(
+			&mut self,
+		) -> reinhardt_core::exception::Result<Box<dyn crate::orm::write_unit::WriteUnit + '_>> {
+			Err(reinhardt_core::exception::DatabaseError::new(
+				reinhardt_core::exception::DatabaseErrorKind::Unsupported,
+				"test executor does not open write units",
+			)
+			.into())
+		}
+
 		fn backend(&self) -> DatabaseBackend {
 			self.backend
 		}
@@ -1452,6 +1495,20 @@ mod tests {
 	#[cfg(feature = "pgvector")]
 	#[async_trait::async_trait]
 	impl OrmExecutor for PostgresContextRecordingExecutor {
+		fn event_scope(&self) -> Option<crate::orm::events::EventScope> {
+			None
+		}
+
+		async fn begin_write_unit(
+			&mut self,
+		) -> reinhardt_core::exception::Result<Box<dyn crate::orm::write_unit::WriteUnit + '_>> {
+			Err(reinhardt_core::exception::DatabaseError::new(
+				reinhardt_core::exception::DatabaseErrorKind::Unsupported,
+				"test executor does not open write units",
+			)
+			.into())
+		}
+
 		fn backend(&self) -> DatabaseBackend {
 			DatabaseBackend::Postgres
 		}
@@ -1530,6 +1587,20 @@ mod tests {
 	#[cfg(feature = "pgvector")]
 	#[async_trait::async_trait]
 	impl OrmExecutor for SqliteRecordingExecutor {
+		fn event_scope(&self) -> Option<crate::orm::events::EventScope> {
+			None
+		}
+
+		async fn begin_write_unit(
+			&mut self,
+		) -> reinhardt_core::exception::Result<Box<dyn crate::orm::write_unit::WriteUnit + '_>> {
+			Err(reinhardt_core::exception::DatabaseError::new(
+				reinhardt_core::exception::DatabaseErrorKind::Unsupported,
+				"test executor does not open write units",
+			)
+			.into())
+		}
+
 		fn backend(&self) -> DatabaseBackend {
 			DatabaseBackend::Sqlite
 		}

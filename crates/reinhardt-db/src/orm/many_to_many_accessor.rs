@@ -7,9 +7,22 @@
 //! - `all_with_conn()` - Get all related records through a supplied executor
 //! - `clear_with_conn()` - Remove all relationships through a supplied executor
 //! - `set_with_conn()` - Replace all relationships through a supplied executor
+//!
+//! # Relation change events
+//!
+//! Adding, removing, and clearing links send relation change events to the
+//! listeners registered for the relation with
+//! [`OrmEventRegistry::register_relation_listener`](super::events::OrmEventRegistry::register_relation_listener).
+//! Each link change is one write: its before event, its statement, and its
+//! after event run as one write unit, so a listener's error undoes the change
+//! together with the listener's own work. An after event is sent only when the
+//! statement changed a link; removing or clearing links that do not exist
+//! sends just the before event. `set_with_conn` sends the events of a clear
+//! followed by those of one add per target.
 
 use super::Manager;
 use super::connection::{DatabaseBackend, OrmExecutor, QueryRow};
+use super::events::{DuplicateLink, LinkChange, execute_link_change};
 use super::relationship::RelationshipType;
 use crate::m2m_naming::{default_m2m_columns, default_through_table};
 use crate::orm::Model;
@@ -173,7 +186,8 @@ where
 
 	/// Add a relationship to the target model.
 	///
-	/// Creates a record in the intermediate table linking the source and target.
+	/// Creates a record in the intermediate table linking the source and target,
+	/// between the relation's `before_add` and `after_add` events.
 	///
 	/// # Parameters
 	///
@@ -197,7 +211,7 @@ where
 		target: &T,
 	) -> reinhardt_core::exception::Result<()>
 	where
-		E: OrmExecutor,
+		E: OrmExecutor + ?Sized,
 	{
 		let target_id = target.primary_key().ok_or_else(|| {
 			reinhardt_core::exception::Error::from(reinhardt_core::exception::DatabaseError::new(
@@ -215,20 +229,21 @@ where
 				])
 				.values_panic([
 					Expr::val(primary_key_value::<S>(self.source_id.clone())?),
-					Expr::val(primary_key_value::<T>(target_id)?),
+					Expr::val(primary_key_value::<T>(target_id.clone())?),
 				])
 				.to_owned();
 
 			build_insert_sql(&query, conn.backend())
 		};
-		conn.execute_generated((sql, values), None).await?;
-
-		Ok(())
+		self.execute_link_change(conn, LinkChange::Add, Some(&target_id), (sql, values))
+			.await
 	}
 
 	/// Remove a relationship to the target model.
 	///
-	/// Deletes the record in the intermediate table linking the source and target.
+	/// Deletes the record in the intermediate table linking the source and target,
+	/// between the relation's `before_remove` and `after_remove` events. When no
+	/// such link exists, only `before_remove` is sent.
 	///
 	/// # Parameters
 	///
@@ -252,7 +267,7 @@ where
 		target: &T,
 	) -> reinhardt_core::exception::Result<()>
 	where
-		E: OrmExecutor,
+		E: OrmExecutor + ?Sized,
 	{
 		let target_id = target.primary_key().ok_or_else(|| {
 			reinhardt_core::exception::Error::from(reinhardt_core::exception::DatabaseError::new(
@@ -270,15 +285,14 @@ where
 				))
 				.and_where(Expr::col(Alias::new(&self.target_field)).binary(
 					BinOper::Equal,
-					Expr::val(primary_key_value::<T>(target_id)?),
+					Expr::val(primary_key_value::<T>(target_id.clone())?),
 				))
 				.to_owned();
 
 			build_delete_sql(&query, conn.backend())
 		};
-		conn.execute_generated((sql, values), None).await?;
-
-		Ok(())
+		self.execute_link_change(conn, LinkChange::Remove, Some(&target_id), (sql, values))
+			.await
 	}
 
 	/// Returns whether the target is related through the caller-owned executor.
@@ -288,7 +302,7 @@ where
 		target: &T,
 	) -> reinhardt_core::exception::Result<bool>
 	where
-		E: OrmExecutor,
+		E: OrmExecutor + ?Sized,
 	{
 		let target_id = target.primary_key().ok_or_else(|| {
 			reinhardt_core::exception::Error::from(reinhardt_core::exception::DatabaseError::new(
@@ -376,7 +390,7 @@ where
 	/// ```
 	pub async fn count_with_conn<E>(&self, conn: &mut E) -> reinhardt_core::exception::Result<usize>
 	where
-		E: OrmExecutor,
+		E: OrmExecutor + ?Sized,
 	{
 		let (sql, values) = {
 			let mut query = Query::select();
@@ -438,7 +452,7 @@ where
 	/// ```
 	pub async fn all_with_conn<E>(&self, conn: &mut E) -> reinhardt_core::exception::Result<Vec<T>>
 	where
-		E: OrmExecutor,
+		E: OrmExecutor + ?Sized,
 	{
 		let (sql, values) = {
 			let mut query = Query::select();
@@ -533,7 +547,9 @@ where
 
 	/// Remove all relationships.
 	///
-	/// Deletes all records in the intermediate table for this source instance.
+	/// Deletes all records in the intermediate table for this source instance,
+	/// between the relation's `before_clear` and `after_clear` events. When the
+	/// source has no links, only `before_clear` is sent.
 	///
 	/// # Errors
 	///
@@ -546,7 +562,7 @@ where
 	/// ```
 	pub async fn clear_with_conn<E>(&self, conn: &mut E) -> reinhardt_core::exception::Result<()>
 	where
-		E: OrmExecutor,
+		E: OrmExecutor + ?Sized,
 	{
 		let (sql, values) = {
 			let query = Query::delete()
@@ -559,15 +575,46 @@ where
 
 			build_delete_sql(&query, conn.backend())
 		};
-		conn.execute_generated((sql, values), None).await?;
+		self.execute_link_change(conn, LinkChange::Clear, None, (sql, values))
+			.await
+	}
 
-		Ok(())
+	/// Runs one link change statement with the relation's change events.
+	async fn execute_link_change<E>(
+		&self,
+		conn: &mut E,
+		change: LinkChange,
+		target_id: Option<&T::PrimaryKey>,
+		statement: (String, Values),
+	) -> reinhardt_core::exception::Result<()>
+	where
+		E: OrmExecutor + ?Sized,
+	{
+		let keys = || {
+			Ok((
+				super::events::primary_key_value::<S>(&self.source_id)?,
+				target_id
+					.map(super::events::primary_key_value::<T>)
+					.transpose()?,
+			))
+		};
+		execute_link_change(
+			conn,
+			&self.through_table,
+			change,
+			keys,
+			statement,
+			DuplicateLink::Rejected,
+		)
+		.await
 	}
 
 	/// Replace all relationships with a new set.
 	///
-	/// The caller controls atomicity. Pass an [`AtomicTransaction`](super::AtomicTransaction)
-	/// when clearing and adding must be committed or rolled back together.
+	/// This clears the source's links and then adds one link per target, sending
+	/// the relation change events of each of those changes. The caller controls
+	/// atomicity. Pass an [`AtomicTransaction`](super::AtomicTransaction) when
+	/// clearing and adding must be committed or rolled back together.
 	///
 	/// # Parameters
 	///
@@ -588,7 +635,7 @@ where
 		targets: &[T],
 	) -> reinhardt_core::exception::Result<()>
 	where
-		E: OrmExecutor,
+		E: OrmExecutor + ?Sized,
 	{
 		self.clear_with_conn(conn).await?;
 		for target in targets {
@@ -653,7 +700,7 @@ where
 		conn: &mut E,
 	) -> reinhardt_core::exception::Result<Vec<S>>
 	where
-		E: OrmExecutor,
+		E: OrmExecutor + ?Sized,
 	{
 		let target_id = target.primary_key().ok_or_else(|| {
 			reinhardt_core::exception::Error::from(reinhardt_core::exception::DatabaseError::new(

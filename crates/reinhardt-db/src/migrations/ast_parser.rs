@@ -4,7 +4,7 @@
 //! from parsed Rust ASTs. Cross-app `MoveModel` literals retain app labels,
 //! the table-rename flag, and optional table names through filesystem round trips.
 
-use super::source_assets::{SqlAssetScope, parse_sql_payload};
+use super::source_assets::{SqlAssetScope, SqlPayloadField, parse_sql_payload};
 use super::{Migration, MigrationError, Result};
 use quote::ToTokens;
 use reinhardt_query::value::Value as QueryValue;
@@ -716,6 +716,22 @@ fn parse_single_operation_strict(
 
 	if let Expr::Struct(operation) = expr {
 		match operation_name.as_str() {
+			"Privilege" => {
+				validate_exact_named_fields(&operation.fields, &["operation"], &context)?;
+				let expression = strict_field_expression(&operation.fields, "operation")
+					.ok_or_else(|| strict_payload_error(&context, "operation"))?;
+				let operation = privileges::parse(expression, &context)?;
+				operation.validate()?;
+				return Ok(super::Operation::Privilege { operation });
+			}
+			"RowSecurity" => {
+				validate_exact_named_fields(&operation.fields, &["operation"], &context)?;
+				let expression = strict_field_expression(&operation.fields, "operation")
+					.ok_or_else(|| strict_payload_error(&context, "operation"))?;
+				let operation = row_security::parse(expression, &context, assets)?;
+				operation.validate()?;
+				return Ok(super::Operation::RowSecurity { operation });
+			}
 			"Sequence" | "Identity" => {
 				validate_exact_named_fields(&operation.fields, &["operation"], &context)?;
 				let expression = strict_field_expression(&operation.fields, "operation")
@@ -953,7 +969,7 @@ fn parse_single_operation_strict(
 				validate_exact_named_fields(&operation.fields, &["sql", "reverse_sql"], &context)?;
 				let sql = strict_field_expression(&operation.fields, "sql")
 					.ok_or_else(|| strict_payload_error(&context, "sql"))?;
-				let sql = parse_sql_payload(sql, &format!("{context}.sql"), assets)?;
+				let sql = parse_sql_payload(sql, SqlPayloadField::RunSql, &context, assets)?;
 				let reverse = strict_field_expression(&operation.fields, "reverse_sql")
 					.ok_or_else(|| strict_payload_error(&context, "reverse_sql"))?;
 				let reverse_sql = if is_none_expression(reverse) {
@@ -965,7 +981,8 @@ fn parse_single_operation_strict(
 				{
 					Some(parse_sql_payload(
 						&call.args[0],
-						&format!("{context}.reverse_sql"),
+						SqlPayloadField::RunSqlReverse,
+						&context,
 						assets,
 					)?)
 				} else {
@@ -973,6 +990,8 @@ fn parse_single_operation_strict(
 				};
 				return Ok(super::Operation::RunSQL { sql, reverse_sql });
 			}
+			// RunRust is deprecated but stays handled until its removal in 0.4.0.
+			#[allow(deprecated)]
 			"RunRust" => {
 				validate_exact_named_fields(
 					&operation.fields,
@@ -2305,9 +2324,33 @@ fn parse_single_operation(expr: &Expr) -> Option<super::Operation> {
 				let reverse_sql = extract_optional_str_field(&expr_struct.fields, "reverse_sql");
 				return Some(super::Operation::RunSQL { sql, reverse_sql });
 			}
+			// RunRust is deprecated but stays handled until its removal in 0.4.0.
+			// Never drop it even when `code` uses `.into()`, `.to_owned()`, or a non-literal expression.
+			#[allow(deprecated)]
 			"RunRust" => {
-				let code = extract_string_field(&expr_struct.fields, "code")?;
-				let reverse_code = extract_optional_str_field(&expr_struct.fields, "reverse_code");
+				let code = expr_struct
+					.fields
+					.iter()
+					.find(|field| {
+						matches!(&field.member, syn::Member::Named(ident) if ident == "code")
+					})
+					.and_then(|field| extract_string_expr(&field.expr))
+					.unwrap_or_default();
+				let reverse_code = expr_struct
+					.fields
+					.iter()
+					.find(|field| {
+						matches!(&field.member, syn::Member::Named(ident) if ident == "reverse_code")
+					})
+					.and_then(|field| match &field.expr {
+						Expr::Call(call)
+							if matches!(&*call.func, Expr::Path(path) if path.path.is_ident("Some"))
+								&& call.args.len() == 1 =>
+						{
+							extract_string_expr(&call.args[0])
+						}
+						_ => None,
+					});
 				return Some(super::Operation::RunRust { code, reverse_code });
 			}
 			"MoveModel" => {
@@ -5351,6 +5394,7 @@ mod parser_tests {
 	}
 
 	#[test]
+	#[allow(deprecated)] // Exercises the deprecated RunRust variant on purpose.
 	fn strict_metadata_round_trips_run_rust_operations() {
 		// Arrange
 		let source = r#"pub fn migration() -> Migration {
@@ -7728,6 +7772,8 @@ mod tests {
 	}
 }
 
+mod privileges;
+mod row_security;
 mod sequences;
 
 fn extract_dependency_metadata<T>(
