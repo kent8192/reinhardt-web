@@ -4,7 +4,7 @@
 //! method/path matchit lookup used by the `Handler` implementation.
 
 use super::ServerRouter;
-use super::types::RouteMatch;
+use super::types::{RouteMatch, prefixed_route_template};
 use hyper::Method;
 use reinhardt_di::InjectionContext;
 use reinhardt_http::PathParams;
@@ -69,20 +69,28 @@ impl ServerRouter {
 		let remaining_path = Self::strip_prefix_normalized(&self.prefix, path)?;
 
 		if self.children.is_empty() && self.middleware.is_empty() {
-			return self.match_own_routes_with_context(
-				&remaining_path,
-				method,
-				Vec::new(),
-				self.di_context.clone(),
-			);
+			return self
+				.match_own_routes_with_context(
+					&remaining_path,
+					method,
+					Vec::new(),
+					self.di_context.clone(),
+				)
+				.map(|mut route_match| {
+					route_match.route_template =
+						prefixed_route_template(&self.prefix, route_match.route_template);
+					route_match
+				});
 		}
 
 		// 2. Try child routers first
 		let own_middleware = self.build_middleware_with_exclusions();
 		for child in &self.children {
-			if let Some(route_match) =
+			if let Some(mut route_match) =
 				child.resolve_internal(&remaining_path, method, &own_middleware, &self.di_context)
 			{
+				route_match.route_template =
+					prefixed_route_template(&self.prefix, route_match.route_template);
 				return Some(route_match);
 			}
 		}
@@ -94,6 +102,11 @@ impl ServerRouter {
 			own_middleware,
 			self.di_context.clone(),
 		)
+		.map(|mut route_match| {
+			route_match.route_template =
+				prefixed_route_template(&self.prefix, route_match.route_template);
+			route_match
+		})
 	}
 
 	/// Internal route resolution with middleware and DI context inheritance
@@ -116,15 +129,22 @@ impl ServerRouter {
 
 		// Try child routers
 		for child in &self.children {
-			if let Some(route_match) =
+			if let Some(mut route_match) =
 				child.resolve_internal(&remaining_path, method, &middleware_stack, &di_context)
 			{
+				route_match.route_template =
+					prefixed_route_template(&self.prefix, route_match.route_template);
 				return Some(route_match);
 			}
 		}
 
 		// Try own routes
 		self.match_own_routes_with_context(&remaining_path, method, middleware_stack, di_context)
+			.map(|mut route_match| {
+				route_match.route_template =
+					prefixed_route_template(&self.prefix, route_match.route_template);
+				route_match
+			})
 	}
 
 	/// Match routes in this router (without context)
@@ -172,6 +192,7 @@ impl ServerRouter {
 				combined_middleware.extend(route_handler.middleware.iter().cloned());
 
 				return Some(RouteMatch {
+					route_template: Cow::Borrowed(route_handler.template.as_ref()),
 					handler: &route_handler.handler,
 					sync_handler: route_handler.sync_handler.as_ref(),
 					requestless_sync_handler: route_handler.requestless_sync_handler.as_ref(),

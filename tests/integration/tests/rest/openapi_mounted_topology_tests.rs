@@ -183,7 +183,6 @@ async fn body_without_schema_is_documented_with_placeholder() {
 	assert_eq!(
 		document["paths"]["/notes/"]["post"]["requestBody"]["content"]["application/json"]["schema"],
 		serde_json::json!({
-			"type": "object",
 			"description": "Request body for Undocumented"
 		})
 	);

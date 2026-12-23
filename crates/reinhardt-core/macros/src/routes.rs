@@ -1,5 +1,9 @@
 //! HTTP method route macros
 
+mod options;
+mod params;
+mod response_options;
+
 use crate::crate_paths::{
 	get_async_trait_crate, get_reinhardt_core_crate, get_reinhardt_di_crate,
 	get_reinhardt_http_crate, get_reinhardt_params_crate,
@@ -12,7 +16,7 @@ use proc_macro2::{Span, TokenStream};
 use quote::quote;
 use syn::{
 	Error, Expr, ExprLit, FnArg, ItemFn, Lit, LitStr, Meta, Pat, PatType, Result, Token, Type,
-	parse::Parser, punctuated::Punctuated, spanned::Spanned,
+	parse::Parser, punctuated::Punctuated,
 };
 
 /// Options for route macros
@@ -34,6 +38,36 @@ struct RouteOptions {
 	auth: Option<AuthProtectionKind>,
 	/// Explicit guard description for endpoint metadata.
 	guard: Option<String>,
+	/// Declared operation summary.
+	summary: Option<String>,
+	/// Declared operation description, replacing the doc comment.
+	description: Option<String>,
+	/// Declared operation tags.
+	tags: Option<Vec<String>>,
+	/// Whether the operation is documented as deprecated.
+	deprecated: bool,
+	/// Declared operation ID.
+	operation_id: Option<String>,
+	/// `include_in_schema = ...`, with its span for diagnostics.
+	include_in_schema: Option<syn::LitBool>,
+	/// Declared external documentation.
+	external_docs: Option<options::ExternalDocsOption>,
+	/// Declared `x-*` extensions.
+	extensions: Vec<options::ExtensionOption>,
+	/// Declared success status code.
+	status_code: Option<u16>,
+	/// Declared success response body type.
+	response: Option<Type>,
+	/// Declared success response description.
+	response_description: Option<String>,
+	/// Declared additional responses.
+	responses: Vec<response_options::ResponseEntry>,
+	/// Declared security scheme names and the span of the value.
+	security: Option<(Vec<String>, Span)>,
+	/// Documentation keys that were declared, in declaration order.
+	documentation_keys: Vec<String>,
+	/// `#[param(...)]` attribute of each handler argument, by position.
+	parameter_attrs: Vec<Option<params::ParamAttr>>,
 }
 
 /// Information about parameter extractors
@@ -306,40 +340,289 @@ fn extract_body_info_from_type(ty: &Type) -> Option<RequestBodyInfo> {
 /// Generate the `EndpointInfo::docs` implementation for a handler.
 ///
 /// The documentation lives in a `static` so that route registration can carry
-/// a `&'static EndpointDocs` into the router's route contract. Payload schemas
-/// expand through `__reinhardt_endpoint_schema!`, which is resolved from the
-/// facade or `reinhardt-rest` when available, so the schema lookup follows
-/// the OpenAPI feature of the crate that owns it instead of the caller's.
+/// a `&'static EndpointDocs` into the router's route contract. It is built
+/// with the `const` builder methods of `EndpointDocs`, so the generated code
+/// keeps compiling when the type gains fields. Payload schemas expand through
+/// `__reinhardt_endpoint_schema!`, which is resolved from the facade or
+/// `reinhardt-rest` when available, so the schema lookup follows the OpenAPI
+/// feature of the crate that owns it instead of the caller's.
 fn endpoint_docs_method(
-	inputs: &Punctuated<FnArg, Token![,]>,
+	input: &ItemFn,
+	options: &RouteOptions,
 	core_crate: &TokenStream,
 ) -> TokenStream {
-	let request_body = match extract_request_body_info(inputs) {
-		Some(RequestBodyInfo {
-			payload,
-			content_type,
-		}) => {
-			let schema = match payload {
-				Some(payload) => {
-					let schema_root = crate::crate_paths::get_endpoint_schema_macro_root();
-					quote! { ::core::option::Option::Some(#schema_root::__reinhardt_endpoint_schema!(#payload)) }
-				}
-				None => quote! { ::core::option::Option::None },
-			};
-			quote! {
-				.with_request_body(#core_crate::endpoint::RequestBodyDocs::new(#content_type, #schema))
-			}
-		}
-		None => quote! {},
-	};
+	let endpoint = quote! { #core_crate::endpoint };
+	let mut builder = quote! { #endpoint::EndpointDocs::EMPTY };
 
-	// `EndpointDocs` is `#[non_exhaustive]`; the `const` builders keep the
-	// generated code compiling when it gains fields.
+	if let Some(RequestBodyInfo {
+		payload,
+		content_type,
+	}) = extract_request_body_info(&input.sig.inputs)
+	{
+		let schema = match payload {
+			Some(payload) => {
+				let schema_root = crate::crate_paths::get_endpoint_schema_macro_root();
+				quote! { ::core::option::Option::Some(#schema_root::__reinhardt_endpoint_schema!(#payload)) }
+			}
+			None => quote! { ::core::option::Option::None },
+		};
+		builder.extend(quote! {
+			.with_request_body(#endpoint::RequestBodyDocs::new(#content_type, #schema))
+		});
+	}
+	if let Some(summary) = &options.summary {
+		builder.extend(quote! { .with_summary(#summary) });
+	}
+	let description = options
+		.description
+		.clone()
+		.or_else(|| doc_comment_description(&input.attrs));
+	if let Some(description) = description {
+		builder.extend(quote! { .with_description(#description) });
+	}
+	if let Some(tags) = &options.tags {
+		builder.extend(quote! { .with_tags(&[#(#tags),*]) });
+	}
+	if options.deprecated {
+		builder.extend(quote! { .with_deprecated(true) });
+	}
+	if let Some(operation_id) = &options.operation_id {
+		builder.extend(quote! { .with_operation_id(#operation_id) });
+	}
+	if let Some(include) = &options.include_in_schema {
+		let include = include.value;
+		builder.extend(quote! { .with_include_in_schema(#include) });
+	}
+	if let Some(external_docs) = &options.external_docs {
+		let url = &external_docs.url;
+		let mut docs = quote! { #endpoint::ExternalDocs::new(#url) };
+		if let Some(description) = &external_docs.description {
+			docs.extend(quote! { .with_description(#description) });
+		}
+		builder.extend(quote! { .with_external_docs(#docs) });
+	}
+
+	let mut items = TokenStream::new();
+	if !options.extensions.is_empty() {
+		let serde_json = quote! { #endpoint::__private::serde_json };
+		let entries = options.extensions.iter().map(|extension| {
+			let key = &extension.key;
+			let value = &extension.value;
+			quote! { (#key, #serde_json::json!(#value)) }
+		});
+		items.extend(quote! {
+			fn __reinhardt_route_extensions() -> ::std::vec::Vec<(&'static str, #serde_json::Value)> {
+				::std::vec![#(#entries),*]
+			}
+		});
+		builder.extend(quote! { .with_extensions(__reinhardt_route_extensions) });
+	}
+	params::extend_with_parameters(
+		&mut builder,
+		&mut items,
+		&input.sig.inputs,
+		&options.parameter_attrs,
+		&endpoint,
+	);
+	extend_with_responses(&mut builder, &mut items, options, &endpoint);
+	if let Some((security, _)) = &options.security {
+		builder.extend(quote! { .with_security(&[#(#security),*]) });
+	}
+
 	quote! {
-		fn docs() -> &'static #core_crate::endpoint::EndpointDocs {
-			static DOCS: #core_crate::endpoint::EndpointDocs =
-				#core_crate::endpoint::EndpointDocs::EMPTY #request_body;
+		fn docs() -> &'static #endpoint::EndpointDocs {
+			#items
+			static DOCS: #endpoint::EndpointDocs = #builder;
 			&DOCS
+		}
+	}
+}
+
+/// Add the response route options to the `EndpointDocs` builder.
+///
+/// Declared body types expand through `__reinhardt_endpoint_schema!(@required ..)`,
+/// which requires `ToSchema` when the OpenAPI feature is available, so a
+/// type without a schema is a compile error. Response arrays and examples are
+/// emitted as items next to the `DOCS` static.
+fn extend_with_responses(
+	builder: &mut TokenStream,
+	items: &mut TokenStream,
+	options: &RouteOptions,
+	endpoint: &TokenStream,
+) {
+	let schema_root = crate::crate_paths::get_endpoint_schema_macro_root();
+	if let Some(status_code) = options.status_code {
+		builder.extend(quote! { .with_status_code(#status_code) });
+	}
+	if let Some(response) = &options.response {
+		builder.extend(quote! {
+			.with_response(#schema_root::__reinhardt_endpoint_schema!(@required #response))
+		});
+	}
+	if let Some(description) = &options.response_description {
+		builder.extend(quote! { .with_response_description(#description) });
+	}
+	if options.responses.is_empty() {
+		return;
+	}
+
+	let serde_json = quote! { #endpoint::__private::serde_json };
+	let mut responses = Vec::with_capacity(options.responses.len());
+	for (index, entry) in options.responses.iter().enumerate() {
+		let status = &entry.status;
+		let mut response = quote! { #endpoint::ResponseDocs::new(#status) };
+		if let Some((description, _)) = &entry.description {
+			response.extend(quote! { .with_description(#description) });
+		}
+		if let Some((body, _)) = &entry.body {
+			response.extend(quote! {
+				.with_body(#schema_root::__reinhardt_endpoint_schema!(@required #body))
+			});
+		}
+		if let Some(content_type) = &entry.content_type {
+			response.extend(quote! { .with_content_type(#content_type) });
+		}
+		if !entry.headers.is_empty() {
+			let headers_ident = quote::format_ident!("__REINHARDT_RESPONSE_HEADERS_{}", index);
+			let count = entry.headers.len();
+			let headers = entry.headers.iter().map(|(name, description)| {
+				let description = description
+					.as_ref()
+					.map(|description| quote! { .with_description(#description) });
+				quote! { #endpoint::HeaderDocs::new(#name) #description }
+			});
+			items.extend(quote! {
+				static #headers_ident: [#endpoint::HeaderDocs; #count] = [#(#headers),*];
+			});
+			response.extend(quote! { .with_headers(&#headers_ident) });
+		}
+		if entry.has_examples() {
+			let examples_ident = quote::format_ident!("__reinhardt_response_examples_{}", index);
+			let values: Vec<TokenStream> = match &entry.example {
+				Some(value) => {
+					vec![quote! { (::core::option::Option::None, #serde_json::json!(#value)) }]
+				}
+				None => entry
+					.examples
+					.iter()
+					.map(|(name, value)| {
+						quote! { (::core::option::Option::Some(#name), #serde_json::json!(#value)) }
+					})
+					.collect(),
+			};
+			items.extend(quote! {
+				fn #examples_ident() -> ::std::vec::Vec<(
+					::core::option::Option<&'static str>,
+					#serde_json::Value,
+				)> {
+					::std::vec![#(#values),*]
+				}
+			});
+			response.extend(quote! { .with_examples(#examples_ident) });
+		}
+		responses.push(response);
+	}
+	let count = responses.len();
+	items.extend(quote! {
+		static __REINHARDT_RESPONSES: [#endpoint::ResponseDocs; #count] = [#(#responses),*];
+	});
+	builder.extend(quote! { .with_responses(&__REINHARDT_RESPONSES) });
+}
+
+/// Derive an operation description from a handler's doc comment.
+///
+/// Lines are unindented by their common leading whitespace. Text from a line
+/// that contains only `\f` (or a form feed character) to the end is left out,
+/// as in FastAPI, so internal notes can follow the public description.
+/// Returns `None` when there is no doc comment or it is blank.
+fn doc_comment_description(attrs: &[syn::Attribute]) -> Option<String> {
+	let mut lines = Vec::new();
+	for attr in attrs {
+		if !attr.path().is_ident("doc") {
+			continue;
+		}
+		let Meta::NameValue(name_value) = &attr.meta else {
+			continue;
+		};
+		let Expr::Lit(ExprLit {
+			lit: Lit::Str(text),
+			..
+		}) = &name_value.value
+		else {
+			continue;
+		};
+		// `split` keeps empty doc lines, which separate paragraphs.
+		lines.extend(
+			text.value()
+				.split('\n')
+				.map(|line| line.trim_end_matches('\r').to_string()),
+		);
+	}
+
+	if let Some(cut) = lines.iter().position(|line| {
+		line.trim() == "\\f" || (line.contains('\u{000C}') && line.trim().is_empty())
+	}) {
+		lines.truncate(cut);
+	}
+	let indent = lines
+		.iter()
+		.filter(|line| !line.trim().is_empty())
+		.map(|line| line.chars().take_while(|c| c.is_whitespace()).count())
+		.min()
+		.unwrap_or(0);
+	let unindented: Vec<&str> = lines
+		.iter()
+		.map(|line| {
+			let rest = line
+				.char_indices()
+				.nth(indent)
+				.map_or("", |(idx, _)| &line[idx..]);
+			rest.trim_end()
+		})
+		.collect();
+	let description = unindented.join("\n").trim_matches('\n').to_string();
+	(!description.trim().is_empty()).then_some(description)
+}
+
+/// Emit a compile-time warning when `include_in_schema = false` hides an
+/// operation that also declares documentation keys.
+///
+/// Hiding a documented route for a while is legitimate, so this is a warning
+/// rather than an error. It uses the same `#[deprecated]` const marker as
+/// [`emit_non_kebab_name_warning`].
+fn emit_hidden_documentation_warning(fn_name: &syn::Ident, options: &RouteOptions) -> TokenStream {
+	let hidden = options
+		.include_in_schema
+		.as_ref()
+		.is_some_and(|include| !include.value);
+	if !hidden || options.documentation_keys.is_empty() {
+		return quote! {};
+	}
+	let keys = options
+		.documentation_keys
+		.iter()
+		.map(|key| format!("`{key}`"))
+		.collect::<Vec<_>>()
+		.join(", ");
+	let note = format!(
+		"route `{fn_name}` sets `include_in_schema = false`, so its documentation ({keys}) \
+		 is not published in the OpenAPI document"
+	);
+	let module_ident = syn::Ident::new(
+		&format!("__hidden_documented_route_{fn_name}"),
+		Span::call_site(),
+	);
+	quote! {
+		#[doc(hidden)]
+		#[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
+		#[allow(non_snake_case)]
+		mod #module_ident {
+			#[deprecated(note = #note)]
+			pub const REASON: () = ();
+			// Reading the `#[deprecated]` const is what fires the lint at the
+			// route macro's call site.
+			#[allow(deprecated_in_future, clippy::no_effect)]
+			const _: () = REASON;
 		}
 	}
 }
@@ -782,7 +1065,8 @@ fn generate_view_type(
 		quote! { None }
 	};
 
-	let docs_method = endpoint_docs_method(&input.sig.inputs, &core_crate);
+	let docs_method = endpoint_docs_method(input, options, &core_crate);
+	let hidden_documentation_warning = emit_hidden_documentation_warning(fn_name, options);
 
 	// Authentication metadata must be declared explicitly; parameter type names
 	// do not prove that runtime authentication is enforced.
@@ -812,6 +1096,10 @@ fn generate_view_type(
 
 		// Compile-time kebab-case warning marker (empty unless triggered).
 		#kebab_name_warning
+
+		// Compile-time warning marker for documentation hidden by
+		// `include_in_schema = false` (empty unless triggered).
+		#hidden_documentation_warning
 
 		#original_fn
 
@@ -1032,157 +1320,16 @@ fn emit_non_kebab_name_warning(fn_name: &syn::Ident, name: &str) -> TokenStream 
 	}
 }
 
-fn route_impl(method: &str, args: TokenStream, input: ItemFn) -> Result<TokenStream> {
+fn route_impl(method: &str, args: TokenStream, mut input: ItemFn) -> Result<TokenStream> {
 	let reinhardt_crate = crate::crate_paths::get_reinhardt_crate();
 	let core_crate = get_reinhardt_core_crate();
 	let http_crate = get_reinhardt_http_crate();
 	let async_trait_crate = get_async_trait_crate();
 
-	let mut path: Option<(String, Span)> = None;
-	let mut options = RouteOptions::default();
-
-	// Handle the common case: #[get("/users/{id}")]
-	// Try to parse as a single string literal first
-	if let Ok(lit) = syn::parse2::<LitStr>(args.clone()) {
-		let path_str = lit.value();
-		validate_route_path(&path_str, lit.span())?;
-		path = Some((path_str, lit.span()));
-	} else {
-		// Parse path and options: #[get("/path", use_inject = true)]
-		let parser = Punctuated::<Expr, Token![,]>::parse_terminated;
-		if let Ok(exprs) = parser.parse2(args.clone()) {
-			for (i, expr) in exprs.iter().enumerate() {
-				match expr {
-					// First argument: path string literal
-					Expr::Lit(ExprLit {
-						lit: Lit::Str(lit), ..
-					}) if i == 0 => {
-						let path_str = lit.value();
-						validate_route_path(&path_str, lit.span())?;
-						path = Some((path_str, lit.span()));
-					}
-					// use_inject = true/false or name = "xxx"
-					Expr::Assign(assign) => {
-						if let Expr::Path(path_expr) = &*assign.left {
-							if path_expr.path.is_ident("use_inject") {
-								if let Expr::Lit(ExprLit {
-									lit: Lit::Bool(bool_lit),
-									..
-								}) = &*assign.right
-								{
-									options.use_inject = bool_lit.value;
-								} else {
-									return Err(Error::new_spanned(
-										&assign.right,
-										"use_inject must be a boolean (true or false)",
-									));
-								}
-							} else if path_expr.path.is_ident("pre_validate") {
-								if let Expr::Lit(ExprLit {
-									lit: Lit::Bool(bool_lit),
-									..
-								}) = &*assign.right
-								{
-									options.pre_validate = bool_lit.value;
-								} else {
-									return Err(Error::new_spanned(
-										&assign.right,
-										"pre_validate must be a boolean (true or false)",
-									));
-								}
-							} else if path_expr.path.is_ident("name") {
-								if let Expr::Lit(ExprLit {
-									lit: Lit::Str(str_lit),
-									..
-								}) = &*assign.right
-								{
-									options.name = Some(str_lit.value());
-								} else {
-									return Err(Error::new_spanned(
-										&assign.right,
-										"name must be a string literal",
-									));
-								}
-							} else if path_expr.path.is_ident("auth") {
-								if let Expr::Lit(ExprLit {
-									lit: Lit::Str(str_lit),
-									..
-								}) = &*assign.right
-								{
-									options.auth = Some(parse_auth_protection(str_lit)?);
-								} else {
-									return Err(Error::new_spanned(
-										&assign.right,
-										"auth must be a string literal",
-									));
-								}
-							} else if path_expr.path.is_ident("guard") {
-								if let Expr::Lit(ExprLit {
-									lit: Lit::Str(str_lit),
-									..
-								}) = &*assign.right
-								{
-									options.guard = Some(str_lit.value());
-								} else {
-									return Err(Error::new_spanned(
-										&assign.right,
-										"guard must be a string literal",
-									));
-								}
-							} else {
-								return Err(Error::new_spanned(
-									&path_expr.path,
-									format!(
-										"unknown route option `{}`, expected `use_inject`, `name`, `pre_validate`, `auth`, or `guard`",
-										path_expr.path.get_ident().map_or_else(
-											|| "unknown".to_string(),
-											|id| id.to_string()
-										)
-									),
-								));
-							}
-						}
-					}
-					_ => {
-						return Err(Error::new_spanned(
-							expr,
-							"unexpected argument in route macro, expected a path string or key = value option",
-						));
-					}
-				}
-			}
-		} else {
-			// Fallback: try parsing as Meta for backwards compatibility
-			let meta_list = Punctuated::<Meta, Token![,]>::parse_terminated.parse2(args)?;
-
-			for meta in meta_list {
-				match meta {
-					Meta::Path(p) => {
-						if let Some(ident) = p.get_ident() {
-							let path_str = ident.to_string();
-							validate_route_path(&path_str, p.span())?;
-							path = Some((path_str, p.span()));
-						}
-					}
-					Meta::NameValue(nv) if nv.path.is_ident("path") => {
-						if let Expr::Lit(ExprLit {
-							lit: Lit::Str(lit), ..
-						}) = &nv.value
-						{
-							let path_str = lit.value();
-							validate_route_path(&path_str, lit.span())?;
-							path = Some((path_str, lit.span()));
-						}
-					}
-					_ => {
-						return Err(Error::new_spanned(
-							&meta,
-							"unexpected meta argument in route macro",
-						));
-					}
-				}
-			}
-		}
+	let options::RouteArgs { path, mut options } = syn::parse2(args)?;
+	options.parameter_attrs = params::take_param_attrs(&mut input)?;
+	if let Some((path_str, span)) = &path {
+		validate_route_path(path_str, *span)?;
 	}
 
 	// Detect extractors
@@ -1279,7 +1426,8 @@ fn route_impl(method: &str, args: TokenStream, input: ItemFn) -> Result<TokenStr
 		quote! { None }
 	};
 
-	let docs_method = endpoint_docs_method(&input.sig.inputs, &core_crate);
+	let docs_method = endpoint_docs_method(&input, &options, &core_crate);
+	let hidden_documentation_warning = emit_hidden_documentation_warning(fn_name, &options);
 
 	// Authentication metadata must be declared explicitly; parameter type names
 	// do not prove that runtime authentication is enforced.
@@ -1309,6 +1457,10 @@ fn route_impl(method: &str, args: TokenStream, input: ItemFn) -> Result<TokenStr
 
 		// Compile-time kebab-case warning marker (empty unless triggered).
 		#kebab_name_warning
+
+		// Compile-time warning marker for documentation hidden by
+		// `include_in_schema = false` (empty unless triggered).
+		#hidden_documentation_warning
 
 		// Original function (renamed, private)
 		#(#fn_attrs)*
@@ -1771,7 +1923,8 @@ mod url_resolver_tests {
 
 		assert_eq!(generated.matches("deprecated").count(), 2);
 		assert_eq!(generated.matches("must_use").count(), 2);
-		assert_eq!(generated.matches("public route").count(), 2);
+		// The original function, the wrapper, and the operation description.
+		assert_eq!(generated.matches("public route").count(), 3);
 	}
 
 	#[rstest]
@@ -1987,5 +2140,389 @@ mod url_resolver_tests {
 			"{generated}"
 		);
 		assert!(generated.contains("Some (\"role=admin\")"), "{generated}");
+	}
+}
+
+#[cfg(test)]
+mod route_option_tests {
+	use super::*;
+	use rstest::rstest;
+
+	fn parse_options(args: TokenStream) -> Result<RouteOptions> {
+		syn::parse2::<options::RouteArgs>(args).map(|args| args.options)
+	}
+
+	fn doc_attrs(lines: &[&str]) -> Vec<syn::Attribute> {
+		lines
+			.iter()
+			.map(|line| syn::parse_quote! { #[doc = #line] })
+			.collect()
+	}
+
+	#[rstest]
+	fn every_documentation_option_is_parsed() {
+		// Arrange
+		let args = quote! {
+			"/threads/",
+			summary = "List threads",
+			description = "Every thread",
+			tags = ["Threads", "Reading"],
+			deprecated,
+			operation_id = "listThreads",
+			include_in_schema = true,
+			external_docs(url = "https://docs.example.com", description = "Guide"),
+			extensions("x-idempotent" = true, "x-limits" = { "page": 50 })
+		};
+
+		// Act
+		let options = parse_options(args).expect("route options parse");
+
+		// Assert
+		assert_eq!(options.summary.as_deref(), Some("List threads"));
+		assert_eq!(options.description.as_deref(), Some("Every thread"));
+		assert_eq!(
+			options.tags,
+			Some(vec!["Threads".to_string(), "Reading".to_string()])
+		);
+		assert!(options.deprecated);
+		assert_eq!(options.operation_id.as_deref(), Some("listThreads"));
+		assert!(
+			options
+				.include_in_schema
+				.as_ref()
+				.is_some_and(|include| include.value)
+		);
+		let external_docs = options.external_docs.expect("external docs");
+		assert_eq!(external_docs.url, "https://docs.example.com");
+		assert_eq!(external_docs.description.as_deref(), Some("Guide"));
+		let extensions = options
+			.extensions
+			.iter()
+			.map(|extension| (extension.key.as_str(), extension.value.to_string()))
+			.collect::<Vec<_>>();
+		assert_eq!(
+			extensions,
+			vec![
+				("x-idempotent", "true".to_string()),
+				("x-limits", "{ \"page\" : 50 }".to_string()),
+			]
+		);
+		assert_eq!(
+			options.documentation_keys,
+			vec![
+				"summary",
+				"description",
+				"tags",
+				"deprecated",
+				"operation_id",
+				"external_docs",
+				"extensions"
+			]
+		);
+	}
+
+	#[rstest]
+	#[case::unknown(quote! { "/t", summery = "x" }, "unknown route option `summery`")]
+	#[case::duplicate(quote! { "/t", summary = "a", summary = "b" }, "duplicate route option `summary`")]
+	#[case::path_key(quote! { "/t", docs::summary = "a" }, "route option names must be plain identifiers")]
+	#[case::literal_key(quote! { "/t", "summary" = "a" }, "the route path must be the first argument")]
+	#[case::wrong_kind(quote! { "/t", tags = "Threads" }, "tags must be an array of string literals")]
+	#[case::empty_tags(quote! { "/t", tags = [] }, "tags must not be empty")]
+	#[case::missing_value(quote! { "/t", summary }, "route option `summary` requires a value")]
+	#[case::list_expected(quote! { "/t", external_docs = "x" }, "route option `external_docs` takes a list")]
+	#[case::missing_url(quote! { "/t", external_docs(description = "x") }, "external_docs requires `url")]
+	#[case::extension_prefix(quote! { "/t", extensions("idempotent" = true) }, "must start with `x-`")]
+	#[case::extension_guard(quote! { "/t", extensions("x-guard" = "a") }, "\"x-guard\" is reserved")]
+	#[case::extension_duplicate(quote! { "/t", extensions("x-a" = 1, "x-a" = 2) }, "duplicate extension key \"x-a\"")]
+	#[case::extension_value(quote! { "/t", extensions("x-a" =) }, "requires a value")]
+	fn malformed_route_options_are_rejected(#[case] args: TokenStream, #[case] expected: &str) {
+		// Act
+		let error = parse_options(args)
+			.err()
+			.expect("route options are rejected");
+
+		// Assert
+		assert!(
+			error.to_string().contains(expected),
+			"`{error}` does not contain `{expected}`"
+		);
+	}
+
+	#[rstest]
+	#[case::plain(&[" Create a thread."], Some("Create a thread."))]
+	#[case::paragraphs(
+		&[" Create a thread.", "", " The caller owns it."],
+		Some("Create a thread.\n\nThe caller owns it.")
+	)]
+	#[case::form_feed_cut(&[" Public.", " \\f", " Internal."], Some("Public."))]
+	#[case::form_feed_character(&[" Public.", "\u{000C}", " Internal."], Some("Public."))]
+	#[case::indented_code(&[" Example:", "", "     let x = 1;"], Some("Example:\n\n    let x = 1;"))]
+	#[case::unicode_whitespace(&["  Summary", "\u{3000}Details"], Some(" Summary\nDetails"))]
+	#[case::nbsp_whitespace(&[" Summary", "\u{00A0}Details"], Some("Summary\nDetails"))]
+	#[case::blank(&["", " "], None)]
+	#[case::none(&[], None)]
+	fn doc_comment_description_follows_fastapi_rules(
+		#[case] lines: &[&str],
+		#[case] expected: Option<&str>,
+	) {
+		// Arrange
+		let attrs = doc_attrs(lines);
+
+		// Act
+		let description = doc_comment_description(&attrs);
+
+		// Assert
+		assert_eq!(description.as_deref(), expected);
+	}
+
+	#[rstest]
+	fn hidden_documented_route_emits_warning_marker() {
+		// Arrange
+		let options = parse_options(quote! { "/t", include_in_schema = false, summary = "Hidden" })
+			.expect("route options parse");
+		let fn_name: syn::Ident = syn::parse_quote!(hidden_handler);
+
+		// Act
+		let marker = emit_hidden_documentation_warning(&fn_name, &options).to_string();
+
+		// Assert
+		assert!(
+			marker.contains("__hidden_documented_route_hidden_handler"),
+			"{marker}"
+		);
+		assert!(marker.contains("deprecated"), "{marker}");
+		assert!(marker.contains("`summary`"), "{marker}");
+	}
+
+	#[rstest]
+	#[case::hidden_without_documentation(quote! { "/t", include_in_schema = false })]
+	#[case::documented_and_published(quote! { "/t", include_in_schema = true, summary = "Shown" })]
+	#[case::documented_by_default(quote! { "/t", summary = "Shown" })]
+	fn warning_marker_is_empty_unless_documentation_is_hidden(#[case] args: TokenStream) {
+		// Arrange
+		let options = parse_options(args).expect("route options parse");
+		let fn_name: syn::Ident = syn::parse_quote!(handler);
+
+		// Act
+		let marker = emit_hidden_documentation_warning(&fn_name, &options);
+
+		// Assert
+		assert!(marker.is_empty(), "{marker}");
+	}
+
+	#[rstest]
+	fn generated_docs_use_const_builders() {
+		// Arrange
+		let input: ItemFn = syn::parse_quote! {
+			/// Lists threads.
+			async fn thread_list() -> String { String::new() }
+		};
+
+		// Act
+		let generated = route_impl(
+			"GET",
+			quote! { "/threads/", tags = ["Threads"], extensions("x-a" = 1) },
+			input,
+		)
+		.expect("route expands")
+		.to_string();
+
+		// Assert
+		assert!(
+			generated.contains(". with_description (\"Lists threads.\")"),
+			"{generated}"
+		);
+		assert!(
+			generated.contains(". with_tags (& [\"Threads\"])"),
+			"{generated}"
+		);
+		assert!(
+			generated.contains(". with_extensions (__reinhardt_route_extensions)"),
+			"{generated}"
+		);
+		assert!(!generated.contains("with_summary"), "{generated}");
+	}
+
+	#[rstest]
+	fn response_options_are_parsed() {
+		// Arrange
+		let args = quote! {
+			"/messages/",
+			status_code = 201,
+			response = Vec<Message>,
+			response_description = "Stored message",
+			responses(
+				(status = 404, description = "Thread not found"),
+				(status = "4XX", description = "Client error", body = Problem,
+				 content_type = "application/problem+json", example = { "title": "Bad" }),
+				(status = "default", description = "Unexpected", examples(("empty", {}), ("full", [1, 2]))),
+				(status = 201, headers(("Location", description = "URL of the message"), ("ETag"))),
+			)
+		};
+
+		// Act
+		let options = parse_options(args).expect("response options parse");
+
+		// Assert
+		assert_eq!(options.status_code, Some(201));
+		let response = options.response.as_ref().expect("response type");
+		assert_eq!(quote!(#response).to_string(), "Vec < Message >");
+		assert_eq!(
+			options.response_description.as_deref(),
+			Some("Stored message")
+		);
+		let statuses = options
+			.responses
+			.iter()
+			.map(|entry| entry.status.as_str())
+			.collect::<Vec<_>>();
+		assert_eq!(statuses, vec!["404", "4XX", "default", "201"]);
+		assert_eq!(
+			options.responses[1].content_type.as_deref(),
+			Some("application/problem+json")
+		);
+		assert_eq!(
+			options.responses[1]
+				.example
+				.as_ref()
+				.map(ToString::to_string),
+			Some("{ \"title\" : \"Bad\" }".to_string())
+		);
+		let examples = options.responses[2]
+			.examples
+			.iter()
+			.map(|(name, value)| (name.as_str(), value.to_string()))
+			.collect::<Vec<_>>();
+		assert_eq!(
+			examples,
+			vec![
+				("empty", "{ }".to_string()),
+				("full", "[1 , 2]".to_string())
+			]
+		);
+		assert_eq!(
+			options.responses[3].headers,
+			vec![
+				(
+					"Location".to_string(),
+					Some("URL of the message".to_string())
+				),
+				("ETag".to_string(), None),
+			]
+		);
+	}
+
+	#[rstest]
+	#[case::status_code_range(quote! { "/t", status_code = 600 }, "status_code must be an integer from 100 to 599")]
+	#[case::status_code_kind(quote! { "/t", status_code = "201" }, "status_code must be an integer")]
+	#[case::invalid_status(quote! { "/t", responses((status = "4xx", description = "x")) }, "status must be an integer from 100 to 599")]
+	#[case::invalid_status_code(quote! { "/t", responses((status = 700, description = "x")) }, "status must be an integer from 100 to 599")]
+	#[case::missing_status(quote! { "/t", responses((description = "x")) }, "requires `status = ...`")]
+	#[case::duplicate_status(quote! { "/t", responses((status = 404, description = "a"), (status = 404, description = "b")) }, "duplicate response status \"404\"")]
+	#[case::missing_description(quote! { "/t", responses((status = 404)) }, "requires `description = \"...\"`")]
+	#[case::merged_description(quote! { "/t", responses((status = 200, description = "OK")) }, "declare its description with `response_description`")]
+	#[case::merged_body(quote! { "/t", status_code = 201, responses((status = 201, body = Item)) }, "declare its body with `response`")]
+	#[case::unknown_entry_key(quote! { "/t", responses((status = 404, descripton = "x")) }, "unknown responses entry key `descripton`")]
+	#[case::duplicate_entry_key(quote! { "/t", responses((status = 404, description = "a", description = "b")) }, "duplicate responses entry key `description`")]
+	#[case::example_and_examples(quote! { "/t", responses((status = 404, description = "a", example = 1, examples(("b", 2)))) }, "either `example` or `examples`")]
+	#[case::duplicate_header(quote! { "/t", responses((status = 404, description = "a", headers(("X-A"), ("x-a")))) }, "duplicate header \"x-a\"")]
+	#[case::empty_headers(quote! { "/t", responses((status = 404, description = "a", headers())) }, "headers must declare at least one header")]
+	#[case::entry_not_parenthesized(quote! { "/t", responses(status = 404) }, "each responses entry is a parenthesized list")]
+	#[case::empty_responses(quote! { "/t", responses() }, "responses must declare at least one entry")]
+	#[case::response_without_type(quote! { "/t", response }, "route option `response` requires a type")]
+	fn malformed_response_options_are_rejected(#[case] args: TokenStream, #[case] expected: &str) {
+		// Act
+		let error = parse_options(args)
+			.err()
+			.expect("response options are rejected");
+
+		// Assert
+		assert!(
+			error.to_string().contains(expected),
+			"`{error}` does not contain `{expected}`"
+		);
+	}
+
+	#[rstest]
+	fn header_entry_allows_trailing_comma_without_description() {
+		// Act
+		let options = parse_options(quote! {
+			"/t",
+			responses((status = 200, headers(("ETag",))))
+		})
+		.expect("trailing comma on header entry parses");
+
+		// Assert
+		assert_eq!(options.responses[0].headers, vec![("ETag".to_string(), None)]);
+	}
+
+	#[rstest]
+	fn response_options_emit_required_schemas_and_static_arrays() {
+		// Arrange
+		let input: ItemFn = syn::parse_quote! {
+			async fn message_create() -> String { String::new() }
+		};
+
+		// Act
+		let generated = route_impl(
+			"POST",
+			quote! {
+				"/messages/",
+				status_code = 201,
+				response = Message,
+				responses((status = 429, description = "Slow down", headers(("Retry-After"))))
+			},
+			input,
+		)
+		.expect("route expands")
+		.to_string();
+
+		// Assert
+		assert!(
+			generated.contains(". with_status_code (201u16)"),
+			"{generated}"
+		);
+		assert!(
+			generated.contains("__reinhardt_endpoint_schema ! (@ required Message)"),
+			"{generated}"
+		);
+		assert!(
+			generated.contains("static __REINHARDT_RESPONSE_HEADERS_0"),
+			"{generated}"
+		);
+		assert!(
+			generated.contains(". with_responses (& __REINHARDT_RESPONSES)"),
+			"{generated}"
+		);
+	}
+
+	#[rstest]
+	#[case::protected(quote! { "/t", auth = "protected", security = ["bearer_auth", "api_key"] })]
+	#[case::optional(quote! { "/t", auth = "optional", security = ["bearer_auth"] })]
+	fn security_is_accepted_with_required_or_optional_auth(#[case] args: TokenStream) {
+		// Act
+		let options = parse_options(args).expect("security option parses");
+
+		// Assert
+		assert!(options.security.is_some_and(|(names, _)| !names.is_empty()));
+	}
+
+	#[rstest]
+	#[case::public(quote! { "/t", auth = "public", security = ["a"] }, "security cannot be declared with auth = \"public\"")]
+	#[case::none(quote! { "/t", auth = "none", security = ["a"] }, "security requires auth = \"protected\" or auth = \"optional\"")]
+	#[case::absent(quote! { "/t", security = ["a"] }, "security requires auth = \"protected\" or auth = \"optional\"")]
+	#[case::empty(quote! { "/t", auth = "protected", security = [] }, "security must name at least one scheme")]
+	#[case::duplicate(quote! { "/t", auth = "protected", security = ["a", "a"] }, "duplicate entry \"a\" in security")]
+	fn security_rules_follow_auth(#[case] args: TokenStream, #[case] expected: &str) {
+		// Act
+		let error = parse_options(args)
+			.err()
+			.expect("security option is rejected");
+
+		// Assert
+		assert!(
+			error.to_string().contains(expected),
+			"`{error}` does not contain `{expected}`"
+		);
 	}
 }

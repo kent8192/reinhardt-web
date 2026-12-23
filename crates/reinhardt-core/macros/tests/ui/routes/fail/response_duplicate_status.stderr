@@ -1,0 +1,5 @@
+error: duplicate response status "404" in responses
+ --> tests/ui/routes/fail/response_duplicate_status.rs:5:71
+  |
+5 | #[get("/test", responses((status = 404, description = "A"), (status = 404, description = "B")))]
+  |                                                                       ^^^

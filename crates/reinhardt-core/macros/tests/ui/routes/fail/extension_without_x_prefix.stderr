@@ -1,0 +1,5 @@
+error: extension key "idempotent" must start with `x-`
+ --> tests/ui/routes/fail/extension_without_x_prefix.rs:5:27
+  |
+5 | #[get("/test", extensions("idempotent" = true))]
+  |                           ^^^^^^^^^^^^

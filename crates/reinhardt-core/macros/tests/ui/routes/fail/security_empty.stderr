@@ -1,0 +1,5 @@
+error: security must name at least one scheme; use auth = "public" to document an operation without authentication
+ --> tests/ui/routes/fail/security_empty.rs:5:47
+  |
+5 | #[get("/test", auth = "protected", security = [])]
+  |                                               ^^

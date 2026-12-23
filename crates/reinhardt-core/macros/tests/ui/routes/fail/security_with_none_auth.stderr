@@ -1,0 +1,5 @@
+error: security requires auth = "protected" or auth = "optional"
+ --> tests/ui/routes/fail/security_with_none_auth.rs:5:42
+  |
+5 | #[get("/test", auth = "none", security = ["bearer_auth"])]
+  |                                          ^^^^^^^^^^^^^^^

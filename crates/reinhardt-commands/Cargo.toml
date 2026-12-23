@@ -119,6 +119,7 @@ windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_
 
 [dev-dependencies]
 reinhardt-macros = { workspace = true }
+reinhardt-core = { workspace = true }
 reinhardt-test = { path = "../reinhardt-test", default-features = false }
 insta = { workspace = true }
 tokio = { workspace = true, features = ["test-util", "macros", "rt-multi-thread"] }
