@@ -1,0 +1,5 @@
+error: route option names must be plain identifiers
+ --> tests/ui/routes/fail/non_identifier_route_option.rs:5:16
+  |
+5 | #[get("/test", docs::summary = "List")]
+  |                ^^^^

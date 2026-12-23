@@ -5,6 +5,8 @@
 
 use super::ServerRouter;
 use super::types::{FunctionRoute, RouteContractMetadata, ViewRoute};
+#[cfg(feature = "viewsets")]
+use super::viewset_routes::MountedViewSet;
 use crate::routers::Route;
 use hyper::Method;
 use reinhardt_core::endpoint::EndpointInfo;
@@ -23,6 +25,7 @@ fn typed_contract_metadata(path: &str) -> RouteContractMetadata {
 		function_name: None,
 		authentication: reinhardt_core::endpoint::AuthProtection::None,
 		guard: None,
+		docs: None,
 	}
 }
 
@@ -43,6 +46,7 @@ fn endpoint_contract_metadata<E: EndpointInfo>() -> RouteContractMetadata {
 		function_name,
 		authentication: E::auth_protection(),
 		guard: E::guard_description().map(str::to_string),
+		docs: Some(E::docs()),
 	}
 }
 
@@ -96,40 +100,28 @@ impl ServerRouter {
 	#[cfg(feature = "viewsets")]
 	pub fn viewset<V: ViewSet + 'static>(mut self, prefix: &str, viewset: V) -> Self {
 		self.invalidate_compiled_routes();
-		self.viewsets.insert(prefix.to_string(), Arc::new(viewset));
+		self.viewsets
+			.insert(prefix.to_string(), MountedViewSet::new(Arc::new(viewset)));
 		self
 	}
 
-	/// Same as [`Self::viewset`] at runtime, but carries a `PhantomData<M>`
-	/// marker that the route resolver machinery recovers at expansion time
-	/// to discover `#[action]`-decorated methods on the impl block `M`.
+	/// Register a ViewSet together with the custom actions of the marker `M`.
 	///
-	/// `M` is purely a name-bearing token. Users write
-	/// `PhantomData::<MyViewSetImpl>` as the third argument. The bound is
-	/// `M: 'static` so the marker's `std::any::type_name` is reachable for
-	/// the marker→runtime bridge below.
+	/// `M` is the type of a `#[viewset(basename = "...")] impl M { ... }`
+	/// block, passed as `PhantomData::<M>`; it only names the block's
+	/// `#[action]` functions. The router serves them through this ViewSet's
+	/// middleware and permissions, next to the built-in actions. The actions
+	/// belong to this mount only: another mount of the same ViewSet type does
+	/// not serve them.
 	///
-	/// Phase 5.1 of Issue #4507: in addition to delegating to [`Self::viewset`],
-	/// this method calls [`reinhardt_views::viewsets::bridge_marker_actions_to_viewset`]
-	/// to copy every action submitted under `type_name::<M>()` into the
-	/// runtime-keyed `register_action(type_name::<V>(), ...)` slot, so the
-	/// dispatcher's [`ViewSet::get_extra_actions`] lookup finds them under
-	/// the concrete ViewSet's type name (not the marker's).
-	///
-	/// The marker-keyed submissions themselves are produced by a
-	/// `#[ctor::ctor]` startup function emitted by `#[viewset(basename =
-	/// "...")] impl M { #[action(...)] fn ... }` (the `ctor` path is the
-	/// production registration mechanism today; the helper additionally
-	/// drains an `inventory` collection for forward-compatibility once
-	/// `const_type_name` stabilizes and `inventory::submit!` becomes usable
-	/// for marker-keyed registrations). Because `#[ctor]` runs at process
-	/// startup on non-wasm targets, the marker bridge is a no-op on wasm
-	/// (gated by `#[cfg(not(target_family = "wasm"))]` at the emitter site).
+	/// The route resolver machinery also reads the marker at expansion time to
+	/// generate typed URL accessors for the actions. The actions are registered
+	/// by a `#[ctor::ctor]` startup function on non-WASM targets.
 	///
 	/// Refs Issue #4507.
 	#[cfg(feature = "viewsets")]
 	pub fn viewset_with_actions<V, M>(
-		self,
+		mut self,
 		prefix: &str,
 		viewset: V,
 		_marker: std::marker::PhantomData<M>,
@@ -138,11 +130,11 @@ impl ServerRouter {
 		V: reinhardt_views::viewsets::ViewSet + 'static,
 		M: 'static,
 	{
-		reinhardt_views::viewsets::bridge_marker_actions_to_viewset(
-			std::any::type_name::<M>(),
-			std::any::type_name::<V>(),
-		);
-		self.viewset(prefix, viewset)
+		self.invalidate_compiled_routes();
+		let mounted =
+			MountedViewSet::new(Arc::new(viewset)).with_marker_actions(std::any::type_name::<M>());
+		self.viewsets.insert(prefix.to_string(), mounted);
+		self
 	}
 
 	/// Register an endpoint using EndpointInfo trait
@@ -437,6 +429,7 @@ impl ServerRouter {
 			function_name: None,
 			authentication: reinhardt_core::endpoint::AuthProtection::None,
 			guard: None,
+			docs: None,
 		};
 		self.functions.push(FunctionRoute {
 			path: path.to_owned(),

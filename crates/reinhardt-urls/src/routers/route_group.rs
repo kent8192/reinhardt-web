@@ -182,37 +182,24 @@ impl RouteGroup {
 		self
 	}
 
-	/// Same as [`Self::viewset`] at runtime, but carries a `PhantomData<M>`
-	/// marker that the route resolver machinery recovers at expansion time
-	/// to discover `#[action]`-decorated methods on the impl block `M`.
+	/// Register a ViewSet together with the custom actions of the marker `M`.
 	///
-	/// `M` is purely a name-bearing token. Users write
-	/// `PhantomData::<MyViewSetImpl>` as the third argument. The bound is
-	/// `M: 'static` so the marker's `std::any::type_name` is reachable for
-	/// the marker→runtime bridge below.
-	///
-	/// Phase 5.1 of Issue #4507: copies every action submitted under
-	/// `type_name::<M>()` (via the impl-form `#[viewset]` macro's runtime
-	/// registration) into the runtime-keyed `register_action(type_name::<V>(), ...)`
-	/// slot so `ViewSet::get_extra_actions` finds them at dispatch time.
+	/// See [`ServerRouter::viewset_with_actions`](crate::routers::ServerRouter::viewset_with_actions).
 	///
 	/// Refs Issue #4507.
 	#[cfg(feature = "viewsets")]
 	pub fn viewset_with_actions<V, M>(
-		self,
+		mut self,
 		prefix: &str,
 		viewset: V,
-		_marker: std::marker::PhantomData<M>,
+		marker: std::marker::PhantomData<M>,
 	) -> Self
 	where
 		V: reinhardt_views::viewsets::ViewSet + 'static,
 		M: 'static,
 	{
-		reinhardt_views::viewsets::bridge_marker_actions_to_viewset(
-			std::any::type_name::<M>(),
-			std::any::type_name::<V>(),
-		);
-		self.viewset(prefix, viewset)
+		self.router = self.router.viewset_with_actions(prefix, viewset, marker);
+		self
 	}
 
 	/// Add a class-based view

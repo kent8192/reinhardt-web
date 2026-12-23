@@ -398,6 +398,16 @@ impl EnteredRequest {
 		&self.trusted_upstreams
 	}
 
+	/// The matched route template recorded via [`Request::record_route`](crate::Request::record_route),
+	/// or `None` when no route matched the request.
+	pub fn matched_route(&self) -> Option<String> {
+		self.route
+			.lock()
+			.unwrap_or_else(|e| e.into_inner())
+			.as_deref()
+			.map(str::to_owned)
+	}
+
 	/// Attach the entry step's results to a request.
 	pub fn attach(&self, request: &crate::Request) {
 		request.extensions.insert(self.request_id.clone());

@@ -1,0 +1,5 @@
+error: extension key "x-guard" is reserved; declare it with `guard = "..."`
+ --> tests/ui/routes/fail/extension_x_guard.rs:5:27
+  |
+5 | #[get("/test", extensions("x-guard" = "admin"))]
+  |                           ^^^^^^^^^

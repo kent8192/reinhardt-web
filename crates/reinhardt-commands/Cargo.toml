@@ -120,6 +120,7 @@ windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_
 
 [dev-dependencies]
 reinhardt-macros = { workspace = true }
+reinhardt-core = { workspace = true }
 reinhardt-test = { path = "../reinhardt-test", default-features = false }
 insta = { workspace = true }
 tokio = { workspace = true, features = ["test-util", "macros", "rt-multi-thread"] }
@@ -136,7 +137,7 @@ migrations = ["reinhardt-db"]
 routers = ["dep:reinhardt-urls", "dep:reinhardt-http"]
 contract = ["migrations", "routers", "dep:reinhardt-core"]
 di = ["dep:reinhardt-di"]
-openapi = ["dep:reinhardt-rest", "dep:reinhardt-http"]
+openapi = ["routers", "dep:reinhardt-rest", "dep:reinhardt-http"]
 introspect = ["routers", "dep:serde_yaml"]
 openapi-router = ["dep:reinhardt-openapi", "openapi"]
 server = ["dep:reinhardt-server", "dep:tracing-subscriber", "dep:reinhardt-middleware", "dep:reinhardt-core", "routers", "di", "dep:reinhardt-admin", "dep:reqwest"]

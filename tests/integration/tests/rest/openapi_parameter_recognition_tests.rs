@@ -13,7 +13,6 @@
 //! 5. Swagger UI / Redoc UI HTML Verification
 //! 6. End-to-End Integration Verification
 
-use reinhardt_core::endpoint::{AuthProtection, EndpointMetadata};
 use reinhardt_macros::model;
 use reinhardt_openapi_macros::Schema as DeriveSchema;
 use reinhardt_rest::openapi::param_metadata::{
@@ -419,37 +418,6 @@ fn test_viewset_delete_operation_has_no_request_body(
 		delete_op.request_body.is_none(),
 		"DELETE operation should not have request body"
 	);
-}
-
-/// 2.6 EndpointInspector creates form-urlencoded request body for POST
-///
-/// Verifies through the EndpointMetadata struct that form content type is supported.
-/// Since create_request_body is private, we verify via EndpointMetadata field structure.
-#[rstest]
-fn test_endpoint_metadata_supports_form_content_type() {
-	// Arrange
-	let metadata = EndpointMetadata {
-		path: "/api/login",
-		method: "POST",
-		name: Some("login"),
-		function_name: "login",
-		module_path: "auth::views",
-		request_body_type: Some("LoginForm"),
-		request_content_type: Some("application/x-www-form-urlencoded"),
-		responses: &[],
-		headers: &[],
-		security: &[],
-		auth_protection: AuthProtection::None,
-		guard_description: None,
-	};
-
-	// Act & Assert
-	assert_eq!(metadata.method, "POST");
-	assert_eq!(
-		metadata.request_content_type,
-		Some("application/x-www-form-urlencoded")
-	);
-	assert_eq!(metadata.request_body_type, Some("LoginForm"));
 }
 
 /// 2.7 SchemaGenerator registry holds schemas for request body resolution
@@ -1582,21 +1550,6 @@ fn test_redoc_ui_html_endpoint_simulation() {
 		html.contains("redoc"),
 		"Response should contain redoc element"
 	);
-}
-
-/// 6.6 generate_openapi_schema produces complete schema from global registry
-#[rstest]
-fn test_generate_openapi_schema_function() {
-	// Arrange & Act
-	let schema = reinhardt_rest::openapi::generate_openapi_schema();
-
-	// Assert
-	let json = schema.to_json();
-	assert!(json.is_ok(), "Schema should serialize to JSON");
-	let json_str = json.unwrap();
-	let parsed: serde_json::Value = serde_json::from_str(&json_str).expect("Should be valid JSON");
-	assert!(parsed["openapi"].is_string(), "Should have openapi version");
-	assert!(parsed["info"].is_object(), "Should have info");
 }
 
 /// 6.7 Structural validation: root keys, path format, operation structure

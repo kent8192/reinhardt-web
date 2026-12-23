@@ -1,0 +1,5 @@
+error: #[param] cannot describe `Header<T>`: its wire name is not part of the handler signature, so it is not documented; use `HeaderNamed<N, T>` instead
+ --> tests/ui/routes/fail/param_on_header.rs:6:18
+  |
+6 | async fn handler(#[param(description = "Id")] id: Header<String>) -> String {
+  |                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^

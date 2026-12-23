@@ -96,7 +96,62 @@ impl ServerRouter {
 			reverser: UrlReverser::new(),
 			compiled_routes: OnceLock::new(),
 			exception_handler: None,
+			openapi_document: None,
+			openapi_defaults: None,
 		}
+	}
+
+	/// Declares the configuration of the generated OpenAPI document.
+	///
+	/// Declare it on the root router: the document generators read it from
+	/// the router they document. A router mounted below the root that
+	/// declares one makes [`ServerRouter::documented_topology`] fail.
+	///
+	/// # Examples
+	///
+	/// ```
+	/// use reinhardt_core::openapi_document::OpenApiDocument;
+	/// use reinhardt_urls::routers::ServerRouter;
+	///
+	/// let router = ServerRouter::new().openapi_document(OpenApiDocument::new().require_schemas());
+	///
+	/// let topology = router.documented_topology().unwrap();
+	/// assert!(topology.document.requires_schemas());
+	/// ```
+	pub fn openapi_document(
+		mut self,
+		document: reinhardt_core::openapi_document::OpenApiDocument,
+	) -> Self {
+		self.openapi_document = Some(document);
+		self
+	}
+
+	/// Declares documentation for every documented operation mounted beneath
+	/// this router, including operations of nested routers.
+	///
+	/// See [`OperationDefaults`](reinhardt_core::openapi_document::OperationDefaults)
+	/// for how the defaults of nested routers and the operation's own route
+	/// options merge. Declaring defaults twice replaces the earlier ones.
+	///
+	/// # Examples
+	///
+	/// ```
+	/// use reinhardt_core::openapi_document::OperationDefaults;
+	/// use reinhardt_urls::routers::ServerRouter;
+	///
+	/// let threads = ServerRouter::new().openapi_defaults(
+	///     OperationDefaults::new()
+	///         .tags(["Threads"])
+	///         .response(404, "Thread not found"),
+	/// );
+	/// let router = ServerRouter::new().mount("/threads/", threads);
+	/// ```
+	pub fn openapi_defaults(
+		mut self,
+		defaults: reinhardt_core::openapi_document::OperationDefaults,
+	) -> Self {
+		self.openapi_defaults = Some(Arc::new(defaults));
+		self
 	}
 
 	/// Installs an exception handler for every failure this router produces.

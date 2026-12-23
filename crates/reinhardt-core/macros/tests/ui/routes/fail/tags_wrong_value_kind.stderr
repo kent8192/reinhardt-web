@@ -1,0 +1,5 @@
+error: tags must be an array of string literals, such as tags = ["Threads"]
+ --> tests/ui/routes/fail/tags_wrong_value_kind.rs:5:23
+  |
+5 | #[get("/test", tags = "Threads")]
+  |                       ^^^^^^^^^

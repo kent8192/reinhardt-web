@@ -148,7 +148,6 @@
 
 pub mod auto_schema;
 pub mod endpoint_inspector;
-pub mod endpoints;
 pub mod enum_schema;
 pub mod generator;
 // Allow module_inception: Re-exporting openapi submodule from openapi.rs
@@ -165,7 +164,6 @@ use thiserror::Error;
 
 pub use auto_schema::{SchemaObject, ToSchema};
 pub use endpoint_inspector::EndpointInspector;
-pub use endpoints::generate_openapi_schema;
 pub use enum_schema::{EnumSchemaBuilder, EnumTagging};
 pub use generator::SchemaGenerator;
 pub use openapi::{
@@ -189,6 +187,7 @@ pub use utoipa;
 
 /// Errors that can occur during OpenAPI schema operations.
 #[derive(Debug, Error)]
+#[non_exhaustive]
 pub enum SchemaError {
 	/// The schema definition is invalid.
 	#[error("Invalid schema: {0}")]
@@ -205,6 +204,51 @@ pub enum SchemaError {
 	/// A JSON parsing or generation error.
 	#[error("JSON error: {0}")]
 	JsonError(#[from] serde_json::Error),
+
+	/// Two documented operations resolve to the same `operationId`.
+	#[error("operationId `{operation_id}` is used by both {first} and {second}")]
+	DuplicateOperationId {
+		/// The shared `operationId`.
+		operation_id: String,
+		/// The first route that uses it, as `METHOD path (handler)`.
+		first: String,
+		/// The second route that uses it, as `METHOD path (handler)`.
+		second: String,
+	},
+
+	/// The document requires schemas, but request body or parameter types
+	/// have none.
+	///
+	/// Each entry names the route and the type without a `ToSchema`
+	/// implementation.
+	#[error("request body or parameter types do not implement ToSchema: {}", .0.join("; "))]
+	MissingSchemas(Vec<String>),
+
+	/// The mounted route topology cannot be documented.
+	#[error("route topology cannot be documented: {0}")]
+	RouteTopology(String),
+
+	/// An operation names a security scheme that the document does not
+	/// declare.
+	#[error(
+		"{route} names security scheme `{scheme}`, which is not declared; declare it with OpenApiDocument::security_scheme"
+	)]
+	UndeclaredSecurityScheme {
+		/// The undeclared scheme name.
+		scheme: String,
+		/// The route that names it.
+		route: String,
+	},
+
+	/// Operation defaults declared on a router are invalid.
+	#[error("operation defaults of the router mounting {route} are invalid: {reason}")]
+	InvalidOperationDefaults {
+		/// The first documented route beneath the router, as
+		/// `METHOD path (handler)`.
+		route: String,
+		/// What is invalid.
+		reason: String,
+	},
 }
 
 /// Result type for OpenAPI schema operations.

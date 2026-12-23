@@ -99,6 +99,7 @@ impl Route {
 				function_name: None,
 				authentication: reinhardt_core::endpoint::AuthProtection::None,
 				guard: None,
+				docs: None,
 			}),
 			path,
 			handler: Arc::new(handler),
@@ -128,6 +129,7 @@ impl Route {
 				function_name: None,
 				authentication: reinhardt_core::endpoint::AuthProtection::None,
 				guard: None,
+				docs: None,
 			},
 		)
 	}
@@ -168,6 +170,7 @@ impl Route {
 				function_name: None,
 				authentication: reinhardt_core::endpoint::AuthProtection::None,
 				guard: None,
+				docs: None,
 			})
 	}
 

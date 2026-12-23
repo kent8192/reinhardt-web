@@ -43,7 +43,9 @@ non-leaf override does not silently change the requirement or secret metadata
 of its children. Route `handler` values are stable registration identifiers
 (for example, `route:/health`, `view:/health`, or
 `viewset:articles::list`), and settings `rust_type` values preserve the source
-type expression rather than compiler-generated type-name formatting.
+type expression rather than compiler-generated type-name formatting. A custom
+ViewSet action is identified by its own name, as in
+`viewset:articles::publish`.
 
 ## Database state
 

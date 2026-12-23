@@ -1,0 +1,5 @@
+error: duplicate route option `summary`
+ --> tests/ui/routes/fail/duplicate_route_option.rs:5:31
+  |
+5 | #[get("/test", summary = "A", summary = "B")]
+  |                               ^^^^^^^

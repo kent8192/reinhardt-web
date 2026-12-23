@@ -118,6 +118,10 @@ pub use reinhardt_core::parsers::{
 	Parser,
 };
 
+// Request-body schema probe expanded by the HTTP method macros
+#[doc(hidden)]
+pub mod endpoint_schema;
+
 // OpenAPI module - integrated from former reinhardt-openapi subcrate
 #[cfg(feature = "openapi")]
 pub mod openapi;

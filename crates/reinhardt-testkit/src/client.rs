@@ -135,6 +135,58 @@ pub type ClientResult<T> = Result<T, ClientError>;
 /// Type alias for request handler function
 pub type RequestHandler = Arc<dyn Fn(Request<Full<Bytes>>) -> Response<Full<Bytes>> + Send + Sync>;
 
+#[cfg(feature = "openapi")]
+std::thread_local! {
+	static ACTIVE_REDIRECT_FLAG: std::cell::RefCell<Option<Arc<std::sync::atomic::AtomicBool>>> =
+		const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(feature = "openapi")]
+struct ActiveRedirectScope {
+	previous: Option<Arc<std::sync::atomic::AtomicBool>>,
+}
+
+#[cfg(feature = "openapi")]
+impl ActiveRedirectScope {
+	fn enter(flag: &Arc<std::sync::atomic::AtomicBool>) -> Self {
+		let previous =
+			ACTIVE_REDIRECT_FLAG.with(|slot| slot.borrow_mut().replace(Arc::clone(flag)));
+		Self { previous }
+	}
+}
+
+#[cfg(feature = "openapi")]
+impl Drop for ActiveRedirectScope {
+	fn drop(&mut self) {
+		let previous = self.previous.take();
+		ACTIVE_REDIRECT_FLAG.with(|slot| {
+			*slot.borrow_mut() = previous;
+		});
+	}
+}
+
+/// Polls a single reqwest `send()` future with its own per-request redirect flag
+/// installed for the duration of each `poll` call so concurrent requests on the
+/// same `APIClient` never observe each other's redirects.
+#[cfg(feature = "openapi")]
+struct TrackRedirects<F> {
+	future: std::pin::Pin<Box<F>>,
+	redirected: Arc<std::sync::atomic::AtomicBool>,
+}
+
+#[cfg(feature = "openapi")]
+impl<F: std::future::Future> std::future::Future for TrackRedirects<F> {
+	type Output = F::Output;
+
+	fn poll(
+		mut self: std::pin::Pin<&mut Self>,
+		cx: &mut std::task::Context<'_>,
+	) -> std::task::Poll<Self::Output> {
+		let _scope = ActiveRedirectScope::enter(&self.redirected);
+		self.future.as_mut().poll(cx)
+	}
+}
+
 // Keep transport construction in one place so forks inherit future transport settings.
 #[derive(Clone)]
 struct TransportConfig {
@@ -155,11 +207,27 @@ impl TransportConfig {
 			HttpVersion::Http2PriorKnowledge => builder.http2_prior_knowledge(),
 			HttpVersion::Auto => builder,
 		};
+		let redirect_policy = match self.redirect_policy {
+			RedirectPolicy::Follow { limit } => {
+				#[cfg(feature = "openapi")]
+				{
+					let inner = reqwest::redirect::Policy::limited(limit);
+					reqwest::redirect::Policy::custom(move |attempt| {
+						ACTIVE_REDIRECT_FLAG.with(|slot| {
+							if let Some(flag) = slot.borrow().as_ref() {
+								flag.store(true, std::sync::atomic::Ordering::Relaxed);
+							}
+						});
+						inner.redirect(attempt)
+					})
+				}
+				#[cfg(not(feature = "openapi"))]
+				reqwest::redirect::Policy::limited(limit)
+			}
+			RedirectPolicy::Never => reqwest::redirect::Policy::none(),
+		};
 		builder
-			.redirect(match self.redirect_policy {
-				RedirectPolicy::Follow { limit } => reqwest::redirect::Policy::limited(limit),
-				RedirectPolicy::Never => reqwest::redirect::Policy::none(),
-			})
+			.redirect(redirect_policy)
 			.cookie_store(self.cookie_store)
 			.build()
 			.expect("Failed to build reqwest client")
@@ -975,6 +1043,13 @@ impl APIClient {
 
 	/// Dispatch a fully assembled request through the configured handler or transport.
 	async fn dispatch(&self, request: Request<Full<Bytes>>) -> ClientResult<TestResponse> {
+		#[cfg(feature = "openapi")]
+		let mut recorded_request = crate::response::RecordedRequest::Exact {
+			method: request.method().clone(),
+			path: request.uri().to_string(),
+			matched_template: None,
+		};
+
 		// Execute request
 		let response = if let Some(async_handler) = &self.async_handler {
 			// In-process dispatch via framework Handler trait
@@ -1018,6 +1093,14 @@ impl APIClient {
 				.unwrap_or_else(HttpResponse::from);
 			entered.finish_response(fw_response.status, &mut fw_response.headers);
 			access_log.set_status(fw_response.status);
+
+			#[cfg(feature = "openapi")]
+			if let crate::response::RecordedRequest::Exact {
+				matched_template, ..
+			} = &mut recorded_request
+			{
+				*matched_template = entered.matched_route();
+			}
 
 			let mut builder = http::Response::builder().status(fw_response.status);
 			for (key, value) in fw_response.headers.iter() {
@@ -1102,7 +1185,43 @@ impl APIClient {
 			}
 
 			// Execute reqwest request
+			#[cfg(feature = "openapi")]
+			let redirected = Arc::new(std::sync::atomic::AtomicBool::new(false));
+			#[cfg(feature = "openapi")]
+			let reqwest_response = TrackRedirects {
+				future: Box::pin(reqwest_request.send()),
+				redirected: Arc::clone(&redirected),
+			}
+			.await?;
+			#[cfg(not(feature = "openapi"))]
 			let reqwest_response = reqwest_request.send().await?;
+
+			#[cfg(feature = "openapi")]
+			{
+				let followed_redirect = redirected.load(std::sync::atomic::Ordering::Relaxed);
+				let final_url = reqwest_response.url().to_string();
+				recorded_request = match self.transport.redirect_policy {
+					RedirectPolicy::Never => crate::response::RecordedRequest::Exact {
+						method: parts.method.clone(),
+						path: final_url,
+						matched_template: None,
+					},
+					RedirectPolicy::Follow { .. } => {
+						if parts.method == Method::GET
+							|| parts.method == Method::HEAD
+							|| !followed_redirect
+						{
+							crate::response::RecordedRequest::Exact {
+								method: parts.method.clone(),
+								path: final_url,
+								matched_template: None,
+							}
+						} else {
+							crate::response::RecordedRequest::RedirectedNonIdempotent
+						}
+					}
+				};
+			}
 
 			// Convert reqwest response to http::Response
 			let status = reqwest_response.status();
@@ -1126,12 +1245,15 @@ impl APIClient {
 			.map(|collected| collected.to_bytes())
 			.unwrap_or_else(|_| Bytes::new());
 
-		Ok(TestResponse::with_body_and_version(
+		let response = TestResponse::with_body_and_version(
 			parts.status,
 			parts.headers,
 			body_data,
 			parts.version,
-		))
+		);
+		#[cfg(feature = "openapi")]
+		let response = response.with_recorded_request(recorded_request);
+		Ok(response)
 	}
 
 	/// Serialize data based on format

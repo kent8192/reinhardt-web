@@ -77,7 +77,7 @@ use crate::routers::client_router::ClientRouter;
 #[cfg(native)]
 use crate::routers::native_routes::NativeHttpRoutes;
 #[cfg(native)]
-use crate::routers::server_router::{ServerRouter, get_router};
+use crate::routers::server_router::{DocumentedTopology, ServerRouter, get_router};
 #[cfg(native)]
 use reinhardt_core::endpoint::ResolvedEndpoint;
 #[cfg(native)]
@@ -103,6 +103,14 @@ pub enum RouteTopologyError {
 	/// A synchronous route pattern cannot be compiled for startup.
 	#[error("route topology compilation failed")]
 	Compilation,
+	/// A router mounted below the root declares an OpenAPI document.
+	#[error(
+		"the router mounted at `{prefix}` declares an OpenAPI document; declare it on the root router"
+	)]
+	NestedOpenApiDocument {
+		/// Mounted prefix of the router that declares the document.
+		prefix: String,
+	},
 }
 
 /// Error type returned by asynchronous route factories.
@@ -433,15 +441,60 @@ pub fn collect_resolved_endpoints_for_export() -> Result<Vec<ResolvedEndpoint>, 
 pub fn collect_resolved_endpoints_from_registration(
 	registration: &UrlPatternsRegistration,
 ) -> Result<Vec<ResolvedEndpoint>, RouteTopologyError> {
+	inspect_registration_router(registration, |router| {
+		collect_resolved_endpoints_from_router(router, false)
+	})
+}
+
+/// Collect the documented operations and the document configuration of the
+/// registered routes.
+///
+/// The router is materialized exactly as in [`collect_resolved_endpoints`]:
+/// the globally installed router when one exists, otherwise the single
+/// synchronous route registration. The `generateopenapi` command documents an
+/// application through this function. See
+/// [`ServerRouter::documented_topology`] for which routes are documented.
+///
+/// # Errors
+///
+/// - [`RouteTopologyError::DynamicFactory`] when the registration is an
+///   asynchronous factory, which may perform arbitrary startup work.
+/// - [`RouteTopologyError::MultipleRegistrations`] when more than one route
+///   registration is linked.
+/// - [`RouteTopologyError::NestedOpenApiDocument`] when a router mounted
+///   below the root declares an OpenAPI document.
+#[cfg(native)]
+pub fn collect_documented_topology() -> Result<DocumentedTopology, RouteTopologyError> {
+	if let Some(router) = get_router() {
+		return router.documented_topology();
+	}
+	let registrations: Vec<_> = inventory::iter::<UrlPatternsRegistration>().collect();
+	match registrations.as_slice() {
+		[] => ServerRouter::new().documented_topology(),
+		[registration] => {
+			inspect_registration_router(registration, ServerRouter::documented_topology)
+		}
+		_ => Err(RouteTopologyError::MultipleRegistrations),
+	}
+}
+
+/// Materializes a synchronous registration and inspects its server router.
+///
+/// Asynchronous factories are rejected without being called.
+#[cfg(native)]
+fn inspect_registration_router<T>(
+	registration: &UrlPatternsRegistration,
+	inspect: impl FnOnce(&ServerRouter) -> Result<T, RouteTopologyError>,
+) -> Result<T, RouteTopologyError> {
 	match &registration.factory {
-		RouterFactory::Sync(factory) => collect_resolved_endpoints_from_router(&factory(), false),
+		RouterFactory::Sync(factory) => inspect(&factory()),
 		RouterFactory::NativeSync(factory) => {
 			let routes = factory();
 			let router = match &routes.server {
 				NativeHttpRoutes::Owned(router) => router.as_ref(),
 				NativeHttpRoutes::LegacyShared(router) => router.as_ref(),
 			};
-			collect_resolved_endpoints_from_router(router, false)
+			inspect(router)
 		}
 		RouterFactory::Async(_) | RouterFactory::NativeAsync(_) => {
 			Err(RouteTopologyError::DynamicFactory)
@@ -468,30 +521,8 @@ fn collect_resolved_endpoints_from_router(
 			}
 		})?
 		.into_iter()
-		.map(|contract| {
-			let handler = contract.metadata.handler.clone();
-			let module_path = contract
-				.metadata
-				.module_path
-				.clone()
-				.unwrap_or_else(|| "<route>".to_string());
-			let function_name = contract
-				.metadata
-				.function_name
-				.clone()
-				.unwrap_or_else(|| handler.clone());
-			Ok(ResolvedEndpoint {
-				handler_identity: handler,
-				method: contract.method.to_string(),
-				resolved_path: contract.path,
-				name: contract.name,
-				auth_protection: contract.metadata.authentication,
-				guard_description: contract.metadata.guard,
-				module_path,
-				function_name,
-			})
-		})
-		.collect::<Result<Vec<_>, _>>()?;
+		.map(|contract| contract.into_resolved_endpoint())
+		.collect::<Vec<_>>();
 	sort_resolved_endpoints(&mut endpoints);
 	Ok(endpoints)
 }
@@ -670,6 +701,49 @@ mod native_tests {
 			Ok(native) => native,
 			Err(error) => panic!("test aggregate must accept its materialization context: {error}"),
 		}
+	}
+
+	fn documented_native_factory() -> NativeRoutes {
+		UnifiedRouter::new()
+			.endpoint(|| FinalizedEndpoint)
+			.openapi_document(
+				reinhardt_core::openapi_document::OpenApiDocument::new().require_schemas(),
+			)
+			.__into_native_routes()
+	}
+
+	#[rstest::rstest]
+	fn registration_topology_keeps_root_document_and_operations() {
+		// Arrange
+		let registration = UrlPatternsRegistration::__macro_new_native(documented_native_factory);
+
+		// Act
+		let topology =
+			inspect_registration_router(&registration, ServerRouter::documented_topology).unwrap();
+
+		// Assert
+		assert!(topology.document.requires_schemas());
+		assert_eq!(
+			topology
+				.operations
+				.iter()
+				.map(|operation| operation.endpoint.resolved_path.as_str())
+				.collect::<Vec<_>>(),
+			vec!["/finalized/"]
+		);
+	}
+
+	#[rstest::rstest]
+	fn registration_topology_rejects_async_factory() {
+		// Arrange
+		let registration = UrlPatternsRegistration::__macro_new_native_async(native_async_factory);
+
+		// Act
+		let error =
+			inspect_registration_router(&registration, ServerRouter::documented_topology).err();
+
+		// Assert
+		assert_eq!(error, Some(RouteTopologyError::DynamicFactory));
 	}
 
 	fn native_legacy_adapter_async_factory() -> Pin<

@@ -104,4 +104,4 @@ pub use reinhardt_rest::browsable_api;
 pub use reinhardt_rest::openapi::*;
 
 #[cfg(feature = "openapi-router")]
-pub use reinhardt_openapi::OpenApiRouter;
+pub use reinhardt_openapi::{DocumentedRouter, OpenApiRouter};

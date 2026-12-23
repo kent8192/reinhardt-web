@@ -418,6 +418,51 @@ impl UnifiedRouter {
 		self
 	}
 
+	/// Declares the configuration of the generated OpenAPI document.
+	///
+	/// Parity: P1. Native builds store the configuration on the server
+	/// router; the WASM counterpart drops it.
+	///
+	/// Declare it on the root router. See [`ServerRouter::openapi_document`].
+	pub fn openapi_document(
+		mut self,
+		document: reinhardt_core::openapi_document::OpenApiDocument,
+	) -> Self {
+		self.server = self.server.openapi_document(document);
+		self
+	}
+
+	/// Declares documentation for every documented operation mounted beneath
+	/// this router.
+	///
+	/// Parity: P1. Native builds store the defaults on the server router;
+	/// the WASM counterpart drops them. See [`ServerRouter::openapi_defaults`].
+	pub fn openapi_defaults(
+		mut self,
+		defaults: reinhardt_core::openapi_document::OperationDefaults,
+	) -> Self {
+		self.server = self.server.openapi_defaults(defaults);
+		self
+	}
+
+	/// Collects the documented operations and the OpenAPI document
+	/// configuration of the server router.
+	///
+	/// Parity: P0 native-only. See [`ServerRouter::documented_topology`].
+	///
+	/// # Errors
+	///
+	/// Returns [`RouteTopologyError::NestedOpenApiDocument`] when a mounted
+	/// router declares an OpenAPI document.
+	///
+	/// [`RouteTopologyError::NestedOpenApiDocument`]: crate::routers::RouteTopologyError::NestedOpenApiDocument
+	pub fn documented_topology(
+		&self,
+	) -> std::result::Result<crate::routers::DocumentedTopology, crate::routers::RouteTopologyError>
+	{
+		self.server.documented_topology()
+	}
+
 	/// Merge another unified router without applying a prefix.
 	pub fn merge(mut self, child: Self) -> Self {
 		self.websocket_contexts
@@ -736,6 +781,51 @@ impl UnifiedRouter {
 		self
 	}
 
+	/// Declares the configuration of the generated OpenAPI document.
+	///
+	/// Parity: P1. Native builds store the configuration on the server
+	/// router; the WASM counterpart drops it.
+	///
+	/// Declare it on the root router. See [`ServerRouter::openapi_document`].
+	pub fn openapi_document(
+		mut self,
+		document: reinhardt_core::openapi_document::OpenApiDocument,
+	) -> Self {
+		self.server = self.server.openapi_document(document);
+		self
+	}
+
+	/// Declares documentation for every documented operation mounted beneath
+	/// this router.
+	///
+	/// Parity: P1. Native builds store the defaults on the server router;
+	/// the WASM counterpart drops them. See [`ServerRouter::openapi_defaults`].
+	pub fn openapi_defaults(
+		mut self,
+		defaults: reinhardt_core::openapi_document::OperationDefaults,
+	) -> Self {
+		self.server = self.server.openapi_defaults(defaults);
+		self
+	}
+
+	/// Collects the documented operations and the OpenAPI document
+	/// configuration of the server router.
+	///
+	/// Parity: P0 native-only. See [`ServerRouter::documented_topology`].
+	///
+	/// # Errors
+	///
+	/// Returns [`RouteTopologyError::NestedOpenApiDocument`] when a mounted
+	/// router declares an OpenAPI document.
+	///
+	/// [`RouteTopologyError::NestedOpenApiDocument`]: crate::routers::RouteTopologyError::NestedOpenApiDocument
+	pub fn documented_topology(
+		&self,
+	) -> std::result::Result<crate::routers::DocumentedTopology, crate::routers::RouteTopologyError>
+	{
+		self.server.documented_topology()
+	}
+
 	/// Set DI context for server router.
 	pub fn with_di_context(mut self, ctx: Arc<InjectionContext>) -> Self {
 		self.server = self.server.with_di_context(ctx);
@@ -877,6 +967,22 @@ impl ServerRouter {
 
 	/// No-op for `ServerRouter::with_namespace`.
 	pub fn with_namespace(self, _namespace: impl Into<String>) -> Self {
+		self
+	}
+
+	/// No-op for `ServerRouter::openapi_document`.
+	pub fn openapi_document(
+		self,
+		_document: reinhardt_core::openapi_document::OpenApiDocument,
+	) -> Self {
+		self
+	}
+
+	/// No-op for `ServerRouter::openapi_defaults`.
+	pub fn openapi_defaults(
+		self,
+		_defaults: reinhardt_core::openapi_document::OperationDefaults,
+	) -> Self {
 		self
 	}
 
@@ -1134,6 +1240,29 @@ impl UnifiedRouter {
 	pub fn with_namespace(mut self, namespace: impl Into<String>) -> Self {
 		let ns: String = namespace.into();
 		self.client = self.client.with_namespace(&ns);
+		self
+	}
+
+	/// Declares the configuration of the generated OpenAPI document.
+	///
+	/// Parity: P1. No-op on WASM: the API document describes server routes,
+	/// which only native builds register.
+	pub fn openapi_document(
+		self,
+		_document: reinhardt_core::openapi_document::OpenApiDocument,
+	) -> Self {
+		self
+	}
+
+	/// Declares documentation for every documented operation mounted beneath
+	/// this router.
+	///
+	/// Parity: P1. No-op on WASM: the API document describes server routes,
+	/// which only native builds register.
+	pub fn openapi_defaults(
+		self,
+		_defaults: reinhardt_core::openapi_document::OperationDefaults,
+	) -> Self {
 		self
 	}
 }
