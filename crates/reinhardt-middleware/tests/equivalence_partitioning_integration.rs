@@ -723,35 +723,6 @@ async fn test_xframe_option_partitions(#[case] option: &str, #[case] expected_he
 }
 
 // =============================================================================
-// Logging Level Partitions
-// =============================================================================
-
-/// Logging middleware level partitions
-#[rstest]
-#[case::success_status(200, "INFO")]
-#[case::client_error(400, "WARN")]
-#[case::server_error(500, "ERROR")]
-#[tokio::test]
-async fn test_logging_level_partitions(#[case] status_code: u16, #[case] expected_level: &str) {
-	// Logging level is determined by response status
-	let _handler = ConfigurableTestHandler::with_status_code(status_code);
-
-	let log_level = if status_code >= 500 {
-		"ERROR"
-	} else if status_code >= 400 {
-		"WARN"
-	} else {
-		"INFO"
-	};
-
-	assert_eq!(
-		log_level, expected_level,
-		"Status {} should log at {} level",
-		status_code, expected_level
-	);
-}
-
-// =============================================================================
 // Metrics Request Type Partitions
 // =============================================================================
 
@@ -778,38 +749,4 @@ async fn test_metrics_request_type_partitions(#[case] status_code: u16) {
 		status_code,
 		"Response should have correct status code"
 	);
-}
-
-// =============================================================================
-// RequestId Format Partitions
-// =============================================================================
-
-/// RequestId middleware format partitions
-#[tokio::test]
-async fn test_request_id_format_partition() {
-	use reinhardt_middleware::Middleware;
-	use reinhardt_middleware::request_id::{RequestIdConfig, RequestIdMiddleware};
-
-	let config = RequestIdConfig::default();
-	let middleware = Arc::new(RequestIdMiddleware::new(config));
-	let handler = Arc::new(ConfigurableTestHandler::always_success());
-
-	let request = create_test_request("GET", "/");
-	let response = middleware.process(request, handler).await.unwrap();
-
-	let request_id = response
-		.headers
-		.get("X-Request-Id")
-		.expect("Should have X-Request-Id header")
-		.to_str()
-		.expect("X-Request-Id should be valid UTF-8");
-
-	// Verify UUID format (8-4-4-4-12 pattern)
-	let parts: Vec<&str> = request_id.split('-').collect();
-	assert_eq!(parts.len(), 5, "Request ID should be UUID format");
-	assert_eq!(parts[0].len(), 8, "First UUID segment should be 8 chars");
-	assert_eq!(parts[1].len(), 4, "Second UUID segment should be 4 chars");
-	assert_eq!(parts[2].len(), 4, "Third UUID segment should be 4 chars");
-	assert_eq!(parts[3].len(), 4, "Fourth UUID segment should be 4 chars");
-	assert_eq!(parts[4].len(), 12, "Fifth UUID segment should be 12 chars");
 }

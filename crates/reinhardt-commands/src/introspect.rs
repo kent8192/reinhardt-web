@@ -1137,8 +1137,8 @@ mod tests {
 				namespace: Some("api".to_string()),
 			}],
 			middleware: vec![MiddlewareMetadata {
-				name: "LoggingMiddleware".to_string(),
-				type_name: "reinhardt_middleware::LoggingMiddleware".to_string(),
+				name: "CommonMiddleware".to_string(),
+				type_name: "reinhardt_middleware::CommonMiddleware".to_string(),
 			}],
 			settings: SettingsMetadata {
 				server: ServerSettings {
@@ -1174,8 +1174,8 @@ mod tests {
 				"namespace": "api",
 			}],
 			"middleware": [{
-				"name": "LoggingMiddleware",
-				"type_name": "reinhardt_middleware::LoggingMiddleware",
+				"name": "CommonMiddleware",
+				"type_name": "reinhardt_middleware::CommonMiddleware",
 			}],
 			"settings": {
 				"server": {"default_port": 8000, "debug": true},

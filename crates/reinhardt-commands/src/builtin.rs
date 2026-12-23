@@ -3907,6 +3907,183 @@ fn resolve_static_response_headers(
 	))
 }
 
+/// Resolve the peers allowed to vouch for forwarded request metadata.
+///
+/// Reads `[core.security] trusted_upstreams`, falling back to the legacy
+/// `[security] trusted_upstreams`. Each entry is a CIDR network or a bare IP
+/// address. A malformed list aborts startup: silently trusting no peer would
+/// discard every forwarded request id and client address without notice.
+#[cfg(feature = "server")]
+fn resolve_trusted_upstreams(
+	settings: Option<&reinhardt_conf::settings::builder::MergedSettings>,
+) -> CommandResult<reinhardt_server::TrustedUpstreams> {
+	let invalid = |message: String| {
+		crate::CommandError::ExecutionError(format!("Invalid trusted upstreams: {message}"))
+	};
+	let Some(settings) = settings else {
+		return Ok(reinhardt_server::TrustedUpstreams::none());
+	};
+	let configured = settings
+		.get_raw("core")
+		.and_then(|core| core.get("security"))
+		.and_then(|security| security.get("trusted_upstreams"))
+		.or_else(|| {
+			settings
+				.get_raw("security")
+				.and_then(|security| security.get("trusted_upstreams"))
+		});
+	let Some(configured) = configured else {
+		return Ok(reinhardt_server::TrustedUpstreams::none());
+	};
+	let entries = configured
+		.as_array()
+		.ok_or_else(|| invalid("`trusted_upstreams` must be an array of strings".to_string()))?
+		.iter()
+		.map(|entry| {
+			entry
+				.as_str()
+				.ok_or_else(|| invalid(format!("`{entry}` is not a string")))
+		})
+		.collect::<CommandResult<Vec<&str>>>()?;
+	reinhardt_server::TrustedUpstreams::parse(entries).map_err(|error| invalid(error.to_string()))
+}
+
+/// Load project TOML/environment settings using deep merge and high-priority
+/// env overrides (matching generated `ProjectSettings`) as a fallback when
+/// `runserver` was invoked without `ctx.settings`.
+#[cfg(feature = "server")]
+fn load_observability_settings(
+	base_dir: &std::path::Path,
+) -> Result<reinhardt_conf::settings::builder::MergedSettings, String> {
+	use reinhardt_conf::settings::builder::{MergeStrategy, SettingsBuilder};
+	use reinhardt_conf::settings::profile::Profile;
+	use reinhardt_conf::settings::sources::{HighPriorityEnvSource, TomlFileSource};
+
+	let profile_name = std::env::var("REINHARDT_ENV").unwrap_or_else(|_| "local".to_string());
+	let settings_dir = base_dir.join("settings");
+	SettingsBuilder::new()
+		.profile(Profile::parse(&profile_name))
+		.with_merge_strategy(MergeStrategy::Deep)
+		.add_source(TomlFileSource::new(settings_dir.join("base.toml")))
+		.add_source(TomlFileSource::new(
+			settings_dir.join(format!("{profile_name}.toml")),
+		))
+		.add_source(HighPriorityEnvSource::new().with_prefix("REINHARDT_"))
+		.build()
+		.map_err(|error| format!("failed to load observability settings: {error}"))
+}
+
+/// Resolve trusted upstreams for `runserver`.
+///
+/// Prefers already-composed `ctx.settings` (even when its list is empty) and
+/// falls back to deep-merged file/env loading only when `ctx.settings` is `None`.
+#[cfg(feature = "server")]
+fn resolve_runserver_trusted_upstreams(
+	ctx: &CommandContext,
+	fallback_root: Option<&std::path::Path>,
+) -> CommandResult<reinhardt_server::TrustedUpstreams> {
+	if let Some(settings) = ctx.settings.as_ref() {
+		return reinhardt_server::TrustedUpstreams::parse(
+			&settings.core().security.trusted_upstreams,
+		)
+		.map_err(|error| {
+			crate::CommandError::ExecutionError(format!("Invalid trusted upstreams: {error}"))
+		});
+	}
+	let observability_settings = fallback_root
+		.map(load_observability_settings)
+		.transpose()
+		.unwrap_or_else(|error| {
+			ctx.warning(&format!(
+				"Failed to load settings for trusted upstreams: {error}. Trusting no upstream."
+			));
+			None
+		});
+	resolve_trusted_upstreams(observability_settings.as_ref())
+}
+
+/// Default `tracing` filter of `runserver`: request spans and access log events
+/// at `info`, error detail events at `debug`, and everything else at `warn`.
+#[cfg(feature = "server")]
+const DEFAULT_RUNSERVER_LOG_FILTER: &str =
+	"warn,reinhardt::request=info,reinhardt::access=info,reinhardt::error=debug";
+
+/// Install the development `tracing` subscriber unless one is already set.
+///
+/// Access log events are printed by [`reinhardt_server::AccessLogRenderer`]
+/// in the Django development server format; every other event goes through
+/// the standard formatter on stderr. `RUST_LOG` replaces the default filter.
+#[cfg(feature = "server")]
+fn install_runserver_subscriber() {
+	use tracing_subscriber::Layer;
+	use tracing_subscriber::layer::SubscriberExt;
+	use tracing_subscriber::util::SubscriberInitExt;
+
+	let filter = tracing_subscriber::EnvFilter::try_from_default_env()
+		.unwrap_or_else(|_| tracing_subscriber::EnvFilter::new(DEFAULT_RUNSERVER_LOG_FILTER));
+	let events = tracing_subscriber::fmt::layer()
+		.with_writer(std::io::stderr)
+		.with_filter(tracing_subscriber::filter::filter_fn(|metadata| {
+			metadata.target() != reinhardt_http::ACCESS_LOG_TARGET
+		}));
+	// An application that installed its own subscriber keeps it.
+	let _ = tracing_subscriber::registry()
+		.with(filter)
+		.with(reinhardt_server::AccessLogRenderer::new())
+		.with(events)
+		.try_init();
+}
+
+/// Collect the request id policy from the runserver hooks.
+///
+/// Returns the policy together with the type name of the supplying hook.
+#[cfg(feature = "server")]
+fn resolve_request_id_policy(
+	hooks: &[crate::runserver_hooks::CollectedRunserverHook],
+) -> CommandResult<Option<(&'static str, reinhardt_server::RequestIdPolicy)>> {
+	resolve_single_hook_value(hooks, "a request id policy", |hook| {
+		hook.request_id_policy()
+	})
+}
+
+/// Collect the request span hook from the runserver hooks.
+///
+/// Returns the span hook together with the type name of the supplying hook.
+#[cfg(feature = "server")]
+fn resolve_request_span_hook(
+	hooks: &[crate::runserver_hooks::CollectedRunserverHook],
+) -> CommandResult<Option<(&'static str, reinhardt_server::RequestSpanHook)>> {
+	resolve_single_hook_value(hooks, "a request span hook", |hook| {
+		hook.request_span_hook()
+	})
+}
+
+/// Collect a value that at most one runserver hook may supply.
+///
+/// Discovery order is not stable across builds, so a conflict aborts startup
+/// and names every supplying hook. `what` names the value in that error.
+#[cfg(feature = "server")]
+fn resolve_single_hook_value<T>(
+	hooks: &[crate::runserver_hooks::CollectedRunserverHook],
+	what: &str,
+	supply: impl Fn(&dyn crate::RunserverHook) -> Option<T>,
+) -> CommandResult<Option<(&'static str, T)>> {
+	let mut supplied: Vec<_> = hooks
+		.iter()
+		.filter_map(|collected| {
+			supply(collected.hook.as_ref()).map(|value| (collected.type_name, value))
+		})
+		.collect();
+	if supplied.len() > 1 {
+		let hook_names: Vec<&str> = supplied.iter().map(|(type_name, _)| *type_name).collect();
+		return Err(crate::CommandError::ExecutionError(format!(
+			"Runserver hooks {} each supply {what}; at most one hook may supply one",
+			hook_names.join(", ")
+		)));
+	}
+	Ok(supplied.pop())
+}
+
 #[cfg(feature = "server")]
 fn normalize_static_url_prefix(static_url: &str) -> String {
 	if static_url == "/" || static_url.ends_with('/') {
@@ -4805,6 +4982,7 @@ impl RunServerCommand {
 
 		use std::time::Duration;
 
+		install_runserver_subscriber();
 		let launch_plan = Self::prepare_native_launch_plan(ctx).await?;
 		let base_router = launch_plan.router.clone();
 
@@ -4930,23 +5108,43 @@ impl RunServerCommand {
 		#[cfg(not(feature = "websockets"))]
 		let websocket_paths: Vec<String> = Vec::new();
 
-		// Create HTTP server with DI context and logging middleware. WebSocket
-		// consumers share this listener and the same DI context.
+		// Create HTTP server with DI context. The server itself emits the
+		// access log. WebSocket consumers share this listener and the same DI
+		// context.
 		#[cfg(feature = "websockets")]
 		let router = NativeProtocolHandler {
 			base: router,
 			websocket: launch_plan.websocket,
 			shutdown: coordinator.clone(),
 		};
-		let mut server = HttpServer::new(router)
-			.with_di_context(std::sync::Arc::clone(&di_context))
-			.with_middleware(reinhardt_middleware::LoggingMiddleware::new());
+		let mut server =
+			HttpServer::new(router).with_di_context(std::sync::Arc::clone(&di_context));
 		if let Some((hook_name, admission)) = request_admission {
 			ctx.verbose(&format!(
 				"Using the request admission policy supplied by {hook_name}"
 			));
 			server = server.with_request_admission(admission);
 		}
+		if let Some((hook_name, policy)) = resolve_request_id_policy(&hooks)? {
+			ctx.verbose(&format!(
+				"Using the request id policy supplied by {hook_name}"
+			));
+			server = server.with_request_id_policy(policy);
+		}
+		if let Some((hook_name, span_hook)) = resolve_request_span_hook(&hooks)? {
+			ctx.verbose(&format!(
+				"Using the request span hook supplied by {hook_name}"
+			));
+			server = server.with_request_span_hook(span_hook);
+		}
+		let fallback_root = reinhardt_utils::staticfiles::PathResolver::find_project_root()
+			.or_else(|| std::env::current_dir().ok());
+		let trusted_upstreams =
+			resolve_runserver_trusted_upstreams(ctx, fallback_root.as_deref())?;
+		if trusted_upstreams.has_trusted_upstreams() {
+			ctx.verbose(&format!("Trusted upstreams: {trusted_upstreams:?}"));
+		}
+		server = server.with_trusted_upstreams(trusted_upstreams);
 		#[cfg(feature = "grpc")]
 		let grpc_routes = launch_plan.grpc;
 
@@ -5343,8 +5541,13 @@ impl RunServerCommand {
 			let grpc_coordinator = coordinator.clone();
 			let mut grpc_shutdown = grpc_coordinator.subscribe();
 			let grpc_di_context = std::sync::Arc::clone(&di_context);
+			// gRPC calls get the same request ids, trace context and access
+			// log as HTTP requests, judged against the same trusted upstreams.
+			let grpc_observability =
+				reinhardt_grpc::RequestObservabilityLayer::new(server.request_entry().clone());
 			let grpc_future = async move {
 				tonic::transport::Server::builder()
+					.layer(grpc_observability)
 					.layer(tonic::service::InterceptorLayer::new(
 						move |mut request: tonic::Request<()>| {
 							request
@@ -8054,6 +8257,193 @@ mod tests {
 			hook: Box::new(hook),
 			type_name,
 		}
+	}
+
+	/// Runserver hook that supplies a request id policy using `header`.
+	#[cfg(feature = "server")]
+	struct RequestIdPolicyHook(&'static str);
+
+	#[cfg(feature = "server")]
+	#[async_trait::async_trait]
+	impl crate::RunserverHook for RequestIdPolicyHook {
+		fn request_id_policy(&self) -> Option<reinhardt_server::RequestIdPolicy> {
+			Some(
+				reinhardt_server::RequestIdPolicy::new()
+					.with_header(hyper::header::HeaderName::from_static(self.0)),
+			)
+		}
+	}
+
+	#[cfg(feature = "server")]
+	#[rstest::rstest]
+	fn resolve_request_id_policy_returns_the_single_supplied_policy() {
+		// Arrange
+		let hooks = [
+			collected_hook(NoAdmissionHook, "NoAdmissionHook"),
+			collected_hook(
+				RequestIdPolicyHook("x-correlation-id"),
+				"RequestIdPolicyHook",
+			),
+		];
+
+		// Act
+		let (hook_name, policy) = resolve_request_id_policy(&hooks).unwrap().unwrap();
+
+		// Assert
+		assert_eq!(hook_name, "RequestIdPolicyHook");
+		assert_eq!(policy.header().as_str(), "x-correlation-id");
+	}
+
+	#[cfg(feature = "server")]
+	#[rstest::rstest]
+	fn resolve_request_id_policy_without_policy_returns_none() {
+		// Arrange
+		let hooks = [collected_hook(NoAdmissionHook, "NoAdmissionHook")];
+
+		// Act
+		let policy = resolve_request_id_policy(&hooks).unwrap();
+
+		// Assert
+		assert!(policy.is_none());
+	}
+
+	/// Runserver hook that supplies a no-op request span hook.
+	#[cfg(feature = "server")]
+	struct SpanHookHook;
+
+	#[cfg(feature = "server")]
+	#[async_trait::async_trait]
+	impl crate::RunserverHook for SpanHookHook {
+		fn request_span_hook(&self) -> Option<reinhardt_server::RequestSpanHook> {
+			Some(reinhardt_server::RequestSpanHook::new(|_, _| {}))
+		}
+	}
+
+	#[cfg(feature = "server")]
+	#[rstest::rstest]
+	fn resolve_request_span_hook_returns_the_single_supplied_hook() {
+		// Arrange
+		let hooks = [
+			collected_hook(NoAdmissionHook, "NoAdmissionHook"),
+			collected_hook(SpanHookHook, "SpanHookHook"),
+		];
+
+		// Act
+		let resolved = resolve_request_span_hook(&hooks).unwrap();
+
+		// Assert
+		assert_eq!(
+			resolved.map(|(hook_name, _)| hook_name),
+			Some("SpanHookHook")
+		);
+	}
+
+	#[cfg(feature = "server")]
+	#[rstest::rstest]
+	fn resolve_request_span_hook_rejects_conflicting_hooks() {
+		// Arrange
+		let hooks = [
+			collected_hook(SpanHookHook, "FirstSpanHook"),
+			collected_hook(SpanHookHook, "SecondSpanHook"),
+		];
+
+		// Act
+		let error = resolve_request_span_hook(&hooks).unwrap_err();
+
+		// Assert
+		assert_eq!(
+			error.to_string(),
+			crate::CommandError::ExecutionError(
+				"Runserver hooks FirstSpanHook, SecondSpanHook each supply a request span hook; at most one hook may supply one".to_string()
+			)
+			.to_string()
+		);
+	}
+
+	#[cfg(feature = "server")]
+	#[rstest::rstest]
+	fn resolve_request_id_policy_rejects_conflicting_hooks() {
+		// Arrange
+		let hooks = [
+			collected_hook(RequestIdPolicyHook("x-request-id"), "FirstPolicyHook"),
+			collected_hook(RequestIdPolicyHook("x-trace"), "SecondPolicyHook"),
+		];
+
+		// Act
+		let error = resolve_request_id_policy(&hooks).unwrap_err();
+
+		// Assert
+		assert_eq!(
+			error.to_string(),
+			crate::CommandError::ExecutionError(
+				"Runserver hooks FirstPolicyHook, SecondPolicyHook each supply a request id policy; at most one hook may supply one".to_string()
+			)
+			.to_string()
+		);
+	}
+
+	/// Load the merged settings of a project whose `base.toml` is `base_toml`.
+	#[cfg(feature = "server")]
+	fn project_settings_with(
+		project: &std::path::Path,
+		base_toml: &str,
+	) -> reinhardt_conf::settings::builder::MergedSettings {
+		let settings_dir = project.join("settings");
+		std::fs::create_dir_all(&settings_dir).unwrap();
+		std::fs::write(settings_dir.join("base.toml"), base_toml).unwrap();
+		crate::static_asset_settings::load_project_settings(project).unwrap()
+	}
+
+	#[cfg(feature = "server")]
+	#[rstest::rstest]
+	#[case::core_section("[core.security]\ntrusted_upstreams = [\"10.0.0.0/8\", \"192.0.2.7\"]\n")]
+	#[case::legacy_section("[security]\ntrusted_upstreams = [\"10.0.0.0/8\", \"192.0.2.7\"]\n")]
+	fn resolve_trusted_upstreams_reads_configured_networks(#[case] base_toml: &str) {
+		// Arrange
+		let project = tempfile::tempdir().unwrap();
+		let settings = project_settings_with(project.path(), base_toml);
+
+		// Act
+		let upstreams = resolve_trusted_upstreams(Some(&settings)).unwrap();
+
+		// Assert
+		assert!(upstreams.is_trusted(&"10.20.30.40".parse().unwrap()));
+		assert!(upstreams.is_trusted(&"192.0.2.7".parse().unwrap()));
+		assert!(!upstreams.is_trusted(&"192.0.2.8".parse().unwrap()));
+	}
+
+	#[cfg(feature = "server")]
+	#[rstest::rstest]
+	fn resolve_trusted_upstreams_without_setting_trusts_no_peer() {
+		// Arrange
+		let project = tempfile::tempdir().unwrap();
+		let settings =
+			project_settings_with(project.path(), "[core.security]\nappend_slash = true\n");
+
+		// Act
+		let upstreams = resolve_trusted_upstreams(Some(&settings)).unwrap();
+
+		// Assert
+		assert!(!upstreams.has_trusted_upstreams());
+	}
+
+	#[cfg(feature = "server")]
+	#[rstest::rstest]
+	#[case::not_an_array("[core.security]\ntrusted_upstreams = \"10.0.0.0/8\"\n")]
+	#[case::not_a_network("[core.security]\ntrusted_upstreams = [\"not-an-ip\"]\n")]
+	fn resolve_trusted_upstreams_rejects_malformed_lists(#[case] base_toml: &str) {
+		// Arrange
+		let project = tempfile::tempdir().unwrap();
+		let settings = project_settings_with(project.path(), base_toml);
+
+		// Act
+		let error = resolve_trusted_upstreams(Some(&settings)).unwrap_err();
+
+		// Assert
+		assert!(
+			error.to_string().contains("Invalid trusted upstreams"),
+			"unexpected error: {error}"
+		);
 	}
 
 	#[cfg(feature = "server")]
@@ -11034,5 +11424,222 @@ port = 5432
 				"full mode must emit REINHARDT_IS_AUTORELOAD_CHILD value: {out}"
 			);
 		}
+	}
+
+	#[cfg(feature = "server")]
+	#[tokio::test]
+	async fn default_runserver_log_filter_enables_request_span_and_omits_error_canaries() {
+		use std::io::Write;
+		use std::sync::{Arc, Mutex};
+		use tracing_subscriber::Layer;
+		use tracing_subscriber::layer::SubscriberExt;
+		use tracing_subscriber::util::SubscriberInitExt;
+
+		#[derive(Clone, Default)]
+		struct BufferWriter(Arc<Mutex<Vec<u8>>>);
+
+		impl Write for BufferWriter {
+			fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+				self.0.lock().unwrap().extend_from_slice(buf);
+				Ok(buf.len())
+			}
+			fn flush(&mut self) -> std::io::Result<()> {
+				Ok(())
+			}
+		}
+
+		struct CanaryRoutes;
+
+		#[async_trait::async_trait]
+		impl reinhardt_http::Handler for CanaryRoutes {
+			async fn handle(
+				&self,
+				request: reinhardt_http::Request,
+			) -> reinhardt_http::Result<reinhardt_http::Response> {
+				let query = request.uri.query().unwrap_or_default().to_owned();
+				let header = request
+					.headers
+					.get("x-secret")
+					.and_then(|value| value.to_str().ok())
+					.unwrap_or_default()
+					.to_owned();
+				let body = String::from_utf8_lossy(request.body().as_ref()).into_owned();
+				let detail = format!("query={query} header={header} body={body}");
+				match request.path() {
+					"/validate" => Err(reinhardt_http::Error::Validation(detail)),
+					_ => Err(reinhardt_http::Error::Internal(detail)),
+				}
+			}
+		}
+
+		// Arrange: build the exact runserver default filter with in-memory capture layers.
+		let detail_buf = BufferWriter::default();
+		let detail_writer = detail_buf.clone();
+		let access_buf = BufferWriter::default();
+		let access_writer = access_buf.clone();
+		let filter = tracing_subscriber::EnvFilter::new(DEFAULT_RUNSERVER_LOG_FILTER);
+		let detail_layer = tracing_subscriber::fmt::layer()
+			.with_ansi(false)
+			.with_writer(move || detail_writer.clone())
+			.with_filter(tracing_subscriber::filter::filter_fn(|metadata| {
+				metadata.target() != reinhardt_http::ACCESS_LOG_TARGET
+			}));
+		let access_layer = tracing_subscriber::fmt::layer()
+			.with_ansi(false)
+			.with_writer(move || access_writer.clone())
+			.with_filter(tracing_subscriber::filter::filter_fn(|metadata| {
+				metadata.target() == reinhardt_http::ACCESS_LOG_TARGET
+			}));
+		let _guard = tracing_subscriber::registry()
+			.with(filter)
+			.with(detail_layer)
+			.with(access_layer)
+			.set_default();
+
+		let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+		let address = listener.local_addr().unwrap();
+		let coordinator =
+			reinhardt_server::ShutdownCoordinator::new(std::time::Duration::from_secs(1));
+		let serving = coordinator.clone();
+		let server_task = tokio::spawn(async move {
+			reinhardt_server::HttpServer::new(CanaryRoutes)
+				.listen_on_with_shutdown(listener, serving)
+				.await
+				.unwrap();
+		});
+
+		// Act: send distinct query, header, and body canaries to 4xx and 5xx routes.
+		let client = reqwest::Client::new();
+		for (path, expected_status) in [("/validate", 400u16), ("/boom", 500u16)] {
+			let response = client
+				.post(format!("http://{address}{path}?token=QUERY_CANARY_987"))
+				.header("x-secret", "HEADER_CANARY_654")
+				.body("BODY_CANARY_321")
+				.send()
+				.await
+				.unwrap();
+			assert_eq!(response.status().as_u16(), expected_status);
+			let _ = response.bytes().await;
+		}
+		for _ in 0..50 {
+			let captured_access = String::from_utf8(access_buf.0.lock().unwrap().clone()).unwrap();
+			if captured_access.contains("/validate") && captured_access.contains("/boom") {
+				break;
+			}
+			tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+		}
+		coordinator.shutdown();
+		let _ = server_task.await;
+
+		// Assert: parent `http.request` span is enabled under the default filter,
+		// both 4xx and 5xx detail + access events carry status and safe kind, and
+		// no raw request canary ever appears in either log stream.
+		let detail_logs = String::from_utf8(detail_buf.0.lock().unwrap().clone()).unwrap();
+		let access_logs = String::from_utf8(access_buf.0.lock().unwrap().clone()).unwrap();
+		assert!(
+			detail_logs.contains("http.request"),
+			"detail events lost parent http.request span: {detail_logs}"
+		);
+		assert!(
+			detail_logs.contains("http.response.status_code=400")
+				&& detail_logs.contains("error.type=Validation"),
+			"missing 4xx Validation detail: {detail_logs}"
+		);
+		assert!(
+			detail_logs.contains("http.response.status_code=500")
+				&& detail_logs.contains("error.type=Internal"),
+			"missing 5xx Internal detail: {detail_logs}"
+		);
+		assert!(
+			access_logs.contains("http.response.status_code=400")
+				&& access_logs.contains("http.response.status_code=500"),
+			"missing access log statuses: {access_logs}"
+		);
+		for canary in ["QUERY_CANARY_987", "HEADER_CANARY_654", "BODY_CANARY_321"] {
+			assert!(
+				!detail_logs.contains(canary),
+				"error detail log leaked {canary}: {detail_logs}"
+			);
+			assert!(
+				!access_logs.contains(canary),
+				"access log leaked {canary}: {access_logs}"
+			);
+		}
+	}
+
+	#[cfg(feature = "server")]
+	#[test]
+	#[serial(builtin_env)]
+	fn resolve_runserver_trusted_upstreams_prefers_ctx_settings_and_deep_merges_fallback() {
+		use reinhardt_conf::settings::contacts::ContactSettings;
+		use reinhardt_conf::settings::core_settings::CoreSettings;
+		use reinhardt_conf::settings::fragment::HasSettings;
+		use std::sync::Arc;
+
+		struct TestAppSettings {
+			core: CoreSettings,
+			contacts: ContactSettings,
+		}
+		impl HasSettings<CoreSettings> for TestAppSettings {
+			fn get_settings(&self) -> &CoreSettings {
+				&self.core
+			}
+		}
+		impl HasSettings<ContactSettings> for TestAppSettings {
+			fn get_settings(&self) -> &ContactSettings {
+				&self.contacts
+			}
+		}
+
+		// Arrange: layered settings/base.toml + settings/local.toml where local.toml overrides [core].
+		let _env = EnvVarGuard::capture("REINHARDT_ENV");
+		// SAFETY: protected by #[serial(builtin_env)].
+		unsafe {
+			std::env::set_var("REINHARDT_ENV", "local");
+		}
+		let temp = tempfile::tempdir().unwrap();
+		let settings_dir = temp.path().join("settings");
+		std::fs::create_dir_all(&settings_dir).unwrap();
+		std::fs::write(
+			settings_dir.join("base.toml"),
+			"[core]\ndebug = true\n[core.security]\ntrusted_upstreams = [\"10.0.0.0/8\"]\n",
+		)
+		.unwrap();
+		std::fs::write(settings_dir.join("local.toml"), "[core]\ndebug = false\n").unwrap();
+
+		// Act 1: fallback without ctx.settings preserves [core.security].trusted_upstreams across deep merge.
+		let ctx_without_settings = CommandContext::new(Vec::new());
+		let fallback =
+			resolve_runserver_trusted_upstreams(&ctx_without_settings, Some(temp.path())).unwrap();
+		assert!(fallback.is_trusted(&"10.1.2.3".parse().unwrap()));
+
+		// Act 2: ctx.settings overrides file fallback (including when empty).
+		let mut core: CoreSettings = serde_json::from_value(serde_json::json!({
+			"base_dir": temp.path(),
+			"secret_key": "test-secret",
+		}))
+		.unwrap();
+		core.security.trusted_upstreams = vec!["192.0.2.0/24".to_string()];
+		let ctx_with_settings = CommandContext::new(Vec::new()).with_settings(Arc::new(
+			TestAppSettings {
+				core: core.clone(),
+				contacts: ContactSettings::default(),
+			},
+		));
+		let from_ctx =
+			resolve_runserver_trusted_upstreams(&ctx_with_settings, Some(temp.path())).unwrap();
+		assert!(from_ctx.is_trusted(&"192.0.2.7".parse().unwrap()));
+		assert!(!from_ctx.is_trusted(&"10.1.2.3".parse().unwrap()));
+
+		core.security.trusted_upstreams.clear();
+		let ctx_with_empty = CommandContext::new(Vec::new()).with_settings(Arc::new(
+			TestAppSettings {
+				core,
+				contacts: ContactSettings::default(),
+			},
+		));
+		let empty =
+			resolve_runserver_trusted_upstreams(&ctx_with_empty, Some(temp.path())).unwrap();
+		assert!(!empty.has_trusted_upstreams());
 	}
 }

@@ -24,7 +24,7 @@ Then import middleware features:
 
 ```rust
 use reinhardt::middleware::{CsrfMiddleware, CorsMiddleware, GZipMiddleware};
-use reinhardt::middleware::{LoggingMiddleware, AuthenticationMiddleware};
+use reinhardt::middleware::AuthenticationMiddleware;
 use reinhardt::middleware::{SecurityMiddleware, HttpsRedirectMiddleware};
 ```
 
@@ -92,9 +92,6 @@ use reinhardt::middleware::{SecurityMiddleware, HttpsRedirectMiddleware};
   - Bearer token extraction
   - Token validation via `reinhardt-auth`
   - User type support
-- **Logging** - Request/response logging
-  - Timestamp, method, path, status code
-  - Request duration tracking
 
 ### Dependency Injection Support
 
@@ -146,11 +143,10 @@ use reinhardt::middleware::{SecurityMiddleware, HttpsRedirectMiddleware};
 
 ### Observability & Monitoring
 
-- **Request ID Middleware** - Request tracing and correlation
-  - UUID generation for unique request identification
-  - Automatic propagation through request chain
-  - Custom header name support
-  - X-Request-ID and X-Correlation-ID compatibility
+Request ids and W3C trace context (`traceparent` / `tracestate`) are handled
+by the HTTP and gRPC servers before middleware runs, not by a middleware; read
+them with `Request::request_id` and `Request::extensions.get::<TraceContext>()`.
+
 - **Metrics Middleware** - Prometheus-compatible metrics collection
   - Request count tracking by method and path
   - Response time histograms with percentiles (p50, p95, p99)
@@ -158,13 +154,6 @@ use reinhardt::middleware::{SecurityMiddleware, HttpsRedirectMiddleware};
   - Custom metrics support
   - /metrics endpoint with Prometheus text format
   - Configurable exclusion paths
-- **Tracing Middleware** - Distributed tracing support
-  - OpenTelemetry-compatible span tracking
-  - Trace ID and Span ID propagation
-  - Automatic span lifecycle management
-  - Request metadata tagging (method, path, status)
-  - Configurable sampling rates
-  - Error status tracking
 
 ## Related Crates
 

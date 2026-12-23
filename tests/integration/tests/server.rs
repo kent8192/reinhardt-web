@@ -25,6 +25,9 @@ mod exception_handler_integration;
 #[path = "server/server_tests.rs"]
 mod server_tests;
 
+#[path = "server/request_span_integration.rs"]
+mod request_span_integration;
+
 #[path = "server/http_advanced_integration.rs"]
 mod http_advanced_integration;
 

@@ -136,7 +136,6 @@
 //!
 //! // Add middleware using composition
 //! let app = MiddlewareChain::new(Arc::new(router))
-//!     .with_middleware(Arc::new(LoggingMiddleware::new()))
 //!     .with_middleware(Arc::new(CorsMiddleware::permissive()));
 //! ```
 

@@ -5,11 +5,10 @@
 //! directly with manually-injected `AuthState`.
 //!
 //! Pipeline under test:
-//! 1. `HttpServer` — body size limit enforcement (10 MB)
-//! 2. `LoggingMiddleware` — request/response logging
-//! 3. `AdminOriginGuardMiddleware` — same-origin validation
-//! 4. `AdminCookieAuthMiddleware` — JWT from cookie/header → `AuthState`
-//! 5. Route handler with `InjectionContext::fork_for_request()`
+//! 1. `HttpServer` — request id, access log and body size limit (10 MB)
+//! 2. `AdminOriginGuardMiddleware` — same-origin validation
+//! 3. `AdminCookieAuthMiddleware` — JWT from cookie/header → `AuthState`
+//! 4. Route handler with `InjectionContext::fork_for_request()`
 
 use super::server_fn_helpers::TEST_CSRF_TOKEN;
 use super::server_fn_middleware_helpers::*;

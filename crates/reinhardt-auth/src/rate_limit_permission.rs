@@ -320,7 +320,7 @@ mod tests {
 	use super::*;
 	use bytes::Bytes;
 	use hyper::{HeaderMap, Method};
-	use reinhardt_http::{Request, TrustedProxies};
+	use reinhardt_http::{Request, TrustedUpstreams};
 	use reinhardt_throttling::MemoryBackend;
 	use rstest::rstest;
 	use std::net::{IpAddr, Ipv4Addr, SocketAddr};
@@ -386,7 +386,7 @@ mod tests {
 		headers.insert("X-Forwarded-For", "192.168.1.100".parse().unwrap());
 
 		let request = create_test_request_with_addr(headers, proxy_addr);
-		request.set_trusted_proxies(TrustedProxies::new(vec![proxy_ip]));
+		request.set_trusted_upstreams(TrustedUpstreams::new(vec![proxy_ip]));
 
 		let context = PermissionContext {
 			request: &request,
@@ -569,7 +569,7 @@ mod tests {
 		headers.insert("X-Real-IP", "172.16.0.1".parse().unwrap());
 
 		let request = create_test_request_with_addr(headers, proxy_addr);
-		request.set_trusted_proxies(TrustedProxies::new(vec![proxy_ip]));
+		request.set_trusted_upstreams(TrustedUpstreams::new(vec![proxy_ip]));
 
 		let context = PermissionContext {
 			request: &request,

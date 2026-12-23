@@ -5,12 +5,12 @@ impl Request {
 	///
 	/// This can be determined either by:
 	/// 1. The actual connection being TLS (is_secure flag)
-	/// 2. X-Forwarded-Proto header indicating HTTPS (only from trusted proxies)
+	/// 2. X-Forwarded-Proto header indicating HTTPS (only from trusted upstreams)
 	///
 	/// # Examples
 	///
 	/// ```
-	/// use reinhardt_http::{Request, TrustedProxies};
+	/// use reinhardt_http::{Request, TrustedUpstreams};
 	/// use hyper::Method;
 	/// use std::net::{SocketAddr, IpAddr, Ipv4Addr};
 	///
@@ -34,7 +34,7 @@ impl Request {
 	///     .remote_addr(SocketAddr::new(proxy_ip, 8080))
 	///     .build()
 	///     .unwrap();
-	/// request.set_trusted_proxies(TrustedProxies::new(vec![proxy_ip]));
+	/// request.set_trusted_upstreams(TrustedUpstreams::new(vec![proxy_ip]));
 	/// assert!(request.is_secure());
 	/// ```
 	pub fn is_secure(&self) -> bool {
@@ -42,8 +42,8 @@ impl Request {
 			return true;
 		}
 
-		// Only trust X-Forwarded-Proto header from configured trusted proxies
-		if self.is_from_trusted_proxy()
+		// Only trust X-Forwarded-Proto header from configured trusted upstreams
+		if self.is_from_trusted_upstream()
 			&& let Some(proto) = self
 				.headers
 				.get("x-forwarded-proto")

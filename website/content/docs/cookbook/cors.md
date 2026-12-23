@@ -209,19 +209,16 @@ CORS middleware should be applied as early as possible.
 
 **Recommended order**:
 
-1. `RequestIdMiddleware` (request tracking)
-2. `LoggingMiddleware` (logging)
-3. **CorsMiddleware** (CORS handling)
-4. `SecurityMiddleware` (security headers)
-5. Other middleware...
+1. **CorsMiddleware** (CORS handling)
+2. `SecurityMiddleware` (security headers)
+3. Other middleware...
 
 ```rust
 use reinhardt::ServerRouter;
-use reinhardt::{CorsMiddleware, LoggingMiddleware};
+use reinhardt::CorsMiddleware;
 use reinhardt_middleware::SecurityMiddleware;
 
 let router = ServerRouter::new()
-    .with_middleware(LoggingMiddleware::new())
     .with_middleware(CorsMiddleware::permissive())
     .with_middleware(SecurityMiddleware::new());
 ```

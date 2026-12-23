@@ -245,10 +245,10 @@ impl ServerRouter {
 	///
 	/// ```rust,no_run
 	/// use reinhardt_urls::routers::ServerRouter;
-	/// use reinhardt_middleware::LoggingMiddleware;
+	/// use reinhardt_middleware::CommonMiddleware;
 	///
 	/// let router = ServerRouter::new()
-	///     .with_middleware(LoggingMiddleware::new());
+	///     .with_middleware(CommonMiddleware::new());
 	/// ```
 	pub fn with_middleware<M: Middleware + 'static>(mut self, mw: M) -> Self {
 		self.invalidate_compiled_routes();
@@ -309,10 +309,10 @@ impl ServerRouter {
 	///
 	/// ```rust,no_run
 	/// use reinhardt_urls::routers::ServerRouter;
-	/// use reinhardt_middleware::LoggingMiddleware;
+	/// use reinhardt_middleware::CommonMiddleware;
 	///
 	/// let router = ServerRouter::new()
-	///     .with_middleware(LoggingMiddleware::new())
+	///     .with_middleware(CommonMiddleware::new())
 	///         .exclude("/api/auth/")    // prefix: skips /api/auth/*
 	///         .exclude("/health");      // exact: skips only /health
 	/// ```

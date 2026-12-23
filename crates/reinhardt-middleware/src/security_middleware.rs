@@ -257,7 +257,7 @@ impl SecurityMiddleware {
 			&& let Ok(val_str) = val.to_str()
 		{
 			// Only trust the custom header when request is from a trusted proxy
-			if request.is_from_trusted_proxy() {
+			if request.is_from_trusted_upstream() {
 				return val_str.eq_ignore_ascii_case(header_value);
 			}
 			// Untrusted source: ignore the spoofable header
@@ -384,7 +384,7 @@ mod tests {
 	use bytes::Bytes;
 	use hyper::{HeaderMap, Method, Version};
 	use reinhardt_conf::SecuritySettings;
-	use reinhardt_http::{Error, TrustedProxies};
+	use reinhardt_http::{Error, TrustedUpstreams};
 	use rstest::rstest;
 	use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 
@@ -735,7 +735,7 @@ mod tests {
 			.body(Bytes::new())
 			.build()
 			.unwrap();
-		request.set_trusted_proxies(TrustedProxies::new(vec![proxy_ip]));
+		request.set_trusted_upstreams(TrustedUpstreams::new(vec![proxy_ip]));
 
 		// Act
 		let response = middleware.process(request, handler).await.unwrap();
@@ -775,7 +775,7 @@ mod tests {
 			.body(Bytes::new())
 			.build()
 			.unwrap();
-		request.set_trusted_proxies(TrustedProxies::new(vec![proxy_ip]));
+		request.set_trusted_upstreams(TrustedUpstreams::new(vec![proxy_ip]));
 
 		// Act
 		let response = middleware.process(request, handler).await.unwrap();
