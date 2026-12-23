@@ -11,8 +11,8 @@ pub mod docs;
 #[doc(hidden)]
 pub use docs::__private;
 pub use docs::{
-	EndpointDocs, ExamplesFn, ExtensionsFn, ExternalDocs, HeaderDocs, RequestBodyDocs,
-	ResponseDocs, TypeSchema,
+	EndpointDocs, ExamplesFn, ExtensionsFn, ExternalDocs, HeaderDocs, ParameterDocs,
+	ParameterLocation, ParameterShape, RequestBodyDocs, ResponseDocs, TypeSchema,
 };
 
 pub use auth_protection::{
@@ -86,11 +86,54 @@ pub struct ResolvedEndpoint {
 	pub module_path: String,
 	/// Handler function name, or a stable route fallback for erased handlers.
 	pub function_name: String,
-	/// Operation documentation of an HTTP method macro handler.
+	/// Operation documentation of an HTTP method macro handler, or the
+	/// conventional documentation of a ViewSet action.
 	///
-	/// `None` for routes registered from raw handlers, closures, views, and
-	/// ViewSets, which are served but not documented.
+	/// `None` for routes registered from raw handlers, closures, and views,
+	/// which are served but not documented.
 	pub docs: Option<&'static EndpointDocs>,
+}
+
+/// A documented operation of a mounted route topology.
+///
+/// Pairs an endpoint with the [`OperationDefaults`] of the routers it is
+/// mounted beneath, which document generation merges into the operation.
+///
+/// [`OperationDefaults`]: crate::openapi_document::OperationDefaults
+#[non_exhaustive]
+#[derive(Clone, Debug)]
+pub struct DocumentedOperation {
+	/// The endpoint at its mounted path.
+	pub endpoint: ResolvedEndpoint,
+	/// Defaults of the routers the endpoint is mounted beneath, outermost
+	/// first.
+	pub defaults: Vec<std::sync::Arc<crate::openapi_document::OperationDefaults>>,
+}
+
+impl DocumentedOperation {
+	/// An operation mounted beneath no router defaults.
+	pub fn new(endpoint: ResolvedEndpoint) -> Self {
+		Self {
+			endpoint,
+			defaults: Vec::new(),
+		}
+	}
+
+	/// Set the defaults of the routers the endpoint is mounted beneath,
+	/// outermost first.
+	pub fn with_defaults(
+		mut self,
+		defaults: Vec<std::sync::Arc<crate::openapi_document::OperationDefaults>>,
+	) -> Self {
+		self.defaults = defaults;
+		self
+	}
+}
+
+impl From<ResolvedEndpoint> for DocumentedOperation {
+	fn from(endpoint: ResolvedEndpoint) -> Self {
+		Self::new(endpoint)
+	}
 }
 
 // Register EndpointMetadata as a collectible type with inventory

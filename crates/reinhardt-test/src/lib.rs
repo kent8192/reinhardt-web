@@ -59,6 +59,7 @@
 //!
 //! - **`testcontainers`**: Enable TestContainers for database testing
 //! - **`static`**: Enable static file testing utilities
+//! - **`openapi`**: Enable checks of test responses against a generated OpenAPI document
 //! - **`wasm`**: Enable WASM frontend testing utilities
 //! - **`wasm-full`**: Enable WASM testing with full web-sys features
 //! - **`msw`**: Enable MSW-style request mocking. WASM targets intercept
@@ -78,6 +79,9 @@ pub use reinhardt_testkit::{
 
 #[cfg(all(native, feature = "messages"))]
 pub use reinhardt_testkit::messages;
+
+#[cfg(all(native, feature = "openapi"))]
+pub use reinhardt_testkit::openapi;
 
 #[cfg(all(native, feature = "viewsets"))]
 pub use reinhardt_testkit::viewsets;

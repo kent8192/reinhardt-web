@@ -110,17 +110,18 @@ impl<H: DocumentedRouter> OpenApiRouter<H> {
 	///
 	/// This generates the OpenAPI document of the routes the wrapped router
 	/// mounts, and pre-renders the Swagger and Redoc UIs. Operations are
-	/// documented at their mounted paths. Only handlers declared with an
-	/// HTTP method macro are documented; raw handlers, views, and ViewSets
-	/// are served but left out. Document-level configuration is read from
-	/// the router's `openapi_document`.
+	/// documented at their mounted paths. Handlers declared with an HTTP
+	/// method macro and the actions of mounted ViewSets are documented; raw
+	/// handlers and views are served but left out. Document-level
+	/// configuration is read from the router's `openapi_document`.
 	///
 	/// # Errors
 	///
 	/// Returns [`SchemaError`] when the document cannot be generated: a
 	/// mounted router declares an OpenAPI document, two operations share an
-	/// `operationId`, or schemas are required and a request body type has
-	/// none.
+	/// `operationId`, schemas are required and a request body or parameter
+	/// type has none, a security scheme is named but not declared, or router
+	/// operation defaults declare an invalid or duplicate response status.
 	///
 	/// # Example
 	///

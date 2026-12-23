@@ -13,9 +13,14 @@ Guide to the OpenAPI document Reinhardt generates from the routes an application
 - [Serving the Document](#serving-the-document)
 - [Writing the Document to a File](#writing-the-document-to-a-file)
 - [Request Body Schemas](#request-body-schemas)
+- [Operation Parameters](#operation-parameters)
 - [Inferred Summaries and Operation IDs](#inferred-summaries-and-operation-ids)
 - [Declaring Operation Details](#declaring-operation-details)
 - [Declaring Responses](#declaring-responses)
+- [Security Schemes](#security-schemes)
+- [ViewSet Operations](#viewset-operations)
+- [Router Defaults](#router-defaults)
+- [Checking Responses in Tests](#checking-responses-in-tests)
 - [Document Configuration](#document-configuration)
 
 ---
@@ -26,10 +31,12 @@ The document describes the routes the application actually serves. Reinhardt
 walks the root router and every router mounted below it, so each operation is
 documented at its mounted path, with mount prefixes and namespaces applied.
 
-Only handlers declared with an HTTP method macro (`#[get]`, `#[post]`, and so
-on) and registered with `endpoint(...)` are documented. Routes registered from
-raw handlers, closures, and views are served but left out of the document. A
-handler that is declared but never mounted does not appear.
+Handlers declared with an HTTP method macro (`#[get]`, `#[post]`, and so on)
+and registered with `endpoint(...)` are documented, and so are the routes of
+mounted ViewSets (see [ViewSet Operations](#viewset-operations)). Routes
+registered from raw handlers, closures, and views are served but left out of
+the document. A handler or ViewSet that is declared but never mounted does not
+appear.
 
 ```rust
 use reinhardt::prelude::*;
@@ -86,8 +93,11 @@ cargo run --bin manage -- generateopenapi --output openapi.json
 cargo run --bin manage -- generateopenapi --format yaml --output openapi.yaml
 ```
 
-`OPENAPI_TITLE`, `OPENAPI_VERSION`, and `OPENAPI_DESCRIPTION` set the document
-information.
+The document information comes from the
+[document configuration](#document-configuration). `OPENAPI_TITLE`,
+`OPENAPI_VERSION`, and `OPENAPI_DESCRIPTION` override it for this command
+only, so release tooling can stamp a generated file, for example with the
+version being released.
 
 ## Request Body Schemas
 
@@ -116,9 +126,50 @@ Schemas are resolved by type, so two payload types with the same name in
 different modules keep their own schemas.
 
 A payload type without `ToSchema` is still documented, with a placeholder
-schema. Document generation logs one warning that lists every such route and
+schema that names the type and accepts any value. Document generation logs one warning that lists every such route and
 type. To turn the warning into an error, require schemas in the
 [document configuration](#document-configuration).
+
+## Operation Parameters
+
+Path, query, header, and cookie parameters are documented from the handler's
+extractors:
+
+| Extractor | Documented parameters |
+|---|---|
+| none | One path parameter per placeholder of the mounted path, `{id}` or `{<int:id>}` |
+| `Path<T>` | The last placeholder, typed by `T` |
+| `Path<(A, B)>` | The placeholders in order, typed by `A` and `B` |
+| `PathStruct<T>` | The placeholders named after `T`'s fields |
+| `Query<T>` | One query parameter per field of `T` |
+| `HeaderStruct<T>` / `CookieStruct<T>` | One header or cookie per field of `T`, using its serde name |
+| `HeaderNamed<N, T>` / `CookieNamed<N, T>` | One header or cookie named `N::NAME` |
+| `Header<T>` / `Cookie<T>` | none, because the wire name is not in the signature |
+
+Field schemas, doc comments, and `#[derive(Schema)]` constraints carry over,
+and `Option` fields and values are not required. As with request bodies, a type
+without `ToSchema` is listed in the generation warning: it documents no
+parameters, or a string for a path placeholder.
+
+A `#[param(...)]` attribute documents a single parameter read by `Path<T>`,
+`HeaderNamed<N, T>`, or `CookieNamed<N, T>`:
+
+```rust
+#[get("/threads/{id}/", name = "thread-detail")]
+pub async fn thread_detail(
+    #[param(description = "Thread id", example = 42)] Path(id): Path<u64>,
+    #[param(description = "Bearer token", deprecated)] auth: HeaderNamed<Authorization, String>,
+    Query(page): Query<Page>,
+) -> ViewResult<Response> {
+    Ok(Response::ok())
+}
+```
+
+The keys are `description`, `example`, `examples(("name", value), ...)`,
+`deprecated`, and `include_in_schema = false`. Path parameters are always
+documented. To describe the fields of `Query<T>` and the other struct
+extractors, use doc comments and `#[derive(Schema)]` field attributes on `T`;
+`#[param]` on them is a compile error.
 
 ## Inferred Summaries and Operation IDs
 
@@ -216,6 +267,166 @@ derive `Schema` (implement `ToSchema`), or the handler does not compile. A
 examples to the success response. Each entry may also declare
 `example = <value>` or `examples(("name", <value>), …)`.
 
+## Security Schemes
+
+Declare the security schemes once, in the document configuration on the root
+router. They are published under `components.securitySchemes`:
+
+```rust
+use reinhardt::{OpenApiDocument, SecurityScheme};
+
+UnifiedRouter::new().openapi_document(
+    OpenApiDocument::new()
+        .security_scheme("bearer_auth", SecurityScheme::http_bearer().bearer_format("JWT")),
+)
+```
+
+An operation's `auth` route option decides whether authentication is
+required. `auth = "protected"` requires any one of the declared schemes,
+`auth = "optional"` also allows anonymous access (`{}`), and
+`auth = "public"` documents `security: [{}]`. The `security` route option
+narrows the applicable schemes:
+
+```rust
+#[get("/reports/", name = "report-list", auth = "protected", security = ["bearer_auth"])]
+```
+
+`security` is a compile error with `auth = "public"`, `auth = "none"`, or no
+`auth`, and naming an undeclared scheme fails document generation in
+`runserver`, `OpenApiRouter::wrap`, and `generateopenapi`.
+
+## ViewSet Operations
+
+A ViewSet mounted with `viewset(prefix, viewset)` documents the actions it
+routes, at their mounted paths:
+
+| Action | Operation | Success | Other responses |
+|---|---|---|---|
+| `list` | `GET {prefix}/` | `200` | none |
+| `create` | `POST {prefix}/` with a JSON body | `201` | `400` |
+| `retrieve` | `GET {prefix}/{lookup}/` | `200` | `404` |
+| `update` | `PUT {prefix}/{lookup}/` with a JSON body | `200` | `400`, `404` |
+| `partial_update` | `PATCH {prefix}/{lookup}/` with a JSON body | `200` | `400`, `404` |
+| `destroy` | `DELETE {prefix}/{lookup}/` | `204` | `404` |
+| custom, `detail = false` | `{prefix}/{url_path}/`, for each declared method | `200` | none |
+| custom, `detail = true` | `{prefix}/{lookup}/{url_path}/`, for each declared method | `200` | none |
+
+Each operation is named `<basename>-<action>`, such as `users-create`, with the
+mounted namespaces in front. A custom action uses its `url_name`, and adds the
+HTTP method when it accepts several, as in `users-publish-post`. The summary and `operationId` are inferred from
+that name, and the tag from the app module of the ViewSet or its model. The
+operations follow the ViewSet's authentication in their `security`. Request
+and response bodies have no schema.
+
+Custom actions are `#[action]` functions in a `#[viewset]` impl block, mounted
+with `viewset_with_actions`:
+
+```rust
+pub struct UserActions;
+
+#[viewset(basename = "users")]
+impl UserActions {
+    #[action(methods = "POST", detail = true, url_path = "/badges/{badge}")]
+    pub async fn award(id: i64, badge: String, request: Request) -> ViewResult<Response> {
+        Ok(Response::ok())
+    }
+}
+
+let router = ServerRouter::new().viewset_with_actions(
+    "/users",
+    ModelViewSet::<User, JsonSerializer<User>>::new("users"),
+    PhantomData::<UserActions>,
+);
+```
+
+The block type only names the actions, so the functions take no `self`. A
+`Request` or `&Request` parameter receives the request, a parameter named like
+a `url_path` placeholder receives that value, and with `detail = true` the one
+other parameter receives the lookup value. A value that does not parse is
+answered with `400`. With `use_inject = true`, `#[inject]` parameters are
+resolved too. The ViewSet's middleware and permissions run before the function.
+
+## Router Defaults
+
+Documentation shared by every operation beneath a router is declared on that
+router with `openapi_defaults`, like FastAPI's `APIRouter(tags=…,
+responses=…)`. It applies to the operations of nested routers too:
+
+```rust
+use reinhardt::OperationDefaults;
+use reinhardt::prelude::*;
+
+pub fn url_patterns() -> UnifiedRouter {
+    UnifiedRouter::new()
+        .openapi_defaults(
+            OperationDefaults::new()
+                .tags(["Threads"])
+                .response(404, "Thread not found")
+                .response("5XX", "Server error")
+                .security(["bearer_auth"]),
+        )
+        .endpoint(views::list_threads)
+        .endpoint(views::get_thread)
+}
+```
+
+Defaults of nested routers and the operation's route options merge per key:
+
+| Key | Rule |
+|---|---|
+| `tags` | Concatenated from the outer router, to the inner router, to the operation, without duplicates. Tags are inferred from the module path only when no level declares any |
+| `responses` | Merged by status. An inner router overrides an outer one, and the operation overrides both |
+| `deprecated` | `true` at any level deprecates the operation |
+| `security` | The innermost declaration wins: the operation's `security` route option, then the inner router, then the outer router. It applies only to operations whose `auth` is `"protected"` or `"optional"` |
+
+ViewSet actions mounted beneath the router receive the defaults too. Their
+built-in responses, such as `404` on `retrieve`, win over a default with the
+same status.
+
+A response status must be a status code from `100` to `599`, a range from
+`"1XX"` to `"5XX"`, or `"default"`, and may appear once in one
+`OperationDefaults`. An invalid or duplicate status, or a security scheme the
+document does not declare, fails document generation when at least one
+documented operation is mounted beneath the router.
+
+## Checking Responses in Tests
+
+Route options such as `status_code`, `response`, and `responses` document a
+handler without changing what it returns. To catch a handler that drifts from
+its documentation, check test responses against the generated document with
+`OpenApiContract`, from the `openapi` feature of `reinhardt-test`:
+
+```rust
+use reinhardt::OpenApiRouter;
+use reinhardt_test::client::APIClient;
+use reinhardt_test::openapi::OpenApiContract;
+
+let wrapped = OpenApiRouter::wrap(routes())?;
+let document = wrapped
+    .handle(Request::builder().uri("/api/openapi.json").build()?)
+    .await?;
+let contract = OpenApiContract::new(serde_json::from_slice(&document.body)?)
+    .validate_bodies();
+
+let client = APIClient::from_handler(routes());
+client.get("/api/threads/7/").await?.assert_documented(&contract);
+```
+
+`assert_documented` finds the operation by the request's method and path. A
+literal segment matches before a `{placeholder}`. It panics unless the
+operation declares the received status exactly, by its range such as `"4XX"`,
+or by `"default"`. The message names the operation and lists the declared
+statuses. Router defaults count, because the document already merges them.
+`OpenApiContract::check` returns the violation instead, for a response with a
+known method and path.
+
+`validate_bodies` also validates JSON bodies against the schema declared for
+the received status and media type, including local `#/components/...`
+references (external references are rejected). A non-empty body with an
+undeclared or missing `Content-Type` header fails when the response declares
+content. A response without declared content or schema, and an empty body,
+are not validated.
+
 ## Document Configuration
 
 Document-level configuration is declared on the root router:
@@ -237,3 +448,32 @@ pub fn routes() -> UnifiedRouter {
 schema. The configuration travels with the router, so `runserver`, a manual
 `OpenApiRouter::wrap`, and `generateopenapi` all apply it. Declaring it on a
 router mounted below the root is a generation error.
+
+The configuration also sets the document metadata:
+
+```rust
+OpenApiDocument::new()
+    .title("Messaging API")
+    .version("2.3.0")
+    .description("Threads and messages")
+    .tag("Threads", "Conversation threads")
+    .tag_external_docs("Threads", "https://docs.example.com/threads")
+    .tag("Messages", "Messages in a thread")
+    .server("https://api.example.com", "Production")
+```
+
+| Method | Document field | When absent |
+|---|---|---|
+| `title` | `info.title` | `API Documentation` |
+| `version` | `info.version` | `1.0.0` |
+| `description` | `info.description` | `Auto-generated API documentation` |
+| `tag` / `tag_external_docs` | `tags` | Only the tags operations use |
+| `server` | `servers` | No `servers` |
+
+Declared tags are listed in declaration order, including tags no operation
+uses. Tags that operations use without a declaration follow, without a
+description.
+
+Servers usually differ per environment. Build the configuration in the routes
+function from the values your settings provide, as with any other router
+configuration.
