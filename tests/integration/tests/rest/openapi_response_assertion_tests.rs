@@ -55,6 +55,11 @@ async fn thread_conflict() -> ViewResult<Response> {
 	Ok(Response::new(StatusCode::CONFLICT))
 }
 
+#[get("/files/{<path:asset>}", name = "asset-file")]
+async fn asset_file() -> ViewResult<Response> {
+	Ok(Response::ok().with_header("content-type", "text/plain").with_body("ok"))
+}
+
 fn router() -> ServerRouter {
 	let threads = ServerRouter::new()
 		.openapi_defaults(
@@ -66,7 +71,8 @@ fn router() -> ServerRouter {
 		.endpoint(thread_broken)
 		.endpoint(thread_missing)
 		.endpoint(thread_failing)
-		.endpoint(thread_conflict);
+		.endpoint(thread_conflict)
+		.endpoint(asset_file);
 	ServerRouter::new().mount("/api/", threads)
 }
 
@@ -84,6 +90,7 @@ async fn contract() -> OpenApiContract {
 #[case::success("/api/threads/")]
 #[case::router_default_status("/api/threads/missing/")]
 #[case::router_default_range("/api/threads/failing/")]
+#[case::catch_all("/api/files/images/logo.png")]
 #[tokio::test]
 async fn declared_responses_pass(#[case] path: &str) {
 	// Arrange

@@ -6,6 +6,16 @@ use http_body_util::{BodyExt, Full};
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
+/// Request provenance attached to a [`TestResponse`] by `APIClient`.
+#[cfg(feature = "openapi")]
+pub(crate) enum RecordedRequest {
+	/// The exact HTTP method and request target that produced this response.
+	Exact(http::Method, String),
+	/// A non-`GET`/`HEAD` request followed at least one HTTP redirect, so the
+	/// final HTTP method cannot be inferred from `reqwest::Response`.
+	RedirectedNonIdempotent,
+}
+
 /// Test response wrapper
 pub struct TestResponse {
 	status: StatusCode,
@@ -14,7 +24,7 @@ pub struct TestResponse {
 	version: Version,
 	/// Method and path of the request, recorded by `APIClient`.
 	#[cfg(feature = "openapi")]
-	request: Option<(http::Method, String)>,
+	request: Option<RecordedRequest>,
 }
 
 impl TestResponse {
@@ -88,17 +98,15 @@ impl TestResponse {
 
 	/// Record the request that produced the response.
 	#[cfg(feature = "openapi")]
-	pub(crate) fn with_request(mut self, method: http::Method, path: String) -> Self {
-		self.request = Some((method, path));
+	pub(crate) fn with_recorded_request(mut self, request: RecordedRequest) -> Self {
+		self.request = Some(request);
 		self
 	}
 
-	/// The recorded request method and path.
+	/// The recorded request provenance.
 	#[cfg(feature = "openapi")]
-	pub(crate) fn request(&self) -> Option<(&http::Method, &str)> {
-		self.request
-			.as_ref()
-			.map(|(method, path)| (method, path.as_str()))
+	pub(crate) fn recorded_request(&self) -> Option<&RecordedRequest> {
+		self.request.as_ref()
 	}
 	/// Get response status
 	pub fn status(&self) -> StatusCode {

@@ -141,7 +141,8 @@ struct TransportConfig {
 }
 
 impl TransportConfig {
-	fn build_client(&self) -> reqwest::Client {
+	fn build_client(&self) -> (reqwest::Client, Arc<std::sync::atomic::AtomicU64>) {
+		let redirects_seen = Arc::new(std::sync::atomic::AtomicU64::new(0));
 		let mut builder = reqwest::Client::builder();
 		if let Some(timeout) = self.timeout {
 			builder = builder.timeout(timeout);
@@ -151,14 +152,23 @@ impl TransportConfig {
 			HttpVersion::Http2PriorKnowledge => builder.http2_prior_knowledge(),
 			HttpVersion::Auto => builder,
 		};
-		builder
-			.redirect(match self.redirect_policy {
-				RedirectPolicy::Follow { limit } => reqwest::redirect::Policy::limited(limit),
-				RedirectPolicy::Never => reqwest::redirect::Policy::none(),
-			})
+		let redirect_policy = match self.redirect_policy {
+			RedirectPolicy::Follow { limit } => {
+				let counter = Arc::clone(&redirects_seen);
+				let inner = reqwest::redirect::Policy::limited(limit);
+				reqwest::redirect::Policy::custom(move |attempt| {
+					counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+					inner.redirect(attempt)
+				})
+			}
+			RedirectPolicy::Never => reqwest::redirect::Policy::none(),
+		};
+		let client = builder
+			.redirect(redirect_policy)
 			.cookie_store(self.cookie_store)
 			.build()
-			.expect("Failed to build reqwest client")
+			.expect("Failed to build reqwest client");
+		(client, redirects_seen)
 	}
 }
 
@@ -280,7 +290,7 @@ impl APIClientBuilder {
 			redirect_policy: self.redirect_policy,
 			cookie_store: self.cookie_store,
 		};
-		let http_client = transport.build_client();
+		let (http_client, redirects_seen) = transport.build_client();
 
 		let mut client = APIClient {
 			base_url: self.base_url.into(),
@@ -291,8 +301,12 @@ impl APIClientBuilder {
 			async_handler: None,
 			handler_di_context: None,
 			http_client,
+			#[cfg(feature = "openapi")]
+			redirects_seen,
 			transport,
 		};
+		#[cfg(not(feature = "openapi"))]
+		let _ = redirects_seen;
 
 		// Wire up framework Handler for in-process dispatch
 		if let Some(fw_handler) = self.framework_handler {
@@ -359,6 +373,10 @@ pub struct APIClient {
 
 	/// Reusable HTTP client with connection pooling
 	http_client: reqwest::Client,
+
+	/// Redirect hops observed by `http_client`, used to detect redirected non-idempotent requests.
+	#[cfg(feature = "openapi")]
+	redirects_seen: Arc<std::sync::atomic::AtomicU64>,
 
 	/// Configuration used to create independent HTTP transports.
 	transport: TransportConfig,
@@ -473,6 +491,9 @@ impl APIClient {
 	/// # });
 	/// ```
 	pub async fn fork(&self) -> APIClient {
+		let (http_client, redirects_seen) = self.transport.build_client();
+		#[cfg(not(feature = "openapi"))]
+		let _ = redirects_seen;
 		APIClient {
 			base_url: self.base_url.clone(),
 			default_headers: Arc::new(RwLock::new(self.default_headers.read().await.clone())),
@@ -481,7 +502,9 @@ impl APIClient {
 			handler: self.handler.clone(),
 			async_handler: self.async_handler.clone(),
 			handler_di_context: self.handler_di_context.clone(),
-			http_client: self.transport.build_client(),
+			http_client,
+			#[cfg(feature = "openapi")]
+			redirects_seen,
 			transport: self.transport.clone(),
 		}
 	}
@@ -938,7 +961,10 @@ impl APIClient {
 	/// Dispatch a fully assembled request through the configured handler or transport.
 	async fn dispatch(&self, request: Request<Full<Bytes>>) -> ClientResult<TestResponse> {
 		#[cfg(feature = "openapi")]
-		let recorded_request = (request.method().clone(), request.uri().to_string());
+		let mut recorded_request = crate::response::RecordedRequest::Exact(
+			request.method().clone(),
+			request.uri().to_string(),
+		);
 
 		// Execute request
 		let response = if let Some(async_handler) = &self.async_handler {
@@ -1042,7 +1068,34 @@ impl APIClient {
 			}
 
 			// Execute reqwest request
+			#[cfg(feature = "openapi")]
+			let redirects_before = self
+				.redirects_seen
+				.load(std::sync::atomic::Ordering::SeqCst);
 			let reqwest_response = reqwest_request.send().await?;
+
+			#[cfg(feature = "openapi")]
+			{
+				let redirects_after = self
+					.redirects_seen
+					.load(std::sync::atomic::Ordering::SeqCst);
+				let final_url = reqwest_response.url().to_string();
+				recorded_request = match self.transport.redirect_policy {
+					RedirectPolicy::Never => {
+						crate::response::RecordedRequest::Exact(parts.method.clone(), final_url)
+					}
+					RedirectPolicy::Follow { .. } => {
+						if parts.method == Method::GET
+							|| parts.method == Method::HEAD
+							|| redirects_after == redirects_before
+						{
+							crate::response::RecordedRequest::Exact(parts.method.clone(), final_url)
+						} else {
+							crate::response::RecordedRequest::RedirectedNonIdempotent
+						}
+					}
+				};
+			}
 
 			// Convert reqwest response to http::Response
 			let status = reqwest_response.status();
@@ -1073,7 +1126,7 @@ impl APIClient {
 			parts.version,
 		);
 		#[cfg(feature = "openapi")]
-		let response = response.with_request(recorded_request.0, recorded_request.1);
+		let response = response.with_recorded_request(recorded_request);
 		Ok(response)
 	}
 

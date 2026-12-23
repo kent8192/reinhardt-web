@@ -421,9 +421,11 @@ statuses. Router defaults count, because the document already merges them.
 known method and path.
 
 `validate_bodies` also validates JSON bodies against the schema declared for
-the received status and media type, including `#/components/...` references.
-A media type that the response does not declare fails. A response without
-declared content or schema, and an empty body, are not validated.
+the received status and media type, including local `#/components/...`
+references (external references are rejected). A non-empty body with an
+undeclared or missing `Content-Type` header fails when the response declares
+content. A response without declared content or schema, and an empty body,
+are not validated.
 
 ## Document Configuration
 

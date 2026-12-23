@@ -593,7 +593,18 @@ fn build_parameters(path: &str, docs: &EndpointDocs) -> (Vec<Parameter>, Vec<&'s
 		.map(|((placeholder, schema), declared)| {
 			let schema =
 				schema.unwrap_or_else(|| RefOr::T(converter_schema(placeholder.converter)));
-			build_parameter(placeholder.name, ParameterIn::Path, true, schema, declared)
+			let mut parameter =
+				build_parameter(placeholder.name, ParameterIn::Path, true, schema, declared);
+			if placeholder.converter == Some("path") {
+				parameter
+					.extensions
+					.get_or_insert_with(Extensions::default)
+					.insert(
+						"x-reinhardt-catchall".to_string(),
+						serde_json::Value::Bool(true),
+					);
+			}
+			parameter
 		})
 		.collect();
 	parameters.extend(others);
