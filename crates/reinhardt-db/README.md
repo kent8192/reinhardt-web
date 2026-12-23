@@ -93,7 +93,7 @@ This crate provides the following modules:
     Generated migration files preserve every historical field type, including
     nested arrays, enum/set values, and relationship metadata.
   - Schema versioning and dependency management
-  - Migration operations (CreateModel, AddField, AlterField, etc.)
+  - Migration operations (`Operation::CreateTable`, `AddColumn`, `AlterColumn`, etc.)
   - `Operation::CreateIndex` gives expression and partial indexes a deterministic
     hash suffix (the first 64 bits of SHA-256), derived from the table, ordered
     expressions (or columns), and exact `WHERE` predicate. These hashed names fit
@@ -161,7 +161,8 @@ operation and dependency order and applying later flag values last. Adding
 operations does not add recursive frames to the migration builder parser.
 
 On Unix and Windows, `FilesystemRepository` reads and duplicate checks resolve
-literal relative `include_str!` paths in `RunSQL.sql` and `RunSQL.reverse_sql`,
+literal relative `include_str!` paths in `RunSQL.sql`, `RunSQL.reverse_sql`, and
+row security policy `with_using(..)` / `with_check(..)` expressions,
 using the migration file's directory and the configured migration root as
 `FilesystemSource` does. Assets must remain inside that root. Deploy the SQL
 files alongside their migration sources; saving a later migration preserves
@@ -348,6 +349,9 @@ repeated `LIMIT`/`OFFSET` pagination for this API.
   - Mutable executor ownership for transaction-scoped ORM work
   - Typed callback errors with automatic conversion from framework failures
   - Typed, transaction-safe `QuerySet::select_for_update` row locking
+  - Transaction escape detection: pool work on a database whose atomic transaction is open in
+    the same task is logged by default, refused under `TransactionEscapePolicy::Error`, and
+    allowed inside `independent(..)`
   - Transaction-scoped PostgreSQL advisory locks on any `TransactionExecutor`
   - Session-scoped PostgreSQL advisory locks held by `AdvisoryLockGuard`
 
@@ -1064,7 +1068,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut migration = generated.pop().ok_or("Document migration was not generated")?;
     migration.operations.insert(
         0,
-        CreateExtension::new("vector").into_operation()?,
+        CreateExtension::new("vector").into_operation(),
     );
     assert!(matches!(
         migration.operations.first(),
@@ -1840,27 +1844,36 @@ field type. The generic SQL spelling and the MySQL/SQLite rendering remain
 `BINARY`.
 
 ```rust
-use reinhardt_db::migrations::{Migration, CreateModel, AddField};
+use reinhardt_db::migrations::{
+    ColumnDefinition, DatabaseMigrationExecutor, FieldType, Migration, Operation,
+};
 
 // Create a new migration
-let migration = Migration::new("0001_initial")
-    .add_operation(CreateModel {
-        name: "User",
-        fields: vec![
-            ("id", "AutoField"),
-            ("username", "CharField(max_length=50)"),
-            ("email", "EmailField"),
+let migration = Migration::new("0001_initial", "accounts")
+    .add_operation(Operation::CreateTable {
+        name: "users".to_string(),
+        columns: vec![
+            ColumnDefinition::new("id", FieldType::BigInteger)
+                .with_primary_key(true)
+                .with_auto_increment(true),
+            ColumnDefinition::new("username", FieldType::VarChar(50)).with_not_null(true),
+            ColumnDefinition::new("email", FieldType::VarChar(254)).with_not_null(true),
         ],
+        constraints: vec![],
+        without_rowid: None,
+        interleave_in_parent: None,
+        partition: None,
     });
 
 // Apply migration
-migration.apply(db).await?;
+let mut executor = DatabaseMigrationExecutor::new(connection);
+executor.apply_migrations(&[migration]).await?;
 ```
 
 ### PostgreSQL Extension Reversal
 
 Use `Operation::CreateExtension { if_not_exists: false, .. }` or
-`CreateExtension::new("hstore").with_if_not_exists(false).into_operation()?` for
+`CreateExtension::new("hstore").with_if_not_exists(false).into_operation()` for
 an extension owned by a migration. Automatic reversal emits the typed
 `Operation::DropExtension` without `CASCADE`, after reversing later operations.
 Dependent objects therefore block removal rather than being deleted implicitly.
@@ -1870,8 +1883,7 @@ Both operations round-trip through generated Rust migration files and JSON.
 automatic reversal returns `MigrationError::IrreversibleError` before any
 rollback statements run; the extension and applied-migration record remain.
 For a shared extension, provision it separately from reversible application
-migrations. The low-level `CreateExtension::database_backwards` helper returns
-no statements for conditional creation.
+migrations.
 
 Explicit `DropExtension { name, if_exists, cascade }` is forward-only because it
 does not capture the original schema and version. The exported `DropExtension`
@@ -1882,6 +1894,111 @@ exhaustive `Operation` matches. Direct `CreateExtension` struct literals must
 also supply `if_not_exists` (true preserves the previous creation behavior).
 Existing JSON without that field defaults to true. To retain automatic cleanup,
 choose false only for extensions whose creation belongs to the migration.
+
+### PostgreSQL Privileges
+
+`Operation::Privilege` grants and revokes privileges on tables, columns,
+sequences, and schemas, and changes default privileges for objects that named
+roles create later:
+
+```rust,ignore
+use reinhardt_db::migrations::prelude::*;
+
+let migration = Migration::new("0002_grants", "agents").add_operation(Operation::Privilege {
+    operation: PrivilegeOperation::Grant {
+        definition: ObjectPrivileges::new(
+            PrivilegeTarget::table("agents"),
+            vec![
+                PrivilegeEntry::new(PrivilegeKind::Select),
+                PrivilegeEntry::new(PrivilegeKind::Update).with_columns(vec!["label"]),
+            ],
+            vec![PrivilegeGrantee::role("app_server")],
+        ),
+    },
+});
+```
+
+Each operation runs in a `DO` block that first checks the grantee's direct
+privileges, so a rollback never revokes a privilege that existed before the
+migration. A grant fails when the grantee already holds a listed privilege
+directly; a revoke fails unless the grantee holds every listed privilege with
+the recorded grant option. Privileges held through `PUBLIC` or role membership
+do not count. The migration must run as the object's owner, a member of the
+owner role, or a superuser.
+
+`Grant` and `Revoke` reverse into each other, as do `GrantDefault` and
+`RevokeDefault`; `Revoke { cascade: true, .. }` is irreversible. The operations
+are PostgreSQL-only, have no `ProjectState` effect, and do not accept
+`ALL PRIVILEGES`. Rolling back a dropped table or column does not restore its
+privileges. See the `migrations::privileges` module documentation for the full
+rules.
+
+### PostgreSQL Row Security
+
+`Operation::RowSecurity` carries a `RowSecurityOperation`: `CreatePolicy`,
+`AlterPolicy { old, new }`, `DropPolicy`, and `SetTableRowSecurity`, which
+enables, disables, forces, or stops forcing row security on a table. They are
+PostgreSQL only; planning them for MySQL, SQLite, or CockroachDB returns
+`UnsupportedBackendFeature`.
+
+```rust
+use reinhardt_db::migrations::{
+    Operation, PolicyCommand, PolicyKind, PolicyRole, RowSecurityOperation,
+    RowSecurityPolicy,
+};
+
+let operations = vec![
+    Operation::RowSecurity {
+        operation: RowSecurityOperation::CreatePolicy {
+            definition: RowSecurityPolicy::new(
+                "documents",
+                "tenant_isolation",
+                PolicyKind::Permissive,
+                PolicyCommand::All,
+                vec![PolicyRole::role("app_server")],
+            )
+            .with_using("tenant_id = current_setting('app.tenant_id')::int")
+            .with_check("tenant_id = current_setting('app.tenant_id')::int"),
+        },
+    },
+    Operation::RowSecurity {
+        operation: RowSecurityOperation::SetTableRowSecurity {
+            table: "documents".to_string(),
+            enabled: Some(true),
+            forced: Some(true),
+        },
+    },
+];
+```
+
+Policy expressions are SQL text rendered verbatim inside parentheses, so they
+may come from `include_str!` SQL assets. Validation enforces PostgreSQL's
+rules before any SQL runs:
+
+- Every policy lists its roles. `PolicyRole::Public` stands for every role and
+  cannot be combined with named roles; a role may appear once.
+- A policy needs a using or a check expression. `INSERT` policies take only a
+  check expression; `SELECT` and `DELETE` policies take only a using expression.
+- `AlterPolicy` changes roles and expressions. It cannot rename or move a
+  policy, change its kind or command, or add or remove an expression, because
+  `ALTER POLICY` keeps an omitted expression; drop and recreate the policy for
+  those changes.
+
+Each operation reverses exactly: `CreatePolicy` and `DropPolicy` swap,
+`AlterPolicy` restores `old`, and `SetTableRowSecurity` restores every flag it
+names. The project state records policies and table flags, and migration
+validation rejects a policy that already exists, a recorded definition that
+does not match, and a flag already in the requested state. `Operation::RowSecurity`
+is rejected in `database_only` migrations because validation and exact rollback
+require `ProjectState` tracking.
+
+PostgreSQL rewrites policy expressions when a column or table is renamed, which
+would leave the recorded text stale. `RenameColumn`, `RenameTable`, and
+`MoveModel` therefore fail when a recorded policy expression names the column
+or table, including subqueries in policies on other tables: drop the policy,
+rename, and create the policy again. `DropTable` forgets the table's policies
+and flags, as PostgreSQL drops them with the table. Rolling back a `DropTable`
+recreates the table without them; recreate them in a later migration.
 
 ### Connection Pooling
 
@@ -2407,11 +2524,19 @@ MySQL pools.
 
 #### Core Migration System
 
-- **Migration Operations**: Comprehensive set of operations for schema changes
-  - Model operations: `CreateModel`, `DeleteModel`, `RenameModel`
-  - Field operations: `AddField`, `RemoveField`, `AlterField`, `RenameField`
-  - Special operations: `RunSQL`, `RunCode` (Rust equivalent of Django's RunPython)
-  - PostgreSQL-specific: `CreateExtension`, `DropExtension`, `CreateCollation`
+- **Migration Operations**: `Operation` is the single executable representation
+  of a schema change: it updates project state, renders SQL, computes
+  reversals, and round-trips through migration sources
+  - Table and column operations: `CreateTable`, `DropTable`, `RenameTable`,
+    `AddColumn`, `DropColumn`, `AlterColumn`, `RenameColumn`, and more
+  - Special operations: `RunSQL`. There is no `RunPython` equivalent: migration
+    files are parsed, not compiled, so the deprecated `Operation::RunRust` and
+    `RunCode` never run and are removed in 0.4.0
+  - PostgreSQL extensions: `CreateExtension` and `DropExtension` convert into
+    `Operation::CreateExtension` and `Operation::DropExtension`
+  - `CreateModel`, `AddField`, and the other Django-vocabulary types under
+    `operations::models` and `operations::fields` carry data only; they do not
+    apply state changes or render SQL
 
 - **State Management**: Track schema state across migrations
   - `ProjectState`: Maintains complete database schema state

@@ -8,6 +8,7 @@ fn migration_operation_source_compat() {
 
 #[cfg(feature = "migrations")]
 #[test]
+#[allow(deprecated)] // Exercises the deprecated RunRust variant on purpose.
 fn migration_renderer_round_trips_rust_callback_source() {
 	use reinhardt_db::migrations::{
 		FilesystemRepository, Migration, MigrationRenderOptions, Operation,
@@ -101,9 +102,14 @@ fn rendered_data_bearing_source_compiles_with_its_own_imports() {
 		FilesystemRepository, ForeignKeyAction, GeneratedColumnDefinition, GeneratedStorage,
 		IdentityDefinition, IdentityGeneration, IdentityOperation, IndexType, InterleaveSpec,
 		Migration, MigrationRenderOptions, MySqlAlgorithm, MySqlLock, Operation, PartitionDef,
-		PartitionOptions, PartitionType, PartitionValues, QualifiedName, SchemaExpr, SequenceBound,
+		PartitionOptions, PartitionType, PartitionValues, PolicyCommand, PolicyKind, PolicyRole,
+		QualifiedName, RowSecurityOperation, RowSecurityPolicy, SchemaExpr, SequenceBound,
 		SequenceDataType, SequenceDefault, SequenceDefinition, SequenceKey, SequenceOperation,
 		SequenceOptions, SequenceOwner,
+	};
+	use reinhardt_db::migrations::{
+		DefaultPrivilegeTarget, DefaultPrivileges, ObjectPrivileges, PrivilegeEntry,
+		PrivilegeGrantee, PrivilegeKind, PrivilegeOperation, PrivilegeTarget,
 	};
 	use std::{fs, process::Command};
 	use tempfile::TempDir;
@@ -201,6 +207,57 @@ fn rendered_data_bearing_source_compiles_with_its_own_imports() {
 				Some(IdentityDefinition::new(IdentityGeneration::Always)),
 				Some(IdentityDefinition::new(IdentityGeneration::ByDefault)),
 			),
+		},
+		Operation::Privilege {
+			operation: PrivilegeOperation::Revoke {
+				definition: ObjectPrivileges::new(
+					PrivilegeTarget::table("accounts"),
+					vec![
+						PrivilegeEntry::new(PrivilegeKind::Select),
+						PrivilegeEntry::new(PrivilegeKind::Update).with_columns(vec!["number"]),
+					],
+					vec![
+						PrivilegeGrantee::role("app_server"),
+						PrivilegeGrantee::Public,
+					],
+				),
+				cascade: false,
+			},
+		},
+		Operation::Privilege {
+			operation: PrivilegeOperation::GrantDefault {
+				definition: DefaultPrivileges::new(
+					vec!["app_owner"],
+					DefaultPrivilegeTarget::Tables,
+					vec![PrivilegeKind::Select],
+					vec![PrivilegeGrantee::role("app_reader")],
+				)
+				.with_schemas(vec!["public"])
+				.with_grant_option(true),
+			},
+		},
+		Operation::RowSecurity {
+			operation: RowSecurityOperation::CreatePolicy {
+				definition: RowSecurityPolicy::new(
+					"accounts",
+					"own_rows",
+					PolicyKind::Restrictive,
+					PolicyCommand::Update,
+					vec![
+						PolicyRole::role("app_server"),
+						PolicyRole::role("app_worker"),
+					],
+				)
+				.with_using("owner = current_user")
+				.with_check("owner = current_user"),
+			},
+		},
+		Operation::RowSecurity {
+			operation: RowSecurityOperation::SetTableRowSecurity {
+				table: "accounts".to_string(),
+				enabled: Some(true),
+				forced: None,
+			},
 		},
 	];
 	let source = FilesystemRepository::new("/unused")
@@ -407,12 +464,15 @@ fn migration_renderer_round_trips_supported_operation_source() {
 
 #[cfg(feature = "migrations")]
 #[tokio::test]
+#[allow(deprecated)] // Exercises the deprecated RunRust variant on purpose.
 async fn migration_renderer_compatibility_matrix_covers_every_operation_variant() {
 	use reinhardt_db::migrations::{
 		BulkLoadFormat, BulkLoadOptions, BulkLoadSource, ColumnDefinition, Constraint, FieldType,
 		FilesystemRepository, IdentityDefinition, IdentityGeneration, IdentityOperation, Migration,
-		MigrationError, MigrationRenderOptions, MigrationSource, Operation, QualifiedName,
-		SequenceDefinition, SequenceKey, SequenceOperation,
+		MigrationError, MigrationRenderOptions, MigrationSource, ObjectPrivileges, Operation,
+		PolicyCommand, PolicyKind, PolicyRole, PrivilegeEntry, PrivilegeGrantee, PrivilegeKind,
+		PrivilegeOperation, PrivilegeTarget, QualifiedName, RowSecurityOperation,
+		RowSecurityPolicy, SequenceDefinition, SequenceKey, SequenceOperation,
 	};
 	use std::collections::HashMap;
 	use tempfile::TempDir;
@@ -666,9 +726,30 @@ async fn migration_renderer_compatibility_matrix_covers_every_operation_variant(
 				Some(IdentityDefinition::new(IdentityGeneration::Always)),
 			),
 		},
+		Operation::Privilege {
+			operation: PrivilegeOperation::Grant {
+				definition: ObjectPrivileges::new(
+					PrivilegeTarget::table("accounts"),
+					vec![PrivilegeEntry::new(PrivilegeKind::Select)],
+					vec![PrivilegeGrantee::role("app_server")],
+				),
+			},
+		},
+		Operation::RowSecurity {
+			operation: RowSecurityOperation::CreatePolicy {
+				definition: RowSecurityPolicy::new(
+					"accounts",
+					"own_rows",
+					PolicyKind::Permissive,
+					PolicyCommand::Select,
+					vec![PolicyRole::Public],
+				)
+				.with_using("owner = current_user"),
+			},
+		},
 	]);
 	let expected_variants = operations.len();
-	assert_eq!(expected_variants, 36);
+	assert_eq!(expected_variants, 38);
 	for (index, operation) in operations.into_iter().enumerate() {
 		let (kind, supported) = match &operation {
 			Operation::CreateTable { .. } => ("CreateTable", true),
@@ -707,6 +788,8 @@ async fn migration_renderer_compatibility_matrix_covers_every_operation_variant(
 			Operation::CreateCompositePrimaryKey { .. } => ("CreateCompositePrimaryKey", true),
 			Operation::Sequence { .. } => ("Sequence", true),
 			Operation::Identity { .. } => ("Identity", true),
+			Operation::Privilege { .. } => ("Privilege", true),
+			Operation::RowSecurity { .. } => ("RowSecurity", true),
 			// `Operation` is non-exhaustive outside reinhardt-db. A new variant
 			// must be added to the matrix above instead of being skipped here.
 			other => panic!("operation variant missing from the source matrix: {other:?}"),

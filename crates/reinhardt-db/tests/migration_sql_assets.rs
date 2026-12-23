@@ -2,7 +2,8 @@
 
 use reinhardt_db::migrations::{
 	FilesystemRepository, FilesystemSource, Migration, MigrationRepository, MigrationSource,
-	Operation, SqlAssetContext, ast_parser::extract_migration_metadata_strict, upgrade_source,
+	Operation, PolicyCommand, PolicyKind, PolicyRole, RowSecurityOperation, RowSecurityPolicy,
+	SqlAssetContext, ast_parser::extract_migration_metadata_strict, upgrade_source,
 };
 use rstest::{fixture, rstest};
 use std::fs;
@@ -741,5 +742,101 @@ async fn reloads_changed_deployed_assets(asset_tree: TempDir) {
 			sql: changed.into(),
 			reverse_sql: None
 		}]
+	);
+}
+
+const POLICY_USING: &str = "tenant_id = current_setting('app.tenant_id')::int -- tenant\n";
+
+fn policy_source(using: &str) -> String {
+	format!(
+		r#"// reinhardt-migration-source: 1
+fn migration() -> Migration {{
+    Migration::new("ignored_name", "ignored_app")
+        .add_operation(Operation::RowSecurity {{
+            operation: RowSecurityOperation::CreatePolicy {{
+                definition: RowSecurityPolicy::new(
+                    "documents",
+                    "tenant_isolation",
+                    PolicyKind::Permissive,
+                    PolicyCommand::Update,
+                    vec![PolicyRole::role("app_server")],
+                )
+                .with_using({using})
+                .with_check("tenant_id > 0"),
+            }},
+        }})
+}}
+"#
+	)
+}
+
+#[rstest]
+#[tokio::test]
+async fn row_security_policy_expressions_load_from_sql_assets(asset_tree: TempDir) {
+	// Arrange
+	fs::write(
+		asset_tree.path().join("example/sql/tenant_using.sql"),
+		POLICY_USING,
+	)
+	.unwrap();
+	let path = asset_tree.path().join("example/0002_policy.rs");
+	let text = policy_source("include_str!(\"sql/tenant_using.sql\")");
+	fs::write(&path, &text).unwrap();
+	let expected = Operation::RowSecurity {
+		operation: RowSecurityOperation::CreatePolicy {
+			definition: RowSecurityPolicy::new(
+				"documents",
+				"tenant_isolation",
+				PolicyKind::Permissive,
+				PolicyCommand::Update,
+				vec![PolicyRole::role("app_server")],
+			)
+			.with_using(POLICY_USING)
+			.with_check("tenant_id > 0"),
+		},
+	};
+	let mut context = SqlAssetContext::new(asset_tree.path()).unwrap();
+
+	// Act
+	let loaded = FilesystemSource::new(asset_tree.path())
+		.all_migrations()
+		.await
+		.expect("load included policy expression");
+	let read = FilesystemRepository::new(asset_tree.path())
+		.get("example", "0002_policy")
+		.await
+		.expect("repository read of included policy expression");
+	let upgraded = context.upgrade_source(&text, &path).unwrap();
+
+	// Assert
+	assert_eq!(loaded.len(), 1);
+	assert_eq!(loaded[0].operations, vec![expected.clone()]);
+	assert_eq!(read.operations, vec![expected]);
+	assert_eq!(upgraded.source, text);
+	assert!(!upgraded.changed);
+}
+
+#[rstest]
+#[tokio::test]
+async fn row_security_policy_expressions_reject_unsupported_include_grammar(asset_tree: TempDir) {
+	// Arrange
+	fs::write(
+		asset_tree.path().join("example/0002_policy.rs"),
+		policy_source("include_str!(concat!(\"sql/\", \"guard.sql\"))"),
+	)
+	.unwrap();
+
+	// Act
+	let error = FilesystemSource::new(asset_tree.path())
+		.all_migrations()
+		.await
+		.unwrap_err();
+
+	// Assert
+	let diagnostic = error.to_string();
+	assert!(diagnostic.contains("0002_policy.rs"), "{diagnostic}");
+	assert!(
+		diagnostic.contains("operations[0].RowSecurity.definition.using"),
+		"{diagnostic}"
 	);
 }

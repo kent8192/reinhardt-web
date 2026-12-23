@@ -1,11 +1,16 @@
 //! Database connection management
 
-use std::sync::Arc;
+use std::sync::{
+	Arc,
+	atomic::{AtomicBool, Ordering},
+};
 
 use super::{
 	backend::DatabaseBackend,
 	error::Result,
+	events::{ConnectionEventHooks, TransactionId},
 	query_builder::{DeleteBuilder, InsertBuilder, SelectBuilder, UpdateBuilder},
+	transaction_escape::{self, AtomicScopeDatabase, EscapeOperation},
 	types::{
 		DatabaseType, QueryResult, QueryValue, Row, RowLockCapabilities, RowStream,
 		TransactionExecutor,
@@ -103,26 +108,89 @@ pub struct DatabaseConnection {
 	/// probe and is `false` for any non-Postgres backend.
 	is_cockroachdb: bool,
 	row_lock_capabilities: Option<RowLockCapabilities>,
+	/// Hooks that observe the transactions this connection opens. Every clone
+	/// shares the slot, so hooks installed at registration also reach clones
+	/// made before it.
+	event_hooks: EventHooksSlot,
 }
+
+/// A slot that holds a connection's event hooks once they are installed.
+type EventHooksSlot = Arc<std::sync::OnceLock<Arc<dyn ConnectionEventHooks>>>;
 
 struct FlavoredTransactionExecutor {
 	inner: Box<dyn TransactionExecutor>,
 	is_cockroachdb: bool,
 	row_lock_capabilities: Option<RowLockCapabilities>,
+	event_hooks: Option<Arc<dyn ConnectionEventHooks>>,
+	transaction_id: TransactionId,
+	/// False for transactions the ORM opens internally around a single write;
+	/// those still expose the hooks but do not report their lifecycle.
+	reports_lifecycle: bool,
+	/// Optional flag set when `commit()` rolls back cleanly after a
+	/// `before_commit` veto, allowing `AtomicTransaction` to publish
+	/// `ROLLED_BACK` instead of `UNKNOWN`.
+	commit_rolled_back: Option<Arc<AtomicBool>>,
+	/// Database tracked by an enclosing `atomic*` scope so `after_begin` and
+	/// `before_commit` hooks run inside that scope while the transaction is open.
+	atomic_scope: Option<AtomicScopeDatabase>,
 }
 
-/// Wraps `inner` with the server flavor and row-lock capabilities of its connection.
+impl FlavoredTransactionExecutor {
+	fn lifecycle_hooks(&self) -> Option<Arc<dyn ConnectionEventHooks>> {
+		if self.reports_lifecycle {
+			self.event_hooks.clone()
+		} else {
+			None
+		}
+	}
+}
+
+/// Wraps a pinned-session transaction with flavor, capabilities, event hooks,
+/// and atomic-scope tracking, running its `after_begin` hook inside the scope.
 #[cfg(all(feature = "postgres", feature = "orm"))]
-pub(crate) fn flavored_executor(
+pub(crate) async fn open_pinned_transaction(
 	inner: Box<dyn TransactionExecutor>,
 	is_cockroachdb: bool,
 	row_lock_capabilities: Option<RowLockCapabilities>,
-) -> Box<dyn TransactionExecutor> {
-	Box::new(FlavoredTransactionExecutor {
+	event_hooks: Option<Arc<dyn ConnectionEventHooks>>,
+	atomic_scope: AtomicScopeDatabase,
+) -> Result<(Box<dyn TransactionExecutor>, Arc<AtomicBool>)> {
+	let commit_rolled_back = Arc::new(AtomicBool::new(false));
+	let mut executor = FlavoredTransactionExecutor {
 		inner,
 		is_cockroachdb,
 		row_lock_capabilities,
-	})
+		event_hooks,
+		transaction_id: uuid::Uuid::now_v7(),
+		reports_lifecycle: true,
+		commit_rolled_back: Some(commit_rolled_back.clone()),
+		atomic_scope: Some(atomic_scope),
+	};
+	if let Some(hooks) = executor.lifecycle_hooks() {
+		let transaction_id = executor.transaction_id;
+		let after_begin_result = if let Some(scope_db) = executor.atomic_scope.clone() {
+			transaction_escape::within_atomic_scope(
+				Some(scope_db),
+				hooks.after_begin(transaction_id, &mut executor),
+			)
+			.await
+		} else {
+			hooks.after_begin(transaction_id, &mut executor).await
+		};
+		if let Err(error) = after_begin_result {
+			match executor.inner.rollback().await {
+				Ok(()) => hooks.after_rollback(transaction_id).await,
+				Err(rollback_error) => tracing::error!(
+					%transaction_id,
+					after_begin_error = %error,
+					%rollback_error,
+					"Rolling back after a failed after-begin hook also failed"
+				),
+			}
+			return Err(error);
+		}
+	}
+	Ok((Box::new(executor), commit_rolled_back))
 }
 
 #[async_trait::async_trait]
@@ -264,12 +332,59 @@ impl TransactionExecutor for FlavoredTransactionExecutor {
 			.await
 	}
 
+	fn event_hooks(&self) -> Option<Arc<dyn ConnectionEventHooks>> {
+		self.event_hooks.clone()
+	}
+
 	async fn commit(self: Box<Self>) -> Result<()> {
-		self.inner.commit().await
+		let mut this = *self;
+		let Some(hooks) = this.lifecycle_hooks() else {
+			return this.inner.commit().await;
+		};
+		let transaction_id = this.transaction_id;
+		let before_commit_result = if let Some(scope_db) = this.atomic_scope.clone() {
+			transaction_escape::within_atomic_scope(
+				Some(scope_db),
+				hooks.before_commit(transaction_id, &mut this),
+			)
+			.await
+		} else {
+			hooks.before_commit(transaction_id, &mut this).await
+		};
+		if let Err(error) = before_commit_result {
+			match this.inner.rollback().await {
+				Ok(()) => {
+					if let Some(rolled_back) = &this.commit_rolled_back {
+						rolled_back.store(true, Ordering::Release);
+					}
+					hooks.after_rollback(transaction_id).await;
+				}
+				Err(rollback_error) => tracing::error!(
+					%transaction_id,
+					before_commit_error = %error,
+					%rollback_error,
+					"Rolling back after a failed before-commit hook also failed"
+				),
+			}
+			return Err(error);
+		}
+		this.inner.commit().await?;
+		hooks.after_commit(transaction_id).await;
+		Ok(())
+	}
+
+	fn __cancellation_poison(&self) -> Option<std::sync::Arc<std::sync::atomic::AtomicBool>> {
+		self.inner.__cancellation_poison()
 	}
 
 	async fn rollback(self: Box<Self>) -> Result<()> {
-		self.inner.rollback().await
+		let hooks = self.lifecycle_hooks();
+		let transaction_id = self.transaction_id;
+		self.inner.rollback().await?;
+		if let Some(hooks) = hooks {
+			hooks.after_rollback(transaction_id).await;
+		}
+		Ok(())
 	}
 
 	async fn savepoint(&mut self, name: &str) -> Result<()> {
@@ -411,6 +526,7 @@ impl DatabaseConnection {
 			backend,
 			is_cockroachdb,
 			row_lock_capabilities,
+			event_hooks: EventHooksSlot::default(),
 		}
 	}
 
@@ -428,7 +544,28 @@ impl DatabaseConnection {
 			backend,
 			is_cockroachdb,
 			row_lock_capabilities: Some(row_lock_capabilities),
+			event_hooks: EventHooksSlot::default(),
 		}
+	}
+
+	/// Returns the hooks that observe the transactions this connection and its
+	/// clones open, installing the ones `init` builds if none are installed.
+	///
+	/// Only the ORM installs hooks, when the connection is registered. Hooks
+	/// are never replaced, so registering clones of one connection shares one
+	/// set of hooks.
+	#[cfg(feature = "orm")]
+	pub(crate) fn event_hooks_or_install(
+		&self,
+		init: impl FnOnce() -> Arc<dyn ConnectionEventHooks>,
+	) -> Arc<dyn ConnectionEventHooks> {
+		self.event_hooks.get_or_init(init).clone()
+	}
+
+	/// Returns the hooks that observe the transactions this connection opens.
+	#[cfg(feature = "orm")]
+	pub(crate) fn event_hooks(&self) -> Option<&Arc<dyn ConnectionEventHooks>> {
+		self.event_hooks.get()
 	}
 
 	#[cfg(feature = "postgres")]
@@ -457,6 +594,7 @@ impl DatabaseConnection {
 			backend: Arc::new(PostgresBackend::new(pool)),
 			is_cockroachdb,
 			row_lock_capabilities: Some(row_lock_capabilities),
+			event_hooks: EventHooksSlot::default(),
 		})
 	}
 
@@ -566,6 +704,7 @@ impl DatabaseConnection {
 						version.as_deref(),
 						is_cockroachdb,
 					)),
+					event_hooks: EventHooksSlot::default(),
 				});
 			}
 			Err(e) => {
@@ -689,6 +828,7 @@ impl DatabaseConnection {
 				backend: Arc::new(SqliteBackend::new(pool)),
 				is_cockroachdb: false,
 				row_lock_capabilities: Some(RowLockCapabilities::unsupported()),
+				event_hooks: EventHooksSlot::default(),
 			});
 		}
 
@@ -797,6 +937,7 @@ impl DatabaseConnection {
 			backend: Arc::new(SqliteBackend::new(pool)),
 			is_cockroachdb: false,
 			row_lock_capabilities: Some(RowLockCapabilities::unsupported()),
+			event_hooks: EventHooksSlot::default(),
 		})
 	}
 
@@ -807,6 +948,7 @@ impl DatabaseConnection {
 			backend: Arc::new(SqliteBackend::new(pool)),
 			is_cockroachdb: false,
 			row_lock_capabilities: Some(RowLockCapabilities::unsupported()),
+			event_hooks: EventHooksSlot::default(),
 		}
 	}
 
@@ -823,12 +965,35 @@ impl DatabaseConnection {
 			backend: Arc::new(MySqlBackend::new(pool)),
 			is_cockroachdb: false,
 			row_lock_capabilities: Some(mysql_row_lock_capabilities(version.as_deref())),
+			event_hooks: EventHooksSlot::default(),
 		})
 	}
 
 	/// Performs the backend operation.
 	pub fn backend(&self) -> Arc<dyn DatabaseBackend> {
 		self.backend.clone()
+	}
+
+	/// Applies the transaction escape policy before work takes a pooled connection.
+	fn check_transaction_escape(&self, operation: EscapeOperation) -> Result<()> {
+		transaction_escape::check(&self.backend, operation)
+	}
+
+	/// Defers the transaction escape check for `rows` until the stream yields its
+	/// first `Poll::Ready`, retaining the check across `Poll::Pending` polls.
+	///
+	/// Native backends take a pooled connection when a row stream is polled, not
+	/// when it is created. Retaining the check across pending polls catches a
+	/// stream whose initial poll waited for a saturated pool slot outside an
+	/// atomic scope and was later resumed inside one.
+	fn check_transaction_escape_on_poll<'a>(&'a self, rows: RowStream<'a>) -> RowStream<'a> {
+		transaction_escape::check_stream_on_poll(&self.backend, rows)
+	}
+
+	/// Identifies this connection's database for an atomic scope.
+	#[cfg(feature = "orm")]
+	pub(crate) fn atomic_scope_database(&self) -> AtomicScopeDatabase {
+		AtomicScopeDatabase::of(&self.backend)
 	}
 
 	/// Get the database type
@@ -945,8 +1110,10 @@ impl DatabaseConnection {
 		chunk_size: usize,
 		context: Option<super::error::PgvectorOperationKind>,
 	) -> Result<RowStream<'a>> {
-		self.backend
-			.fetch_stream_generated(built, chunk_size, context)
+		let rows = self
+			.backend
+			.fetch_stream_generated(built, chunk_size, context)?;
+		Ok(self.check_transaction_escape_on_poll(rows))
 	}
 
 	/// Execute a generated statement using its exact owned SQL/Values pair (native-only, P0).
@@ -958,6 +1125,7 @@ impl DatabaseConnection {
 		built: (String, reinhardt_query::Values),
 		context: Option<super::error::PgvectorOperationKind>,
 	) -> Result<QueryResult> {
+		self.check_transaction_escape(EscapeOperation::Execute)?;
 		self.backend.execute_generated(built, context).await
 	}
 
@@ -970,6 +1138,7 @@ impl DatabaseConnection {
 		built: (String, reinhardt_query::Values),
 		context: Option<super::error::PgvectorOperationKind>,
 	) -> Result<Row> {
+		self.check_transaction_escape(EscapeOperation::Fetch)?;
 		self.backend.fetch_one_generated(built, context).await
 	}
 
@@ -982,6 +1151,7 @@ impl DatabaseConnection {
 		built: (String, reinhardt_query::Values),
 		context: Option<super::error::PgvectorOperationKind>,
 	) -> Result<Vec<Row>> {
+		self.check_transaction_escape(EscapeOperation::Fetch)?;
 		self.backend.fetch_all_generated(built, context).await
 	}
 
@@ -994,6 +1164,7 @@ impl DatabaseConnection {
 		built: (String, reinhardt_query::Values),
 		context: Option<super::error::PgvectorOperationKind>,
 	) -> Result<Option<Row>> {
+		self.check_transaction_escape(EscapeOperation::Fetch)?;
 		self.backend.fetch_optional_generated(built, context).await
 	}
 
@@ -1003,6 +1174,7 @@ impl DatabaseConnection {
 		sql: &str,
 		params: Vec<super::types::QueryValue>,
 	) -> Result<super::types::QueryResult> {
+		self.check_transaction_escape(EscapeOperation::Execute)?;
 		self.backend.execute(sql, params).await
 	}
 
@@ -1013,6 +1185,7 @@ impl DatabaseConnection {
 		params: Vec<super::types::QueryValue>,
 		context: Option<super::error::PgvectorOperationKind>,
 	) -> Result<super::types::QueryResult> {
+		self.check_transaction_escape(EscapeOperation::Execute)?;
 		self.backend
 			.execute_with_context(sql, params, context)
 			.await
@@ -1024,6 +1197,7 @@ impl DatabaseConnection {
 		sql: &str,
 		params: Vec<super::types::QueryValue>,
 	) -> Result<super::types::Row> {
+		self.check_transaction_escape(EscapeOperation::Fetch)?;
 		self.backend.fetch_one(sql, params).await
 	}
 
@@ -1034,6 +1208,7 @@ impl DatabaseConnection {
 		params: Vec<super::types::QueryValue>,
 		context: Option<super::error::PgvectorOperationKind>,
 	) -> Result<super::types::Row> {
+		self.check_transaction_escape(EscapeOperation::Fetch)?;
 		self.backend
 			.fetch_one_with_context(sql, params, context)
 			.await
@@ -1045,6 +1220,7 @@ impl DatabaseConnection {
 		sql: &str,
 		params: Vec<super::types::QueryValue>,
 	) -> Result<Vec<super::types::Row>> {
+		self.check_transaction_escape(EscapeOperation::Fetch)?;
 		self.backend.fetch_all(sql, params).await
 	}
 
@@ -1055,7 +1231,8 @@ impl DatabaseConnection {
 		params: Vec<super::types::QueryValue>,
 		chunk_size: usize,
 	) -> Result<RowStream<'_>> {
-		self.backend.fetch_stream(sql, params, chunk_size)
+		let rows = self.backend.fetch_stream(sql, params, chunk_size)?;
+		Ok(self.check_transaction_escape_on_poll(rows))
 	}
 
 	#[cfg(feature = "orm")]
@@ -1066,8 +1243,10 @@ impl DatabaseConnection {
 		chunk_size: usize,
 		context: Option<super::error::PgvectorOperationKind>,
 	) -> Result<RowStream<'_>> {
-		self.backend
-			.fetch_stream_with_context(sql, params, chunk_size, context)
+		let rows = self
+			.backend
+			.fetch_stream_with_context(sql, params, chunk_size, context)?;
+		Ok(self.check_transaction_escape_on_poll(rows))
 	}
 
 	#[cfg(feature = "orm")]
@@ -1082,6 +1261,7 @@ impl DatabaseConnection {
 		params: Vec<super::types::QueryValue>,
 		context: Option<super::error::PgvectorOperationKind>,
 	) -> Result<Vec<super::types::Row>> {
+		self.check_transaction_escape(EscapeOperation::Fetch)?;
 		self.backend
 			.fetch_all_with_context(sql, params, context)
 			.await
@@ -1093,6 +1273,7 @@ impl DatabaseConnection {
 		sql: &str,
 		params: Vec<super::types::QueryValue>,
 	) -> Result<Option<super::types::Row>> {
+		self.check_transaction_escape(EscapeOperation::Fetch)?;
 		self.backend.fetch_optional(sql, params).await
 	}
 
@@ -1103,6 +1284,7 @@ impl DatabaseConnection {
 		params: Vec<super::types::QueryValue>,
 		context: Option<super::error::PgvectorOperationKind>,
 	) -> Result<Option<super::types::Row>> {
+		self.check_transaction_escape(EscapeOperation::Fetch)?;
 		self.backend
 			.fetch_optional_with_context(sql, params, context)
 			.await
@@ -1135,22 +1317,70 @@ impl DatabaseConnection {
 	/// # }
 	/// ```
 	pub async fn begin(&self) -> Result<Box<dyn super::types::TransactionExecutor>> {
+		self.check_transaction_escape(EscapeOperation::Begin)?;
 		let inner = self.backend.begin().await?;
-		Ok(Box::new(FlavoredTransactionExecutor {
-			inner,
-			is_cockroachdb: self.is_cockroachdb,
-			row_lock_capabilities: self.row_lock_capabilities,
-		}))
+		self.open_transaction(inner, true, None, None).await
+	}
+
+	/// Begins a transaction and returns a flag that turns `true` if `commit()`
+	/// rolls back cleanly after a `before_commit` veto.
+	#[cfg(feature = "orm")]
+	pub(crate) async fn begin_tracked(
+		&self,
+	) -> Result<(Box<dyn super::types::TransactionExecutor>, Arc<AtomicBool>)> {
+		self.check_transaction_escape(EscapeOperation::Begin)?;
+		let inner = self.backend.begin().await?;
+		let commit_rolled_back = Arc::new(AtomicBool::new(false));
+		let executor = self
+			.open_transaction(
+				inner,
+				true,
+				Some(commit_rolled_back.clone()),
+				Some(self.atomic_scope_database()),
+			)
+			.await?;
+		Ok((executor, commit_rolled_back))
+	}
+
+	/// Begins a write-intent transaction that exposes this connection's event
+	/// hooks but does not report its lifecycle to them.
+	///
+	/// The ORM uses this for the transaction it opens around a single write and
+	/// its listeners, which is not a transaction the application opened.
+	#[cfg(feature = "orm")]
+	pub(crate) async fn begin_write_unreported(
+		&self,
+	) -> Result<Box<dyn super::types::TransactionExecutor>> {
+		self.check_transaction_escape(EscapeOperation::Begin)?;
+		let inner = self.backend.begin_write().await?;
+		self.open_transaction(inner, false, None, None).await
 	}
 
 	/// Begins a transaction that acquires write intent before reading.
 	pub async fn begin_write(&self) -> Result<Box<dyn super::types::TransactionExecutor>> {
+		self.check_transaction_escape(EscapeOperation::Begin)?;
 		let inner = self.backend.begin_write().await?;
-		Ok(Box::new(FlavoredTransactionExecutor {
-			inner,
-			is_cockroachdb: self.is_cockroachdb,
-			row_lock_capabilities: self.row_lock_capabilities,
-		}))
+		self.open_transaction(inner, true, None, None).await
+	}
+
+	/// Begins a write-intent transaction and returns a flag that turns `true`
+	/// if `commit()` rolls back cleanly after a `before_commit` veto.
+	#[cfg(feature = "orm")]
+	pub(crate) async fn begin_write_tracked(
+		&self,
+	) -> Result<(Box<dyn super::types::TransactionExecutor>, Arc<AtomicBool>)> {
+		self.check_transaction_escape(EscapeOperation::Begin)?;
+		let inner = self.backend.begin_write().await?;
+		let commit_rolled_back = Arc::new(AtomicBool::new(false));
+		let executor = self
+			.open_transaction(
+				inner,
+				true,
+				Some(commit_rolled_back.clone()),
+				Some(self.atomic_scope_database()),
+			)
+			.await?;
+		Ok((executor, commit_rolled_back))
 	}
 
 	/// Begin a transaction with a specific isolation level
@@ -1174,12 +1404,78 @@ impl DatabaseConnection {
 		&self,
 		level: super::types::IsolationLevel,
 	) -> Result<Box<dyn super::types::TransactionExecutor>> {
+		self.check_transaction_escape(EscapeOperation::Begin)?;
 		let inner = self.backend.begin_with_isolation(level).await?;
-		Ok(Box::new(FlavoredTransactionExecutor {
+		self.open_transaction(inner, true, None, None).await
+	}
+
+	/// Begins a transaction at `level` and returns a flag that turns `true` if
+	/// `commit()` rolls back cleanly after a `before_commit` veto.
+	#[cfg(feature = "orm")]
+	pub(crate) async fn begin_with_isolation_tracked(
+		&self,
+		level: super::types::IsolationLevel,
+	) -> Result<(Box<dyn super::types::TransactionExecutor>, Arc<AtomicBool>)> {
+		self.check_transaction_escape(EscapeOperation::Begin)?;
+		let inner = self.backend.begin_with_isolation(level).await?;
+		let commit_rolled_back = Arc::new(AtomicBool::new(false));
+		let executor = self
+			.open_transaction(
+				inner,
+				true,
+				Some(commit_rolled_back.clone()),
+				Some(self.atomic_scope_database()),
+			)
+			.await?;
+		Ok((executor, commit_rolled_back))
+	}
+
+	/// Wraps a freshly begun backend transaction and reports its start.
+	///
+	/// When the `after_begin` hook fails, the transaction is rolled back and the
+	/// hook's error is returned instead of the executor.
+	async fn open_transaction(
+		&self,
+		inner: Box<dyn TransactionExecutor>,
+		reports_lifecycle: bool,
+		commit_rolled_back: Option<Arc<AtomicBool>>,
+		atomic_scope: Option<AtomicScopeDatabase>,
+	) -> Result<Box<dyn super::types::TransactionExecutor>> {
+		let mut executor = FlavoredTransactionExecutor {
 			inner,
 			is_cockroachdb: self.is_cockroachdb,
 			row_lock_capabilities: self.row_lock_capabilities,
-		}))
+			event_hooks: self.event_hooks.get().cloned(),
+			transaction_id: uuid::Uuid::now_v7(),
+			reports_lifecycle,
+			commit_rolled_back,
+			atomic_scope,
+		};
+		if let Some(hooks) = executor.lifecycle_hooks() {
+			let transaction_id = executor.transaction_id;
+			let after_begin_result = if let Some(scope_db) = executor.atomic_scope.clone() {
+				transaction_escape::within_atomic_scope(
+					Some(scope_db),
+					hooks.after_begin(transaction_id, &mut executor),
+				)
+				.await
+			} else {
+				hooks.after_begin(transaction_id, &mut executor).await
+			};
+			if let Err(error) = after_begin_result {
+				match executor.inner.rollback().await {
+					Ok(()) => hooks.after_rollback(transaction_id).await,
+					Err(rollback_error) => tracing::error!(
+						%transaction_id,
+						after_begin_error = %error,
+						%rollback_error,
+						"Rolling back after a failed after-begin hook also failed"
+					),
+				}
+				return Err(error);
+			}
+		}
+		Ok(Box::new(executor))
 	}
 
 	/// Takes a PostgreSQL session-level advisory lock, waiting until it is granted.
@@ -1226,7 +1522,16 @@ impl DatabaseConnection {
 		mode: super::AdvisoryLockMode,
 	) -> Result<super::AdvisoryLockGuard> {
 		let pool = self.session_advisory_lock_pool()?;
-		super::advisory_lock::lock_session(&pool, self.row_lock_capabilities, key, mode).await
+		self.check_transaction_escape(EscapeOperation::Begin)?;
+		super::advisory_lock::lock_session(
+			&pool,
+			self.row_lock_capabilities,
+			self.event_hooks.get().cloned(),
+			AtomicScopeDatabase::of(&self.backend),
+			key,
+			mode,
+		)
+		.await
 	}
 
 	/// Takes a PostgreSQL session-level advisory lock only if it is free right now.
@@ -1244,7 +1549,16 @@ impl DatabaseConnection {
 		mode: super::AdvisoryLockMode,
 	) -> Result<Option<super::AdvisoryLockGuard>> {
 		let pool = self.session_advisory_lock_pool()?;
-		super::advisory_lock::try_lock_session(&pool, self.row_lock_capabilities, key, mode).await
+		self.check_transaction_escape(EscapeOperation::Begin)?;
+		super::advisory_lock::try_lock_session(
+			&pool,
+			self.row_lock_capabilities,
+			self.event_hooks.get().cloned(),
+			AtomicScopeDatabase::of(&self.backend),
+			key,
+			mode,
+		)
+		.await
 	}
 
 	/// Waits up to `timeout` for a PostgreSQL session-level advisory lock.
@@ -1266,9 +1580,12 @@ impl DatabaseConnection {
 		timeout: std::time::Duration,
 	) -> Result<Option<super::AdvisoryLockGuard>> {
 		let pool = self.session_advisory_lock_pool()?;
+		self.check_transaction_escape(EscapeOperation::Begin)?;
 		super::advisory_lock::lock_session_timeout(
 			&pool,
 			self.row_lock_capabilities,
+			self.event_hooks.get().cloned(),
+			AtomicScopeDatabase::of(&self.backend),
 			key,
 			mode,
 			timeout,

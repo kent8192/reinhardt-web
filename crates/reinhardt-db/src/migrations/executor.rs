@@ -43,6 +43,7 @@ fn validate_and_advance_migration_state(
 	migration: &Migration,
 	state: &mut super::ProjectState,
 ) -> Result<()> {
+	super::row_security::reject_database_only(migration)?;
 	for operation in &migration.operations {
 		operation.validate_for_partial_state(state)?;
 		if !migration.database_only {
@@ -676,6 +677,40 @@ impl DatabaseMigrationExecutor {
 		// instead of reapplying every migration it supersedes.
 		let sorted_keys = graph.resolve_execution_order_with_replaces()?;
 
+		// Pre-validate every pending migration before running any DDL or mutating
+		// recorder rows so a later unexecutable migration leaves earlier ones untouched.
+		let precheck_applied = self.recorder.get_applied_migrations().await?;
+		let precheck_applied_set: HashSet<(&str, &str)> = precheck_applied
+			.iter()
+			.map(|record| (record.app.as_str(), record.name.as_str()))
+			.collect();
+		let precheck_applied_pairs: Vec<(String, String)> = precheck_applied
+			.iter()
+			.map(|record| (record.app.clone(), record.name.clone()))
+			.collect();
+		for key in &sorted_keys {
+			let migration = selected_migrations
+				.iter()
+				.find(|m| m.app_label == key.app_label && m.name == key.name)
+				.copied()
+				.ok_or_else(|| {
+					MigrationError::DependencyError(format!("Migration not found: {}", key.id()))
+				})?;
+			if precheck_applied_set.contains(&(migration.app_label.as_str(), migration.name.as_str()))
+			{
+				continue;
+			}
+			if !migration.replaces.is_empty()
+				&& replacement_history_is_fully_covered(
+					migration,
+					migrations,
+					&precheck_applied_pairs,
+				) {
+				continue;
+			}
+			migration.ensure_executable()?;
+		}
+
 		// Apply migrations in dependency-resolved order
 		for key in sorted_keys {
 			// Find the migration corresponding to this key
@@ -874,6 +909,14 @@ impl DatabaseMigrationExecutor {
 			return Ok(());
 		}
 
+		if migration.contains_run_rust() {
+			tracing::warn!(
+				"Migration '{}' contains RunRust, an unexecuted operation: its code never ran, \
+				 so there is nothing to reverse",
+				migration.id()
+			);
+		}
+
 		let applied = self
 			.recorder
 			.get_applied_migrations_if_present()
@@ -955,6 +998,8 @@ impl DatabaseMigrationExecutor {
 		migration: &Migration,
 		state: &ProjectState,
 	) -> Result<()> {
+		migration.ensure_executable()?;
+
 		// Skip database operations if state_only flag is set
 		// (Django's SeparateDatabaseAndState equivalent with state_operations only)
 		if migration.state_only {
@@ -1192,6 +1237,16 @@ impl DatabaseMigrationExecutor {
 	}
 
 	async fn apply_after_schema_table(&mut self, plan: &MigrationPlan) -> Result<ExecutionResult> {
+		for migration in &plan.migrations {
+			if !self
+				.recorder
+				.is_applied(&migration.app_label, &migration.name)
+				.await?
+			{
+				migration.ensure_executable()?;
+			}
+		}
+
 		let mut applied = Vec::new();
 		let mut validation_state = super::ProjectState::new();
 
@@ -5197,5 +5252,206 @@ mod rollback_orchestration_tests {
 			table_sql.trim_end().ends_with("WITHOUT ROWID"),
 			"{table_sql}"
 		);
+	}
+}
+
+#[cfg(test)]
+mod row_security_state_tests {
+	use super::*;
+	use crate::migrations::{
+		ColumnDefinition, FieldType, PolicyCommand, PolicyKind, PolicyRole, RowSecurityOperation,
+		RowSecurityPolicy,
+	};
+
+	#[test]
+	fn database_only_row_security_is_rejected() {
+		// Arrange
+		let mut table = Migration::new("0001_documents", "docs");
+		table.operations.push(Operation::CreateTable {
+			name: "documents".to_string(),
+			columns: vec![ColumnDefinition::new("id", FieldType::Integer)],
+			constraints: Vec::new(),
+			without_rowid: None,
+			interleave_in_parent: None,
+			partition: None,
+		});
+		let mut database_only = Migration::new("0002_database_only", "docs");
+		database_only.database_only = true;
+		database_only.operations.push(Operation::RowSecurity {
+			operation: RowSecurityOperation::CreatePolicy {
+				definition: RowSecurityPolicy::new(
+					"documents",
+					"reads",
+					PolicyKind::Permissive,
+					PolicyCommand::Select,
+					vec![PolicyRole::Public],
+				)
+				.with_using("id > 0"),
+			},
+		});
+		database_only.operations.push(Operation::RowSecurity {
+			operation: RowSecurityOperation::SetTableRowSecurity {
+				table: "documents".to_string(),
+				enabled: Some(true),
+				forced: None,
+			},
+		});
+		let mut state = crate::migrations::ProjectState::new();
+		validate_and_advance_migration_state(&table, &mut state).unwrap();
+
+		// Act
+		let rejected = validate_and_advance_migration_state(&database_only, &mut state);
+
+		// Assert
+		assert!(state.row_security_policies.is_empty());
+		assert!(state.table_row_security.is_empty());
+		assert_eq!(
+			rejected.unwrap_err().to_string(),
+			"Invalid migration: migration 'docs.0002_database_only' cannot use Operation::RowSecurity in a database_only migration because row security validation and exact rollback require ProjectState tracking"
+		);
+	}
+}
+
+#[cfg(all(test, feature = "sqlite"))]
+mod run_rust_tests {
+	//! `RunRust` never executes: migration files are parsed, not compiled, so its
+	//! `code` stays a string. Forward application must fail before any DDL or
+	//! recorder write, and rollback must treat it as an unexecuted operation.
+
+	// These tests exercise the deprecated `Operation::RunRust` variant on purpose.
+	#![allow(deprecated)]
+
+	use super::*;
+	use crate::backends::DatabaseConnection;
+	use crate::migrations::recorder::DatabaseMigrationRecorder;
+	use crate::migrations::{ColumnDefinition, FieldType, Migration};
+	use rstest::*;
+
+	const REJECTION: &str = "Invalid migration: migration 'rusttest.0001_seed' contains RunRust, \
+		which never executes because migration files are parsed, not compiled; replace it with \
+		RunSQL or remove it, or mark the migration as applied with `migrate --fake` if its change \
+		was applied by other means";
+
+	async fn make_executor() -> DatabaseMigrationExecutor {
+		let connection = DatabaseConnection::connect_sqlite("sqlite::memory:")
+			.await
+			.expect("failed to open sqlite :memory: connection");
+		DatabaseMigrationExecutor::new(connection)
+	}
+
+	/// `CreateTable` followed by `RunRust`, so a rejection that happens too late
+	/// would leave the table behind.
+	fn seed_migration(reverse_code: Option<&str>) -> Migration {
+		let mut migration = Migration::new("0001_seed", "rusttest");
+		migration.operations.push(Operation::CreateTable {
+			name: "rusttest_items".to_string(),
+			columns: vec![ColumnDefinition::new("id", FieldType::Integer)],
+			constraints: vec![],
+			without_rowid: None,
+			interleave_in_parent: None,
+			partition: None,
+		});
+		migration.operations.push(Operation::RunRust {
+			code: "seed_items(&conn).await?;".to_string(),
+			reverse_code: reverse_code.map(str::to_string),
+		});
+		migration
+	}
+
+	async fn table_exists(executor: &DatabaseMigrationExecutor, table: &str) -> bool {
+		executor
+			.connection()
+			.fetch_optional(
+				"SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?",
+				vec![table.into()],
+			)
+			.await
+			.expect("introspect sqlite_master")
+			.is_some()
+	}
+
+	async fn is_recorded(executor: &DatabaseMigrationExecutor, migration: &Migration) -> bool {
+		DatabaseMigrationRecorder::new(executor.connection().clone())
+			.get_applied_migrations_if_present()
+			.await
+			.expect("query recorder")
+			.iter()
+			.any(|record| record.app == migration.app_label && record.name == migration.name)
+	}
+
+	#[rstest]
+	#[case::atomic(false)]
+	#[case::state_only(true)]
+	#[tokio::test]
+	async fn apply_migrations_rejects_run_rust_before_any_ddl_or_recorder_write(
+		#[case] state_only: bool,
+	) {
+		// Arrange
+		let migration = seed_migration(None).state_only(state_only);
+		let mut executor = make_executor().await;
+
+		// Act
+		let error = executor
+			.apply_migrations(std::slice::from_ref(&migration))
+			.await
+			.expect_err("RunRust must not be recorded as applied");
+
+		// Assert
+		assert_eq!(error.to_string(), REJECTION);
+		assert!(!table_exists(&executor, "rusttest_items").await);
+		assert!(!is_recorded(&executor, &migration).await);
+	}
+
+	#[rstest]
+	#[tokio::test]
+	async fn apply_plan_rejects_run_rust_before_any_ddl_or_recorder_write() {
+		// Arrange
+		let migration = seed_migration(None);
+		let plan = MigrationPlan::new().with_migration(migration.clone());
+		let mut executor = make_executor().await;
+
+		// Act
+		let error = executor
+			.apply(&plan)
+			.await
+			.expect_err("RunRust must not be recorded as applied");
+
+		// Assert
+		assert_eq!(error.to_string(), REJECTION);
+		assert!(!table_exists(&executor, "rusttest_items").await);
+		assert!(!is_recorded(&executor, &migration).await);
+	}
+
+	#[rstest]
+	#[case::without_reverse_code(None)]
+	#[case::with_reverse_code(Some("unseed_items(&conn).await?;"))]
+	#[tokio::test]
+	async fn rollback_treats_recorded_run_rust_as_unexecuted_operation(
+		#[case] reverse_code: Option<&str>,
+	) {
+		// Arrange: a migration recorded as applied by an earlier release, whose
+		// RunRust never ran.
+		let mut migration = Migration::new("0001_seed", "rusttest");
+		migration.operations.push(Operation::RunRust {
+			code: "seed_items(&conn).await?;".to_string(),
+			reverse_code: reverse_code.map(str::to_string),
+		});
+		let mut executor = make_executor().await;
+		let recorder = DatabaseMigrationRecorder::new(executor.connection().clone());
+		recorder.ensure_schema_table().await.unwrap();
+		recorder
+			.record_applied(&migration.app_label, &migration.name)
+			.await
+			.unwrap();
+
+		// Act
+		let result = executor
+			.rollback_migrations(std::slice::from_ref(&migration))
+			.await
+			.expect("rollback of an unexecuted operation must succeed");
+
+		// Assert
+		assert_eq!(result.applied, vec![migration.id()]);
+		assert!(!is_recorded(&executor, &migration).await);
 	}
 }

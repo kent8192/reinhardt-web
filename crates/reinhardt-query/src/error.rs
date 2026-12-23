@@ -48,6 +48,18 @@ pub enum QueryBuildError {
 		/// The invalid target or action combination.
 		reason: &'static str,
 	},
+	/// A CREATE POLICY, ALTER POLICY, or DROP POLICY statement is invalid.
+	#[error("invalid row security policy statement: {reason}")]
+	InvalidPolicyStatement {
+		/// Why the statement was rejected.
+		reason: String,
+	},
+	/// A GRANT, REVOKE, or ALTER DEFAULT PRIVILEGES statement is invalid.
+	#[error("invalid privilege statement: {reason}")]
+	InvalidPrivilegeStatement {
+		/// Why the statement was rejected.
+		reason: String,
+	},
 }
 
 /// A pgvector feature found through structural query inspection.
@@ -1099,6 +1111,9 @@ pub(crate) fn validate_alter_table_for_backend(
 			AlterTableOperation::DropIdentity { .. } if backend != "PostgreSQL" => {
 				return Err(unsupported("PostgreSQL identity columns", backend));
 			}
+			operation if operation.is_row_level_security() && backend != "PostgreSQL" => {
+				return Err(unsupported("PostgreSQL row security", backend));
+			}
 			AlterTableOperation::AddConstraint(constraint) => {
 				validate_table_constraint(constraint, backend)?;
 			}
@@ -1154,6 +1169,124 @@ fn validate_postgres_column_type_dimensions(
 		ColumnType::Array(element_type) => validate_postgres_column_type_dimensions(element_type),
 		_ => Ok(()),
 	}
+}
+
+/// Row security policies are rendered for PostgreSQL only.
+///
+/// CockroachDB accepts the syntax from 25.2, newer than the supported baseline.
+fn validate_policy_backend(backend: &'static str) -> Result<(), QueryBuildError> {
+	if backend == "PostgreSQL" {
+		Ok(())
+	} else {
+		Err(unsupported("row security policies", backend))
+	}
+}
+
+fn invalid_policy_statement(reason: String) -> QueryBuildError {
+	QueryBuildError::InvalidPolicyStatement { reason }
+}
+
+fn contains_direct_window_expr(expr: &SimpleExpr) -> bool {
+	match expr {
+		SimpleExpr::Window { .. } | SimpleExpr::WindowNamed { .. } => true,
+		// PostgreSQL permits window functions inside a policy's subquery.
+		SimpleExpr::SubQuery(_, _)
+		| SimpleExpr::Column(_)
+		| SimpleExpr::TableColumn(_, _)
+		| SimpleExpr::Value(_)
+		| SimpleExpr::Custom(_)
+		| SimpleExpr::Constant(_)
+		| SimpleExpr::Asterisk => false,
+		SimpleExpr::MySqlLastInsertId(value) => {
+			value.as_deref().is_some_and(contains_direct_window_expr)
+		}
+		SimpleExpr::Unary(_, inner)
+		| SimpleExpr::AsEnum(_, inner)
+		| SimpleExpr::ExprAlias(inner, _)
+		| SimpleExpr::Cast(inner, _)
+		| SimpleExpr::PgExtractEpoch(inner)
+		| SimpleExpr::Grouped(inner)
+		| SimpleExpr::TextCast(inner)
+		| SimpleExpr::SignedIntegerCast(inner)
+		| SimpleExpr::TemporalTrunc { expr: inner, .. }
+		| SimpleExpr::JsonExtract { expr: inner, .. }
+		| SimpleExpr::JsonExists { expr: inner, .. }
+		| SimpleExpr::JsonIsNull { expr: inner, .. }
+		| SimpleExpr::JsonContains { expr: inner, .. } => contains_direct_window_expr(inner),
+		SimpleExpr::Binary(left, _, right)
+		| SimpleExpr::LikeWithEscape(left, right)
+		| SimpleExpr::InsensitiveLikeWithEscape(left, right)
+		| SimpleExpr::Regex {
+			expr: left,
+			pattern: right,
+			..
+		} => contains_direct_window_expr(left) || contains_direct_window_expr(right),
+		SimpleExpr::FunctionCall(_, args)
+		| SimpleExpr::Tuple(args)
+		| SimpleExpr::CustomWithExpr(_, args) => args.iter().any(contains_direct_window_expr),
+		SimpleExpr::PgAdvisoryXactLock(lock) => {
+			lock.arguments().iter().any(contains_direct_window_expr)
+		}
+		SimpleExpr::Case(case) => {
+			case.when_clauses.iter().any(|(cond, res)| {
+				contains_direct_window_expr(cond) || contains_direct_window_expr(res)
+			}) || case
+				.else_clause
+				.as_deref()
+				.is_some_and(contains_direct_window_expr)
+		}
+	}
+}
+
+fn validate_policy_expr(expr: &SimpleExpr, backend: &'static str) -> Result<(), QueryBuildError> {
+	validate_simple_expr(expr, backend)?;
+	if contains_direct_window_expr(expr) {
+		return Err(invalid_policy_statement(
+			"window functions are not allowed in policy expressions".to_string(),
+		));
+	}
+	Ok(())
+}
+
+/// Validate a CREATE POLICY statement and the backend's support for it.
+pub(crate) fn validate_create_policy_for_backend(
+	statement: &crate::query::CreatePolicyStatement,
+	backend: &'static str,
+) -> Result<(), QueryBuildError> {
+	validate_policy_backend(backend)?;
+	statement.validate().map_err(invalid_policy_statement)?;
+	if let Some(using) = &statement.using {
+		validate_policy_expr(using, backend)?;
+	}
+	if let Some(with_check) = &statement.with_check {
+		validate_policy_expr(with_check, backend)?;
+	}
+	Ok(())
+}
+
+/// Validate an ALTER POLICY statement and the backend's support for it.
+pub(crate) fn validate_alter_policy_for_backend(
+	statement: &crate::query::AlterPolicyStatement,
+	backend: &'static str,
+) -> Result<(), QueryBuildError> {
+	validate_policy_backend(backend)?;
+	statement.validate().map_err(invalid_policy_statement)?;
+	if let Some(using) = &statement.using {
+		validate_policy_expr(using, backend)?;
+	}
+	if let Some(with_check) = &statement.with_check {
+		validate_policy_expr(with_check, backend)?;
+	}
+	Ok(())
+}
+
+/// Validate a DROP POLICY statement and the backend's support for it.
+pub(crate) fn validate_drop_policy_for_backend(
+	statement: &crate::query::DropPolicyStatement,
+	backend: &'static str,
+) -> Result<(), QueryBuildError> {
+	validate_policy_backend(backend)?;
+	statement.validate().map_err(invalid_policy_statement)
 }
 
 fn unsupported(feature: &'static str, backend: &'static str) -> QueryBuildError {
@@ -1810,6 +1943,148 @@ fn collect_window_pgvector_features(window: &WindowStatement, features: &mut Pgv
 			collect_simple_expr_pgvector_features(expr, features);
 		}
 	}
+}
+
+fn invalid_privilege_statement(reason: String) -> QueryBuildError {
+	QueryBuildError::InvalidPrivilegeStatement { reason }
+}
+
+/// Shared backend checks for GRANT and REVOKE.
+fn validate_privilege_backend(
+	privileges: &[crate::dcl::PrivilegeSpec],
+	object_type: crate::dcl::ObjectType,
+	object_count: usize,
+	grantees: &[crate::dcl::Grantee],
+	backend: &'static str,
+) -> Result<(), QueryBuildError> {
+	use crate::dcl::{Grantee, ObjectType, Privilege};
+
+	match backend {
+		"SQLite" => Err(unsupported("GRANT and REVOKE", backend)),
+		"MySQL" => {
+			if !matches!(
+				object_type,
+				ObjectType::Table | ObjectType::Function | ObjectType::Procedure
+			) {
+				return Err(unsupported("GRANT and REVOKE on this object type", backend));
+			}
+			if object_count > 1 {
+				return Err(unsupported("GRANT and REVOKE on several objects", backend));
+			}
+			if grantees.iter().any(|grantee| {
+				matches!(
+					grantee,
+					Grantee::Public | Grantee::CurrentRole | Grantee::SessionUser
+				)
+			}) {
+				return Err(unsupported(
+					"PUBLIC, CURRENT_ROLE, and SESSION_USER grantees",
+					backend,
+				));
+			}
+			let mysql_privilege_supported = |spec: &crate::dcl::PrivilegeSpec| match (
+				object_type,
+				spec.privilege(),
+			) {
+				(
+					ObjectType::Table,
+					Privilege::Select
+					| Privilege::Insert
+					| Privilege::Update
+					| Privilege::Delete
+					| Privilege::References
+					| Privilege::Trigger
+					| Privilege::All,
+				) => true,
+				(ObjectType::Function | ObjectType::Procedure, Privilege::Execute) => true,
+				_ => false,
+			};
+			if !privileges.iter().all(mysql_privilege_supported) {
+				return Err(unsupported("PostgreSQL-only privileges", backend));
+			}
+			Ok(())
+		}
+		_ => {
+			if grantees
+				.iter()
+				.any(|grantee| matches!(grantee, Grantee::User(_, _)))
+			{
+				return Err(unsupported("user@host grantees", backend));
+			}
+			if backend == "CockroachDB"
+				&& privileges
+					.iter()
+					.any(crate::dcl::PrivilegeSpec::is_column_privilege)
+			{
+				return Err(unsupported("column privileges", backend));
+			}
+			Ok(())
+		}
+	}
+}
+
+/// Validate a GRANT statement and the backend's support for it.
+pub(crate) fn validate_grant_for_backend(
+	statement: &crate::dcl::GrantStatement,
+	backend: &'static str,
+) -> Result<(), QueryBuildError> {
+	statement.validate().map_err(invalid_privilege_statement)?;
+	validate_privilege_backend(
+		&statement.privileges,
+		statement.object_type,
+		statement.objects.len(),
+		&statement.grantees,
+		backend,
+	)?;
+	if backend == "MySQL" && statement.granted_by.is_some() {
+		return Err(unsupported("GRANTED BY", backend));
+	}
+	if let Some(crate::dcl::Grantee::User(_, _)) = &statement.granted_by
+		&& backend != "MySQL"
+	{
+		return Err(unsupported("user@host grantors", backend));
+	}
+	Ok(())
+}
+
+/// Validate a REVOKE statement and the backend's support for it.
+pub(crate) fn validate_revoke_for_backend(
+	statement: &crate::dcl::RevokeStatement,
+	backend: &'static str,
+) -> Result<(), QueryBuildError> {
+	statement.validate().map_err(invalid_privilege_statement)?;
+	validate_privilege_backend(
+		&statement.privileges,
+		statement.object_type,
+		statement.objects.len(),
+		&statement.grantees,
+		backend,
+	)?;
+	if backend == "MySQL" && statement.cascade {
+		return Err(unsupported("REVOKE CASCADE", backend));
+	}
+	if backend == "MySQL" && statement.grant_option_for {
+		return Err(unsupported("REVOKE GRANT OPTION FOR", backend));
+	}
+	Ok(())
+}
+
+/// Validate an ALTER DEFAULT PRIVILEGES statement and the backend's support for it.
+pub(crate) fn validate_alter_default_privileges_for_backend(
+	statement: &crate::dcl::AlterDefaultPrivilegesStatement,
+	backend: &'static str,
+) -> Result<(), QueryBuildError> {
+	match backend {
+		"PostgreSQL" | "CockroachDB" => {}
+		_ => return Err(unsupported("ALTER DEFAULT PRIVILEGES", backend)),
+	}
+	statement.validate().map_err(invalid_privilege_statement)?;
+	if backend == "CockroachDB"
+		&& statement.object == Some(crate::dcl::DefaultPrivilegeObject::Functions)
+	{
+		return Err(unsupported("default privileges ON FUNCTIONS", backend));
+	}
+	Ok(())
 }
 
 #[cfg(all(test, feature = "pgvector"))]

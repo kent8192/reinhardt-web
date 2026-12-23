@@ -10,6 +10,7 @@
 use std::borrow::Cow;
 use std::fmt;
 use std::ops::{Deref, DerefMut};
+use std::sync::Arc;
 use std::time::Duration;
 
 use reinhardt_query::prelude::{Alias, Expr, ExprTrait, Func, IntoIden, Query, SimpleExpr, Values};
@@ -26,6 +27,8 @@ use super::{
 	select, set_lock_timeout_call,
 };
 use crate::backends::error::{DatabaseError, DatabaseErrorKind, Result, map_sqlx_error};
+use crate::backends::events::ConnectionEventHooks;
+use crate::backends::transaction_escape::AtomicScopeDatabase;
 use crate::backends::types::RowLockCapabilities;
 #[cfg(feature = "orm")]
 use crate::backends::types::{DatabaseType, IsolationLevel};
@@ -207,8 +210,8 @@ impl LockIdentity {
 ///   server releases its locks.
 /// - [`ensure_held`](Self::ensure_held) confirms through `pg_locks` that the
 ///   session still holds the lock.
-/// - [`atomic`](Self::atomic) runs a transaction on the guard's session, so the
-///   protected work does not need a second pooled connection.
+/// - `atomic` (requires the `orm` feature) runs a transaction on the guard's
+///   session, so the protected work does not need a second pooled connection.
 ///
 /// Once the session ends, for example because the connection dropped or an
 /// `atomic` scope was cancelled, the lock is lost. Further calls then return a
@@ -225,6 +228,12 @@ pub struct AdvisoryLockGuard {
 	/// Server row-lock capabilities for transactions run through the guard.
 	#[cfg(feature = "orm")]
 	row_lock_capabilities: Option<RowLockCapabilities>,
+	/// Connection event hooks for transactions run through the guard.
+	#[cfg(feature = "orm")]
+	event_hooks: Option<Arc<dyn ConnectionEventHooks>>,
+	/// Owning database tracked for transaction-escape detection during `atomic*`.
+	#[cfg(feature = "orm")]
+	atomic_scope_database: AtomicScopeDatabase,
 }
 
 impl AdvisoryLockGuard {
@@ -233,12 +242,14 @@ impl AdvisoryLockGuard {
 		key: &AdvisoryKey,
 		mode: AdvisoryLockMode,
 		row_lock_capabilities: Option<RowLockCapabilities>,
+		event_hooks: Option<Arc<dyn ConnectionEventHooks>>,
+		atomic_scope_database: AtomicScopeDatabase,
 	) -> Result<Self> {
 		// On failure the session drops and closes, which releases the lock.
 		let identity = lock_identity(&mut session, key).await?;
-		// Only atomic scopes, which need the `orm` feature, use the capabilities.
+		// Only atomic scopes, which need the `orm` feature, use these fields.
 		#[cfg(not(feature = "orm"))]
-		let _ = row_lock_capabilities;
+		let _ = (row_lock_capabilities, event_hooks, atomic_scope_database);
 		Ok(Self {
 			session: Some(session),
 			key: key.clone(),
@@ -246,6 +257,10 @@ impl AdvisoryLockGuard {
 			identity,
 			#[cfg(feature = "orm")]
 			row_lock_capabilities,
+			#[cfg(feature = "orm")]
+			event_hooks,
+			#[cfg(feature = "orm")]
+			atomic_scope_database,
 		})
 	}
 
@@ -412,6 +427,8 @@ impl AdvisoryLockGuard {
 
 		let session = self.session.take().ok_or_else(|| E::from(lock_lost()))?;
 		let row_lock_capabilities = self.row_lock_capabilities;
+		let event_hooks = self.event_hooks.clone();
+		let atomic_scope_database = self.atomic_scope_database.clone();
 		let (home, returned) = oneshot::channel();
 		// Runs on every exit, including unwinding from a callback panic, so the
 		// session that the transaction sent home is never left behind.
@@ -422,18 +439,24 @@ impl AdvisoryLockGuard {
 		let transaction = PinnedTransaction::begin(session, home, isolation)
 			.await
 			.map_err(E::from)?;
-		let executor = crate::backends::connection::flavored_executor(
+		let (executor, commit_rolled_back) = crate::backends::connection::open_pinned_transaction(
 			Box::new(
 				crate::backends::dialect::postgres::PgTransactionExecutor::pinned(transaction),
 			),
 			false,
 			row_lock_capabilities,
-		);
+			event_hooks,
+			atomic_scope_database.clone(),
+		)
+		.await
+		.map_err(E::from)?;
 		let atomic = if write_intent {
 			AtomicTransaction::new_write(executor)
 		} else {
 			AtomicTransaction::new(executor)
-		};
+		}
+		.on_database(atomic_scope_database)
+		.with_commit_rolled_back(commit_rolled_back);
 		atomic.run(f).await
 	}
 }
@@ -470,6 +493,8 @@ impl Drop for Homecoming<'_> {
 pub(crate) async fn lock_session(
 	pool: &PgPool,
 	row_lock_capabilities: Option<RowLockCapabilities>,
+	event_hooks: Option<Arc<dyn ConnectionEventHooks>>,
+	atomic_scope_database: AtomicScopeDatabase,
 	key: &AdvisoryKey,
 	mode: AdvisoryLockMode,
 ) -> Result<AdvisoryLockGuard> {
@@ -479,13 +504,23 @@ pub(crate) async fn lock_session(
 		select(session_lock_call(key, mode), ACQUIRED)?,
 	)
 	.await?;
-	AdvisoryLockGuard::new(session, key, mode, row_lock_capabilities).await
+	AdvisoryLockGuard::new(
+		session,
+		key,
+		mode,
+		row_lock_capabilities,
+		event_hooks,
+		atomic_scope_database,
+	)
+	.await
 }
 
 /// Takes the session lock only if it is free right now.
 pub(crate) async fn try_lock_session(
 	pool: &PgPool,
 	row_lock_capabilities: Option<RowLockCapabilities>,
+	event_hooks: Option<Arc<dyn ConnectionEventHooks>>,
+	atomic_scope_database: AtomicScopeDatabase,
 	key: &AdvisoryKey,
 	mode: AdvisoryLockMode,
 ) -> Result<Option<AdvisoryLockGuard>> {
@@ -499,31 +534,55 @@ pub(crate) async fn try_lock_session(
 		session.return_to_pool();
 		return Ok(None);
 	}
-	AdvisoryLockGuard::new(session, key, mode, row_lock_capabilities)
-		.await
-		.map(Some)
+	AdvisoryLockGuard::new(
+		session,
+		key,
+		mode,
+		row_lock_capabilities,
+		event_hooks,
+		atomic_scope_database,
+	)
+	.await
+	.map(Some)
 }
 
 /// Waits up to `timeout` for the session lock.
 pub(crate) async fn lock_session_timeout(
 	pool: &PgPool,
 	row_lock_capabilities: Option<RowLockCapabilities>,
+	event_hooks: Option<Arc<dyn ConnectionEventHooks>>,
+	atomic_scope_database: AtomicScopeDatabase,
 	key: &AdvisoryKey,
 	mode: AdvisoryLockMode,
 	timeout: Duration,
 ) -> Result<Option<AdvisoryLockGuard>> {
 	if timeout.is_zero() {
 		// PostgreSQL reads `lock_timeout = 0` as "wait forever".
-		return try_lock_session(pool, row_lock_capabilities, key, mode).await;
+		return try_lock_session(
+			pool,
+			row_lock_capabilities,
+			event_hooks,
+			atomic_scope_database,
+			key,
+			mode,
+		)
+		.await;
 	}
 	let mut session = PinnedSession::acquire(pool).await?;
 	if !wait_within(&mut session, key, mode, timeout).await? {
 		session.return_to_pool();
 		return Ok(None);
 	}
-	AdvisoryLockGuard::new(session, key, mode, row_lock_capabilities)
-		.await
-		.map(Some)
+	AdvisoryLockGuard::new(
+		session,
+		key,
+		mode,
+		row_lock_capabilities,
+		event_hooks,
+		atomic_scope_database,
+	)
+	.await
+	.map(Some)
 }
 
 /// Requests the session lock in a transaction with a local `lock_timeout`.
@@ -560,8 +619,8 @@ async fn wait_within(
 			Ok(true)
 		}
 		Err(error) => {
-			transaction.rollback().await.map_err(map_sqlx_error)?;
 			if is_lock_timeout(&error) {
+				transaction.rollback().await.map_err(map_sqlx_error)?;
 				Ok(false)
 			} else {
 				Err(error)

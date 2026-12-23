@@ -430,10 +430,12 @@ impl Error {
 					| DatabaseErrorKind::ColumnNotFound
 					| DatabaseErrorKind::ConnectionHandleExpired
 					| DatabaseErrorKind::Transaction
+					| DatabaseErrorKind::TransactionEscape
 					| DatabaseErrorKind::Configuration
 					| DatabaseErrorKind::Serialization
 					| DatabaseErrorKind::Unsupported
-					| DatabaseErrorKind::Query => 500,
+					| DatabaseErrorKind::Query
+					| DatabaseErrorKind::Vetoed => 500,
 				}
 			}
 			Error::Serialization(_) => 400,

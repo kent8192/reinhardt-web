@@ -10,6 +10,7 @@ use reinhardt_query::prelude::{
 use super::{
 	backend::DatabaseBackend,
 	error::{DatabaseError, DatabaseErrorKind, Result},
+	transaction_escape::{self, EscapeOperation},
 	types::{DatabaseType, QueryResult, QueryValue, Row},
 };
 
@@ -793,6 +794,7 @@ impl InsertBuilder {
 
 	/// Execute the checked typed statement and its exact renderer arguments.
 	pub async fn execute(&self) -> Result<QueryResult> {
+		transaction_escape::check(&self.backend, EscapeOperation::Execute)?;
 		self.backend
 			.execute_generated(self.build_native()?, None)
 			.await
@@ -800,6 +802,7 @@ impl InsertBuilder {
 
 	/// Fetch a row from the checked typed statement and exact renderer arguments.
 	pub async fn fetch_one(&self) -> Result<Row> {
+		transaction_escape::check(&self.backend, EscapeOperation::Fetch)?;
 		self.backend
 			.fetch_one_generated(self.build_native()?, None)
 			.await
@@ -1017,6 +1020,7 @@ impl InsertFromSelectBuilder {
 
 	/// Execute the checked typed statement and exact renderer arguments.
 	pub async fn execute(&self) -> Result<QueryResult> {
+		transaction_escape::check(&self.backend, EscapeOperation::Execute)?;
 		self.backend
 			.execute_generated(self.build_native()?, None)
 			.await
@@ -1024,6 +1028,7 @@ impl InsertFromSelectBuilder {
 
 	/// Fetch a row from the checked typed statement and exact renderer arguments.
 	pub async fn fetch_one(&self) -> Result<Row> {
+		transaction_escape::check(&self.backend, EscapeOperation::Fetch)?;
 		self.backend
 			.fetch_one_generated(self.build_native()?, None)
 			.await
@@ -1119,6 +1124,7 @@ impl UpdateBuilder {
 
 	/// Executes the typed statement and exact renderer arguments.
 	pub async fn execute(&self) -> Result<QueryResult> {
+		transaction_escape::check(&self.backend, EscapeOperation::Execute)?;
 		self.backend
 			.execute_generated(self.build_native()?, None)
 			.await
@@ -1226,6 +1232,7 @@ impl SelectBuilder {
 
 	/// Fetches all rows through the typed native provider.
 	pub async fn fetch_all(&self) -> Result<Vec<Row>> {
+		transaction_escape::check(&self.backend, EscapeOperation::Fetch)?;
 		self.backend
 			.fetch_all_generated(self.build_native()?, None)
 			.await
@@ -1233,6 +1240,7 @@ impl SelectBuilder {
 
 	/// Fetches one row through the typed native provider.
 	pub async fn fetch_one(&self) -> Result<Row> {
+		transaction_escape::check(&self.backend, EscapeOperation::Fetch)?;
 		self.backend
 			.fetch_one_generated(self.build_native()?, None)
 			.await
@@ -1341,6 +1349,7 @@ impl DeleteBuilder {
 
 	/// Executes the typed statement and exact renderer arguments.
 	pub async fn execute(&self) -> Result<QueryResult> {
+		transaction_escape::check(&self.backend, EscapeOperation::Execute)?;
 		self.backend
 			.execute_generated(self.build_native()?, None)
 			.await
@@ -1496,6 +1505,7 @@ impl AnalyzeBuilder {
 
 	/// Execute the checked typed ANALYZE statement and owned renderer arguments.
 	pub async fn execute(&self) -> Result<QueryResult> {
+		transaction_escape::check(&self.backend, EscapeOperation::Execute)?;
 		self.backend
 			.execute_generated(self.build_native()?, None)
 			.await
@@ -1655,6 +1665,12 @@ mod tests {
 
 	#[async_trait::async_trait]
 	impl TransactionExecutor for MockTransactionExecutor {
+		fn event_hooks(
+			&self,
+		) -> Option<std::sync::Arc<dyn crate::backends::events::ConnectionEventHooks>> {
+			None
+		}
+
 		fn backend(&self) -> DatabaseType {
 			self.backend
 		}

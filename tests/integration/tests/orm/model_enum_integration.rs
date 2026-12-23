@@ -1,10 +1,13 @@
 //! Model enum persistence integration tests.
 
 use reinhardt::db::associations::ForeignKeyField;
+use reinhardt::db::backends::DatabaseConnection as BackendsConnection;
 use reinhardt::db::orm::manager::{get_connection, reinitialize_database};
-use reinhardt::db::orm::query_types::DbBackend;
 use reinhardt::db::orm::session::Session;
-use reinhardt::db::orm::{DatabaseField, FieldCodecContext, FieldCodecError, Model};
+use reinhardt::db::orm::{
+	DatabaseConnection, DatabaseConnectionLease, DatabaseField, FieldCodecContext, FieldCodecError,
+	Model, QueryValue,
+};
 use reinhardt::{ModelEnum, model};
 use reinhardt_db::field_domain::{ModelEnumRepr, ModelEnumValue};
 use reinhardt_db::migrations::{MigrationAutodetector, Operation, ProjectState, SqlDialect};
@@ -12,7 +15,7 @@ use reinhardt_test::fixtures::{postgres_container, testcontainers::mysql_contain
 use rstest::rstest;
 use serde::{Deserialize, Serialize};
 use serial_test::serial;
-use sqlx::{AnyPool, MySqlPool, PgPool, Row};
+use sqlx::{MySqlPool, PgPool};
 use std::sync::Arc;
 use testcontainers::{ContainerAsync, GenericImage};
 
@@ -142,13 +145,34 @@ fn sqlite_database_url() -> (tempfile::NamedTempFile, String) {
 	(database, url)
 }
 
-async fn sqlite_session_pool(url: &str) -> Arc<AnyPool> {
-	sqlx::any::install_default_drivers();
-	Arc::new(
-		AnyPool::connect(url)
+/// SQLite ORM connection whose lease outlives every Session built on it.
+struct SessionDatabase {
+	connection: DatabaseConnection,
+	_lease: DatabaseConnectionLease,
+}
+
+impl SessionDatabase {
+	async fn execute(&self, sql: &str, params: Vec<QueryValue>) {
+		self.connection
+			.execute(sql, params)
 			.await
-			.expect("SQLite session pool should connect"),
-	)
+			.unwrap_or_else(|error| panic!("statement should run: {sql}: {error}"));
+	}
+
+	fn session(&self) -> Session {
+		Session::new(self.connection)
+	}
+}
+
+async fn sqlite_session_database(url: &str) -> SessionDatabase {
+	let owner = BackendsConnection::connect_sqlite(url)
+		.await
+		.expect("SQLite session connection should connect");
+	let lease = DatabaseConnectionLease::register(owner).expect("connection should register");
+	SessionDatabase {
+		connection: lease.handle(),
+		_lease: lease,
+	}
 }
 
 fn cross_backend_enum_table_sql(dialect: &SqlDialect, with_constraints: bool) -> String {
@@ -337,21 +361,7 @@ async fn assert_cross_backend_model_enum_behavior(url: &str, dialect: SqlDialect
 		.await
 		.expect("legacy invalid enum value should bypass database checks");
 
-	sqlx::any::install_default_drivers();
-	let session_pool = Arc::new(
-		AnyPool::connect(url)
-			.await
-			.expect("legacy model enum session pool should connect"),
-	);
-	let backend = match dialect {
-		SqlDialect::Postgres => DbBackend::Postgres,
-		SqlDialect::Mysql => DbBackend::Mysql,
-		SqlDialect::Sqlite => DbBackend::Sqlite,
-		other => panic!("unsupported model enum test dialect: {other:?}"),
-	};
-	let mut session = Session::new(session_pool, backend)
-		.await
-		.expect("legacy model enum session should initialize");
+	let mut session = Session::new(connection);
 	let hydration_error = session
 		.get::<CrossBackendEnumJob>(1)
 		.await
@@ -610,7 +620,7 @@ async fn typed_codec_errors_surface_before_filter_or_update_execution() {
 	assert!(filter_source.downcast_ref::<FieldCodecError>().is_some());
 
 	let select_related_error = CodecJob::objects()
-		.select_related(&["owner"])
+		.select_related(["owner"])
 		.filter(CodecJob::field_status().eq(RejectingStatus("queued".to_owned())))
 		.all_with_db(&mut connection)
 		.await
@@ -696,17 +706,10 @@ async fn invalid_legacy_database_value_reports_model_field_column_and_value() {
 #[serial(model_enum_database)]
 async fn session_model_enum_round_trip_uses_database_codecs() {
 	let (_database, url) = sqlite_database_url();
-	let pool = sqlite_session_pool(&url).await;
-	sqlx::query(
-		"CREATE TABLE async_jobs (id INTEGER PRIMARY KEY AUTOINCREMENT, job_status VARCHAR(40) NOT NULL, fallback_status VARCHAR(40))",
-	)
-	.execute(pool.as_ref())
-	.await
-	.expect("async_jobs table should be created");
+	let database = sqlite_session_database(&url).await;
+	database.execute("CREATE TABLE async_jobs (id INTEGER PRIMARY KEY AUTOINCREMENT, job_status VARCHAR(40) NOT NULL, fallback_status VARCHAR(40))", Vec::new()).await;
 
-	let mut writer = Session::new(pool.clone(), DbBackend::Sqlite)
-		.await
-		.expect("writer session should initialize");
+	let mut writer = database.session();
 	writer
 		.add(AsyncJob {
 			id: None,
@@ -720,19 +723,21 @@ async fn session_model_enum_round_trip_uses_database_codecs() {
 		.await
 		.expect("session should flush enum-backed model");
 
-	let raw = sqlx::query("SELECT job_status, fallback_status FROM async_jobs WHERE id = 1")
-		.fetch_one(pool.as_ref())
+	let raw = database
+		.connection
+		.query_one(
+			"SELECT job_status, fallback_status FROM async_jobs WHERE id = 1",
+			Vec::new(),
+		)
 		.await
 		.expect("raw enum columns should be readable");
 	assert_eq!(
-		raw.get::<String, _>("job_status"),
-		"550e8400-e29b-41d4-a716-446655440000"
+		raw.get::<String>("job_status").as_deref(),
+		Some("550e8400-e29b-41d4-a716-446655440000")
 	);
-	assert_eq!(raw.get::<Option<String>, _>("fallback_status"), None);
+	assert_eq!(raw.get::<Option<String>>("fallback_status"), Some(None));
 
-	let mut reader = Session::new(pool, DbBackend::Sqlite)
-		.await
-		.expect("reader session should initialize");
+	let mut reader = database.session();
 	let hydrated = reader
 		.get::<AsyncJob>(1)
 		.await
@@ -746,21 +751,16 @@ async fn session_model_enum_round_trip_uses_database_codecs() {
 #[serial(model_enum_database)]
 async fn session_invalid_enum_error_preserves_codec_source() {
 	let (_database, url) = sqlite_database_url();
-	let pool = sqlite_session_pool(&url).await;
-	sqlx::query(
-		"CREATE TABLE async_jobs (id INTEGER PRIMARY KEY AUTOINCREMENT, job_status VARCHAR(40) NOT NULL, fallback_status VARCHAR(40))",
-	)
-	.execute(pool.as_ref())
-	.await
-	.expect("async_jobs table should be created");
-	sqlx::query("INSERT INTO async_jobs (job_status) VALUES ('unknown')")
-		.execute(pool.as_ref())
-		.await
-		.expect("legacy enum value should be inserted");
+	let database = sqlite_session_database(&url).await;
+	database.execute("CREATE TABLE async_jobs (id INTEGER PRIMARY KEY AUTOINCREMENT, job_status VARCHAR(40) NOT NULL, fallback_status VARCHAR(40))", Vec::new()).await;
+	database
+		.execute(
+			"INSERT INTO async_jobs (job_status) VALUES ('unknown')",
+			Vec::new(),
+		)
+		.await;
 
-	let mut session = Session::new(pool, DbBackend::Sqlite)
-		.await
-		.expect("session should initialize");
+	let mut session = database.session();
 	let error = session
 		.get::<AsyncJob>(1)
 		.await
@@ -824,17 +824,15 @@ async fn manager_binds_database_bytes_without_json_reinterpretation() {
 #[serial(model_enum_database)]
 async fn session_binds_database_bytes_without_json_reinterpretation() {
 	let (_database, url) = sqlite_database_url();
-	let pool = sqlite_session_pool(&url).await;
-	sqlx::query(
-		"CREATE TABLE byte_records (id INTEGER PRIMARY KEY AUTOINCREMENT, payload BLOB NOT NULL)",
-	)
-	.execute(pool.as_ref())
-	.await
-	.expect("byte_records table should be created");
+	let database = sqlite_session_database(&url).await;
+	database
+		.execute(
+			"CREATE TABLE byte_records (id INTEGER PRIMARY KEY AUTOINCREMENT, payload BLOB NOT NULL)",
+			Vec::new(),
+		)
+		.await;
 	let payload = vec![0, 1, 127, 255];
-	let mut session = Session::new(pool.clone(), DbBackend::Sqlite)
-		.await
-		.expect("session should initialize");
+	let mut session = database.session();
 	session
 		.add(ByteRecord {
 			id: None,
@@ -847,36 +845,44 @@ async fn session_binds_database_bytes_without_json_reinterpretation() {
 		.await
 		.expect("session should bind byte payload");
 
-	let row = sqlx::query("SELECT payload FROM byte_records WHERE id = 1")
-		.fetch_one(pool.as_ref())
+	let row = database
+		.connection
+		.query_one(
+			"SELECT typeof(payload) AS storage_type, hex(payload) AS payload_hex FROM byte_records WHERE id = 1",
+			Vec::new(),
+		)
 		.await
 		.expect("raw byte payload should be readable");
-	assert_eq!(row.get::<Vec<u8>, _>("payload"), payload);
+	assert_eq!(row.get::<String>("storage_type").as_deref(), Some("blob"));
+	assert_eq!(
+		row.get::<String>("payload_hex").as_deref(),
+		Some("00017FFF")
+	);
 }
 
 #[tokio::test]
 #[serial(model_enum_database)]
 async fn session_uses_custom_primary_key_field_and_database_column() {
 	let (_database, url) = sqlite_database_url();
-	let pool = sqlite_session_pool(&url).await;
-	sqlx::query(
-		"CREATE TABLE custom_key_jobs (job_key INTEGER PRIMARY KEY, name VARCHAR(64) NOT NULL)",
-	)
-	.execute(pool.as_ref())
-	.await
-	.expect("custom_key_jobs table should be created");
-	sqlx::query("INSERT INTO custom_key_jobs (job_key, name) VALUES (41, 'before')")
-		.execute(pool.as_ref())
-		.await
-		.expect("existing custom key row should be inserted");
+	let database = sqlite_session_database(&url).await;
+	database
+		.execute(
+			"CREATE TABLE custom_key_jobs (job_key INTEGER PRIMARY KEY, name VARCHAR(64) NOT NULL)",
+			Vec::new(),
+		)
+		.await;
+	database
+		.execute(
+			"INSERT INTO custom_key_jobs (job_key, name) VALUES (41, 'before')",
+			Vec::new(),
+		)
+		.await;
 
 	let expected = CustomKeyJob {
 		key: Some(41),
 		name: "custom key".to_string(),
 	};
-	let mut writer = Session::new(pool.clone(), DbBackend::Sqlite)
-		.await
-		.expect("writer session should initialize");
+	let mut writer = database.session();
 	writer
 		.add(expected.clone())
 		.await
@@ -886,9 +892,7 @@ async fn session_uses_custom_primary_key_field_and_database_column() {
 		.await
 		.expect("session should flush custom primary key model");
 
-	let mut reader = Session::new(pool, DbBackend::Sqlite)
-		.await
-		.expect("reader session should initialize");
+	let mut reader = database.session();
 	let hydrated = reader
 		.get::<CustomKeyJob>(41)
 		.await
@@ -1004,21 +1008,22 @@ async fn uuid_shaped_text_primary_key_stays_text_for_manager_writes() {
 #[serial(model_enum_database)]
 async fn uuid_shaped_text_primary_key_stays_text_for_session_delete() {
 	let (_database, url) = sqlite_database_url();
-	let pool = sqlite_session_pool(&url).await;
-	sqlx::query("CREATE TABLE text_key_records (key TEXT PRIMARY KEY, name VARCHAR(64) NOT NULL)")
-		.execute(pool.as_ref())
-		.await
-		.expect("text_key_records table should be created");
+	let database = sqlite_session_database(&url).await;
+	database
+		.execute(
+			"CREATE TABLE text_key_records (key TEXT PRIMARY KEY, name VARCHAR(64) NOT NULL)",
+			Vec::new(),
+		)
+		.await;
 	let delete_key = "550e8400-e29b-41d4-a716-446655440002";
-	sqlx::query("INSERT INTO text_key_records (key, name) VALUES (?, 'delete me')")
-		.bind(delete_key)
-		.execute(pool.as_ref())
-		.await
-		.expect("text primary-key row should be inserted");
+	database
+		.execute(
+			"INSERT INTO text_key_records (key, name) VALUES (?, 'delete me')",
+			vec![QueryValue::String(delete_key.to_owned())],
+		)
+		.await;
 
-	let mut session = Session::new(pool.clone(), DbBackend::Sqlite)
-		.await
-		.expect("session should initialize");
+	let mut session = database.session();
 	session
 		.delete(TextKeyRecord {
 			key: Some(delete_key.to_string()),
@@ -1030,11 +1035,15 @@ async fn uuid_shaped_text_primary_key_stays_text_for_session_delete() {
 		.flush()
 		.await
 		.expect("session should delete by the canonical text primary key");
-	let remaining: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM text_key_records")
-		.fetch_one(pool.as_ref())
+	let remaining = database
+		.connection
+		.query_one(
+			"SELECT COUNT(*) AS remaining FROM text_key_records",
+			Vec::new(),
+		)
 		.await
 		.expect("remaining row count should be readable");
-	assert_eq!(remaining, 0);
+	assert_eq!(remaining.get::<i64>("remaining"), Some(0));
 }
 
 #[tokio::test]

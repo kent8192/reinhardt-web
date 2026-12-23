@@ -7,15 +7,20 @@
 	not(all(target_family = "wasm", target_os = "unknown"))
 ))]
 
+use reinhardt_db::backends::backend::DatabaseBackend as NativeBackend;
+use reinhardt_db::backends::{MySqlBackend, PostgresBackend, SqliteBackend};
+use reinhardt_db::orm::connection::{BackendsConnection, DatabaseConnectionLease};
 use reinhardt_db::orm::inspection::FieldInfo;
-use reinhardt_db::orm::query_types::DbBackend;
 use reinhardt_db::orm::session::Session;
 use reinhardt_db::orm::{
-	FieldSelector, Filter, FilterOperator, FilterValue, Manager, Model, QuerySet,
+	DatabaseBackend, DatabaseConnection, FieldSelector, Filter, FilterOperator, FilterValue,
+	Manager, Model, QuerySet, QueryValue,
 };
 use rstest::{fixture, rstest};
 use serde::{Deserialize, Serialize};
-use sqlx::{AnyPool, any::AnyPoolOptions};
+use sqlx::mysql::MySqlPoolOptions;
+use sqlx::postgres::PgPoolOptions;
+use sqlx::sqlite::SqlitePoolOptions;
 use std::{collections::HashMap, sync::Arc, time::Duration};
 use testcontainers::{ContainerAsync, ImageExt, runners::AsyncRunner};
 use testcontainers_modules::{mysql::Mysql, postgres::Postgres};
@@ -76,24 +81,32 @@ impl Model for Record {
 	}
 }
 
-async fn connect(url: &str) -> Arc<AnyPool> {
-	sqlx::any::install_default_drivers();
-	Arc::new(
-		AnyPoolOptions::new()
-			.max_connections(1)
-			.connect(url)
-			.await
-			.unwrap(),
-	)
+/// A registered one-connection database; the lease keeps the handle valid.
+struct Database {
+	_lease: DatabaseConnectionLease,
+	connection: DatabaseConnection,
+}
+
+fn register(backend: Arc<dyn NativeBackend>) -> Database {
+	let lease = DatabaseConnectionLease::register(BackendsConnection::new(backend)).unwrap();
+	Database {
+		connection: lease.handle(),
+		_lease: lease,
+	}
 }
 
 #[fixture]
-async fn sqlite_pool() -> Arc<AnyPool> {
-	connect("sqlite::memory:").await
+async fn sqlite_database() -> Database {
+	let pool = SqlitePoolOptions::new()
+		.max_connections(1)
+		.connect("sqlite::memory:")
+		.await
+		.unwrap();
+	register(Arc::new(SqliteBackend::new(pool)))
 }
 
 #[fixture]
-async fn postgres_pool() -> (ContainerAsync<Postgres>, Arc<AnyPool>) {
+async fn postgres_database() -> (ContainerAsync<Postgres>, Database) {
 	let container = Postgres::default()
 		.with_tag("16-alpine")
 		.start()
@@ -101,15 +114,18 @@ async fn postgres_pool() -> (ContainerAsync<Postgres>, Arc<AnyPool>) {
 		.unwrap();
 	let port = container.get_host_port_ipv4(5432).await.unwrap();
 	let host = container.get_host().await.unwrap();
-	let pool = connect(&format!(
-		"postgres://postgres:postgres@{host}:{port}/postgres"
-	))
-	.await;
-	(container, pool)
+	let pool = PgPoolOptions::new()
+		.max_connections(1)
+		.connect(&format!(
+			"postgres://postgres:postgres@{host}:{port}/postgres"
+		))
+		.await
+		.unwrap();
+	(container, register(Arc::new(PostgresBackend::new(pool))))
 }
 
 #[fixture]
-async fn mysql_pool() -> (ContainerAsync<Mysql>, Arc<AnyPool>) {
+async fn mysql_container() -> (ContainerAsync<Mysql>, String) {
 	// First-time initialization can exceed the default minute on loaded Docker hosts.
 	let container = Mysql::default()
 		.with_tag("8.0")
@@ -119,27 +135,53 @@ async fn mysql_pool() -> (ContainerAsync<Mysql>, Arc<AnyPool>) {
 		.unwrap();
 	let port = container.get_host_port_ipv4(3306).await.unwrap();
 	let host = container.get_host().await.unwrap();
-	let pool = connect(&format!("mysql://root@{host}:{port}/test")).await;
-	(container, pool)
+	(container, format!("mysql://root@{host}:{port}/test"))
 }
 
-async fn exercise_lookups(pool: Arc<AnyPool>, backend: DbBackend) {
+/// Connects one MySQL connection whose session runs in `sql_mode`.
+///
+/// Each mode gets its own connection, so no statement prepared under another
+/// mode is reused.
+async fn mysql_database(url: &str, sql_mode: &'static str) -> Database {
+	let pool = MySqlPoolOptions::new()
+		.max_connections(1)
+		.after_connect(move |connection, _| {
+			Box::pin(async move {
+				sqlx::query("SET SESSION sql_mode = ?")
+					.bind(sql_mode)
+					.execute(connection)
+					.await?;
+				Ok(())
+			})
+		})
+		.connect(url)
+		.await
+		.unwrap();
+	register(Arc::new(MySqlBackend::new(pool)))
+}
+
+async fn exercise_lookups(database: &Database) {
+	let backend = database.connection.backend();
 	// Arrange: native schemas include both identifier quotes and literal pattern data.
 	let (create, insert) = match backend {
-		DbBackend::Mysql => (
+		DatabaseBackend::MySql => (
 			"CREATE TABLE `case\"lookup``` (`id` BIGINT PRIMARY KEY, `na\"me``` VARCHAR(255) COLLATE utf8mb4_0900_as_cs)",
 			"INSERT INTO `case\"lookup``` (`id`, `na\"me```) VALUES (?, ?)",
 		),
-		DbBackend::Postgres => (
+		DatabaseBackend::Postgres => (
 			r#"CREATE TABLE "case""lookup`" ("id" BIGINT PRIMARY KEY, "na""me`" TEXT)"#,
 			r#"INSERT INTO "case""lookup`" ("id", "na""me`") VALUES ($1, $2)"#,
 		),
-		DbBackend::Sqlite => (
+		DatabaseBackend::Sqlite => (
 			r#"CREATE TABLE "case""lookup`" ("id" BIGINT PRIMARY KEY, "na""me`" TEXT)"#,
 			r#"INSERT INTO "case""lookup`" ("id", "na""me`") VALUES (?, ?)"#,
 		),
 	};
-	sqlx::query(create).execute(pool.as_ref()).await.unwrap();
+	database
+		.connection
+		.execute(create, Vec::new())
+		.await
+		.unwrap();
 	for (index, name) in [
 		r"stored' ? $55:%_\",
 		"prefix stored suffix",
@@ -152,14 +194,19 @@ async fn exercise_lookups(pool: Arc<AnyPool>, backend: DbBackend) {
 	.into_iter()
 	.enumerate()
 	{
-		sqlx::query(insert)
-			.bind(i64::try_from(index + 1).unwrap())
-			.bind(name)
-			.execute(pool.as_ref())
+		database
+			.connection
+			.execute(
+				insert,
+				vec![
+					QueryValue::Int(i64::try_from(index + 1).unwrap()),
+					QueryValue::String(name.to_owned()),
+				],
+			)
 			.await
 			.unwrap();
 	}
-	let session = Session::new(pool.clone(), backend).await.unwrap();
+	let session = Session::new(database.connection);
 	let cases = [
 		(FilterOperator::IContains, "STORED", vec![1, 2, 4]),
 		(FilterOperator::IStartsWith, "STORED", vec![1, 4]),
@@ -210,43 +257,36 @@ async fn exercise_lookups(pool: Arc<AnyPool>, backend: DbBackend) {
 		assert_eq!(ids, vec![1, 2, 3, 4, 5, 6, 7]);
 	}
 	// Reset the schema between MySQL modes; fixture guards own cleanup on failure.
-	sqlx::query(match backend {
-		DbBackend::Mysql => "DROP TABLE `case\"lookup```",
+	let drop = match backend {
+		DatabaseBackend::MySql => "DROP TABLE `case\"lookup```",
 		_ => r#"DROP TABLE "case""lookup`""#,
-	})
-	.execute(pool.as_ref())
-	.await
-	.unwrap();
+	};
+	database.connection.execute(drop, Vec::new()).await.unwrap();
 }
 
 #[rstest]
 #[tokio::test]
-async fn sqlite_case_insensitive_filters(#[future] sqlite_pool: Arc<AnyPool>) {
-	exercise_lookups(sqlite_pool.await, DbBackend::Sqlite).await;
+async fn sqlite_case_insensitive_filters(#[future] sqlite_database: Database) {
+	exercise_lookups(&sqlite_database.await).await;
 }
 
 #[rstest]
 #[tokio::test]
 async fn postgres_case_insensitive_filters(
-	#[future] postgres_pool: (ContainerAsync<Postgres>, Arc<AnyPool>),
+	#[future] postgres_database: (ContainerAsync<Postgres>, Database),
 ) {
-	let (_container, pool) = postgres_pool.await;
-	exercise_lookups(pool, DbBackend::Postgres).await;
+	let (_container, database) = postgres_database.await;
+	exercise_lookups(&database).await;
 }
 
 #[rstest]
 #[tokio::test]
 async fn mysql_case_insensitive_filters(
-	#[future] mysql_pool: (ContainerAsync<Mysql>, Arc<AnyPool>),
+	#[future] mysql_container: (ContainerAsync<Mysql>, String),
 ) {
-	let (_container, pool) = mysql_pool.await;
+	let (_container, url) = mysql_container.await;
 	for mode in ["", "NO_BACKSLASH_ESCAPES"] {
-		// The one-connection pool keeps this session mode for every lookup.
-		sqlx::query("SET SESSION sql_mode = ?")
-			.bind(mode)
-			.execute(pool.as_ref())
-			.await
-			.unwrap();
-		exercise_lookups(pool.clone(), DbBackend::Mysql).await;
+		let database = mysql_database(&url, mode).await;
+		exercise_lookups(&database).await;
 	}
 }

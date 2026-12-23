@@ -792,3 +792,141 @@ async fn refused_attempts_return_their_session_and_waiters_get_the_lock(
 	.await
 	.expect("test finished before the deadline");
 }
+
+#[rstest]
+#[tokio::test]
+#[serial_test::serial(transaction_escape_policy)]
+async fn guard_atomic_and_session_lock_honor_transaction_escape_policy(
+	#[future] postgres_container: PostgresFixture,
+) {
+	use reinhardt_db::backends::{
+		TransactionEscapePolicy, independent, set_transaction_escape_policy,
+	};
+	use reinhardt_db::orm::OrmExecutor;
+
+	struct PolicyGuard(TransactionEscapePolicy);
+	impl Drop for PolicyGuard {
+		fn drop(&mut self) {
+			set_transaction_escape_policy(self.0);
+		}
+	}
+
+	// Arrange
+	let (_container, observer, _port, url) = postgres_container.await;
+	let _policy = PolicyGuard(set_transaction_escape_policy(
+		TransactionEscapePolicy::Error,
+	));
+	sqlx::raw_sql("CREATE TABLE escape_guard_items (id INTEGER PRIMARY KEY)")
+		.execute(observer.as_ref())
+		.await
+		.expect("create table");
+	let owner = BackendsConnection::connect_postgres_with_pool_size(&url, Some(1))
+		.await
+		.expect("connect single-session pool");
+	let (_lease, db) = orm_connection(owner.clone());
+	let key = AdvisoryKey::from_i64(77);
+
+	tokio::time::timeout(DEADLINE, async {
+		// Act 1: escaping from guard.atomic via captured pool handle fails immediately
+		// (even with pool size 1) and rolls back the transaction write.
+		let mut guard = db
+			.session_advisory_lock(&key, AdvisoryLockMode::Exclusive)
+			.await
+			.expect("acquire session lock");
+		let guard_escape = guard
+			.atomic(async |transaction| {
+				OrmExecutor::execute(
+					transaction,
+					"INSERT INTO escape_guard_items (id) VALUES (1)",
+					vec![],
+				)
+				.await?;
+				db.execute("INSERT INTO escape_guard_items (id) VALUES (2)", vec![])
+					.await?;
+				Ok::<_, Error>(())
+			})
+			.await
+			.expect_err("pool access inside guard.atomic must fail with TransactionEscape");
+		assert_eq!(
+			guard_escape.database_kind(),
+			Some(DatabaseErrorKind::TransactionEscape)
+		);
+		let count_after_rollback: i64 =
+			sqlx::query_scalar("SELECT COUNT(*) FROM escape_guard_items")
+				.fetch_one(observer.as_ref())
+				.await
+				.expect("count rows");
+		assert_eq!(count_after_rollback, 0);
+
+		// Transaction-scoped work through the guard still succeeds.
+		guard
+			.atomic(async |transaction| {
+				OrmExecutor::execute(
+					transaction,
+					"INSERT INTO escape_guard_items (id) VALUES (10)",
+					vec![],
+				)
+				.await?;
+				Ok::<_, Error>(())
+			})
+			.await
+			.expect("transaction-scoped guard work commits");
+		guard.release().await.expect("release session lock");
+
+		// Act 2: all three session advisory lock acquisitions inside db.atomic fail
+		// promptly with TransactionEscape before touching the pool.
+		db.atomic(async |_transaction| {
+			let lock_err = db
+				.session_advisory_lock(&key, AdvisoryLockMode::Exclusive)
+				.await
+				.expect_err("session_advisory_lock inside db.atomic must fail");
+			assert_eq!(
+				lock_err.database_kind(),
+				Some(DatabaseErrorKind::TransactionEscape)
+			);
+
+			let try_err = db
+				.try_session_advisory_lock(&key, AdvisoryLockMode::Exclusive)
+				.await
+				.expect_err("try_session_advisory_lock inside db.atomic must fail");
+			assert_eq!(
+				try_err.database_kind(),
+				Some(DatabaseErrorKind::TransactionEscape)
+			);
+
+			let timeout_err = db
+				.session_advisory_lock_timeout(
+					&key,
+					AdvisoryLockMode::Exclusive,
+					Duration::from_millis(50),
+				)
+				.await
+				.expect_err("session_advisory_lock_timeout inside db.atomic must fail");
+			assert_eq!(
+				timeout_err.database_kind(),
+				Some(DatabaseErrorKind::TransactionEscape)
+			);
+			Ok::<_, Error>(())
+		})
+		.await
+		.expect("atomic scope completes cleanly");
+
+		// `independent(..)` explicitly opts out of the atomic scope when pool has capacity.
+		let pool_two = BackendsConnection::connect_postgres_with_pool_size(&url, Some(2))
+			.await
+			.expect("connect two-session pool");
+		let (_lease_two, db_two) = orm_connection(pool_two);
+		db_two
+			.atomic(async |_transaction| {
+				let independent_guard =
+					independent(db_two.session_advisory_lock(&key, AdvisoryLockMode::Exclusive))
+						.await?;
+				independent_guard.release().await?;
+				Ok::<_, Error>(())
+			})
+			.await
+			.expect("independent session lock acquisition succeeds");
+	})
+	.await
+	.expect("test finished before the deadline");
+}

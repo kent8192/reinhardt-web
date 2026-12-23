@@ -27,7 +27,9 @@ This crate provides the following modules:
 
 - **Signals**: Event-driven hooks for lifecycle events
   - Type-safe signal system for decoupled communication
-  - Lifecycle signals for models, migrations, requests
+  - Lifecycle signals for model classes, migrations, requests
+  - Application-defined signals; the ORM reports model writes through ORM
+    write events in `reinhardt-db` instead
   - Async and sync signal dispatch patterns
   - Signal composition and middleware
   - Performance monitoring

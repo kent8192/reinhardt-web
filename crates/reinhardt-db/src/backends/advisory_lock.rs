@@ -8,7 +8,7 @@
 //! the lock. There is no explicit unlock.
 //!
 //! For exclusion that outlives one transaction, such as a singleton worker,
-//! [`DatabaseConnection::session_advisory_lock`](super::DatabaseConnection::session_advisory_lock)
+//! `DatabaseConnection::session_advisory_lock`
 //! takes a session-level lock held by an `AdvisoryLockGuard`. The guard keeps
 //! its pooled session for as long as it holds the lock and never returns a
 //! session that may still hold it to the pool. It requires the `postgres`
@@ -58,6 +58,8 @@
 //! ```
 
 use std::future::Future;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 pub use reinhardt_query::prelude::{AdvisoryKey, AdvisoryNamespace};
@@ -173,9 +175,11 @@ pub trait AdvisoryLockExt: TransactionExecutor + sealed::Sealed {
 	///
 	/// # Cancellation
 	///
-	/// This future is not cancel-safe. Dropping it while it waits leaves the
-	/// savepoint open and the shortened `lock_timeout` in effect until the
-	/// transaction ends. Roll back the transaction after cancelling it.
+	/// This future is not cancel-safe. Dropping it while the timeout savepoint
+	/// is open poisons the transaction so further queries and `commit()` fail
+	/// and `AtomicTransaction` rolls back instead of continuing with an open
+	/// savepoint, a shortened `lock_timeout`, or an aborted PostgreSQL
+	/// transaction.
 	///
 	/// # Errors
 	///
@@ -196,14 +200,21 @@ pub trait AdvisoryLockExt: TransactionExecutor + sealed::Sealed {
 				return try_lock(self, key, mode).await;
 			}
 			let previous = current_lock_timeout(self).await?;
-			self.savepoint(TIMEOUT_SAVEPOINT).await?;
+			let mut cancellation_guard =
+				TimeoutSavepointCancellationGuard::new(self.__cancellation_poison());
+			if let Err(error) = self.savepoint(TIMEOUT_SAVEPOINT).await {
+				cancellation_guard.disarm();
+				return Err(error);
+			}
 			match wait_within(self, key, mode, timeout, &previous).await {
 				Ok(()) => {
 					self.release_savepoint(TIMEOUT_SAVEPOINT).await?;
+					cancellation_guard.disarm();
 					Ok(true)
 				}
 				Err(error) => {
 					discard_timeout_savepoint(self, &error).await?;
+					cancellation_guard.disarm();
 					if is_lock_timeout(&error) {
 						Ok(false)
 					} else {
@@ -211,6 +222,36 @@ pub trait AdvisoryLockExt: TransactionExecutor + sealed::Sealed {
 					}
 				}
 			}
+		}
+	}
+}
+
+/// Poisons the transaction if `advisory_lock_timeout` is dropped or fails to
+/// clean up after opening its internal timeout savepoint.
+struct TimeoutSavepointCancellationGuard {
+	poisoned: Option<Arc<AtomicBool>>,
+	armed: bool,
+}
+
+impl TimeoutSavepointCancellationGuard {
+	fn new(poisoned: Option<Arc<AtomicBool>>) -> Self {
+		Self {
+			poisoned,
+			armed: true,
+		}
+	}
+
+	fn disarm(&mut self) {
+		self.armed = false;
+	}
+}
+
+impl Drop for TimeoutSavepointCancellationGuard {
+	fn drop(&mut self) {
+		if self.armed
+			&& let Some(poisoned) = &self.poisoned
+		{
+			poisoned.store(true, Ordering::Release);
 		}
 	}
 }
@@ -690,5 +731,97 @@ mod tests {
 				vec![QueryValue::Int(KEY)]
 			)]
 		);
+	}
+
+	#[rstest]
+	#[tokio::test]
+	async fn cancelling_bounded_wait_poisons_transaction() {
+		struct PendingLockExecutor {
+			poisoned: Arc<AtomicBool>,
+		}
+
+		#[async_trait::async_trait]
+		impl TransactionExecutor for PendingLockExecutor {
+			fn backend(&self) -> DatabaseType {
+				DatabaseType::Postgres
+			}
+
+			fn __cancellation_poison(&self) -> Option<Arc<AtomicBool>> {
+				Some(self.poisoned.clone())
+			}
+
+			async fn execute(&mut self, sql: &str, _params: Vec<QueryValue>) -> Result<QueryResult> {
+				if sql == LOCK_SQL {
+					std::future::pending::<()>().await;
+				}
+				Ok(QueryResult {
+					rows_affected: 1,
+					last_insert_id: None,
+				})
+			}
+
+			async fn fetch_one(&mut self, sql: &str, _params: Vec<QueryValue>) -> Result<Row> {
+				assert_eq!(sql, CURRENT_SETTING_SQL);
+				let mut row = Row::new();
+				row.insert(
+					SETTING.to_owned(),
+					QueryValue::String(PREVIOUS_LOCK_TIMEOUT.to_owned()),
+				);
+				Ok(row)
+			}
+
+			async fn fetch_all(&mut self, _sql: &str, _params: Vec<QueryValue>) -> Result<Vec<Row>> {
+				unreachable!()
+			}
+
+			async fn fetch_optional(
+				&mut self,
+				_sql: &str,
+				_params: Vec<QueryValue>,
+			) -> Result<Option<Row>> {
+				unreachable!()
+			}
+
+			async fn commit(self: Box<Self>) -> Result<()> {
+				Ok(())
+			}
+
+			async fn rollback(self: Box<Self>) -> Result<()> {
+				Ok(())
+			}
+
+			async fn savepoint(&mut self, _name: &str) -> Result<()> {
+				Ok(())
+			}
+
+			async fn release_savepoint(&mut self, _name: &str) -> Result<()> {
+				Ok(())
+			}
+
+			async fn rollback_to_savepoint(&mut self, _name: &str) -> Result<()> {
+				Ok(())
+			}
+		}
+
+		// Arrange
+		let poisoned = Arc::new(AtomicBool::new(false));
+		let mut executor = PendingLockExecutor {
+			poisoned: poisoned.clone(),
+		};
+
+		// Act: poll until the lock wait suspends, then drop the future.
+		{
+			let mut future = std::pin::pin!(executor.advisory_lock_timeout(
+				&AdvisoryKey::from_i64(KEY),
+				AdvisoryLockMode::Exclusive,
+				Duration::from_millis(250),
+			));
+			let waker = std::task::Waker::noop();
+			let mut cx = std::task::Context::from_waker(waker);
+			assert!(future.as_mut().poll(&mut cx).is_pending());
+		}
+
+		// Assert
+		assert!(poisoned.load(Ordering::Acquire));
 	}
 }

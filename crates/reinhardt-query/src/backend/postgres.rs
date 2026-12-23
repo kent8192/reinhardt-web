@@ -56,7 +56,7 @@ use crate::{
 		RepairTableStatement, SelectStatement, TruncateTableStatement, UpdateStatement,
 	},
 	types::{
-		BinOper, ColumnDef, ColumnRef, GeneratedColumn, GeneratedStorage, SchemaBinOper,
+		BinOper, ColumnDef, ColumnRef, DynIden, GeneratedColumn, GeneratedStorage, SchemaBinOper,
 		SchemaExpr, SchemaFunc, TableRef, TriggerBody,
 	},
 	value::{ArrayType, Value, Values},
@@ -194,6 +194,33 @@ impl PostgresQueryBuilder {
 	) -> Result<(String, Values), crate::QueryBuildError> {
 		crate::error::validate_analyze_for_backend(statement, "PostgreSQL")?;
 		Ok(self.build_analyze(statement))
+	}
+
+	/// Build a GRANT statement after validating it for PostgreSQL.
+	pub fn build_grant_checked(
+		&self,
+		statement: &crate::dcl::GrantStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		crate::error::validate_grant_for_backend(statement, "PostgreSQL")?;
+		Ok(self.build_grant(statement))
+	}
+
+	/// Build a REVOKE statement after validating it for PostgreSQL.
+	pub fn build_revoke_checked(
+		&self,
+		statement: &crate::dcl::RevokeStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		crate::error::validate_revoke_for_backend(statement, "PostgreSQL")?;
+		Ok(self.build_revoke(statement))
+	}
+
+	/// Build an ALTER DEFAULT PRIVILEGES statement after validating it.
+	pub fn build_alter_default_privileges_checked(
+		&self,
+		statement: &crate::dcl::AlterDefaultPrivilegesStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		crate::error::validate_alter_default_privileges_for_backend(statement, "PostgreSQL")?;
+		Ok(self.build_alter_default_privileges(statement))
 	}
 
 	/// Build a SELECT statement through the checked query-building API.
@@ -873,12 +900,62 @@ impl PostgresQueryBuilder {
 		if parenthesized {
 			// Conservatively terminate possible line comments without parsing SQL.
 			// Inspect the rendered fragment to include nested custom expressions.
-			if matches!(expr, SimpleExpr::Custom(_) | SimpleExpr::CustomWithExpr(..))
-				&& writer.sql()[expression_start..].contains("--")
-			{
+			if Self::expr_contains_custom(expr) && writer.sql()[expression_start..].contains("--") {
 				writer.push("\n");
 			}
 			writer.push(")");
+		}
+	}
+
+	fn expr_contains_custom(expr: &SimpleExpr) -> bool {
+		match expr {
+			SimpleExpr::Custom(_) | SimpleExpr::CustomWithExpr(..) => true,
+			SimpleExpr::Column(_)
+			| SimpleExpr::TableColumn(_, _)
+			| SimpleExpr::Value(_)
+			| SimpleExpr::Constant(_)
+			| SimpleExpr::Asterisk
+			| SimpleExpr::SubQuery(_, _) => false,
+			SimpleExpr::MySqlLastInsertId(value) => {
+				value.as_deref().is_some_and(Self::expr_contains_custom)
+			}
+			SimpleExpr::Unary(_, inner)
+			| SimpleExpr::AsEnum(_, inner)
+			| SimpleExpr::ExprAlias(inner, _)
+			| SimpleExpr::Cast(inner, _)
+			| SimpleExpr::PgExtractEpoch(inner)
+			| SimpleExpr::Grouped(inner)
+			| SimpleExpr::TextCast(inner)
+			| SimpleExpr::SignedIntegerCast(inner)
+			| SimpleExpr::TemporalTrunc { expr: inner, .. }
+			| SimpleExpr::JsonExtract { expr: inner, .. }
+			| SimpleExpr::JsonExists { expr: inner, .. }
+			| SimpleExpr::JsonIsNull { expr: inner, .. }
+			| SimpleExpr::JsonContains { expr: inner, .. }
+			| SimpleExpr::Window { func: inner, .. }
+			| SimpleExpr::WindowNamed { func: inner, .. } => Self::expr_contains_custom(inner),
+			SimpleExpr::Binary(left, _, right)
+			| SimpleExpr::LikeWithEscape(left, right)
+			| SimpleExpr::InsensitiveLikeWithEscape(left, right)
+			| SimpleExpr::Regex {
+				expr: left,
+				pattern: right,
+				..
+			} => Self::expr_contains_custom(left) || Self::expr_contains_custom(right),
+			SimpleExpr::FunctionCall(_, args) | SimpleExpr::Tuple(args) => {
+				args.iter().any(Self::expr_contains_custom)
+			}
+			SimpleExpr::PgAdvisoryXactLock(lock) => {
+				lock.arguments().iter().any(Self::expr_contains_custom)
+			}
+			SimpleExpr::Case(case) => {
+				case.when_clauses.iter().any(|(cond, res)| {
+					Self::expr_contains_custom(cond) || Self::expr_contains_custom(res)
+				}) || case
+					.else_clause
+					.as_deref()
+					.is_some_and(Self::expr_contains_custom)
+			}
 		}
 	}
 
@@ -2742,10 +2819,152 @@ impl PostgresQueryBuilder {
 					writer.push_space();
 					writer.push_identifier(&new_name.to_string(), |s| self.escape_iden(s));
 				}
+				AlterTableOperation::EnableRowLevelSecurity => {
+					writer.push_keyword("ENABLE ROW LEVEL SECURITY");
+				}
+				AlterTableOperation::DisableRowLevelSecurity => {
+					writer.push_keyword("DISABLE ROW LEVEL SECURITY");
+				}
+				AlterTableOperation::ForceRowLevelSecurity => {
+					writer.push_keyword("FORCE ROW LEVEL SECURITY");
+				}
+				AlterTableOperation::NoForceRowLevelSecurity => {
+					writer.push_keyword("NO FORCE ROW LEVEL SECURITY");
+				}
 			}
 		}
 
 		writer.finish()
+	}
+
+	fn write_policy_target(
+		&self,
+		writer: &mut SqlWriter,
+		name: Option<&DynIden>,
+		table: Option<&TableRef>,
+	) {
+		if let Some(name) = name {
+			writer.push_identifier(&name.to_string(), |s| self.escape_iden(s));
+		}
+		writer.push(" ON ");
+		if let Some(table) = table {
+			self.write_table_ref(writer, table);
+		}
+	}
+
+	fn write_policy_body(
+		&self,
+		writer: &mut SqlWriter,
+		roles: &[crate::query::PolicyRole],
+		using: Option<&SimpleExpr>,
+		with_check: Option<&SimpleExpr>,
+	) {
+		if !roles.is_empty() {
+			writer.push(" TO ");
+			writer.push_list(roles, ", ", |writer, role| match role {
+				crate::query::PolicyRole::Role(name) => {
+					writer.push_identifier(&name.to_string(), |s| self.escape_iden(s));
+				}
+				crate::query::PolicyRole::Public => writer.push_keyword("PUBLIC"),
+			});
+		}
+		// Policy expressions are DDL, so values are inlined through the writer's
+		// inline literal renderer rather than `write_simple_expr_unquoted`, keeping
+		// subqueries and pgvector literals intact.
+		if let Some(using) = using {
+			writer.push(" USING ");
+			self.write_grouped_expr(writer, using, true, false);
+		}
+		if let Some(with_check) = with_check {
+			writer.push(" WITH CHECK ");
+			self.write_grouped_expr(writer, with_check, true, false);
+		}
+	}
+
+	pub(crate) fn build_create_policy_with_writer(
+		&self,
+		stmt: &crate::query::CreatePolicyStatement,
+		mut writer: SqlWriter,
+	) -> (String, Values) {
+		writer.push("CREATE POLICY ");
+		self.write_policy_target(&mut writer, stmt.name.as_ref(), stmt.table.as_ref());
+		if let Some(kind) = stmt.kind {
+			writer.push(" AS ");
+			writer.push_keyword(kind.as_sql());
+		}
+		if let Some(command) = stmt.command {
+			writer.push(" FOR ");
+			writer.push_keyword(command.as_sql());
+		}
+		self.write_policy_body(
+			&mut writer,
+			&stmt.roles,
+			stmt.using.as_ref(),
+			stmt.with_check.as_ref(),
+		);
+		writer.finish()
+	}
+
+	pub(crate) fn build_alter_policy_with_writer(
+		&self,
+		stmt: &crate::query::AlterPolicyStatement,
+		mut writer: SqlWriter,
+	) -> (String, Values) {
+		writer.push("ALTER POLICY ");
+		self.write_policy_target(&mut writer, stmt.name.as_ref(), stmt.table.as_ref());
+		self.write_policy_body(
+			&mut writer,
+			&stmt.roles,
+			stmt.using.as_ref(),
+			stmt.with_check.as_ref(),
+		);
+		writer.finish()
+	}
+
+	pub(crate) fn build_drop_policy_with_writer(
+		&self,
+		stmt: &crate::query::DropPolicyStatement,
+		mut writer: SqlWriter,
+	) -> (String, Values) {
+		writer.push("DROP POLICY ");
+		if stmt.if_exists {
+			writer.push_keyword("IF EXISTS");
+			writer.push_space();
+		}
+		self.write_policy_target(&mut writer, stmt.name.as_ref(), stmt.table.as_ref());
+		if stmt.cascade {
+			writer.push(" CASCADE");
+		} else if stmt.restrict {
+			writer.push(" RESTRICT");
+		}
+		writer.finish()
+	}
+
+	/// Build a CREATE POLICY statement after validating it for PostgreSQL.
+	pub fn build_create_policy_checked(
+		&self,
+		stmt: &crate::query::CreatePolicyStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		crate::error::validate_create_policy_for_backend(stmt, "PostgreSQL")?;
+		Ok(self.build_create_policy(stmt))
+	}
+
+	/// Build an ALTER POLICY statement after validating it for PostgreSQL.
+	pub fn build_alter_policy_checked(
+		&self,
+		stmt: &crate::query::AlterPolicyStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		crate::error::validate_alter_policy_for_backend(stmt, "PostgreSQL")?;
+		Ok(self.build_alter_policy(stmt))
+	}
+
+	/// Build a DROP POLICY statement after validating it for PostgreSQL.
+	pub fn build_drop_policy_checked(
+		&self,
+		stmt: &crate::query::DropPolicyStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		crate::error::validate_drop_policy_for_backend(stmt, "PostgreSQL")?;
+		Ok(self.build_drop_policy(stmt))
 	}
 
 	pub(crate) fn build_create_index_with_writer(
@@ -3231,6 +3450,24 @@ impl QueryBuilder for PostgresQueryBuilder {
 		self.build_create_trigger_with_writer(stmt, SqlWriter::new())
 	}
 
+	fn build_create_policy(&self, stmt: &crate::query::CreatePolicyStatement) -> (String, Values) {
+		self.build_create_policy_with_writer(
+			stmt,
+			SqlWriter::new_inlined(Self::value_to_sql_literal),
+		)
+	}
+
+	fn build_alter_policy(&self, stmt: &crate::query::AlterPolicyStatement) -> (String, Values) {
+		self.build_alter_policy_with_writer(
+			stmt,
+			SqlWriter::new_inlined(Self::value_to_sql_literal),
+		)
+	}
+
+	fn build_drop_policy(&self, stmt: &crate::query::DropPolicyStatement) -> (String, Values) {
+		self.build_drop_policy_with_writer(stmt, SqlWriter::new())
+	}
+
 	fn build_drop_trigger(&self, stmt: &DropTriggerStatement) -> (String, Values) {
 		let mut writer = SqlWriter::new();
 
@@ -3634,10 +3871,8 @@ impl QueryBuilder for PostgresQueryBuilder {
 		writer.push("GRANT");
 		writer.push_space();
 
-		// Privileges
-		writer.push_list(&stmt.privileges, ", ", |w, privilege| {
-			w.push(privilege.as_sql());
-		});
+		// Privileges, each optionally limited to columns
+		self.push_privilege_specs(&mut writer, &stmt.privileges);
 
 		// ON clause
 		writer.push_keyword("ON");
@@ -3728,10 +3963,8 @@ impl QueryBuilder for PostgresQueryBuilder {
 			writer.push_space();
 		}
 
-		// Privileges
-		writer.push_list(&stmt.privileges, ", ", |w, privilege| {
-			w.push(privilege.as_sql());
-		});
+		// Privileges, each optionally limited to columns
+		self.push_privilege_specs(&mut writer, &stmt.privileges);
 
 		// ON clause
 		writer.push_keyword("ON");
@@ -3776,6 +4009,76 @@ impl QueryBuilder for PostgresQueryBuilder {
 		// CASCADE / RESTRICT
 		if stmt.cascade {
 			writer.push_keyword("CASCADE");
+		}
+
+		writer.finish()
+	}
+
+	fn build_alter_default_privileges(
+		&self,
+		stmt: &crate::dcl::AlterDefaultPrivilegesStatement,
+	) -> (String, Values) {
+		use crate::dcl::DefaultPrivilegeAction;
+
+		let object = stmt.object.unwrap_or_else(|| {
+			panic!("ALTER DEFAULT PRIVILEGES requires an object kind; call `on(...)`")
+		});
+		let mut writer = SqlWriter::new();
+		writer.push("ALTER DEFAULT PRIVILEGES");
+
+		if !stmt.target_roles.is_empty() {
+			writer.push_keyword("FOR ROLE");
+			writer.push_space();
+			writer.push_list(&stmt.target_roles, ", ", |w, role| {
+				self.push_role_specification(w, role);
+			});
+		}
+
+		if !stmt.schemas.is_empty() {
+			writer.push_keyword("IN SCHEMA");
+			writer.push_space();
+			writer.push_list(&stmt.schemas, ", ", |w, schema| {
+				w.push_identifier(&schema.to_string(), |s| self.escape_iden(s));
+			});
+		}
+
+		match stmt.action {
+			DefaultPrivilegeAction::Grant { .. } => writer.push_keyword("GRANT"),
+			DefaultPrivilegeAction::Revoke {
+				grant_option_for, ..
+			} => {
+				writer.push_keyword("REVOKE");
+				if grant_option_for {
+					writer.push_keyword("GRANT OPTION FOR");
+				}
+			}
+		}
+		writer.push_space();
+		writer.push_list(&stmt.privileges, ", ", |w, privilege| {
+			w.push(privilege.as_sql());
+		});
+
+		writer.push_keyword("ON");
+		writer.push_space();
+		writer.push(object.as_sql());
+
+		match stmt.action {
+			DefaultPrivilegeAction::Grant { .. } => writer.push_keyword("TO"),
+			DefaultPrivilegeAction::Revoke { .. } => writer.push_keyword("FROM"),
+		}
+		writer.push_space();
+		writer.push_list(&stmt.grantees, ", ", |w, grantee| {
+			self.push_default_privilege_grantee(w, grantee);
+		});
+
+		match stmt.action {
+			DefaultPrivilegeAction::Grant {
+				with_grant_option: true,
+			} => writer.push_keyword("WITH GRANT OPTION"),
+			DefaultPrivilegeAction::Revoke { cascade: true, .. } => {
+				writer.push_keyword("CASCADE");
+			}
+			_ => {}
 		}
 
 		writer.finish()
@@ -5712,6 +6015,58 @@ impl PostgresQueryBuilder {
 	/// # Returns
 	///
 	/// The SQL representation of the role specification
+	/// Write GRANT/REVOKE privileges, each followed by its column list.
+	fn push_privilege_specs(&self, writer: &mut SqlWriter, specs: &[crate::dcl::PrivilegeSpec]) {
+		writer.push_list(specs, ", ", |w, spec| {
+			w.push(spec.privilege().as_sql());
+			if let Some(columns) = spec.columns() {
+				w.push(" (");
+				w.push_list(columns, ", ", |w, column| {
+					w.push_identifier(&column.to_string(), |s| self.escape_iden(s));
+				});
+				w.push(")");
+			}
+		});
+	}
+
+	/// Write a role specification, quoting role names.
+	fn push_role_specification(
+		&self,
+		writer: &mut SqlWriter,
+		spec: &crate::dcl::RoleSpecification,
+	) {
+		use crate::dcl::RoleSpecification;
+
+		match spec {
+			RoleSpecification::RoleName(name) => {
+				writer.push_identifier(name, |s| self.escape_iden(s));
+			}
+			RoleSpecification::CurrentRole => writer.push("CURRENT_ROLE"),
+			RoleSpecification::CurrentUser => writer.push("CURRENT_USER"),
+			RoleSpecification::SessionUser => writer.push("SESSION_USER"),
+		}
+	}
+
+	/// Write an ALTER DEFAULT PRIVILEGES grantee.
+	fn push_default_privilege_grantee(
+		&self,
+		writer: &mut SqlWriter,
+		grantee: &crate::dcl::Grantee,
+	) {
+		use crate::dcl::Grantee;
+
+		match grantee {
+			Grantee::Role(name) => writer.push_identifier(name, |s| self.escape_iden(s)),
+			Grantee::Public => writer.push("PUBLIC"),
+			Grantee::CurrentRole => writer.push("CURRENT_ROLE"),
+			Grantee::CurrentUser => writer.push("CURRENT_USER"),
+			Grantee::SessionUser => writer.push("SESSION_USER"),
+			Grantee::User(_, _) => panic!(
+				"ALTER DEFAULT PRIVILEGES cannot grant to a MySQL user@host grantee; use build_alter_default_privileges_checked to get an error"
+			),
+		}
+	}
+
 	fn format_role_specification(spec: &crate::dcl::RoleSpecification) -> &str {
 		use crate::dcl::RoleSpecification;
 

@@ -22,6 +22,20 @@ struct RecordedStatement {
 
 #[async_trait::async_trait]
 impl OrmExecutor for RecordingExecutor {
+	fn event_scope(&self) -> Option<reinhardt_db::orm::EventScope> {
+		None
+	}
+
+	async fn begin_write_unit(
+		&mut self,
+	) -> reinhardt_core::exception::Result<Box<dyn reinhardt_db::orm::WriteUnit + '_>> {
+		Err(reinhardt_core::exception::DatabaseError::new(
+			reinhardt_core::exception::DatabaseErrorKind::Unsupported,
+			"test executor does not open write units",
+		)
+		.into())
+	}
+
 	fn backend(&self) -> DatabaseBackend {
 		DatabaseBackend::Sqlite
 	}

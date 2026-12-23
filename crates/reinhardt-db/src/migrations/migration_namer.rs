@@ -422,6 +422,7 @@ mod tests {
 	}
 
 	#[test]
+	#[allow(deprecated)] // Exercises the deprecated RunRust variant on purpose.
 	fn test_run_rust_triggers_auto_naming() {
 		let ops = vec![Operation::RunRust {
 			code: "fn run() {}".to_string(),
@@ -585,6 +586,7 @@ mod tests {
 	}
 
 	#[test]
+	#[allow(deprecated)] // Exercises the deprecated RunRust variant on purpose.
 	fn test_all_no_fragment_operations_trigger_auto_naming() {
 		let ops = vec![
 			Operation::RunSQL {

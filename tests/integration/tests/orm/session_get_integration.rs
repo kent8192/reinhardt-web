@@ -9,13 +9,15 @@
 //! Run with: cargo test --test session_get_integration_tests
 
 use reinhardt_db::orm::{
-	Filter, FilterOperator, FilterValue, Model, query_types::DbBackend, session::Session,
+	Filter, FilterOperator, FilterValue, Model,
+	connection::{BackendsConnection, DatabaseConnectionLease},
+	session::Session,
 };
 use reinhardt_macros::model;
-use reinhardt_test::fixtures::testcontainers::{create_test_any_pool, postgres_container};
+use reinhardt_test::fixtures::testcontainers::postgres_container;
 use rstest::*;
 use serde::{Deserialize, Serialize};
-use sqlx::{AnyPool, Row};
+use sqlx::{PgPool, Row};
 use std::sync::Arc;
 use testcontainers::{ContainerAsync, GenericImage};
 
@@ -39,34 +41,34 @@ struct TestUser {
 	is_active: bool,
 }
 
+/// PostgreSQL container, raw pool, ORM connection lease, and Session.
+type SessionFixture = (
+	ContainerAsync<GenericImage>,
+	Arc<PgPool>,
+	DatabaseConnectionLease,
+	Session,
+);
+
 /// rstest fixture providing a PostgreSQL container, pool, and Session
 ///
 /// This fixture chains from the standard postgres_container fixture and sets up
-/// the test_users table and Session for ORM testing.
+/// the test_users table and Session for ORM testing. The raw pool seeds rows
+/// independently of the Session under test.
 ///
 /// Test intent: Provide a configured PostgreSQL database with test_users table
 /// and Session object for testing Session::get() functionality.
 #[fixture]
 async fn session_fixture(
-	#[future] postgres_container: (ContainerAsync<GenericImage>, Arc<sqlx::PgPool>, u16, String),
-) -> (ContainerAsync<GenericImage>, Arc<AnyPool>, Session) {
-	// Install sqlx drivers for AnyPool
-	sqlx::any::install_default_drivers();
-
+	#[future] postgres_container: (ContainerAsync<GenericImage>, Arc<PgPool>, u16, String),
+) -> SessionFixture {
 	let (container, pg_pool, _port, database_url) = postgres_container.await;
 
-	// Create connection pool using AnyPool for Session compatibility
-	// Use create_test_any_pool helper for consistent timeout configuration
-	let pool = Arc::new(
-		create_test_any_pool(&database_url)
-			.await
-			.expect("Failed to connect to database"),
-	);
-
 	// Create session with PostgreSQL backend
-	let session = Session::new(pool.clone(), DbBackend::Postgres)
+	let owner = BackendsConnection::connect_postgres(&database_url)
 		.await
-		.expect("Failed to create session");
+		.expect("Failed to connect to database");
+	let lease = DatabaseConnectionLease::register(owner).expect("Failed to register connection");
+	let session = Session::new(lease.handle());
 
 	// Create test_users table using pg_pool from postgres_container
 	// (it already has proper timeout settings)
@@ -83,12 +85,12 @@ async fn session_fixture(
 	.await
 	.expect("Failed to create test_users table");
 
-	(container, pool, session)
+	(container, pg_pool, lease, session)
 }
 
-/// Helper to insert test user data directly via AnyPool
+/// Helper to insert test user data directly via the raw pool
 async fn insert_test_user(
-	pool: &AnyPool,
+	pool: &PgPool,
 	username: &str,
 	email: &str,
 	age: Option<i32>,
@@ -114,9 +116,9 @@ async fn insert_test_user(
 #[rstest]
 #[tokio::test]
 async fn session_list_executes_filtered_queryset_on_configured_pool(
-	#[future] session_fixture: (ContainerAsync<GenericImage>, Arc<AnyPool>, Session),
+	#[future] session_fixture: SessionFixture,
 ) {
-	let (_container, pool, session) = session_fixture.await;
+	let (_container, pool, _lease, session) = session_fixture.await;
 	insert_test_user(&pool, "alice", "alice@example.com", Some(25), true).await;
 	insert_test_user(&pool, "bob", "bob@example.com", Some(30), true).await;
 	let queryset = TestUser::objects().all().filter(Filter::new(
@@ -132,10 +134,8 @@ async fn session_list_executes_filtered_queryset_on_configured_pool(
 
 #[rstest]
 #[tokio::test]
-async fn test_session_get_basic(
-	#[future] session_fixture: (ContainerAsync<GenericImage>, Arc<AnyPool>, Session),
-) {
-	let (_container, pool, mut session) = session_fixture.await;
+async fn test_session_get_basic(#[future] session_fixture: SessionFixture) {
+	let (_container, pool, _lease, mut session) = session_fixture.await;
 
 	// Insert test data
 	let user_id = insert_test_user(&pool, "alice", "alice@example.com", Some(25), true).await;
@@ -157,10 +157,8 @@ async fn test_session_get_basic(
 
 #[rstest]
 #[tokio::test]
-async fn test_session_get_not_found(
-	#[future] session_fixture: (ContainerAsync<GenericImage>, Arc<AnyPool>, Session),
-) {
-	let (_container, _pool, mut session) = session_fixture.await;
+async fn test_session_get_not_found(#[future] session_fixture: SessionFixture) {
+	let (_container, _pool, _lease, mut session) = session_fixture.await;
 
 	// Try to get non-existent user
 	let result = session.get::<TestUser>(999).await;
@@ -175,10 +173,8 @@ async fn test_session_get_not_found(
 
 #[rstest]
 #[tokio::test]
-async fn test_session_get_with_null_field(
-	#[future] session_fixture: (ContainerAsync<GenericImage>, Arc<AnyPool>, Session),
-) {
-	let (_container, pool, mut session) = session_fixture.await;
+async fn test_session_get_with_null_field(#[future] session_fixture: SessionFixture) {
+	let (_container, pool, _lease, mut session) = session_fixture.await;
 
 	// Insert user with NULL age
 	let user_id = insert_test_user(&pool, "bob", "bob@example.com", None, false).await;
@@ -200,10 +196,8 @@ async fn test_session_get_with_null_field(
 
 #[rstest]
 #[tokio::test]
-async fn test_session_get_identity_map_caching(
-	#[future] session_fixture: (ContainerAsync<GenericImage>, Arc<AnyPool>, Session),
-) {
-	let (_container, pool, mut session) = session_fixture.await;
+async fn test_session_get_identity_map_caching(#[future] session_fixture: SessionFixture) {
+	let (_container, pool, _lease, mut session) = session_fixture.await;
 
 	// Insert test data
 	let user_id = insert_test_user(&pool, "charlie", "charlie@example.com", Some(30), true).await;
@@ -238,10 +232,8 @@ async fn test_session_get_identity_map_caching(
 
 #[rstest]
 #[tokio::test]
-async fn test_session_get_multiple_users(
-	#[future] session_fixture: (ContainerAsync<GenericImage>, Arc<AnyPool>, Session),
-) {
-	let (_container, pool, mut session) = session_fixture.await;
+async fn test_session_get_multiple_users(#[future] session_fixture: SessionFixture) {
+	let (_container, pool, _lease, mut session) = session_fixture.await;
 
 	// Insert multiple users
 	let user1_id = insert_test_user(&pool, "user1", "user1@example.com", Some(20), true).await;
@@ -276,10 +268,8 @@ async fn test_session_get_multiple_users(
 
 #[rstest]
 #[tokio::test]
-async fn test_session_get_after_database_update(
-	#[future] session_fixture: (ContainerAsync<GenericImage>, Arc<AnyPool>, Session),
-) {
-	let (_container, pool, mut session) = session_fixture.await;
+async fn test_session_get_after_database_update(#[future] session_fixture: SessionFixture) {
+	let (_container, pool, _lease, mut session) = session_fixture.await;
 
 	// Insert test data
 	let user_id = insert_test_user(&pool, "david", "david@example.com", Some(35), true).await;

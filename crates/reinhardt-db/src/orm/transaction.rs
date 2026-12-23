@@ -57,6 +57,7 @@ use std::sync::{Arc, Mutex};
 use super::connection::{
 	DatabaseBackend, OrmExecutor, QueryResult, QueryValue, Row, RowStream, TransactionExecutor,
 };
+use crate::backends::transaction_escape::{AtomicScopeDatabase, within_atomic_scope};
 use crate::backends::types::DatabaseType;
 
 /// Transaction isolation levels
@@ -168,22 +169,22 @@ impl AtomicTransactionOutcome {
 		}))
 	}
 
-	fn pending_with_parent(parent: &Self) -> Self {
+	pub(crate) fn pending_with_parent(parent: &Self) -> Self {
 		Self(Arc::new(AtomicTransactionOutcomeInner {
 			state: AtomicU8::new(Self::PENDING),
 			parent: Some(parent.0.clone()),
 		}))
 	}
 
-	fn set_committed(&self) {
+	pub(crate) fn set_committed(&self) {
 		self.0.state.store(Self::COMMITTED, Ordering::Release);
 	}
 
-	fn set_rolled_back(&self) {
+	pub(crate) fn set_rolled_back(&self) {
 		self.0.state.store(Self::ROLLED_BACK, Ordering::Release);
 	}
 
-	fn set_unknown(&self) {
+	pub(crate) fn set_unknown(&self) {
 		self.0.state.store(Self::UNKNOWN, Ordering::Release);
 	}
 
@@ -646,8 +647,14 @@ impl Default for Transaction {
 /// [`super::connection::DatabaseConnection::atomic_write`] and are finalized by
 /// their lifecycle runner. Nested calls create savepoints on the same executor
 /// instead of acquiring another database connection.
+///
+/// The closure runs as an atomic scope: work in the same task that reaches this
+/// transaction's database through the connection pool instead of through this
+/// transaction is a transaction escape, handled by the
+/// [`TransactionEscapePolicy`](crate::backends::TransactionEscapePolicy).
 pub struct AtomicTransaction {
 	executor: Option<Box<dyn TransactionExecutor>>,
+	database: Option<AtomicScopeDatabase>,
 	backend: DatabaseBackend,
 	is_cockroachdb: bool,
 	write_intent: bool,
@@ -655,6 +662,10 @@ pub struct AtomicTransaction {
 	outcome: AtomicTransactionOutcome,
 	savepoint_outcomes: Vec<AtomicTransactionOutcome>,
 	poisoned: Arc<AtomicBool>,
+	commit_rolled_back: Option<Arc<AtomicBool>>,
+	/// How many write units enclose this transaction's writes. Zero for a
+	/// transaction the application opened.
+	event_depth: usize,
 }
 
 impl AtomicTransaction {
@@ -663,6 +674,7 @@ impl AtomicTransaction {
 		let is_cockroachdb = executor.is_cockroachdb();
 		Self {
 			executor: Some(executor),
+			database: None,
 			backend,
 			is_cockroachdb,
 			write_intent: false,
@@ -670,12 +682,37 @@ impl AtomicTransaction {
 			outcome: AtomicTransactionOutcome::pending(),
 			savepoint_outcomes: Vec::new(),
 			poisoned: Arc::new(AtomicBool::new(false)),
+			commit_rolled_back: None,
+			event_depth: 0,
 		}
+	}
+
+	pub(crate) fn with_commit_rolled_back(mut self, commit_rolled_back: Arc<AtomicBool>) -> Self {
+		self.commit_rolled_back = Some(commit_rolled_back);
+		self
 	}
 
 	pub(crate) fn new_write(executor: Box<dyn TransactionExecutor>) -> Self {
 		let mut transaction = Self::new(executor);
 		transaction.write_intent = true;
+		transaction
+	}
+
+	/// Records the database this transaction was opened on, so that its atomic
+	/// scope can recognize transaction escapes.
+	pub(crate) fn on_database(mut self, database: AtomicScopeDatabase) -> Self {
+		self.database = Some(database);
+		self
+	}
+
+	/// Wraps the transaction the ORM opened around one write and its
+	/// listeners, nested `event_depth` write units deep.
+	pub(crate) fn new_write_unit(
+		executor: Box<dyn TransactionExecutor>,
+		event_depth: usize,
+	) -> Self {
+		let mut transaction = Self::new_write(executor);
+		transaction.event_depth = event_depth;
 		transaction
 	}
 
@@ -789,7 +826,8 @@ impl AtomicTransaction {
 		if self.poisoned.load(Ordering::Acquire) {
 			return self.rollback_cancelled_scope().await;
 		}
-		match std::panic::AssertUnwindSafe(f(&mut self))
+		let database = self.database.clone();
+		match std::panic::AssertUnwindSafe(within_atomic_scope(database, f(&mut self)))
 			.catch_unwind()
 			.await
 		{
@@ -798,7 +836,15 @@ impl AtomicTransaction {
 					return self.rollback_cancelled_scope().await;
 				}
 				if let Err(error) = self.commit().await {
-					self.outcome.set_unknown();
+					if self
+						.commit_rolled_back
+						.as_ref()
+						.is_some_and(|rolled_back| rolled_back.load(Ordering::Acquire))
+					{
+						self.outcome.set_rolled_back();
+					} else {
+						self.outcome.set_unknown();
+					}
 					return Err(E::from(error));
 				}
 				self.outcome.set_committed();
@@ -956,7 +1002,89 @@ impl Drop for AtomicTransaction {
 }
 
 #[async_trait::async_trait]
+impl super::write_unit::SavepointHost for AtomicTransaction {
+	fn next_write_unit_savepoint(&mut self) -> reinhardt_core::exception::Result<String> {
+		self.next_savepoint_name()
+	}
+
+	async fn create_savepoint(&mut self, name: &str) -> reinhardt_core::exception::Result<()> {
+		self.executor_mut()?.savepoint(name).await
+	}
+
+	async fn keep_savepoint(&mut self, name: &str) -> reinhardt_core::exception::Result<()> {
+		self.executor_mut()?.release_savepoint(name).await
+	}
+
+	async fn discard_savepoint(&mut self, name: &str) -> reinhardt_core::exception::Result<()> {
+		let (rollback_result, release_result) = self.cleanup_savepoint(name).await;
+		rollback_result.and(release_result)
+	}
+
+	fn poison(&mut self) {
+		self.poisoned.store(true, Ordering::Release);
+	}
+}
+
+/// The transaction the ORM opens around one write and its listeners when the
+/// caller has none.
+#[async_trait::async_trait]
+impl super::write_unit::WriteUnit for AtomicTransaction {
+	async fn commit(mut self: Box<Self>) -> reinhardt_core::exception::Result<()> {
+		if self.poisoned.load(Ordering::Acquire) {
+			// A nested unit was dropped unfinished; never commit its partial work.
+			return self
+				.rollback_cancelled_scope::<(), reinhardt_core::exception::Error>()
+				.await;
+		}
+		match AtomicTransaction::commit(&mut self).await {
+			Ok(()) => {
+				self.outcome.set_committed();
+				Ok(())
+			}
+			Err(error) => {
+				self.outcome.set_unknown();
+				Err(error)
+			}
+		}
+	}
+
+	async fn rollback(mut self: Box<Self>) -> reinhardt_core::exception::Result<()> {
+		match AtomicTransaction::rollback(&mut self).await {
+			Ok(()) => {
+				self.outcome.set_rolled_back();
+				Ok(())
+			}
+			Err(error) => {
+				self.outcome.set_unknown();
+				Err(error)
+			}
+		}
+	}
+}
+
+#[async_trait::async_trait]
 impl OrmExecutor for AtomicTransaction {
+	fn event_scope(&self) -> Option<super::events::EventScope> {
+		super::events::EventScope::from_hooks(
+			self.executor_ref()
+				.and_then(|executor| executor.event_hooks()),
+			self.event_depth,
+		)
+		.map(|scope| match &self.database {
+			Some(database) => scope.with_atomic_scope_database(database.clone()),
+			None => scope,
+		})
+	}
+
+	async fn begin_write_unit(
+		&mut self,
+	) -> reinhardt_core::exception::Result<Box<dyn super::write_unit::WriteUnit + '_>> {
+		let scope = self.event_scope().map(|scope| scope.nested());
+		Ok(Box::new(
+			super::write_unit::SavepointWriteUnit::begin(self, scope).await?,
+		))
+	}
+
 	async fn execute_generated(
 		&mut self,
 		built: (String, reinhardt_query::Values),
@@ -1250,6 +1378,13 @@ impl OrmExecutor for AtomicTransaction {
 // to the closure-scoped `AtomicTransaction` API.
 #[async_trait::async_trait]
 impl TransactionExecutor for AtomicTransaction {
+	fn event_hooks(
+		&self,
+	) -> Option<std::sync::Arc<dyn crate::backends::events::ConnectionEventHooks>> {
+		self.executor_ref()
+			.and_then(|executor| executor.event_hooks())
+	}
+
 	async fn execute_generated(
 		&mut self,
 		built: (String, reinhardt_query::Values),
@@ -1423,8 +1558,19 @@ impl TransactionExecutor for AtomicTransaction {
 			.await
 	}
 
+	fn __cancellation_poison(&self) -> Option<Arc<AtomicBool>> {
+		Some(self.poisoned.clone())
+	}
+
 	async fn commit(self: Box<Self>) -> reinhardt_core::exception::Result<()> {
 		let mut transaction = *self;
+		if transaction.poisoned.load(Ordering::Acquire) {
+			return Err(DatabaseError::new(
+				DatabaseErrorKind::Transaction,
+				"Transaction was poisoned by a cancelled savepoint operation and must be rolled back",
+			)
+			.into());
+		}
 		transaction
 			.executor
 			.take()
@@ -1526,6 +1672,12 @@ mod tests {
 
 	#[async_trait::async_trait]
 	impl TransactionExecutor for MockTransactionExecutor {
+		fn event_hooks(
+			&self,
+		) -> Option<std::sync::Arc<dyn crate::backends::events::ConnectionEventHooks>> {
+			None
+		}
+
 		fn backend(&self) -> DatabaseType {
 			DatabaseType::Postgres
 		}
@@ -1640,6 +1792,12 @@ mod tests {
 
 	#[async_trait::async_trait]
 	impl TransactionExecutor for UnsupportedSavepointTransactionExecutor {
+		fn event_hooks(
+			&self,
+		) -> Option<std::sync::Arc<dyn crate::backends::events::ConnectionEventHooks>> {
+			None
+		}
+
 		fn backend(&self) -> DatabaseType {
 			DatabaseType::Postgres
 		}

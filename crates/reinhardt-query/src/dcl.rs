@@ -103,6 +103,7 @@
 //! SQLite does not support DCL operations. Attempting to use DCL builders
 //! with `` `SqliteQueryBuilder` `` will panic with a descriptive error message.
 
+mod alter_default_privileges;
 mod alter_role;
 mod alter_user;
 mod create_role;
@@ -114,6 +115,7 @@ mod grant_role;
 mod grantee;
 mod object;
 mod privilege;
+mod privilege_spec;
 mod rename_user;
 mod reset_role;
 mod revoke;
@@ -168,6 +170,9 @@ mod reset_role_tests;
 #[cfg(test)]
 mod set_default_role_tests;
 
+pub use alter_default_privileges::{
+	AlterDefaultPrivilegesStatement, DefaultPrivilegeAction, DefaultPrivilegeObject,
+};
 pub use alter_role::AlterRoleStatement;
 pub use alter_user::AlterUserStatement;
 pub use create_role::CreateRoleStatement;
@@ -179,6 +184,7 @@ pub use grant_role::GrantRoleStatement;
 pub use grantee::Grantee;
 pub use object::ObjectType;
 pub use privilege::Privilege;
+pub use privilege_spec::PrivilegeSpec;
 pub use rename_user::RenameUserStatement;
 pub use reset_role::ResetRoleStatement;
 pub use revoke::RevokeStatement;

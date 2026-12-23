@@ -25,7 +25,8 @@
 //!   [`ExplainStatement`] values without exposing `ANALYZE`
 //! - **SQLite connection inspection** - Checked [`SqliteDatabaseListStatement`]
 //!   generation preserves `seq`, `name`, and `file`; execution remains caller-owned
-//! - **DCL (Data Control Language) support** - Build GRANT and REVOKE statements
+//! - **DCL (Data Control Language) support** - Build GRANT and REVOKE statements,
+//!   column privileges, and ALTER DEFAULT PRIVILEGES
 //! - **Expression system** - Rich expression API with arithmetic, comparison, and logical operators
 //! - **Advanced SQL features** - JOINs, GROUP BY, HAVING, DISTINCT, UNION, CTEs, Window functions
 //! - **Typed row locking** - Lock strengths, mutually exclusive wait behavior, and table targets
@@ -46,6 +47,9 @@
 //! - **Materialized views** - CREATE/ALTER/DROP/REFRESH MATERIALIZED VIEW (PostgreSQL, CockroachDB)
 //! - **Events** - CREATE/ALTER/DROP EVENT (MySQL)
 //! - **Comments** - COMMENT ON for all database objects (PostgreSQL, CockroachDB)
+//! - **Row security** - CREATE/ALTER/DROP POLICY and ENABLE/DISABLE/FORCE/NO FORCE
+//!   ROW LEVEL SECURITY with inline using and check expressions (PostgreSQL); checked
+//!   builds return `UnsupportedBackendFeature` for CockroachDB, MySQL, and SQLite
 //! - **Maintenance** - VACUUM, ANALYZE, OPTIMIZE/REPAIR/CHECK TABLE
 //! - **SQLite connection settings** - Checked [`SqliteForeignKeysStatement`]
 //!   generation for caller-owned connections, with native/WASM SQL parity
@@ -70,7 +74,8 @@
 //!   [`InsertStatement`], [`UpdateStatement`],
 //!   [`DeleteStatement`])
 //! - [`dcl`]: DCL (Data Control Language) builders ([`GrantStatement`],
-//!   [`RevokeStatement`], [`Privilege`], [`ObjectType`], [`Grantee`])
+//!   [`RevokeStatement`], [`AlterDefaultPrivilegesStatement`], [`Privilege`],
+//!   [`PrivilegeSpec`], [`ObjectType`], [`Grantee`])
 //! - [`backend`]: Database backend implementations
 //!   ([`PostgresQueryBuilder`],
 //!   [`MySqlQueryBuilder`],
@@ -127,6 +132,7 @@
 //! | CREATE/ALTER/DROP EVENT | ❌ | ✅ | ❌ | ❌ |
 //! | MATERIALIZED VIEW | ✅ | ❌ | ❌ | ✅ |
 //! | COMMENT ON | ✅ | ❌ | ❌ | ✅ |
+//! | CREATE/ALTER/DROP POLICY, row security | ✅ | ❌ | ❌ | ❌ |
 //! | VACUUM | ✅ | ❌ | ❌ | ✅ |
 //! | ANALYZE | ✅ | ❌ | ❌ | ✅ |
 //! | OPTIMIZE/REPAIR/CHECK | ❌ | ✅ | ❌ | ❌ |
@@ -135,6 +141,8 @@
 //! | Feature | PostgreSQL | MySQL | SQLite | CockroachDB |
 //! |---------|-----------|-------|--------|-------------|
 //! | GRANT/REVOKE | ✅ | ✅ | ❌ | ✅ |
+//! | Column privileges | ✅ | ✅ | ❌ | ❌ |
+//! | ALTER DEFAULT PRIVILEGES | ✅ | ❌ | ❌ | ✅ (no `FUNCTIONS`) |
 //! | CREATE/DROP/ALTER ROLE | ✅ | ✅ | ❌ | ✅ |
 //! | CREATE/DROP/ALTER USER | ✅ | ✅ | ❌ | ✅ |
 //! | RENAME USER | ❌ | ✅ | ❌ | ❌ |
@@ -295,6 +303,32 @@
 //!
 //! let (sql, values) = builder.build_revoke(&revoke_stmt);
 //! // sql = r#"REVOKE INSERT ON TABLE "users" FROM "app_user" CASCADE"#
+//!
+//! // Column privileges: each privilege carries its own column list
+//! let column_grant = Query::grant()
+//!     .privilege(Privilege::Select)
+//!     .privilege_on_columns(Privilege::Update, ["email"])
+//!     .on_table("users")
+//!     .to("app_user");
+//!
+//! let (sql, values) = builder.build_grant_checked(&column_grant).unwrap();
+//! assert_eq!(sql, r#"GRANT SELECT, UPDATE ("email") ON TABLE "users" TO "app_user""#);
+//!
+//! // Default privileges for objects that a role creates later
+//! let default_privileges = Query::alter_default_privileges()
+//!     .for_role("app_owner")
+//!     .in_schema("public")
+//!     .grant([Privilege::Select])
+//!     .on(DefaultPrivilegeObject::Tables)
+//!     .to("app_reader");
+//!
+//! let (sql, values) = builder
+//!     .build_alter_default_privileges_checked(&default_privileges)
+//!     .unwrap();
+//! assert_eq!(
+//!     sql,
+//!     r#"ALTER DEFAULT PRIVILEGES FOR ROLE "app_owner" IN SCHEMA "public" GRANT SELECT ON TABLES TO "app_reader""#
+//! );
 //! ```
 //!
 //! ### Role Management
@@ -439,9 +473,10 @@ pub mod prelude {
 	};
 	// DCL statements
 	pub use crate::dcl::{
-		AlterRoleStatement, AlterUserStatement, CreateRoleStatement, CreateUserStatement,
+		AlterDefaultPrivilegesStatement, AlterRoleStatement, AlterUserStatement,
+		CreateRoleStatement, CreateUserStatement, DefaultPrivilegeAction, DefaultPrivilegeObject,
 		DefaultRoleSpec, DropRoleStatement, DropUserStatement, GrantRoleStatement, GrantStatement,
-		Grantee, ObjectType, Privilege, RenameUserStatement, ResetRoleStatement,
+		Grantee, ObjectType, Privilege, PrivilegeSpec, RenameUserStatement, ResetRoleStatement,
 		RevokeRoleStatement, RevokeStatement, RoleAttribute, RoleSpecification, RoleTarget,
 		SetDefaultRoleStatement, SetRoleStatement, UserOption,
 	};
@@ -464,6 +499,11 @@ pub mod prelude {
 		AlterIndexStatement, AlterTableStatement, CreateIndexStatement, CreateTableStatement,
 		CreateViewStatement, DropIndexStatement, DropTableStatement, DropViewStatement,
 		TruncateTableStatement,
+	};
+	// Row security DDL
+	pub use crate::query::{
+		AlterPolicyStatement, CreatePolicyStatement, DropPolicyStatement, PolicyCommand,
+		PolicyKind, PolicyRole,
 	};
 	// Function/Procedure/Type DDL
 	pub use crate::query::{

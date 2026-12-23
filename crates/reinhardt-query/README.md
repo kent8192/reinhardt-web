@@ -29,7 +29,7 @@ for the schema editor's connection and cleanup guarantees.
 
 ### DML (Data Manipulation Language)
 - **Type-safe query construction** - SELECT, INSERT, UPDATE, DELETE, and plan-only EXPLAIN
-- **DCL (Data Control Language) support** - GRANT and REVOKE statements
+- **DCL (Data Control Language) support** - GRANT and REVOKE statements, column privileges, and ALTER DEFAULT PRIVILEGES
 - **Expression system** - Arithmetic, comparison, logical, and pattern matching operators
 - **Advanced SQL** - JOINs, GROUP BY, HAVING, DISTINCT, UNION, CTEs, Window functions
 - **Typed row locking** - Lock strengths, wait behavior, and table targets without raw SQL
@@ -52,6 +52,7 @@ for the schema editor's connection and cleanup guarantees.
 - **Materialized views** - CREATE/ALTER/DROP/REFRESH MATERIALIZED VIEW (PostgreSQL, CockroachDB)
 - **Events** - CREATE/ALTER/DROP EVENT (MySQL)
 - **Comments** - COMMENT ON for all database objects (PostgreSQL, CockroachDB)
+- **Row security** - CREATE/ALTER/DROP POLICY and ENABLE/DISABLE/FORCE/NO FORCE ROW LEVEL SECURITY (PostgreSQL)
 - **Maintenance** - VACUUM, ANALYZE, OPTIMIZE/REPAIR/CHECK TABLE
   - Checked ANALYZE: PostgreSQL table/column lists and VERBOSE; MySQL table
     lists; SQLite optional single table/index/schema target; CockroachDB single
@@ -511,6 +512,45 @@ let (sql, _) = builder.build_comment(&stmt);
 // sql = r#"COMMENT ON TABLE "users" IS 'Stores user account information'"#
 ```
 
+### Row security policies (PostgreSQL)
+
+A row security policy belongs to one table and is identified by the table and
+its name. Using and check expressions are rendered inline, because PostgreSQL
+does not accept bind parameters in DDL; pass custom SQL through `Expr::cust`.
+
+```rust
+use reinhardt_query::prelude::*;
+
+let mut policy = Query::create_policy();
+policy
+    .name("tenant_isolation")
+    .on_table("documents")
+    .kind(PolicyKind::Permissive)
+    .command(PolicyCommand::All)
+    .role(PolicyRole::role("app_server"))
+    .using(Expr::cust("tenant_id = current_setting('app.tenant_id')::int"))
+    .with_check(Expr::cust("tenant_id = current_setting('app.tenant_id')::int"));
+
+let mut table = Query::alter_table();
+table
+    .table("documents")
+    .enable_row_level_security()
+    .force_row_level_security();
+
+let builder = PostgresQueryBuilder::new();
+let (create_sql, values) = builder.build_create_policy_checked(&policy).unwrap();
+let (table_sql, _) = builder.build_alter_table_checked(&table).unwrap();
+assert!(values.is_empty());
+// table_sql = r#"ALTER TABLE "documents" ENABLE ROW LEVEL SECURITY, FORCE ROW LEVEL SECURITY"#
+```
+
+`ALTER POLICY` replaces only the roles and expressions it names; PostgreSQL
+keeps an omitted expression and cannot change a policy's command or kind.
+The checked builders reject an `INSERT` policy with a using expression, a
+`SELECT` or `DELETE` policy with a check expression, and `PUBLIC` listed with
+named roles. CockroachDB, MySQL, and SQLite checked builds return
+`QueryBuildError::UnsupportedBackendFeature`.
+
 ### GRANT (DCL)
 
 ```rust
@@ -542,6 +582,44 @@ let stmt = Query::revoke()
 let builder = PostgresQueryBuilder::new();
 let (sql, values) = builder.build_revoke(&stmt);
 // sql = r#"REVOKE INSERT ON TABLE "users" FROM "app_user" CASCADE"#
+```
+
+### Column Privileges (DCL)
+
+Each privilege carries its own optional column list, so table privileges and
+column privileges can be granted in one statement. Column privileges accept only
+`SELECT`, `INSERT`, `UPDATE`, and `REFERENCES`, and the statement must target
+exactly one table. The checked builders reject backends without column grants.
+
+```rust
+use reinhardt_query::prelude::*;
+
+let stmt = Query::grant()
+    .privilege(Privilege::Select)
+    .privilege_on_columns(Privilege::Update, ["email"])
+    .on_table("users")
+    .to("app_user");
+
+let builder = PostgresQueryBuilder::new();
+let (sql, values) = builder.build_grant_checked(&stmt).unwrap();
+// sql = r#"GRANT SELECT, UPDATE ("email") ON TABLE "users" TO "app_user""#
+```
+
+### ALTER DEFAULT PRIVILEGES (DCL)
+
+```rust
+use reinhardt_query::prelude::*;
+
+let stmt = Query::alter_default_privileges()
+    .for_role("app_owner")
+    .in_schema("public")
+    .grant([Privilege::Select, Privilege::Insert])
+    .on(DefaultPrivilegeObject::Tables)
+    .to("app_server");
+
+let builder = PostgresQueryBuilder::new();
+let (sql, values) = builder.build_alter_default_privileges_checked(&stmt).unwrap();
+// sql = r#"ALTER DEFAULT PRIVILEGES FOR ROLE "app_owner" IN SCHEMA "public" GRANT SELECT, INSERT ON TABLES TO "app_server""#
 ```
 
 ### GRANT Role Membership (DCL)
@@ -638,6 +716,7 @@ Supported object types: Function, Procedure, Routine, Type, Domain, ForeignDataW
 | CREATE/ALTER/DROP EVENT | ❌ | ✅ | ❌ | ❌ |
 | MATERIALIZED VIEW | ✅ | ❌ | ❌ | ✅ |
 | COMMENT ON | ✅ | ❌ | ❌ | ✅ |
+| CREATE/ALTER/DROP POLICY, row security | ✅ | ❌ | ❌ | ❌ |
 | VACUUM | ✅ | ❌ | ❌ | ✅ |
 | ANALYZE | ✅ | ❌ | ❌ | ✅ |
 | OPTIMIZE/REPAIR/CHECK | ❌ | ✅ | ❌ | ❌ |
@@ -646,6 +725,8 @@ Supported object types: Function, Procedure, Routine, Type, Domain, ForeignDataW
 | Feature | PostgreSQL | MySQL | SQLite | CockroachDB |
 |---------|-----------|-------|--------|-------------|
 | GRANT/REVOKE | ✅ | ✅ | ❌ | ✅ |
+| Column privileges | ✅ | ✅ | ❌ | ❌ |
+| ALTER DEFAULT PRIVILEGES | ✅ | ❌ | ❌ | ✅ (no `FUNCTIONS`) |
 
 ## SQL Generation Notes
 
