@@ -143,8 +143,9 @@ use reinhardt::middleware::{SecurityMiddleware, HttpsRedirectMiddleware};
 
 ### Observability & Monitoring
 
-Request ids are assigned by the HTTP servers before middleware runs, not by
-a middleware; read them with `Request::request_id`.
+Request ids and W3C trace context (`traceparent` / `tracestate`) are handled
+by the HTTP and gRPC servers before middleware runs, not by a middleware; read
+them with `Request::request_id` and `Request::extensions.get::<TraceContext>()`.
 
 - **Metrics Middleware** - Prometheus-compatible metrics collection
   - Request count tracking by method and path
@@ -153,13 +154,6 @@ a middleware; read them with `Request::request_id`.
   - Custom metrics support
   - /metrics endpoint with Prometheus text format
   - Configurable exclusion paths
-- **Tracing Middleware** - Distributed tracing support
-  - OpenTelemetry-compatible span tracking
-  - Trace ID and Span ID propagation
-  - Automatic span lifecycle management
-  - Request metadata tagging (method, path, status)
-  - Configurable sampling rates
-  - Error status tracking
 
 ## Related Crates
 

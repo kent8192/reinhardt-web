@@ -11,6 +11,9 @@
 //! - [`TrustedUpstreams`] are the peers allowed to vouch for forwarded
 //!   request metadata: the client address, an inbound request id, and trace
 //!   context.
+//! - [`TraceContext`] is the W3C trace context a trusted upstream sent.
+//!   Its trace id is recorded on the request span and the access log; a
+//!   [`RequestSpanHook`] can hand it to OpenTelemetry.
 //! - [`RequestIdPolicy`] names the request id header and the
 //!   [`RequestIdValidator`] an inbound request id must pass.
 //!
@@ -25,9 +28,12 @@
 mod access_log;
 mod entry;
 mod request_id;
+mod trace_context;
 mod trusted_upstreams;
 
 pub use access_log::{ACCESS_LOG_TARGET, AccessLog, ERROR_DETAIL_TARGET};
-pub use entry::{EnteredRequest, REQUEST_TRACING_TARGET, RequestEntry};
+pub(crate) use entry::{MatchedRoute, RequestSpan};
+pub use entry::{EnteredRequest, REQUEST_TRACING_TARGET, RequestEntry, RequestSpanHook};
 pub use request_id::{REQUEST_ID_HEADER, RequestId, RequestIdPolicy, RequestIdValidator};
+pub use trace_context::{TRACEPARENT_HEADER, TRACESTATE_HEADER, TraceContext};
 pub use trusted_upstreams::{InvalidTrustedUpstream, TrustedUpstreams};

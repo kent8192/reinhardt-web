@@ -12,7 +12,6 @@
 //! - Security headers stack (CSP + XFrame + CORS)
 //! - Login throttling (RateLimit)
 //! - Content delivery with compression (GZip + Brotli + ETag)
-//! - Request tracing workflow (Tracing + Metrics)
 
 // The deprecated `CorsConfig` is exercised here during the compatibility window.
 #![allow(deprecated)]
@@ -511,44 +510,7 @@ async fn use_case_brotli_compression() {
 }
 
 // =============================================================================
-// Use Case 8: Request Tracing Workflow
-// =============================================================================
-
-/// Tests request tracing for distributed systems.
-///
-/// Scenario: Track request through multiple services
-///
-/// Flow:
-/// 1. Tracing propagates context
-/// 2. Metrics records timing
-#[tokio::test]
-async fn use_case_request_tracing_workflow() {
-	use reinhardt_middleware::metrics::{MetricsConfig, MetricsMiddleware};
-	use reinhardt_middleware::tracing::TracingMiddleware;
-
-	let handler = Arc::new(ConfigurableTestHandler::always_success());
-
-	// Step 1: Tracing middleware
-	let tracing = Arc::new(TracingMiddleware::default());
-	let trace_request = create_test_request("GET", "/api/trace");
-	let trace_response = tracing
-		.process(trace_request, handler.clone())
-		.await
-		.unwrap();
-	assert_eq!(trace_response.status.as_u16(), 200);
-
-	// Step 2: Metrics collection
-	let metrics = Arc::new(MetricsMiddleware::new(MetricsConfig::default()));
-	let metrics_request = create_test_request("GET", "/api/trace");
-	let metrics_response = metrics
-		.process(metrics_request, handler.clone())
-		.await
-		.unwrap();
-	assert_eq!(metrics_response.status.as_u16(), 200);
-}
-
-// =============================================================================
-// Use Case 9: Timeout Protection
+// Use Case 8: Timeout Protection
 // =============================================================================
 
 /// Tests timeout protection for slow endpoints.
@@ -594,7 +556,7 @@ async fn use_case_slow_request_timeout() {
 }
 
 // =============================================================================
-// Use Case 10: Session-based Flash Messages
+// Use Case 9: Session-based Flash Messages
 // =============================================================================
 
 /// Tests session-based flash message workflow.
@@ -624,7 +586,7 @@ async fn use_case_flash_messages() {
 }
 
 // =============================================================================
-// Use Case 11: HTTPS Redirect
+// Use Case 10: HTTPS Redirect
 // =============================================================================
 
 /// Tests HTTPS redirect for security.
@@ -654,7 +616,7 @@ async fn use_case_https_redirect() {
 }
 
 // =============================================================================
-// Use Case 12: Complete E-Commerce Flow
+// Use Case 11: Complete E-Commerce Flow
 // =============================================================================
 
 /// Tests a complete e-commerce checkout flow.

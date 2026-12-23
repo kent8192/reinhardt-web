@@ -169,21 +169,20 @@ Middleware not working as expected due to incorrect order.
 
 ### Solution
 
-Recommended middleware order (the server assigns the request id and logs
-every request before any middleware runs):
+Recommended middleware order (the server assigns the request id, opens the
+request tracing span and logs every request before any middleware runs):
 
 ```rust
 use reinhardt::ServerRouter;
 use reinhardt::middleware::*;
 
 let router = ServerRouter::new()
-    .with_middleware(TracingMiddleware::new())       // 1. Tracing
-    .with_middleware(SecurityMiddleware::new())      // 2. Security headers
-    .with_middleware(CorsMiddleware::permissive())    // 3. CORS
-    .with_middleware(SessionMiddleware::new(store))   // 4. Session
-    .with_middleware(AuthenticationMiddleware)       // 5. Authentication
-    .with_middleware(CsrfMiddleware::default())      // 6. CSRF
-    .with_middleware(RateLimitMiddleware::new(strat, store)); // 7. Rate limiting
+    .with_middleware(SecurityMiddleware::new())      // 1. Security headers
+    .with_middleware(CorsMiddleware::permissive())    // 2. CORS
+    .with_middleware(SessionMiddleware::new(store))   // 3. Session
+    .with_middleware(AuthenticationMiddleware)       // 4. Authentication
+    .with_middleware(CsrfMiddleware::default())      // 5. CSRF
+    .with_middleware(RateLimitMiddleware::new(strat, store)); // 6. Rate limiting
 ```
 
 ---

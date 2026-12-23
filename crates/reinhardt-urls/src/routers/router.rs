@@ -554,6 +554,7 @@ impl Router for DefaultRouter {
 
 			if let Some(route) = route {
 				// Add path parameters to request
+				request.record_route(&route.path);
 				request.set_path_params(params);
 				return route.handler().handle(request).await;
 			}
@@ -563,6 +564,7 @@ impl Router for DefaultRouter {
 				&& let Ok(index) = handler_id.strip_prefix("route_").unwrap().parse::<usize>()
 				&& let Some(route) = self.routes.get(index)
 			{
+				request.record_route(&route.path);
 				request.set_path_params(params);
 				return route.handler().handle(request).await;
 			}

@@ -11,7 +11,8 @@ use hyper::{HeaderMap, Method, Uri};
 use hyper_util::rt::TokioIo;
 use reinhardt_di::InjectionContext;
 use reinhardt_http::{
-	EnteredRequest, Request, RequestEntry, RequestIdPolicy, Response, TrustedUpstreams,
+	EnteredRequest, Request, RequestEntry, RequestIdPolicy, RequestSpanHook, Response,
+	TrustedUpstreams,
 };
 use reinhardt_http::{
 	ExceptionHandler, ExceptionHandlingHandler, Handler, Middleware, MiddlewareChain,
@@ -162,6 +163,36 @@ impl HttpServer {
 	/// server produces before the middleware chain runs.
 	pub fn with_request_id_policy(mut self, policy: RequestIdPolicy) -> Self {
 		self.request_entry = self.request_entry.with_request_id_policy(policy);
+		self
+	}
+
+	/// The entry step configuration this server applies: trusted upstreams,
+	/// request id policy and request span hook.
+	///
+	/// Pass a clone to another listener, such as a gRPC server's
+	/// observability layer, so every protocol judges requests the same way.
+	pub fn request_entry(&self) -> &RequestEntry {
+		&self.request_entry
+	}
+
+	/// Run `hook` on every request span before the span is first entered.
+	///
+	/// The hook receives the W3C trace context accepted from a trusted
+	/// upstream, if any. Use it to attach an OpenTelemetry parent:
+	///
+	/// ```ignore
+	/// use tracing_opentelemetry::OpenTelemetrySpanExt;
+	///
+	/// let server = HttpServer::new(app).with_request_span_hook(RequestSpanHook::new(
+	///     |span, trace_context| {
+	///         if let Some(context) = trace_context {
+	///             let _ = span.set_parent(remote_otel_context(context));
+	///         }
+	///     },
+	/// ));
+	/// ```
+	pub fn with_request_span_hook(mut self, hook: RequestSpanHook) -> Self {
+		self.request_entry = self.request_entry.with_span_hook(hook);
 		self
 	}
 

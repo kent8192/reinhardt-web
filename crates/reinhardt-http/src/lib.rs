@@ -123,7 +123,7 @@ pub use middleware::{
 pub use observability::{
 	ACCESS_LOG_TARGET, AccessLog, ERROR_DETAIL_TARGET, EnteredRequest, InvalidTrustedUpstream,
 	REQUEST_ID_HEADER, RequestEntry, RequestId, RequestIdPolicy, RequestIdValidator,
-	TrustedUpstreams,
+	RequestSpanHook, TRACEPARENT_HEADER, TRACESTATE_HEADER, TraceContext, TrustedUpstreams,
 };
 pub use path_params::PathParams;
 pub use request::{QueryParams, Request, RequestBuilder};

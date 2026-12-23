@@ -39,7 +39,6 @@ use reinhardt_middleware::metrics::{MetricsConfig, MetricsMiddleware};
 #[cfg(feature = "rate-limit")]
 use reinhardt_middleware::rate_limit::{RateLimitConfig, RateLimitMiddleware, RateLimitStrategy};
 use reinhardt_middleware::session::SessionMiddleware;
-use reinhardt_middleware::tracing::{TracingConfig, TracingMiddleware};
 use rstest::rstest;
 use serial_test::serial;
 use std::sync::Arc;
@@ -439,29 +438,6 @@ async fn test_metrics_tracks_request_count() {
 	let store = middleware.store();
 	let total = store.total_requests();
 	assert_eq!(total, 5, "Expected 5 requests tracked, got {}", total);
-}
-
-// ============================================================================
-// Tracing Middleware Tests
-// ============================================================================
-
-/// Test: Tracing middleware adds trace headers
-#[rstest]
-#[tokio::test]
-#[serial(tracing)]
-async fn test_tracing_adds_trace_headers() {
-	// Setup: Create Tracing middleware
-	let config = TracingConfig::default();
-	let middleware = Arc::new(TracingMiddleware::new(config));
-	let handler = Arc::new(ConfigurableTestHandler::always_success());
-
-	// Execute: Send request
-	let request = create_test_request("GET", "/api/resource");
-	let response = middleware.process(request, handler).await.unwrap();
-
-	// Verify: Trace headers are present
-	assert_status(&response, 200);
-	assert_has_header(&response, "x-trace-id");
 }
 
 // ============================================================================

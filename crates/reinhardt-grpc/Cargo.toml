@@ -19,12 +19,18 @@ thiserror = { workspace = true }
 uuid = { workspace = true }
 tracing = { workspace = true }
 serde = { workspace = true }
+bytes = { workspace = true }
+http = { workspace = true }
+http-body = { workspace = true }
+tower-layer = { workspace = true }
+tower-service = { workspace = true }
 x509-parser = { version = "0.18", optional = true, default-features = false }
 rustls = { version = "0.23", optional = true, default-features = false, features = ["aws_lc_rs", "std"] }
 
 # Settings fragment support
 reinhardt-conf = { workspace = true, features = ["settings"] }
 reinhardt-core = { workspace = true }
+reinhardt-http = { workspace = true }
 
 # DI support (optional)
 reinhardt-di = { workspace = true, optional = true }
@@ -50,3 +56,4 @@ tracing = { workspace = true }
 toml = { workspace = true }
 tempfile = { workspace = true }
 serial_test = { workspace = true }
+tracing-subscriber = { workspace = true, features = ["registry", "std"] }
