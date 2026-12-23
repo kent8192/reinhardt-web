@@ -64,8 +64,10 @@ pub struct RouteContractMetadata {
 	pub guard: Option<String>,
 	/// Operation documentation of an HTTP method macro handler.
 	///
-	/// Set by the endpoint registration methods. `None` marks a route that is
-	/// served but not documented, such as a raw handler, view, or ViewSet.
+	/// Set by the endpoint registration methods. `None` marks a raw handler or
+	/// view, which is served but not documented, or a ViewSet action, which
+	/// [`ServerRouter::documented_topology`](super::ServerRouter::documented_topology)
+	/// documents from its ViewSet.
 	pub docs: Option<&'static EndpointDocs>,
 }
 
