@@ -3,6 +3,7 @@
 //! This module provides the [`Func`] struct with static methods for
 //! constructing common SQL aggregate function calls.
 
+use super::advisory_lock::{AdvisoryKey, PgAdvisoryXactLock, PgAdvisoryXactLockFunction};
 use super::simple_expr::{SimpleExpr, TemporalTimeZone, TemporalTruncKind, TemporalTruncOutput};
 use crate::types::IntoIden;
 
@@ -98,6 +99,50 @@ impl Func {
 		SimpleExpr::PgExtractEpoch(Box::new(expr))
 	}
 
+	/// Take a transaction-level exclusive advisory lock, waiting until it is
+	/// granted (P2).
+	///
+	/// Renders `pg_advisory_xact_lock(<key>)`. The lock is released when the
+	/// transaction ends. Checked builders reject every backend except PostgreSQL.
+	///
+	/// ```
+	/// use reinhardt_query::{AdvisoryKey, AdvisoryNamespace, Func, PostgresQueryBuilder, Query};
+	/// const GATE: AdvisoryNamespace = AdvisoryNamespace::new("app.visibility_gate");
+	/// let statement = Query::select()
+	///     .expr(Func::pg_advisory_xact_lock(&AdvisoryKey::named(GATE, 42)))
+	///     .to_owned();
+	/// let (sql, _) = PostgresQueryBuilder.build_select_checked(&statement).unwrap();
+	/// assert_eq!(sql, "SELECT pg_advisory_xact_lock(hashtextextended($1, $2))");
+	/// ```
+	pub fn pg_advisory_xact_lock(key: &AdvisoryKey) -> SimpleExpr {
+		advisory_xact_lock(PgAdvisoryXactLockFunction::Lock, key)
+	}
+
+	/// Take a transaction-level shared advisory lock, waiting until it is
+	/// granted (P2).
+	///
+	/// Renders `pg_advisory_xact_lock_shared(<key>)`. A shared lock conflicts
+	/// only with exclusive requests for the same key.
+	pub fn pg_advisory_xact_lock_shared(key: &AdvisoryKey) -> SimpleExpr {
+		advisory_xact_lock(PgAdvisoryXactLockFunction::LockShared, key)
+	}
+
+	/// Try to take a transaction-level exclusive advisory lock without waiting (P2).
+	///
+	/// Renders `pg_try_advisory_xact_lock(<key>)`, which evaluates to whether
+	/// the lock was granted.
+	pub fn pg_try_advisory_xact_lock(key: &AdvisoryKey) -> SimpleExpr {
+		advisory_xact_lock(PgAdvisoryXactLockFunction::TryLock, key)
+	}
+
+	/// Try to take a transaction-level shared advisory lock without waiting (P2).
+	///
+	/// Renders `pg_try_advisory_xact_lock_shared(<key>)`, which evaluates to
+	/// whether the lock was granted.
+	pub fn pg_try_advisory_xact_lock_shared(key: &AdvisoryKey) -> SimpleExpr {
+		advisory_xact_lock(PgAdvisoryXactLockFunction::TryLockShared, key)
+	}
+
 	/// Create a typed temporal truncation expression.
 	///
 	/// For PostgreSQL [`TemporalTruncOutput::DateTime`] output, `expr` must
@@ -127,6 +172,10 @@ impl Func {
 			output,
 		})
 	}
+}
+
+fn advisory_xact_lock(function: PgAdvisoryXactLockFunction, key: &AdvisoryKey) -> SimpleExpr {
+	SimpleExpr::PgAdvisoryXactLock(PgAdvisoryXactLock::new(function, key))
 }
 
 #[cfg(test)]

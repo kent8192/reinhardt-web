@@ -8,6 +8,7 @@ fn migration_operation_source_compat() {
 
 #[cfg(feature = "migrations")]
 #[test]
+#[allow(deprecated)] // Exercises the deprecated RunRust variant on purpose.
 fn migration_renderer_round_trips_rust_callback_source() {
 	use reinhardt_db::migrations::{
 		FilesystemRepository, Migration, MigrationRenderOptions, Operation,
@@ -407,6 +408,7 @@ fn migration_renderer_round_trips_supported_operation_source() {
 
 #[cfg(feature = "migrations")]
 #[tokio::test]
+#[allow(deprecated)] // Exercises the deprecated RunRust variant on purpose.
 async fn migration_renderer_compatibility_matrix_covers_every_operation_variant() {
 	use reinhardt_db::migrations::{
 		BulkLoadFormat, BulkLoadOptions, BulkLoadSource, ColumnDefinition, Constraint, FieldType,

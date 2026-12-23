@@ -425,6 +425,7 @@ fn contains_aggregate(expr: &SimpleExpr) -> bool {
 		SimpleExpr::MySqlLastInsertId(value) => value
 			.as_ref()
 			.is_some_and(|value| contains_aggregate(value)),
+		SimpleExpr::PgAdvisoryXactLock(lock) => lock.arguments().iter().any(contains_aggregate),
 		SimpleExpr::FunctionCall(name, arguments) => {
 			matches!(
 				name.to_string().to_ascii_uppercase().as_str(),
@@ -531,6 +532,7 @@ fn contains_window(expr: &SimpleExpr) -> bool {
 			pattern: right,
 			..
 		} => contains_window(left) || contains_window(right),
+		SimpleExpr::PgAdvisoryXactLock(lock) => lock.arguments().iter().any(contains_window),
 		SimpleExpr::FunctionCall(_, arguments)
 		| SimpleExpr::Tuple(arguments)
 		| SimpleExpr::CustomWithExpr(_, arguments) => arguments.iter().any(contains_window),
@@ -737,6 +739,12 @@ fn validate_simple_expr_lock(
 		} => {
 			validate_simple_expr_lock(left, backend, visible_cte_names)?;
 			validate_simple_expr_lock(right, backend, visible_cte_names)
+		}
+		SimpleExpr::PgAdvisoryXactLock(lock) => {
+			for arg in lock.arguments() {
+				validate_simple_expr_lock(arg, backend, visible_cte_names)?;
+			}
+			Ok(())
 		}
 		SimpleExpr::FunctionCall(_, args) | SimpleExpr::Tuple(args) => {
 			for arg in args {
@@ -1392,6 +1400,15 @@ fn validate_simple_expr(expr: &SimpleExpr, backend: &'static str) -> Result<(), 
 			validate_simple_expr(left, backend)?;
 			validate_simple_expr(right, backend)
 		}
+		SimpleExpr::PgAdvisoryXactLock(lock) => {
+			if backend != "PostgreSQL" {
+				return Err(unsupported("PostgreSQL advisory locks", backend));
+			}
+			for arg in lock.arguments() {
+				validate_simple_expr(arg, backend)?;
+			}
+			Ok(())
+		}
 		SimpleExpr::FunctionCall(_, args) | SimpleExpr::Tuple(args) => {
 			for arg in args {
 				validate_simple_expr(arg, backend)?;
@@ -1697,6 +1714,15 @@ fn collect_simple_expr_pgvector_features_with_values(
 				features,
 				collect_vector_values,
 			);
+		}
+		SimpleExpr::PgAdvisoryXactLock(lock) => {
+			for arg in lock.arguments() {
+				collect_simple_expr_pgvector_features_with_values(
+					arg,
+					features,
+					collect_vector_values,
+				);
+			}
 		}
 		SimpleExpr::FunctionCall(_, args) | SimpleExpr::Tuple(args) => {
 			for arg in args {

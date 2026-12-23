@@ -1,7 +1,7 @@
 //! Special operations for migrations
 //!
-//! This module provides special operations like RunSQL and RunRust,
-//! inspired by Django's `django/db/migrations/operations/special.py`.
+//! This module provides special operations like RunSQL, inspired by Django's
+//! `django/db/migrations/operations/special.py`.
 //!
 //! # Example
 //!
@@ -130,14 +130,16 @@ impl RunSQL {
 	}
 }
 
-/// Execute Rust code during migration
+/// Closure wrapper that the migration pipeline never runs.
 ///
-/// This is the Rust equivalent of Django's RunPython operation. It allows you to execute
-/// arbitrary Rust code during migration, useful for data transformations.
+/// `RunCode` is not an [`Operation`](crate::migrations::Operation): no migration,
+/// executor, or command invokes it, so it is not an equivalent of Django's
+/// `RunPython`. Call the function directly instead.
 ///
 /// # Example
 ///
 /// ```rust
+/// # #![allow(deprecated)] // The example shows the deprecated API itself.
 /// use reinhardt_db::migrations::operations::special::RunCode;
 /// use reinhardt_db::backends::connection::DatabaseConnection;
 ///
@@ -148,6 +150,10 @@ impl RunSQL {
 ///     Ok(())
 /// });
 /// ```
+#[deprecated(
+	since = "0.4.0-alpha.24",
+	note = "RunCode is never run by the migration pipeline; call the function directly. It will be removed in 0.4.0."
+)]
 pub struct RunCode {
 	/// The description.
 	pub description: String,
@@ -159,6 +165,8 @@ pub struct RunCode {
 	pub reverse_code: Option<Box<dyn Fn(&DatabaseConnection) -> Result<(), String> + Send + Sync>>,
 }
 
+// Implements the deprecated RunCode until its removal in 0.4.0.
+#[allow(deprecated)]
 impl std::fmt::Debug for RunCode {
 	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
 		f.debug_struct("RunCode")
@@ -168,12 +176,15 @@ impl std::fmt::Debug for RunCode {
 	}
 }
 
+// Implements the deprecated RunCode until its removal in 0.4.0.
+#[allow(deprecated)]
 impl RunCode {
 	/// Create a new RunCode operation
 	///
 	/// # Example
 	///
 	/// ```rust
+	/// # #![allow(deprecated)] // The example shows the deprecated API itself.
 	/// use reinhardt_db::migrations::operations::special::RunCode;
 	///
 	/// let code = RunCode::new("Update user emails", |connection| {
@@ -197,6 +208,7 @@ impl RunCode {
 	/// # Example
 	///
 	/// ```rust
+	/// # #![allow(deprecated)] // The example shows the deprecated API itself.
 	/// use reinhardt_db::migrations::operations::special::RunCode;
 	///
 	/// let code = RunCode::new("Update emails", |connection| Ok(()))
@@ -218,6 +230,7 @@ impl RunCode {
 	/// # Example
 	///
 	/// ```no_run
+	/// # #![allow(deprecated)] // The example shows the deprecated API itself.
 	/// # async fn example() -> Result<(), Box<dyn std::error::Error>> {
 	/// use reinhardt_db::migrations::operations::special::RunCode;
 	/// use reinhardt_db::backends::connection::DatabaseConnection;
@@ -237,6 +250,7 @@ impl RunCode {
 	/// # Example
 	///
 	/// ```no_run
+	/// # #![allow(deprecated)] // The example shows the deprecated API itself.
 	/// # async fn example() -> Result<(), Box<dyn std::error::Error>> {
 	/// use reinhardt_db::migrations::operations::special::RunCode;
 	/// use reinhardt_db::backends::connection::DatabaseConnection;
@@ -268,6 +282,8 @@ impl RunCode {
 // MigrationOperation trait implementation for Django-style naming
 use crate::migrations::operation_trait::MigrationOperation;
 
+// Implements the deprecated RunCode until its removal in 0.4.0.
+#[allow(deprecated)]
 impl MigrationOperation for RunCode {
 	fn migration_name_fragment(&self) -> Option<String> {
 		// Return "run_code" to indicate this is a custom code operation
@@ -315,6 +331,7 @@ mod tests {
 	}
 
 	#[test]
+	#[allow(deprecated)] // Exercises the deprecated RunCode on purpose.
 	fn test_run_code_basic() {
 		let code = RunCode::new("Test migration", |_connection| Ok(()));
 		assert_eq!(code.description, "Test migration");
@@ -322,6 +339,7 @@ mod tests {
 	}
 
 	#[test]
+	#[allow(deprecated)] // Exercises the deprecated RunCode on purpose.
 	fn test_run_code_with_reverse() {
 		let code = RunCode::new("Test migration", |_connection| Ok(()))
 			.with_reverse_code(|_connection| Ok(()));

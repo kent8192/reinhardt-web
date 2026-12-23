@@ -447,10 +447,10 @@ pub mod prelude {
 	};
 	// Expression system
 	pub use crate::expr::{
-		CaseExprBuilder, CaseStatement, Cond, Condition, ConditionExpression, ConditionHolder,
-		ConditionType, Expr, ExprTrait, Func, IntoCondition, JsonContainsValue, JsonPathSegment,
-		JsonReadType, Keyword, SimpleExpr, TemporalTimeZone, TemporalTruncKind,
-		TemporalTruncOutput, format_json_path,
+		AdvisoryKey, AdvisoryNamespace, CaseExprBuilder, CaseStatement, Cond, Condition,
+		ConditionExpression, ConditionHolder, ConditionType, Expr, ExprTrait, Func, IntoCondition,
+		JsonContainsValue, JsonPathSegment, JsonReadType, Keyword, SimpleExpr, TemporalTimeZone,
+		TemporalTruncKind, TemporalTruncOutput, format_json_path,
 	};
 	// DML query builders
 	pub use crate::query::{

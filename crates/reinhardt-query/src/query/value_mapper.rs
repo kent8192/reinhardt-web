@@ -169,6 +169,7 @@ impl<E> ValueMapper<'_, E> {
 				self.expression(left)?;
 				self.expression(right)?;
 			}
+			SimpleExpr::PgAdvisoryXactLock(lock) => self.expressions(lock.arguments_mut())?,
 			SimpleExpr::FunctionCall(_, expressions)
 			| SimpleExpr::Tuple(expressions)
 			| SimpleExpr::CustomWithExpr(_, expressions) => self.expressions(expressions)?,

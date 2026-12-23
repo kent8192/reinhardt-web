@@ -651,6 +651,9 @@ impl SqliteQueryBuilder {
 			SimpleExpr::PgExtractEpoch(_) => {
 				panic!("PostgreSQL numeric epoch extraction is not supported by sqlite")
 			}
+			SimpleExpr::PgAdvisoryXactLock(_) => {
+				panic!("PostgreSQL advisory locks are not supported by sqlite")
+			}
 			SimpleExpr::MySqlLastInsertId(_) => {
 				panic!("MySQL last insert ID is not supported by sqlite")
 			}

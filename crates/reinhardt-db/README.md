@@ -2321,7 +2321,9 @@ MySQL pools.
   reversals, and round-trips through migration sources
   - Table and column operations: `CreateTable`, `DropTable`, `RenameTable`,
     `AddColumn`, `DropColumn`, `AlterColumn`, `RenameColumn`, and more
-  - Special operations: `RunSQL`, `RunCode` (Rust equivalent of Django's RunPython)
+  - Special operations: `RunSQL`. There is no `RunPython` equivalent: migration
+    files are parsed, not compiled, so the deprecated `Operation::RunRust` and
+    `RunCode` never run and are removed in 0.4.0
   - PostgreSQL extensions: `CreateExtension` and `DropExtension` convert into
     `Operation::CreateExtension` and `Operation::DropExtension`
   - `CreateModel`, `AddField`, and the other Django-vocabulary types under
