@@ -1026,15 +1026,20 @@ impl APIClient {
 			let body = if let Some(mut stream) = fw_response.take_stream_body() {
 				use futures::StreamExt;
 				let mut body = bytes::BytesMut::new();
-				while let Some(chunk) = stream.next().await {
+				while let Some(chunk) = stream
+					.next()
+					.instrument(entered.span().clone())
+					.await
+				{
 					let chunk =
 						chunk.map_err(|error| ClientError::RequestFailed(error.to_string()))?;
+					access_log.record_bytes(chunk.len() as u64);
 					body.extend_from_slice(&chunk);
 				}
 				body.freeze()
 			} else if let Some(source) = fw_response.file_body().cloned() {
 				// The test client buffers its result, but file I/O must stay off the executor.
-				tokio::task::spawn_blocking(move || {
+				let body = tokio::task::spawn_blocking(move || {
 					let mut body = bytes::BytesMut::new();
 					let mut position = 0;
 					while position < source.len() {
@@ -1046,11 +1051,13 @@ impl APIClient {
 				})
 				.await
 				.map_err(|error| ClientError::RequestFailed(error.to_string()))?
-				.map_err(|error| ClientError::RequestFailed(error.to_string()))?
+				.map_err(|error| ClientError::RequestFailed(error.to_string()))?;
+				access_log.record_bytes(body.len() as u64);
+				body
 			} else {
+				access_log.record_bytes(fw_response.body.len() as u64);
 				fw_response.body
 			};
-			access_log.record_bytes(body.len() as u64);
 			access_log.finish(false);
 			builder
 				.body(Full::new(body))

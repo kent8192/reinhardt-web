@@ -1024,15 +1024,15 @@ impl From<crate::Error> for Response {
 			StatusCode::from_u16(error.status_code()).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
 
 		// Server failures are operator problems; client errors are expected
-		// traffic and only interesting while debugging. The error message
-		// never includes raw request values.
+		// traffic and only interesting while debugging. Emit only bounded,
+		// non-request-derived status and error kind so arbitrary error messages
+		// never leak raw request values into default logs.
 		if status.is_server_error() {
 			tracing::event!(
 				target: crate::ERROR_DETAIL_TARGET,
 				tracing::Level::ERROR,
 				http.response.status_code = status.as_u16(),
 				error.r#type = ?error.kind(),
-				error = %error,
 				"request failed",
 			);
 		} else {
@@ -1041,7 +1041,6 @@ impl From<crate::Error> for Response {
 				tracing::Level::DEBUG,
 				http.response.status_code = status.as_u16(),
 				error.r#type = ?error.kind(),
-				error = %error,
 				"request failed",
 			);
 		}

@@ -288,7 +288,7 @@ target `reinhardt::error` (`error` for 5xx, `debug` for 4xx).
 
 `runserver` prints access log events in the Django development server format
 and other events at `warn`. Set `RUST_LOG` to change the filter, for example
-`RUST_LOG=warn,reinhardt::access=info,reinhardt::error=debug`. Applications that
+`RUST_LOG=warn,reinhardt::request=info,reinhardt::access=info,reinhardt::error=debug`. Applications that
 install their own subscriber can add `reinhardt::server::AccessLogRenderer` to
 keep the development format.
 

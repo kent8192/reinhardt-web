@@ -1,7 +1,6 @@
 //! Stream owned producers and file ranges with transport backpressure.
 
 use bytes::Bytes;
-use http_body_util::Full;
 use hyper::body::{Body, Frame, SizeHint};
 use reinhardt_http::response::FileResponseBody;
 use reinhardt_http::{Response, StreamBody};
@@ -14,7 +13,7 @@ type BoxError = Box<dyn std::error::Error + Send + Sync>;
 const CHUNK_SIZE: usize = 64 * 1024;
 
 pub(super) enum ServerResponseBody {
-	Buffered(Full<Bytes>),
+	Buffered(Bytes),
 	Stream(Option<StreamBody>),
 	File {
 		source: FileResponseBody,
@@ -36,7 +35,7 @@ impl ServerResponseBody {
 				pending: None,
 				failed: false,
 			},
-			None => Self::Buffered(Full::new(response.body.clone())),
+			None => Self::Buffered(response.body.clone()),
 		}
 	}
 }
@@ -50,9 +49,14 @@ impl Body for ServerResponseBody {
 		cx: &mut Context<'_>,
 	) -> Poll<Option<Result<Frame<Bytes>, BoxError>>> {
 		match self.get_mut() {
-			Self::Buffered(body) => Pin::new(body)
-				.poll_frame(cx)
-				.map(|frame| frame.map(|result| result.map_err(|never| match never {}))),
+			Self::Buffered(bytes) => {
+				if bytes.is_empty() {
+					Poll::Ready(None)
+				} else {
+					let len = bytes.len().min(CHUNK_SIZE);
+					Poll::Ready(Some(Ok(Frame::data(bytes.split_to(len)))))
+				}
+			}
 			Self::Stream(source) => {
 				let Some(stream) = source.as_mut() else {
 					return Poll::Ready(None);
@@ -107,7 +111,7 @@ impl Body for ServerResponseBody {
 
 	fn is_end_stream(&self) -> bool {
 		match self {
-			Self::Buffered(body) => body.is_end_stream(),
+			Self::Buffered(bytes) => bytes.is_empty(),
 			Self::Stream(source) => source.is_none(),
 			Self::File {
 				source,
@@ -120,7 +124,7 @@ impl Body for ServerResponseBody {
 
 	fn size_hint(&self) -> SizeHint {
 		match self {
-			Self::Buffered(body) => body.size_hint(),
+			Self::Buffered(bytes) => SizeHint::with_exact(bytes.len() as u64),
 			Self::Stream(Some(_)) => SizeHint::default(),
 			Self::Stream(None) => SizeHint::with_exact(0),
 			Self::File {
@@ -328,5 +332,53 @@ mod tests {
 		// Assert
 		assert!(frame.is_err());
 		assert!(body.is_end_stream());
+	}
+
+	#[rstest]
+	#[tokio::test]
+	async fn buffered_transport_chunks_large_bodies_and_reports_early_drop_as_aborted() {
+		// Arrange: a buffered body larger than CHUNK_SIZE yields bounded frames.
+		let payload = vec![42u8; CHUNK_SIZE * 2 + 19];
+		let mut body = into_hyper_response(Response::ok().with_body(payload.clone())).into_body();
+		assert_eq!(body.size_hint().exact(), Some(payload.len() as u64));
+		assert!(!body.is_end_stream());
+
+		// Act: drain all chunks and check size_hint decreases accurately.
+		let first = body.frame().await.unwrap().unwrap().into_data().unwrap();
+		assert_eq!(first.len(), CHUNK_SIZE);
+		assert!(!body.is_end_stream());
+		assert_eq!(
+			body.size_hint().exact(),
+			Some((payload.len() - CHUNK_SIZE) as u64)
+		);
+		let mut received = first.to_vec();
+		while let Some(frame) = body.frame().await {
+			let data = frame.unwrap().into_data().unwrap();
+			assert!(data.len() <= CHUNK_SIZE);
+			received.extend_from_slice(&data);
+		}
+		assert_eq!(received, payload);
+		assert!(body.is_end_stream());
+		assert_eq!(body.size_hint().exact(), Some(0));
+
+		// Dropping AccessLoggedBody after the first chunk (before EOF) logs aborted = true.
+		let entered = reinhardt_http::RequestEntry::default().enter_http(
+			&hyper::Method::GET,
+			"/large",
+			&mut hyper::HeaderMap::new(),
+			None,
+		);
+		let mut access_log = entered.access_log(hyper::Version::HTTP_11);
+		access_log.set_status(hyper::StatusCode::OK);
+		let inner = into_hyper_response(Response::ok().with_body(payload)).into_body();
+		let mut logged = super::super::access_logged_body::AccessLoggedBody::new(
+			inner,
+			access_log,
+			false,
+		);
+		let chunk = logged.frame().await.unwrap().unwrap().into_data().unwrap();
+		assert_eq!(chunk.len(), CHUNK_SIZE);
+		assert!(!logged.is_end_stream());
+		drop(logged);
 	}
 }

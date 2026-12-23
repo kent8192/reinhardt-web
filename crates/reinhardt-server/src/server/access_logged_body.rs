@@ -21,14 +21,19 @@ pub(crate) struct AccessLoggedBody {
 	inner: ServerResponseBody,
 	access_log: Option<AccessLog>,
 	bodyless: bool,
+	empty_from_start: bool,
+	seen_eof: bool,
 }
 
 impl AccessLoggedBody {
 	pub(super) fn new(inner: ServerResponseBody, access_log: AccessLog, bodyless: bool) -> Self {
+		let empty_from_start = inner.is_end_stream();
 		Self {
 			inner,
 			access_log: Some(access_log),
 			bodyless,
+			empty_from_start,
+			seen_eof: false,
 		}
 	}
 
@@ -48,7 +53,10 @@ impl Body for AccessLoggedBody {
 		cx: &mut Context<'_>,
 	) -> Poll<Option<Result<Frame<Bytes>, BoxError>>> {
 		let this = self.get_mut();
-		let polled = Pin::new(&mut this.inner).poll_frame(cx);
+		let polled = {
+			let _entered = this.access_log.as_ref().map(|log| log.span().enter());
+			Pin::new(&mut this.inner).poll_frame(cx)
+		};
 		match &polled {
 			Poll::Ready(Some(Ok(frame))) => {
 				if let (Some(data), Some(access_log)) = (frame.data_ref(), this.access_log.as_mut())
@@ -57,14 +65,17 @@ impl Body for AccessLoggedBody {
 				}
 			}
 			Poll::Ready(Some(Err(_))) => this.finish(true),
-			Poll::Ready(None) => this.finish(false),
+			Poll::Ready(None) => {
+				this.seen_eof = true;
+				this.finish(false);
+			}
 			Poll::Pending => {}
 		}
 		polled
 	}
 
 	fn is_end_stream(&self) -> bool {
-		self.inner.is_end_stream()
+		self.empty_from_start || self.seen_eof
 	}
 
 	fn size_hint(&self) -> SizeHint {
@@ -75,8 +86,9 @@ impl Body for AccessLoggedBody {
 impl Drop for AccessLoggedBody {
 	fn drop(&mut self) {
 		// A transport may drop a body without polling it to the end when it
-		// knows the body is empty or must not be sent.
-		let complete = self.bodyless || self.inner.is_end_stream();
+		// knows the body is empty or must not be sent. Non-empty bodies are
+		// complete only once EOF has been observed after flushing chunks.
+		let complete = self.bodyless || self.empty_from_start || self.seen_eof;
 		self.finish(!complete);
 	}
 }

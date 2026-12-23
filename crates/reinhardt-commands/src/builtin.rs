@@ -3879,10 +3879,11 @@ fn resolve_trusted_upstreams(
 	reinhardt_server::TrustedUpstreams::parse(entries).map_err(|error| invalid(error.to_string()))
 }
 
-/// Default `tracing` filter of `runserver`: access log events at `info`,
-/// error detail events at `debug`, and everything else at `warn`.
+/// Default `tracing` filter of `runserver`: request spans and access log events
+/// at `info`, error detail events at `debug`, and everything else at `warn`.
 #[cfg(feature = "server")]
-const DEFAULT_RUNSERVER_LOG_FILTER: &str = "warn,reinhardt::access=info,reinhardt::error=debug";
+const DEFAULT_RUNSERVER_LOG_FILTER: &str =
+	"warn,reinhardt::request=info,reinhardt::access=info,reinhardt::error=debug";
 
 /// Install the development `tracing` subscriber unless one is already set.
 ///
@@ -11264,6 +11265,147 @@ port = 5432
 			assert!(
 				out.contains("REINHARDT_IS_AUTORELOAD_CHILD="),
 				"full mode must emit REINHARDT_IS_AUTORELOAD_CHILD value: {out}"
+			);
+		}
+	}
+
+	#[cfg(feature = "server")]
+	#[tokio::test]
+	async fn default_runserver_log_filter_enables_request_span_and_omits_error_canaries() {
+		use std::io::Write;
+		use std::sync::{Arc, Mutex};
+		use tracing_subscriber::Layer;
+		use tracing_subscriber::layer::SubscriberExt;
+		use tracing_subscriber::util::SubscriberInitExt;
+
+		#[derive(Clone, Default)]
+		struct BufferWriter(Arc<Mutex<Vec<u8>>>);
+
+		impl Write for BufferWriter {
+			fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+				self.0.lock().unwrap().extend_from_slice(buf);
+				Ok(buf.len())
+			}
+			fn flush(&mut self) -> std::io::Result<()> {
+				Ok(())
+			}
+		}
+
+		struct CanaryRoutes;
+
+		#[async_trait::async_trait]
+		impl reinhardt_http::Handler for CanaryRoutes {
+			async fn handle(
+				&self,
+				request: reinhardt_http::Request,
+			) -> reinhardt_http::Result<reinhardt_http::Response> {
+				let query = request.uri.query().unwrap_or_default().to_owned();
+				let header = request
+					.headers
+					.get("x-secret")
+					.and_then(|value| value.to_str().ok())
+					.unwrap_or_default()
+					.to_owned();
+				let body = String::from_utf8_lossy(request.body().as_ref()).into_owned();
+				let detail = format!("query={query} header={header} body={body}");
+				match request.path() {
+					"/validate" => Err(reinhardt_http::Error::Validation(detail)),
+					_ => Err(reinhardt_http::Error::Internal(detail)),
+				}
+			}
+		}
+
+		// Arrange: build the exact runserver default filter with in-memory capture layers.
+		let detail_buf = BufferWriter::default();
+		let detail_writer = detail_buf.clone();
+		let access_buf = BufferWriter::default();
+		let access_writer = access_buf.clone();
+		let filter = tracing_subscriber::EnvFilter::new(DEFAULT_RUNSERVER_LOG_FILTER);
+		let detail_layer = tracing_subscriber::fmt::layer()
+			.with_ansi(false)
+			.with_writer(move || detail_writer.clone())
+			.with_filter(tracing_subscriber::filter::filter_fn(|metadata| {
+				metadata.target() != reinhardt_http::ACCESS_LOG_TARGET
+			}));
+		let access_layer = tracing_subscriber::fmt::layer()
+			.with_ansi(false)
+			.with_writer(move || access_writer.clone())
+			.with_filter(tracing_subscriber::filter::filter_fn(|metadata| {
+				metadata.target() == reinhardt_http::ACCESS_LOG_TARGET
+			}));
+		let _guard = tracing_subscriber::registry()
+			.with(filter)
+			.with(detail_layer)
+			.with(access_layer)
+			.set_default();
+
+		let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+		let address = listener.local_addr().unwrap();
+		let coordinator =
+			reinhardt_server::ShutdownCoordinator::new(std::time::Duration::from_secs(1));
+		let serving = coordinator.clone();
+		let server_task = tokio::spawn(async move {
+			reinhardt_server::HttpServer::new(CanaryRoutes)
+				.listen_on_with_shutdown(listener, serving)
+				.await
+				.unwrap();
+		});
+
+		// Act: send distinct query, header, and body canaries to 4xx and 5xx routes.
+		let client = reqwest::Client::new();
+		for (path, expected_status) in [("/validate", 400u16), ("/boom", 500u16)] {
+			let response = client
+				.post(format!("http://{address}{path}?token=QUERY_CANARY_987"))
+				.header("x-secret", "HEADER_CANARY_654")
+				.body("BODY_CANARY_321")
+				.send()
+				.await
+				.unwrap();
+			assert_eq!(response.status().as_u16(), expected_status);
+			let _ = response.bytes().await;
+		}
+		for _ in 0..50 {
+			let captured_access = String::from_utf8(access_buf.0.lock().unwrap().clone()).unwrap();
+			if captured_access.contains("/validate") && captured_access.contains("/boom") {
+				break;
+			}
+			tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+		}
+		coordinator.shutdown();
+		let _ = server_task.await;
+
+		// Assert: parent `http.request` span is enabled under the default filter,
+		// both 4xx and 5xx detail + access events carry status and safe kind, and
+		// no raw request canary ever appears in either log stream.
+		let detail_logs = String::from_utf8(detail_buf.0.lock().unwrap().clone()).unwrap();
+		let access_logs = String::from_utf8(access_buf.0.lock().unwrap().clone()).unwrap();
+		assert!(
+			detail_logs.contains("http.request"),
+			"detail events lost parent http.request span: {detail_logs}"
+		);
+		assert!(
+			detail_logs.contains("http.response.status_code=400")
+				&& detail_logs.contains("error.type=Validation"),
+			"missing 4xx Validation detail: {detail_logs}"
+		);
+		assert!(
+			detail_logs.contains("http.response.status_code=500")
+				&& detail_logs.contains("error.type=Internal"),
+			"missing 5xx Internal detail: {detail_logs}"
+		);
+		assert!(
+			access_logs.contains("http.response.status_code=400")
+				&& access_logs.contains("http.response.status_code=500"),
+			"missing access log statuses: {access_logs}"
+		);
+		for canary in ["QUERY_CANARY_987", "HEADER_CANARY_654", "BODY_CANARY_321"] {
+			assert!(
+				!detail_logs.contains(canary),
+				"error detail log leaked {canary}: {detail_logs}"
+			);
+			assert!(
+				!access_logs.contains(canary),
+				"access log leaked {canary}: {access_logs}"
 			);
 		}
 	}

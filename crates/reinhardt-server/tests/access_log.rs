@@ -317,3 +317,145 @@ async fn error_response_emits_error_detail_event(
 	assert_eq!(access[0].level, access_level);
 	assert_eq!(access[0].field("http.response.status_code"), status);
 }
+
+#[rstest]
+#[tokio::test]
+async fn streaming_response_body_polls_inside_request_span() {
+	// Arrange
+	struct SpanCheckingStream {
+		observed_in_span: Arc<Mutex<Vec<bool>>>,
+	}
+
+	#[async_trait::async_trait]
+	impl Handler for SpanCheckingStream {
+		async fn handle(&self, _request: Request) -> reinhardt_http::Result<Response> {
+			let expected = tracing::Span::current().id();
+			let observed = Arc::clone(&self.observed_in_span);
+			let mut sent = false;
+			let stream = futures_util::stream::poll_fn(move |_| {
+				if sent {
+					std::task::Poll::Ready(None)
+				} else {
+					sent = true;
+					observed
+						.lock()
+						.unwrap()
+						.push(tracing::Span::current().id() == expected && expected.is_some());
+					std::task::Poll::Ready(Some(Ok(Bytes::from_static(b"chunk"))))
+				}
+			});
+			Ok(Response::ok().with_stream(stream))
+		}
+	}
+
+	let (capture, _guard) = capture();
+	let observed = Arc::new(Mutex::new(Vec::new()));
+	let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+	let address = listener.local_addr().unwrap();
+	let coordinator = ShutdownCoordinator::new(Duration::from_secs(1));
+	let serving = coordinator.clone();
+	let handler = SpanCheckingStream {
+		observed_in_span: Arc::clone(&observed),
+	};
+	let _server = ServerTask {
+		task: tokio::spawn(async move {
+			HttpServer::new(handler)
+				.listen_on_with_shutdown(listener, serving)
+				.await
+				.unwrap();
+		}),
+		coordinator,
+	};
+
+	// Act
+	let response = reqwest::Client::new()
+		.get(format!("http://{address}/stream"))
+		.send()
+		.await
+		.unwrap();
+	assert_eq!(response.text().await.unwrap(), "chunk");
+	let events = capture.wait_for(ACCESS_LOG_TARGET, 1).await;
+
+	// Assert
+	assert_eq!(events.len(), 1, "{events:?}");
+	assert_eq!(*observed.lock().unwrap(), vec![true]);
+}
+
+#[rstest]
+#[tokio::test]
+async fn error_detail_events_never_leak_raw_request_values() {
+	// Arrange
+	struct CanaryErrorHandler;
+
+	#[async_trait::async_trait]
+	impl Handler for CanaryErrorHandler {
+		async fn handle(&self, request: Request) -> reinhardt_http::Result<Response> {
+			let query = request.uri.query().unwrap_or_default().to_owned();
+			let header = request
+				.headers
+				.get("x-canary")
+				.and_then(|value| value.to_str().ok())
+				.unwrap_or_default()
+				.to_owned();
+			let body = String::from_utf8_lossy(request.body().as_ref()).into_owned();
+			let detail = format!("q={query} h={header} b={body}");
+			match request.path() {
+				"/validation" => Err(reinhardt_http::Error::Validation(detail)),
+				_ => Err(reinhardt_http::Error::Internal(detail)),
+			}
+		}
+	}
+
+	let (capture, _guard) = capture();
+	let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+	let address = listener.local_addr().unwrap();
+	let coordinator = ShutdownCoordinator::new(Duration::from_secs(1));
+	let serving = coordinator.clone();
+	let _server = ServerTask {
+		task: tokio::spawn(async move {
+			HttpServer::new(CanaryErrorHandler)
+				.listen_on_with_shutdown(listener, serving)
+				.await
+				.unwrap();
+		}),
+		coordinator,
+	};
+	let client = reqwest::Client::new();
+
+	// Act: trigger both a 4xx validation error and a 5xx internal error carrying request canaries.
+	for path in ["/validation", "/internal"] {
+		let response = client
+			.post(format!("http://{address}{path}?secret=QUERY_CANARY_111"))
+			.header("x-canary", "HEADER_CANARY_222")
+			.body("BODY_CANARY_333")
+			.send()
+			.await
+			.unwrap();
+		let _ = response.bytes().await;
+	}
+	let access = capture.wait_for(ACCESS_LOG_TARGET, 2).await;
+	let details = capture.with_target(ERROR_DETAIL_TARGET);
+
+	// Assert
+	assert_eq!(access.len(), 2, "{access:?}");
+	assert_eq!(details.len(), 2, "{details:?}");
+	assert!(details.iter().any(|event| {
+		event.level == Level::DEBUG
+			&& event.field("http.response.status_code") == "400"
+			&& event.field("error.type") == "Validation"
+	}));
+	assert!(details.iter().any(|event| {
+		event.level == Level::ERROR
+			&& event.field("http.response.status_code") == "500"
+			&& event.field("error.type") == "Internal"
+	}));
+	for canary in ["QUERY_CANARY_111", "HEADER_CANARY_222", "BODY_CANARY_333"] {
+		assert!(
+			capture
+				.all_field_values()
+				.iter()
+				.all(|value| !value.contains(canary)),
+			"captured events leaked {canary}: {details:?} {access:?}"
+		);
+	}
+}
