@@ -5,8 +5,53 @@
 
 use crate::routers::path_utils::{join_prefix_path, viewset_action_name, viewset_action_path};
 use hyper::Method;
-use reinhardt_views::viewsets::{Action, ActionHandler, ViewSet};
+use reinhardt_views::viewsets::metadata::get_actions_for_viewset;
+use reinhardt_views::viewsets::{
+	Action, ActionHandler, ActionMetadata, ViewSet, get_registered_actions,
+};
 use std::sync::Arc;
+
+/// A ViewSet and the custom actions declared for this mount.
+///
+/// The actions of a `#[viewset]` marker belong to the mount that names the
+/// marker. Another mount of the same ViewSet type, which may have different
+/// permissions, must not serve them.
+pub(crate) struct MountedViewSet {
+	pub viewset: Arc<dyn ViewSet>,
+	marker_actions: Vec<ActionMetadata>,
+}
+
+impl MountedViewSet {
+	pub fn new(viewset: Arc<dyn ViewSet>) -> Self {
+		Self {
+			viewset,
+			marker_actions: Vec::new(),
+		}
+	}
+
+	/// Add the actions registered under a marker's type name.
+	pub fn with_marker_actions(mut self, marker_type: &str) -> Self {
+		self.marker_actions = get_registered_actions(marker_type);
+		self.marker_actions
+			.extend(get_actions_for_viewset(marker_type));
+		self
+	}
+
+	/// The ViewSet's own custom actions, then those of the marker.
+	pub fn custom_actions(&self) -> Vec<ActionMetadata> {
+		let mut actions = self.viewset.get_extra_actions();
+		for action in &self.marker_actions {
+			// A marker that is itself the ViewSet type reports its actions twice.
+			if !actions.iter().any(|known| {
+				(&known.name, &known.url_name, known.detail)
+					== (&action.name, &action.url_name, action.detail)
+			}) {
+				actions.push(action.clone());
+			}
+		}
+		actions
+	}
+}
 
 /// What a ViewSet route runs.
 pub(super) enum ViewSetRouteTarget {
@@ -37,8 +82,9 @@ pub(super) struct ViewSetRoute {
 pub(super) fn viewset_routes(
 	current_prefix: &str,
 	prefix: &str,
-	viewset: &dyn ViewSet,
+	mounted: &MountedViewSet,
 ) -> Vec<ViewSetRoute> {
+	let viewset = &mounted.viewset;
 	let prefix = format!("/{}", prefix.trim_matches('/'));
 	let base_path = join_prefix_path(current_prefix, &prefix);
 	let base_path = base_path.trim_end_matches('/');
@@ -71,7 +117,7 @@ pub(super) fn viewset_routes(
 	})
 	.collect();
 
-	for action in viewset.get_extra_actions() {
+	for action in mounted.custom_actions() {
 		let path = viewset_action_path(base_path, lookup_field, &action);
 		let name = viewset_action_name(basename, &action);
 		let mut methods: Vec<&Method> = Vec::new();
@@ -106,12 +152,14 @@ pub(super) fn viewset_routes(
 pub(super) fn documented_viewset_routes(
 	current_prefix: &str,
 	prefix: &str,
-	viewset: &dyn ViewSet,
+	mounted: &MountedViewSet,
 ) -> impl Iterator<Item = ViewSetRoute> {
-	viewset_routes(current_prefix, prefix, viewset)
+	viewset_routes(current_prefix, prefix, mounted)
 		.into_iter()
 		.filter(|route| match route.target {
-			ViewSetRouteTarget::Builtin(_) => viewset.supports_contract_action(&route.action),
+			ViewSetRouteTarget::Builtin(_) => {
+				mounted.viewset.supports_contract_action(&route.action)
+			}
 			ViewSetRouteTarget::Custom(_) => true,
 		})
 }

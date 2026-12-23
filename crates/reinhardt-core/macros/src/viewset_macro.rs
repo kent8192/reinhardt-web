@@ -427,10 +427,8 @@ fn parse_impl_basename_arg(args: TokenStream) -> syn::Result<String> {
 ///
 /// Phase 5.1 (Issue #4507): also emits `inventory::submit!` blocks that
 /// register each action's runtime metadata under the marker type's
-/// `std::any::type_name`. `viewset_with_actions::<V, M>(...)` then bridges
-/// these marker-keyed entries into the concrete `type_name::<V>()` slot so
-/// `ViewSet::get_extra_actions` (and the dispatcher's route registration
-/// in `DefaultRouter::register_viewset`) finds them. This eliminates the
+/// `std::any::type_name`. `viewset_with_actions::<V, M>(...)` then attaches
+/// these marker-keyed entries to the ViewSet it mounts. This eliminates the
 /// previous requirement for users to manually call `register_action(...)`
 /// at startup to make `#[action]`-decorated methods discoverable.
 ///
@@ -468,8 +466,8 @@ fn viewset_impl_impl(args: TokenStream, mut item_impl: syn::ItemImpl) -> syn::Re
 /// The handler adapts the method's signature; see [`emit_action_handler`].
 ///
 /// Registration is keyed on the marker type (e.g. `SnippetViewSet`). The
-/// `viewset_with_actions::<V, M>` runtime helper bridges these
-/// marker-keyed entries into the concrete `type_name::<V>()` slot.
+/// `viewset_with_actions::<V, M>` runtime helper attaches these marker-keyed
+/// entries to the ViewSet it mounts.
 ///
 /// Refs Issue #4507.
 fn emit_runtime_action_registrations(

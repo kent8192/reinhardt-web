@@ -8,7 +8,9 @@ use reinhardt_http::{Error, Handler, Request, Response, Result, ViewResult};
 use reinhardt_macros::{action, injectable, model, viewset};
 use reinhardt_rest::serializers::JsonSerializer;
 use reinhardt_urls::routers::{DefaultRouter, ServerRouter};
-use reinhardt_views::viewsets::{ModelViewSet, bridge_marker_actions_to_viewset};
+use reinhardt_views::viewsets::{
+	ModelViewSet, ReadOnlyModelViewSet, bridge_marker_actions_to_viewset,
+};
 use rstest::rstest;
 use serde::{Deserialize, Serialize};
 use std::marker::PhantomData;
@@ -198,4 +200,43 @@ async fn model_viewset_permissions_guard_custom_actions(
 
 	// Assert
 	assert_eq!(status, StatusCode::FORBIDDEN);
+}
+
+#[rstest]
+#[case::marker_first(true)]
+#[case::marker_last(false)]
+#[tokio::test]
+async fn marker_actions_stay_on_the_mount_that_declares_them(#[case] marker_first: bool) {
+	// Arrange: two mounts of one ViewSet type that no other test bridges.
+	let viewset = || {
+		ReadOnlyModelViewSet::<Note, JsonSerializer<Note>>::new("notes").with_queryset(Vec::new())
+	};
+	let with_actions = |router: ServerRouter| {
+		router.viewset_with_actions("/admin", viewset(), PhantomData::<NoteActions>)
+	};
+	let without_actions = |router: ServerRouter| router.viewset("/public", viewset());
+	let router = if marker_first {
+		without_actions(with_actions(ServerRouter::new()))
+	} else {
+		with_actions(without_actions(ServerRouter::new()))
+	};
+
+	// Act
+	let admin = send(&router, Method::POST, "/admin/7/publish/").await;
+	let (public_status, _) = send(&router, Method::POST, "/public/7/publish/").await;
+
+	// Assert
+	assert_eq!(admin, (StatusCode::OK, "POST 7".to_string()));
+	assert_eq!(public_status, StatusCode::NOT_FOUND);
+	let public_actions = router
+		.get_mounted_route_contracts()
+		.unwrap()
+		.into_iter()
+		.filter(|contract| contract.path.starts_with("/public/"))
+		.map(|contract| contract.metadata.handler)
+		.collect::<Vec<_>>();
+	assert_eq!(
+		public_actions,
+		vec!["viewset:notes::list", "viewset:notes::retrieve"]
+	);
 }

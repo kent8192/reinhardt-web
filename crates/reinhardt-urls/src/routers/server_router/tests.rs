@@ -3812,3 +3812,35 @@ fn viewset_custom_action_reverses_to_its_served_path() {
 	assert_eq!(warnings, Vec::<String>::new());
 	assert_eq!(url.as_deref(), Some("/articles/7/comments/3/"));
 }
+
+#[cfg(feature = "viewsets")]
+#[rstest]
+fn route_listing_includes_viewset_patch_and_custom_actions() {
+	// Arrange
+	let actions = vec![
+		echo_action("publish")
+			.with_detail(true)
+			.with_methods(vec![Method::POST]),
+	];
+	let router = ServerRouter::new().viewset("/articles", ActionViewSet::new(actions));
+
+	// Act
+	let routes: Vec<_> = router
+		.get_all_routes()
+		.into_iter()
+		.map(|(path, _, _, methods)| (path, methods))
+		.collect();
+
+	// Assert
+	assert_eq!(
+		routes,
+		vec![
+			("/articles/".to_string(), vec![Method::GET, Method::POST]),
+			(
+				"/articles/<id>/".to_string(),
+				vec![Method::GET, Method::PUT, Method::PATCH, Method::DELETE]
+			),
+			("/articles/{id}/publish/".to_string(), vec![Method::POST]),
+		]
+	);
+}

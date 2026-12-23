@@ -10,7 +10,7 @@ use super::types::{
 	DocumentedTopology, MiddlewareInfo, MountedRouteContract, RouteInfo, join_path,
 };
 #[cfg(feature = "viewsets")]
-use super::viewset_routes::{ViewSetRouteTarget, documented_viewset_routes};
+use super::viewset_routes::{MountedViewSet, ViewSetRouteTarget, documented_viewset_routes};
 use crate::routers::RouteTopologyError;
 #[cfg(feature = "viewsets")]
 use crate::routers::path_utils::{viewset_action_name, viewset_action_path};
@@ -35,12 +35,7 @@ fn mounted_contract_name(name: &Option<String>, namespace: Option<&str>) -> Opti
 /// ViewSets are stored in a `HashMap`, whose iteration order changes between
 /// runs; documented operations and contracts must not.
 #[cfg(feature = "viewsets")]
-fn viewsets_by_prefix(
-	router: &ServerRouter,
-) -> Vec<(
-	&String,
-	&std::sync::Arc<dyn reinhardt_views::viewsets::ViewSet>,
-)> {
+fn viewsets_by_prefix(router: &ServerRouter) -> Vec<(&String, &MountedViewSet)> {
 	let mut viewsets: Vec<_> = router.viewsets.iter().collect();
 	viewsets.sort_by_key(|(prefix, _)| *prefix);
 	viewsets
@@ -215,7 +210,7 @@ impl ServerRouter {
 
 		// Collect ViewSet routes
 		#[cfg(feature = "viewsets")]
-		for prefix in self.viewsets.keys() {
+		for (prefix, mounted) in &self.viewsets {
 			// Same composition rule as `collect_routes_recursive` below: normalize
 			// the viewset prefix to a single leading `/` and join via
 			// `join_prefix_path` so a trailing `/` on `self.prefix` and a leading
@@ -226,13 +221,20 @@ impl ServerRouter {
 				crate::routers::path_utils::join_prefix_path(&self.prefix, &prefix_normalized);
 
 			// ViewSets generate standard CRUD routes
-			let viewset_routes = vec![
+			let mut viewset_routes = vec![
 				(format!("{}/", base_path), vec![Method::GET, Method::POST]),
 				(
 					format!("{}/<id>/", base_path),
-					vec![Method::GET, Method::PUT, Method::DELETE],
+					vec![Method::GET, Method::PUT, Method::PATCH, Method::DELETE],
 				),
 			];
+			let lookup_field = mounted.viewset.get_lookup_field();
+			viewset_routes.extend(mounted.custom_actions().into_iter().map(|action| {
+				(
+					viewset_action_path(&base_path, lookup_field, &action),
+					action.methods,
+				)
+			}));
 
 			for (path, methods) in viewset_routes {
 				routes.push((
@@ -368,10 +370,11 @@ impl ServerRouter {
 		}
 
 		#[cfg(feature = "viewsets")]
-		for (prefix, viewset) in viewsets_by_prefix(self) {
+		for (prefix, mounted) in viewsets_by_prefix(self) {
+			let viewset = &mounted.viewset;
 			let basename = viewset.get_basename();
 			let authentication = viewset_authentication(viewset.as_ref());
-			for route in documented_viewset_routes(&current_prefix, prefix, viewset.as_ref()) {
+			for route in documented_viewset_routes(&current_prefix, prefix, mounted) {
 				operations.push(ResolvedEndpoint {
 					handler_identity: format!("viewset:{basename}::{}", route.action),
 					method: route.method.to_string(),
@@ -494,10 +497,11 @@ impl ServerRouter {
 		}
 
 		#[cfg(feature = "viewsets")]
-		for (prefix, viewset) in viewsets_by_prefix(self) {
+		for (prefix, mounted) in viewsets_by_prefix(self) {
+			let viewset = &mounted.viewset;
 			let handler = format!("viewset:{}", viewset.get_basename());
 			let authentication = viewset_authentication(viewset.as_ref());
-			for route in documented_viewset_routes(&current_prefix, prefix, viewset.as_ref()) {
+			for route in documented_viewset_routes(&current_prefix, prefix, mounted) {
 				contracts.push(MountedRouteContract {
 					path: route.path,
 					method: route.method,
@@ -675,7 +679,8 @@ impl ServerRouter {
 
 		// Collect ViewSet routes with standard names (Django convention: basename, not prefix)
 		#[cfg(feature = "viewsets")]
-		for (prefix, viewset) in &self.viewsets {
+		for (prefix, mounted) in &self.viewsets {
+			let viewset = &mounted.viewset;
 			// Normalize the viewset prefix to a single leading `/` (and no
 			// trailing `/`) before composing it under `current_prefix` with
 			// `join_prefix_path`. Function and view routes already go through
@@ -727,7 +732,7 @@ impl ServerRouter {
 			// `urls.server().<app>().<action>(id)` would panic with
 			// `Route '<ns>:<basename>-<action>' not found in router`.
 			// Refs Issue #4507.
-			for action in viewset.get_extra_actions() {
+			for action in mounted.custom_actions() {
 				let action_path = viewset_action_path(&base_path, lookup_field, &action);
 				let action_name = viewset_action_name(basename, &action);
 				let qualified_name = if let Some(ref ns) = full_namespace {

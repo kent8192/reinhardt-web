@@ -247,17 +247,17 @@ impl ServerRouter {
 	fn compile_viewset_routes(&self, compiled: &mut CompiledRoutes) {
 		// ViewSet paths must NOT include self.prefix because resolve() strips
 		// the prefix from incoming request paths before matching against matchit.
-		for (prefix, viewset) in &self.viewsets {
-			for route in viewset_routes("", prefix, viewset.as_ref()) {
+		for (prefix, mounted) in &self.viewsets {
+			for route in viewset_routes("", prefix, mounted) {
 				let (path, path_type_params) =
 					PathPattern::normalize_matchit_pattern_with_path_params(&route.path);
 				let handler: Arc<dyn Handler> = match route.target {
 					ViewSetRouteTarget::Builtin(action) => Arc::new(ViewSetHandler {
-						viewset: viewset.clone(),
+						viewset: mounted.viewset.clone(),
 						action,
 					}),
 					ViewSetRouteTarget::Custom(handler) => Arc::new(ViewSetActionHandler {
-						viewset: viewset.clone(),
+						viewset: mounted.viewset.clone(),
 						handler,
 					}),
 				};
