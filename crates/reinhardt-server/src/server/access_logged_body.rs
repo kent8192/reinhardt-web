@@ -22,17 +22,20 @@ pub(crate) struct AccessLoggedBody {
 	access_log: Option<AccessLog>,
 	bodyless: bool,
 	empty_from_start: bool,
+	expected_bytes: Option<u64>,
 	seen_eof: bool,
 }
 
 impl AccessLoggedBody {
 	pub(super) fn new(inner: ServerResponseBody, access_log: AccessLog, bodyless: bool) -> Self {
 		let empty_from_start = inner.is_end_stream();
+		let expected_bytes = inner.size_hint().exact();
 		Self {
 			inner,
 			access_log: Some(access_log),
 			bodyless,
 			empty_from_start,
+			expected_bytes,
 			seen_eof: false,
 		}
 	}
@@ -75,7 +78,7 @@ impl Body for AccessLoggedBody {
 	}
 
 	fn is_end_stream(&self) -> bool {
-		self.empty_from_start || self.seen_eof
+		self.empty_from_start || self.seen_eof || self.inner.is_end_stream()
 	}
 
 	fn size_hint(&self) -> SizeHint {
@@ -85,10 +88,16 @@ impl Body for AccessLoggedBody {
 
 impl Drop for AccessLoggedBody {
 	fn drop(&mut self) {
-		// A transport may drop a body without polling it to the end when it
-		// knows the body is empty or must not be sent. Non-empty bodies are
-		// complete only once EOF has been observed after flushing chunks.
-		let complete = self.bodyless || self.empty_from_start || self.seen_eof;
+		// A transport may drop a body without polling for a trailing `None`
+		// when the response carries no body on the wire, is already empty, or
+		// has yielded its exact declared Content-Length.
+		let reached_expected = self.expected_bytes.is_some_and(|expected| {
+			self.access_log
+				.as_ref()
+				.is_some_and(|log| log.bytes_sent() >= expected)
+		});
+		let complete =
+			self.bodyless || self.empty_from_start || self.seen_eof || reached_expected;
 		self.finish(!complete);
 	}
 }

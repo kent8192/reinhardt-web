@@ -361,24 +361,111 @@ mod tests {
 		assert!(body.is_end_stream());
 		assert_eq!(body.size_hint().exact(), Some(0));
 
-		// Dropping AccessLoggedBody after the first chunk (before EOF) logs aborted = true.
-		let entered = reinhardt_http::RequestEntry::default().enter_http(
+		// Verify AccessLoggedBody drop semantics for partial vs exact-length completion.
+		use std::sync::Mutex;
+		use tracing::field::{Field, Visit};
+		use tracing_subscriber::layer::{Context as LayerContext, Layer, SubscriberExt};
+
+		#[derive(Clone, Default)]
+		struct AbortedCapture(Arc<Mutex<Vec<(String, String)>>>);
+
+		struct AbortedVisitor {
+			path: String,
+			aborted: String,
+		}
+		impl Visit for AbortedVisitor {
+			fn record_str(&mut self, field: &Field, value: &str) {
+				if field.name() == "url.path" {
+					self.path = value.to_owned();
+				}
+			}
+			fn record_bool(&mut self, field: &Field, value: bool) {
+				if field.name() == "aborted" {
+					self.aborted = value.to_string();
+				}
+			}
+			fn record_debug(&mut self, field: &Field, value: &dyn std::fmt::Debug) {
+				if field.name() == "aborted" {
+					self.aborted = format!("{value:?}");
+				}
+			}
+		}
+		impl<S: tracing::Subscriber> Layer<S> for AbortedCapture {
+			fn on_event(&self, event: &tracing::Event<'_>, _ctx: LayerContext<'_, S>) {
+				if event.metadata().target() == reinhardt_http::ACCESS_LOG_TARGET {
+					let mut visitor = AbortedVisitor {
+						path: String::new(),
+						aborted: String::new(),
+					};
+					event.record(&mut visitor);
+					self.0.lock().unwrap().push((visitor.path, visitor.aborted));
+				}
+			}
+		}
+
+		let capture = AbortedCapture::default();
+		let _guard =
+			tracing::subscriber::set_default(tracing_subscriber::registry().with(capture.clone()));
+
+		// 1. Dropping AccessLoggedBody after the first chunk of a multi-chunk body logs aborted = true.
+		let entered_partial = reinhardt_http::RequestEntry::default().enter_http(
 			&hyper::Method::GET,
-			"/large",
+			"/partial",
 			&mut hyper::HeaderMap::new(),
 			None,
 		);
-		let mut access_log = entered.access_log(hyper::Version::HTTP_11);
-		access_log.set_status(hyper::StatusCode::OK);
-		let inner = into_hyper_response(Response::ok().with_body(payload)).into_body();
-		let mut logged = super::super::access_logged_body::AccessLoggedBody::new(
-			inner,
-			access_log,
+		let mut partial_log = entered_partial.access_log(hyper::Version::HTTP_11);
+		partial_log.set_status(hyper::StatusCode::OK);
+		let partial_inner = into_hyper_response(Response::ok().with_body(payload)).into_body();
+		let mut partial_logged = super::super::access_logged_body::AccessLoggedBody::new(
+			partial_inner,
+			partial_log,
 			false,
 		);
-		let chunk = logged.frame().await.unwrap().unwrap().into_data().unwrap();
+		let chunk = partial_logged
+			.frame()
+			.await
+			.unwrap()
+			.unwrap()
+			.into_data()
+			.unwrap();
 		assert_eq!(chunk.len(), CHUNK_SIZE);
-		assert!(!logged.is_end_stream());
-		drop(logged);
+		assert!(!partial_logged.is_end_stream());
+		drop(partial_logged);
+
+		// 2. Dropping AccessLoggedBody after reading all bytes of a fixed-length body without
+		//    a trailing None poll (matching HTTP/1.1 Content-Length framing) logs aborted = false.
+		let entered_exact = reinhardt_http::RequestEntry::default().enter_http(
+			&hyper::Method::GET,
+			"/exact",
+			&mut hyper::HeaderMap::new(),
+			None,
+		);
+		let mut exact_log = entered_exact.access_log(hyper::Version::HTTP_11);
+		exact_log.set_status(hyper::StatusCode::OK);
+		let exact_inner = into_hyper_response(Response::ok().with_body("hello")).into_body();
+		let mut exact_logged = super::super::access_logged_body::AccessLoggedBody::new(
+			exact_inner,
+			exact_log,
+			false,
+		);
+		let only = exact_logged
+			.frame()
+			.await
+			.unwrap()
+			.unwrap()
+			.into_data()
+			.unwrap();
+		assert_eq!(only.as_ref(), b"hello");
+		assert!(exact_logged.is_end_stream());
+		drop(exact_logged);
+
+		assert_eq!(
+			*capture.0.lock().unwrap(),
+			vec![
+				("/partial".to_owned(), "true".to_owned()),
+				("/exact".to_owned(), "false".to_owned()),
+			]
+		);
 	}
 }
