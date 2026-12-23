@@ -1,0 +1,5 @@
+error: deprecated must be a boolean (true or false)
+ --> tests/ui/routes/fail/param_wrong_value_kind.rs:6:39
+  |
+6 | async fn handler(#[param(deprecated = "yes")] Path(id): Path<u64>) -> String {
+  |                                       ^^^^^

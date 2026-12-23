@@ -1,0 +1,5 @@
+error: duplicate #[param] key `description`
+ --> tests/ui/routes/fail/param_duplicate_key.rs:7:30
+  |
+7 |     #[param(description = "Id", description = "Thread id")] Path(id): Path<u64>,
+  |                                 ^^^^^^^^^^^

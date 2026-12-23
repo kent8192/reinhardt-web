@@ -47,6 +47,11 @@ use crate::openapi::Schema;
 ///     }
 /// }
 /// ```
+#[diagnostic::on_unimplemented(
+	message = "`{Self}` has no OpenAPI schema",
+	label = "`{Self}` does not implement `ToSchema`",
+	note = "derive `Schema` on the type, or implement `ToSchema` for it"
+)]
 pub trait ToSchema {
 	/// Generate an OpenAPI schema for this type
 	fn schema() -> Schema;

@@ -82,8 +82,18 @@ pub trait ViewSet: Send + Sync {
 	fn supports_contract_action(&self, action: &str) -> bool {
 		matches!(
 			action,
-			"list" | "create" | "retrieve" | "update" | "destroy"
+			"list" | "create" | "retrieve" | "update" | "partial_update" | "destroy"
 		)
+	}
+
+	/// Check the ViewSet's own permissions before a custom action runs.
+	///
+	/// Custom actions are served by their own handlers instead of
+	/// [`Self::dispatch`], so routers call this first; an error becomes the
+	/// response. The default allows every request. ViewSets that check
+	/// permissions inside `dispatch` should override it with the same check.
+	async fn check_action_permissions(&self, _request: &Request) -> Result<()> {
+		Ok(())
 	}
 
 	/// Get URL map for extra actions
@@ -211,6 +221,10 @@ impl<T: 'static> GenericViewSet<T> {
 impl<T: Send + Sync> ViewSet for GenericViewSet<T> {
 	fn get_basename(&self) -> &str {
 		&self.basename
+	}
+
+	fn supports_contract_action(&self, _action: &str) -> bool {
+		false
 	}
 
 	async fn dispatch(&self, _request: Request, action: Action) -> Result<Response> {
@@ -533,7 +547,8 @@ where
 		self
 	}
 
-	/// Add a permission class enforced before each request.
+	/// Add a permission class enforced before each request, custom actions
+	/// included.
 	pub fn add_permission(mut self, permission: Arc<dyn Permission>) -> Self {
 		self.handler = std::mem::take(&mut self.handler).add_permission(permission);
 		self
@@ -564,6 +579,13 @@ where
 
 	fn get_lookup_field(&self) -> &str {
 		&self.lookup_field
+	}
+
+	async fn check_action_permissions(&self, request: &Request) -> Result<()> {
+		self.handler
+			.check_permissions(request)
+			.await
+			.map_err(Into::into)
 	}
 
 	async fn dispatch(&self, request: Request, action: Action) -> Result<Response> {
@@ -771,7 +793,8 @@ where
 		self
 	}
 
-	/// Add a permission class enforced before each request.
+	/// Add a permission class enforced before each request, custom actions
+	/// included.
 	pub fn add_permission(mut self, permission: Arc<dyn Permission>) -> Self {
 		self.handler = std::mem::take(&mut self.handler).add_permission(permission);
 		self
@@ -806,6 +829,13 @@ where
 
 	fn supports_contract_action(&self, action: &str) -> bool {
 		matches!(action, "list" | "retrieve")
+	}
+
+	async fn check_action_permissions(&self, request: &Request) -> Result<()> {
+		self.handler
+			.check_permissions(request)
+			.await
+			.map_err(Into::into)
 	}
 
 	async fn dispatch(&self, request: Request, action: Action) -> Result<Response> {

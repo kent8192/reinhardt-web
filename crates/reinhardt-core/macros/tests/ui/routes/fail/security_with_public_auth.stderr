@@ -1,0 +1,5 @@
+error: security cannot be declared with auth = "public"; a public operation requires no scheme
+ --> tests/ui/routes/fail/security_with_public_auth.rs:5:44
+  |
+5 | #[get("/test", auth = "public", security = ["bearer_auth"])]
+  |                                            ^^^^^^^^^^^^^^^

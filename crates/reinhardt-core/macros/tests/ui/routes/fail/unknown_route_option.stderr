@@ -1,4 +1,4 @@
-error: unknown route option `summery`, expected one of `name`, `use_inject`, `pre_validate`, `auth`, `guard`, `summary`, `description`, `tags`, `deprecated`, `operation_id`, `include_in_schema`, `external_docs`, `extensions`
+error: unknown route option `summery`, expected one of `name`, `use_inject`, `pre_validate`, `auth`, `guard`, `summary`, `description`, `tags`, `deprecated`, `operation_id`, `include_in_schema`, `external_docs`, `extensions`, `status_code`, `response`, `response_description`, `responses`, `security`
  --> tests/ui/routes/fail/unknown_route_option.rs:5:16
   |
 5 | #[get("/test", summery = "List")]

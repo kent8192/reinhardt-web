@@ -1,6 +1,8 @@
 //! HTTP method route macros
 
 mod options;
+mod params;
+mod response_options;
 
 use crate::crate_paths::{
 	get_async_trait_crate, get_reinhardt_core_crate, get_reinhardt_di_crate,
@@ -52,8 +54,20 @@ struct RouteOptions {
 	external_docs: Option<options::ExternalDocsOption>,
 	/// Declared `x-*` extensions.
 	extensions: Vec<options::ExtensionOption>,
+	/// Declared success status code.
+	status_code: Option<u16>,
+	/// Declared success response body type.
+	response: Option<Type>,
+	/// Declared success response description.
+	response_description: Option<String>,
+	/// Declared additional responses.
+	responses: Vec<response_options::ResponseEntry>,
+	/// Declared security scheme names and the span of the value.
+	security: Option<(Vec<String>, Span)>,
 	/// Documentation keys that were declared, in declaration order.
 	documentation_keys: Vec<String>,
+	/// `#[param(...)]` attribute of each handler argument, by position.
+	parameter_attrs: Vec<Option<params::ParamAttr>>,
 }
 
 /// Information about parameter extractors
@@ -403,6 +417,17 @@ fn endpoint_docs_method(
 		});
 		builder.extend(quote! { .with_extensions(__reinhardt_route_extensions) });
 	}
+	params::extend_with_parameters(
+		&mut builder,
+		&mut items,
+		&input.sig.inputs,
+		&options.parameter_attrs,
+		&endpoint,
+	);
+	extend_with_responses(&mut builder, &mut items, options, &endpoint);
+	if let Some((security, _)) = &options.security {
+		builder.extend(quote! { .with_security(&[#(#security),*]) });
+	}
 
 	quote! {
 		fn docs() -> &'static #endpoint::EndpointDocs {
@@ -411,6 +436,97 @@ fn endpoint_docs_method(
 			&DOCS
 		}
 	}
+}
+
+/// Add the response route options to the `EndpointDocs` builder.
+///
+/// Declared body types expand through `__reinhardt_endpoint_schema!(@required ..)`,
+/// which requires `ToSchema` when the OpenAPI feature is available, so a
+/// type without a schema is a compile error. Response arrays and examples are
+/// emitted as items next to the `DOCS` static.
+fn extend_with_responses(
+	builder: &mut TokenStream,
+	items: &mut TokenStream,
+	options: &RouteOptions,
+	endpoint: &TokenStream,
+) {
+	let schema_root = crate::crate_paths::get_endpoint_schema_macro_root();
+	if let Some(status_code) = options.status_code {
+		builder.extend(quote! { .with_status_code(#status_code) });
+	}
+	if let Some(response) = &options.response {
+		builder.extend(quote! {
+			.with_response(#schema_root::__reinhardt_endpoint_schema!(@required #response))
+		});
+	}
+	if let Some(description) = &options.response_description {
+		builder.extend(quote! { .with_response_description(#description) });
+	}
+	if options.responses.is_empty() {
+		return;
+	}
+
+	let serde_json = quote! { #endpoint::__private::serde_json };
+	let mut responses = Vec::with_capacity(options.responses.len());
+	for (index, entry) in options.responses.iter().enumerate() {
+		let status = &entry.status;
+		let mut response = quote! { #endpoint::ResponseDocs::new(#status) };
+		if let Some((description, _)) = &entry.description {
+			response.extend(quote! { .with_description(#description) });
+		}
+		if let Some((body, _)) = &entry.body {
+			response.extend(quote! {
+				.with_body(#schema_root::__reinhardt_endpoint_schema!(@required #body))
+			});
+		}
+		if let Some(content_type) = &entry.content_type {
+			response.extend(quote! { .with_content_type(#content_type) });
+		}
+		if !entry.headers.is_empty() {
+			let headers_ident = quote::format_ident!("__REINHARDT_RESPONSE_HEADERS_{}", index);
+			let count = entry.headers.len();
+			let headers = entry.headers.iter().map(|(name, description)| {
+				let description = description
+					.as_ref()
+					.map(|description| quote! { .with_description(#description) });
+				quote! { #endpoint::HeaderDocs::new(#name) #description }
+			});
+			items.extend(quote! {
+				static #headers_ident: [#endpoint::HeaderDocs; #count] = [#(#headers),*];
+			});
+			response.extend(quote! { .with_headers(&#headers_ident) });
+		}
+		if entry.has_examples() {
+			let examples_ident = quote::format_ident!("__reinhardt_response_examples_{}", index);
+			let values: Vec<TokenStream> = match &entry.example {
+				Some(value) => {
+					vec![quote! { (::core::option::Option::None, #serde_json::json!(#value)) }]
+				}
+				None => entry
+					.examples
+					.iter()
+					.map(|(name, value)| {
+						quote! { (::core::option::Option::Some(#name), #serde_json::json!(#value)) }
+					})
+					.collect(),
+			};
+			items.extend(quote! {
+				fn #examples_ident() -> ::std::vec::Vec<(
+					::core::option::Option<&'static str>,
+					#serde_json::Value,
+				)> {
+					::std::vec![#(#values),*]
+				}
+			});
+			response.extend(quote! { .with_examples(#examples_ident) });
+		}
+		responses.push(response);
+	}
+	let count = responses.len();
+	items.extend(quote! {
+		static __REINHARDT_RESPONSES: [#endpoint::ResponseDocs; #count] = [#(#responses),*];
+	});
+	builder.extend(quote! { .with_responses(&__REINHARDT_RESPONSES) });
 }
 
 /// Derive an operation description from a handler's doc comment.
@@ -1198,13 +1314,14 @@ fn emit_non_kebab_name_warning(fn_name: &syn::Ident, name: &str) -> TokenStream 
 	}
 }
 
-fn route_impl(method: &str, args: TokenStream, input: ItemFn) -> Result<TokenStream> {
+fn route_impl(method: &str, args: TokenStream, mut input: ItemFn) -> Result<TokenStream> {
 	let reinhardt_crate = crate::crate_paths::get_reinhardt_crate();
 	let core_crate = get_reinhardt_core_crate();
 	let http_crate = get_reinhardt_http_crate();
 	let async_trait_crate = get_async_trait_crate();
 
 	let options::RouteArgs { path, mut options } = syn::parse2(args)?;
+	options.parameter_attrs = params::take_param_attrs(&mut input)?;
 	if let Some((path_str, span)) = &path {
 		validate_route_path(path_str, *span)?;
 	}
@@ -2216,5 +2333,188 @@ mod route_option_tests {
 			"{generated}"
 		);
 		assert!(!generated.contains("with_summary"), "{generated}");
+	}
+
+	#[rstest]
+	fn response_options_are_parsed() {
+		// Arrange
+		let args = quote! {
+			"/messages/",
+			status_code = 201,
+			response = Vec<Message>,
+			response_description = "Stored message",
+			responses(
+				(status = 404, description = "Thread not found"),
+				(status = "4XX", description = "Client error", body = Problem,
+				 content_type = "application/problem+json", example = { "title": "Bad" }),
+				(status = "default", description = "Unexpected", examples(("empty", {}), ("full", [1, 2]))),
+				(status = 201, headers(("Location", description = "URL of the message"), ("ETag"))),
+			)
+		};
+
+		// Act
+		let options = parse_options(args).expect("response options parse");
+
+		// Assert
+		assert_eq!(options.status_code, Some(201));
+		let response = options.response.as_ref().expect("response type");
+		assert_eq!(quote!(#response).to_string(), "Vec < Message >");
+		assert_eq!(
+			options.response_description.as_deref(),
+			Some("Stored message")
+		);
+		let statuses = options
+			.responses
+			.iter()
+			.map(|entry| entry.status.as_str())
+			.collect::<Vec<_>>();
+		assert_eq!(statuses, vec!["404", "4XX", "default", "201"]);
+		assert_eq!(
+			options.responses[1].content_type.as_deref(),
+			Some("application/problem+json")
+		);
+		assert_eq!(
+			options.responses[1]
+				.example
+				.as_ref()
+				.map(ToString::to_string),
+			Some("{ \"title\" : \"Bad\" }".to_string())
+		);
+		let examples = options.responses[2]
+			.examples
+			.iter()
+			.map(|(name, value)| (name.as_str(), value.to_string()))
+			.collect::<Vec<_>>();
+		assert_eq!(
+			examples,
+			vec![
+				("empty", "{ }".to_string()),
+				("full", "[1 , 2]".to_string())
+			]
+		);
+		assert_eq!(
+			options.responses[3].headers,
+			vec![
+				(
+					"Location".to_string(),
+					Some("URL of the message".to_string())
+				),
+				("ETag".to_string(), None),
+			]
+		);
+	}
+
+	#[rstest]
+	#[case::status_code_range(quote! { "/t", status_code = 600 }, "status_code must be an integer from 100 to 599")]
+	#[case::status_code_kind(quote! { "/t", status_code = "201" }, "status_code must be an integer")]
+	#[case::invalid_status(quote! { "/t", responses((status = "4xx", description = "x")) }, "status must be an integer from 100 to 599")]
+	#[case::invalid_status_code(quote! { "/t", responses((status = 700, description = "x")) }, "status must be an integer from 100 to 599")]
+	#[case::missing_status(quote! { "/t", responses((description = "x")) }, "requires `status = ...`")]
+	#[case::duplicate_status(quote! { "/t", responses((status = 404, description = "a"), (status = 404, description = "b")) }, "duplicate response status \"404\"")]
+	#[case::missing_description(quote! { "/t", responses((status = 404)) }, "requires `description = \"...\"`")]
+	#[case::merged_description(quote! { "/t", responses((status = 200, description = "OK")) }, "declare its description with `response_description`")]
+	#[case::merged_body(quote! { "/t", status_code = 201, responses((status = 201, body = Item)) }, "declare its body with `response`")]
+	#[case::unknown_entry_key(quote! { "/t", responses((status = 404, descripton = "x")) }, "unknown responses entry key `descripton`")]
+	#[case::duplicate_entry_key(quote! { "/t", responses((status = 404, description = "a", description = "b")) }, "duplicate responses entry key `description`")]
+	#[case::example_and_examples(quote! { "/t", responses((status = 404, description = "a", example = 1, examples(("b", 2)))) }, "either `example` or `examples`")]
+	#[case::duplicate_header(quote! { "/t", responses((status = 404, description = "a", headers(("X-A"), ("x-a")))) }, "duplicate header \"x-a\"")]
+	#[case::empty_headers(quote! { "/t", responses((status = 404, description = "a", headers())) }, "headers must declare at least one header")]
+	#[case::entry_not_parenthesized(quote! { "/t", responses(status = 404) }, "each responses entry is a parenthesized list")]
+	#[case::empty_responses(quote! { "/t", responses() }, "responses must declare at least one entry")]
+	#[case::response_without_type(quote! { "/t", response }, "route option `response` requires a type")]
+	fn malformed_response_options_are_rejected(#[case] args: TokenStream, #[case] expected: &str) {
+		// Act
+		let error = parse_options(args)
+			.err()
+			.expect("response options are rejected");
+
+		// Assert
+		assert!(
+			error.to_string().contains(expected),
+			"`{error}` does not contain `{expected}`"
+		);
+	}
+
+	#[rstest]
+	fn header_entry_allows_trailing_comma_without_description() {
+		// Act
+		let options = parse_options(quote! {
+			"/t",
+			responses((status = 200, headers(("ETag",))))
+		})
+		.expect("trailing comma on header entry parses");
+
+		// Assert
+		assert_eq!(options.responses[0].headers, vec![("ETag".to_string(), None)]);
+	}
+
+	#[rstest]
+	fn response_options_emit_required_schemas_and_static_arrays() {
+		// Arrange
+		let input: ItemFn = syn::parse_quote! {
+			async fn message_create() -> String { String::new() }
+		};
+
+		// Act
+		let generated = route_impl(
+			"POST",
+			quote! {
+				"/messages/",
+				status_code = 201,
+				response = Message,
+				responses((status = 429, description = "Slow down", headers(("Retry-After"))))
+			},
+			input,
+		)
+		.expect("route expands")
+		.to_string();
+
+		// Assert
+		assert!(
+			generated.contains(". with_status_code (201u16)"),
+			"{generated}"
+		);
+		assert!(
+			generated.contains("__reinhardt_endpoint_schema ! (@ required Message)"),
+			"{generated}"
+		);
+		assert!(
+			generated.contains("static __REINHARDT_RESPONSE_HEADERS_0"),
+			"{generated}"
+		);
+		assert!(
+			generated.contains(". with_responses (& __REINHARDT_RESPONSES)"),
+			"{generated}"
+		);
+	}
+
+	#[rstest]
+	#[case::protected(quote! { "/t", auth = "protected", security = ["bearer_auth", "api_key"] })]
+	#[case::optional(quote! { "/t", auth = "optional", security = ["bearer_auth"] })]
+	fn security_is_accepted_with_required_or_optional_auth(#[case] args: TokenStream) {
+		// Act
+		let options = parse_options(args).expect("security option parses");
+
+		// Assert
+		assert!(options.security.is_some_and(|(names, _)| !names.is_empty()));
+	}
+
+	#[rstest]
+	#[case::public(quote! { "/t", auth = "public", security = ["a"] }, "security cannot be declared with auth = \"public\"")]
+	#[case::none(quote! { "/t", auth = "none", security = ["a"] }, "security requires auth = \"protected\" or auth = \"optional\"")]
+	#[case::absent(quote! { "/t", security = ["a"] }, "security requires auth = \"protected\" or auth = \"optional\"")]
+	#[case::empty(quote! { "/t", auth = "protected", security = [] }, "security must name at least one scheme")]
+	#[case::duplicate(quote! { "/t", auth = "protected", security = ["a", "a"] }, "duplicate entry \"a\" in security")]
+	fn security_rules_follow_auth(#[case] args: TokenStream, #[case] expected: &str) {
+		// Act
+		let error = parse_options(args)
+			.err()
+			.expect("security option is rejected");
+
+		// Assert
+		assert!(
+			error.to_string().contains(expected),
+			"`{error}` does not contain `{expected}`"
+		);
 	}
 }

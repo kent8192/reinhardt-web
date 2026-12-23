@@ -183,6 +183,10 @@ pub fn api_view(args: TokenStream, input: TokenStream) -> TokenStream {
 }
 
 /// Decorator for ViewSet custom actions
+///
+/// `methods` and `detail` are required; `url_path` and `url_name` default to
+/// the function's name. Inside a `#[viewset(basename = "...")]` impl block, the
+/// action is also registered and served; see [`macro@viewset`].
 #[proc_macro_attribute]
 pub fn action(args: TokenStream, input: TokenStream) -> TokenStream {
 	let input = parse_macro_input!(input as ItemFn);
@@ -239,6 +243,109 @@ pub fn action(args: TokenStream, input: TokenStream) -> TokenStream {
 ///   literal or a `Serialize` expression, and is evaluated when the document
 ///   is generated. Keys must start with `x-`; `x-guard` is reserved for
 ///   `guard`.
+///
+/// ## Responses
+///
+/// | Route option | OpenAPI | FastAPI | When absent |
+/// |---|---|---|---|
+/// | `status_code = 201` | Success response key | `status_code` | `200` |
+/// | `response = Type` | Success response schema | `response_model` | No schema |
+/// | `response_description = "…"` | Success response `description` | `response_description` | `"Successful response"` |
+/// | `responses((status = 404, description = "…"), …)` | Additional responses | `responses` | none |
+///
+/// Unlike FastAPI's `status_code` and `response_model`, these values are
+/// **documentation only**: they never change the status or body the handler
+/// returns.
+///
+/// Each `responses` entry takes:
+///
+/// - `status` (required): an integer from 100 to 599, a range from `"1XX"`
+///   to `"5XX"`, or `"default"`. Statuses must be unique.
+/// - `description`: required, except on the entry that merges into the
+///   success response (below).
+/// - `body = Type`: the body schema.
+/// - `content_type`: defaults to `application/json`.
+/// - `headers(("Retry-After", description = "…"), …)`: headers of this
+///   response only.
+/// - `example = <value>` or `examples(("name", <value>), …)`: any
+///   `serde_json::json!` input, evaluated when the document is generated.
+///
+/// An entry whose `status` equals `status_code` merges into the success
+/// response and adds its headers, examples, and content type; declare its
+/// description and body with `response_description` and `response` instead.
+///
+/// `response = Type` and `body = Type` require
+/// `Type: reinhardt::rest::openapi::ToSchema`; a type without a schema is a
+/// compile error.
+///
+/// ## Security
+///
+/// `auth` decides whether authentication is required; `security = ["…"]`
+/// only narrows which security schemes, declared with
+/// `OpenApiDocument::security_scheme` on the root router, apply. Any one of
+/// the listed schemes satisfies the operation.
+///
+/// | `auth` | Without `security` | `security = ["a", "b"]` |
+/// |---|---|---|
+/// | `"protected"` | One requirement per declared scheme | One requirement for `a`, one for `b` |
+/// | `"optional"` | As protected, plus `{}` | As protected, plus `{}` |
+/// | `"public"` | `security: [{}]` | Compile error |
+/// | `"none"` / absent | No `security` field | Compile error |
+///
+/// `security = []` is a compile error; use `auth = "public"` to document an
+/// operation without authentication. A name that is not declared fails
+/// document generation. Without declared schemes, protected and optional
+/// operations have no `security` field.
+///
+/// ## Parameters
+///
+/// The operation's parameters come from the handler's extractors:
+///
+/// | Extractor | Documented parameters |
+/// |---|---|
+/// | none | One path parameter per placeholder of the mounted path, `{id}` or `{<int:id>}`, typed by its converter |
+/// | `Path<T>` | The last placeholder, with `T`'s schema |
+/// | `Path<(A, B)>` | The placeholders in order, with the element schemas |
+/// | `PathStruct<T>` | The placeholders named after `T`'s fields, with the field schemas |
+/// | `Query<T>` | One query parameter per field of `T`; `Option` fields are not required |
+/// | `HeaderStruct<T>` / `CookieStruct<T>` | One header or cookie per field of `T`, named by its serde name |
+/// | `HeaderNamed<N, T>` / `CookieNamed<N, T>` | One header or cookie named `N::NAME`; `Option<T>` is not required |
+/// | `Header<T>` / `Cookie<T>` | none: the wire name is not part of the signature |
+///
+/// Schemas come from `ToSchema`, which `#[derive(Schema)]` implements. Field
+/// doc comments and `#[derive(Schema)]` constraints carry over. A type
+/// without a schema documents no parameters, or a string for a path
+/// placeholder, and is listed in the generation warning, or fails
+/// generation when the document requires schemas.
+///
+/// `#[param(...)]` on a `Path<T>`, `HeaderNamed<N, T>`, or `CookieNamed<N, T>`
+/// argument documents that single parameter:
+///
+/// | Key | OpenAPI | FastAPI |
+/// |---|---|---|
+/// | `description = "…"` | `description` | `description` |
+/// | `example = <value>` | `example` | `example` |
+/// | `examples(("name", <value>), …)` | `examples` | `openapi_examples` |
+/// | `deprecated` or `deprecated = true` | `deprecated` | `deprecated` |
+/// | `include_in_schema = false` | Leaves the parameter out | `include_in_schema` |
+///
+/// Values accept any `serde_json::json!` input. There is no `name` or
+/// `alias` key: the wire name always comes from the extractor type. A path
+/// parameter cannot be left out, because the path template names it.
+/// `#[param]` on an extractor that reads several parameters, such as
+/// `Query<T>`, is a compile error; document each field with
+/// `#[derive(Schema)]` field attributes instead.
+///
+/// ```rust,ignore
+/// #[get("/threads/{id}/")]
+/// async fn thread_detail(
+///     #[param(description = "Thread id", example = 42)] Path(id): Path<u64>,
+///     #[param(description = "Correlation id")] request_id: HeaderNamed<XRequestId, String>,
+///     Query(page): Query<Page>,
+/// ) -> ViewResult<Response> {
+///     Ok(Response::ok())
+/// }
+/// ```
 ///
 /// Unknown options, duplicate options, option names that are not plain
 /// identifiers, and values of the wrong kind are compile errors.
@@ -621,6 +728,30 @@ pub fn routes(args: TokenStream, input: TokenStream) -> TokenStream {
 ///     ModelViewSet::new("snippet")
 /// }
 /// // Generates: __url_resolver_snippet_list, __url_resolver_snippet_detail
+/// ```
+///
+/// # Custom actions
+///
+/// On an impl block, `basename` is required and each `#[action]` function is
+/// registered for `ServerRouter::viewset_with_actions`. The block's type only
+/// names the actions and is never instantiated, so the functions cannot take
+/// `self`. Their parameters are filled from the request:
+///
+/// - `Request` or `&Request` receives the request.
+/// - A parameter named like a `url_path` placeholder receives that value.
+/// - With `detail = true`, the one other parameter receives the lookup value.
+/// - `#[inject]` parameters are resolved when `use_inject = true`.
+///
+/// A path value that does not parse is answered with `400`.
+///
+/// ```rust,ignore
+/// #[viewset(basename = "snippet")]
+/// impl SnippetActions {
+///     #[action(methods = "POST", detail = true)]
+///     async fn highlight(id: i64, request: Request) -> ViewResult<Response> {
+///         Ok(Response::ok())
+///     }
+/// }
 /// ```
 ///
 #[doc = include_str!("upstream_workaround_note.md")]

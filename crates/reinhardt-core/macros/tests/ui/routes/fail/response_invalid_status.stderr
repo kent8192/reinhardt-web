@@ -1,0 +1,5 @@
+error: status must be an integer from 100 to 599, a range from "1XX" to "5XX", or "default"
+ --> tests/ui/routes/fail/response_invalid_status.rs:5:36
+  |
+5 | #[get("/test", responses((status = "4xx", description = "Client error")))]
+  |                                    ^^^^^
