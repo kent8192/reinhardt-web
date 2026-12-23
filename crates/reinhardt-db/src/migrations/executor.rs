@@ -676,6 +676,40 @@ impl DatabaseMigrationExecutor {
 		// instead of reapplying every migration it supersedes.
 		let sorted_keys = graph.resolve_execution_order_with_replaces()?;
 
+		// Pre-validate every pending migration before running any DDL or mutating
+		// recorder rows so a later unexecutable migration leaves earlier ones untouched.
+		let precheck_applied = self.recorder.get_applied_migrations().await?;
+		let precheck_applied_set: HashSet<(&str, &str)> = precheck_applied
+			.iter()
+			.map(|record| (record.app.as_str(), record.name.as_str()))
+			.collect();
+		let precheck_applied_pairs: Vec<(String, String)> = precheck_applied
+			.iter()
+			.map(|record| (record.app.clone(), record.name.clone()))
+			.collect();
+		for key in &sorted_keys {
+			let migration = selected_migrations
+				.iter()
+				.find(|m| m.app_label == key.app_label && m.name == key.name)
+				.copied()
+				.ok_or_else(|| {
+					MigrationError::DependencyError(format!("Migration not found: {}", key.id()))
+				})?;
+			if precheck_applied_set.contains(&(migration.app_label.as_str(), migration.name.as_str()))
+			{
+				continue;
+			}
+			if !migration.replaces.is_empty()
+				&& replacement_history_is_fully_covered(
+					migration,
+					migrations,
+					&precheck_applied_pairs,
+				) {
+				continue;
+			}
+			migration.ensure_executable()?;
+		}
+
 		// Apply migrations in dependency-resolved order
 		for key in sorted_keys {
 			// Find the migration corresponding to this key
@@ -1202,6 +1236,16 @@ impl DatabaseMigrationExecutor {
 	}
 
 	async fn apply_after_schema_table(&mut self, plan: &MigrationPlan) -> Result<ExecutionResult> {
+		for migration in &plan.migrations {
+			if !self
+				.recorder
+				.is_applied(&migration.app_label, &migration.name)
+				.await?
+			{
+				migration.ensure_executable()?;
+			}
+		}
+
 		let mut applied = Vec::new();
 		let mut validation_state = super::ProjectState::new();
 

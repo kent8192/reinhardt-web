@@ -483,6 +483,10 @@ impl BaseCommand for MigrateCommand {
 					&applied_for_app,
 				)?;
 
+				if !is_fake {
+					ensure_executable(pending.iter().copied())?;
+				}
+
 				reconcile_stale_replacement_records(&recorder, &stale_records, is_plan, ctx)
 					.await?;
 
@@ -495,7 +499,6 @@ impl BaseCommand for MigrateCommand {
 				}
 
 				if is_plan {
-					ensure_executable(pending.iter().copied())?;
 					for replacement in &replacement_adoptions {
 						ctx.info(&format!(
 							"  - {}:{} (adopt replacement)",

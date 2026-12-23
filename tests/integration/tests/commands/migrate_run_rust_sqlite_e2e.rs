@@ -407,3 +407,92 @@ async fn plan_succeeds_after_recorded_run_rust_migration() {
 	// Assert
 	assert_eq!(applied_names(&database_url).await, vec!["0001_seed"]);
 }
+
+#[tokio::test]
+async fn apply_rejects_later_run_rust_with_into_before_earlier_migration_runs() {
+	// Arrange: 0001_initial creates a table, 0002_seed uses RunRust with `.into()`.
+	let tempdir = tempfile::tempdir().expect("create temporary migration project");
+	let migrations_dir = tempdir.path().join("migrations");
+	let app_dir = migrations_dir.join("myapp");
+	std::fs::create_dir_all(&app_dir).expect("create migration app directory");
+	std::fs::write(
+		app_dir.join("0001_initial.rs"),
+		"use reinhardt::db::migrations::prelude::*;\n\
+		 pub(super) fn migration() -> Migration {\n\
+		 \tMigration {\n\
+		 \t\tapp_label: \"myapp\".to_string(),\n\
+		 \t\tname: \"0001_initial\".to_string(),\n\
+		 \t\toperations: vec![Operation::RunSQL {\n\
+		 \t\t\tsql: \"CREATE TABLE preflight_items (id INTEGER PRIMARY KEY)\".to_string(),\n\
+		 \t\t\treverse_sql: Some(\"DROP TABLE preflight_items\".to_string()),\n\
+		 \t\t}],\n\
+		 \t\tdependencies: vec![],\n\
+		 \t\tatomic: true,\n\
+		 \t\treplaces: vec![],\n\
+		 \t\tinitial: None,\n\
+		 \t\tstate_only: false,\n\
+		 \t\tdatabase_only: false,\n\
+		 \t\tswappable_dependencies: vec![],\n\
+		 \t\toptional_dependencies: vec![],\n\
+		 \t}\n\
+		 }\n",
+	)
+	.expect("write initial migration");
+	std::fs::write(
+		app_dir.join("0002_seed.rs"),
+		"use reinhardt::db::migrations::prelude::*;\n\
+		 pub(super) fn migration() -> Migration {\n\
+		 \tMigration {\n\
+		 \t\tapp_label: \"myapp\".to_string(),\n\
+		 \t\tname: \"0002_seed\".to_string(),\n\
+		 \t\toperations: vec![Operation::RunRust {\n\
+		 \t\t\tcode: \"seed_admin(&conn).await?;\".into(),\n\
+		 \t\t\treverse_code: None,\n\
+		 \t\t}],\n\
+		 \t\tdependencies: vec![(\"myapp\".to_string(), \"0001_initial\".to_string())],\n\
+		 \t\tatomic: true,\n\
+		 \t\treplaces: vec![],\n\
+		 \t\tinitial: None,\n\
+		 \t\tstate_only: false,\n\
+		 \t\tdatabase_only: false,\n\
+		 \t\tswappable_dependencies: vec![],\n\
+		 \t\toptional_dependencies: vec![],\n\
+		 \t}\n\
+		 }\n",
+	)
+	.expect("write seed migration");
+	let database_url = format!(
+		"sqlite:{}",
+		tempdir.path().join("migrations.sqlite3").display()
+	);
+
+	// Act
+	let error = MigrateCommand
+		.execute(&migration_context(
+			&migrations_dir,
+			&database_url,
+			None,
+			false,
+			false,
+		))
+		.await
+		.expect_err("pending RunRust migration must reject entire batch");
+
+	// Assert: 0001_initial was neither recorded nor executed.
+	assert!(
+		error.to_string().contains("myapp.0002_seed"),
+		"unexpected error: {error}"
+	);
+	assert!(applied_names(&database_url).await.is_empty());
+	let conn = DatabaseConnection::connect_sqlite(&database_url)
+		.await
+		.expect("connect SQLite database");
+	let rows = conn
+		.fetch_all(
+			"SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'preflight_items'",
+			vec![],
+		)
+		.await
+		.expect("inspect sqlite_master");
+	assert!(rows.is_empty(), "earlier migration DDL must not have run");
+}

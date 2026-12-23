@@ -2308,10 +2308,32 @@ fn parse_single_operation(expr: &Expr) -> Option<super::Operation> {
 				return Some(super::Operation::RunSQL { sql, reverse_sql });
 			}
 			// RunRust is deprecated but stays handled until its removal in 0.4.0.
+			// Never drop it even when `code` uses `.into()`, `.to_owned()`, or a non-literal expression.
 			#[allow(deprecated)]
 			"RunRust" => {
-				let code = extract_string_field(&expr_struct.fields, "code")?;
-				let reverse_code = extract_optional_str_field(&expr_struct.fields, "reverse_code");
+				let code = expr_struct
+					.fields
+					.iter()
+					.find(|field| {
+						matches!(&field.member, syn::Member::Named(ident) if ident == "code")
+					})
+					.and_then(|field| extract_string_expr(&field.expr))
+					.unwrap_or_default();
+				let reverse_code = expr_struct
+					.fields
+					.iter()
+					.find(|field| {
+						matches!(&field.member, syn::Member::Named(ident) if ident == "reverse_code")
+					})
+					.and_then(|field| match &field.expr {
+						Expr::Call(call)
+							if matches!(&*call.func, Expr::Path(path) if path.path.is_ident("Some"))
+								&& call.args.len() == 1 =>
+						{
+							extract_string_expr(&call.args[0])
+						}
+						_ => None,
+					});
 				return Some(super::Operation::RunRust { code, reverse_code });
 			}
 			"MoveModel" => {
