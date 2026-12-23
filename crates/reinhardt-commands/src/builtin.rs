@@ -3879,6 +3879,60 @@ fn resolve_trusted_upstreams(
 	reinhardt_server::TrustedUpstreams::parse(entries).map_err(|error| invalid(error.to_string()))
 }
 
+/// Load project TOML/environment settings using deep merge and high-priority
+/// env overrides (matching generated `ProjectSettings`) as a fallback when
+/// `runserver` was invoked without `ctx.settings`.
+#[cfg(feature = "server")]
+fn load_observability_settings(
+	base_dir: &std::path::Path,
+) -> Result<reinhardt_conf::settings::builder::MergedSettings, String> {
+	use reinhardt_conf::settings::builder::{MergeStrategy, SettingsBuilder};
+	use reinhardt_conf::settings::profile::Profile;
+	use reinhardt_conf::settings::sources::{HighPriorityEnvSource, TomlFileSource};
+
+	let profile_name = std::env::var("REINHARDT_ENV").unwrap_or_else(|_| "local".to_string());
+	let settings_dir = base_dir.join("settings");
+	SettingsBuilder::new()
+		.profile(Profile::parse(&profile_name))
+		.with_merge_strategy(MergeStrategy::Deep)
+		.add_source(TomlFileSource::new(settings_dir.join("base.toml")))
+		.add_source(TomlFileSource::new(
+			settings_dir.join(format!("{profile_name}.toml")),
+		))
+		.add_source(HighPriorityEnvSource::new().with_prefix("REINHARDT_"))
+		.build()
+		.map_err(|error| format!("failed to load observability settings: {error}"))
+}
+
+/// Resolve trusted upstreams for `runserver`.
+///
+/// Prefers already-composed `ctx.settings` (even when its list is empty) and
+/// falls back to deep-merged file/env loading only when `ctx.settings` is `None`.
+#[cfg(feature = "server")]
+fn resolve_runserver_trusted_upstreams(
+	ctx: &CommandContext,
+	fallback_root: Option<&std::path::Path>,
+) -> CommandResult<reinhardt_server::TrustedUpstreams> {
+	if let Some(settings) = ctx.settings.as_ref() {
+		return reinhardt_server::TrustedUpstreams::parse(
+			&settings.core().security.trusted_upstreams,
+		)
+		.map_err(|error| {
+			crate::CommandError::ExecutionError(format!("Invalid trusted upstreams: {error}"))
+		});
+	}
+	let observability_settings = fallback_root
+		.map(load_observability_settings)
+		.transpose()
+		.unwrap_or_else(|error| {
+			ctx.warning(&format!(
+				"Failed to load settings for trusted upstreams: {error}. Trusting no upstream."
+			));
+			None
+		});
+	resolve_trusted_upstreams(observability_settings.as_ref())
+}
+
 /// Default `tracing` filter of `runserver`: request spans and access log events
 /// at `info`, error detail events at `debug`, and everything else at `warn`.
 #[cfg(feature = "server")]
@@ -5014,20 +5068,10 @@ impl RunServerCommand {
 			));
 			server = server.with_request_span_hook(span_hook);
 		}
-		let observability_settings =
-			reinhardt_utils::staticfiles::PathResolver::find_project_root()
-				.or_else(|| std::env::current_dir().ok())
-				.map(|project_root| {
-					crate::static_asset_settings::load_project_settings(&project_root)
-				})
-				.transpose()
-				.unwrap_or_else(|error| {
-					ctx.warning(&format!(
-						"Failed to load settings for trusted upstreams: {error}. Trusting no upstream."
-					));
-					None
-				});
-		let trusted_upstreams = resolve_trusted_upstreams(observability_settings.as_ref())?;
+		let fallback_root = reinhardt_utils::staticfiles::PathResolver::find_project_root()
+			.or_else(|| std::env::current_dir().ok());
+		let trusted_upstreams =
+			resolve_runserver_trusted_upstreams(ctx, fallback_root.as_deref())?;
 		if trusted_upstreams.has_trusted_upstreams() {
 			ctx.verbose(&format!("Trusted upstreams: {trusted_upstreams:?}"));
 		}
@@ -11408,5 +11452,81 @@ port = 5432
 				"access log leaked {canary}: {access_logs}"
 			);
 		}
+	}
+
+	#[cfg(feature = "server")]
+	#[test]
+	#[serial(builtin_env)]
+	fn resolve_runserver_trusted_upstreams_prefers_ctx_settings_and_deep_merges_fallback() {
+		use reinhardt_conf::settings::contacts::ContactSettings;
+		use reinhardt_conf::settings::core_settings::CoreSettings;
+		use reinhardt_conf::settings::fragment::HasSettings;
+		use std::sync::Arc;
+
+		struct TestAppSettings {
+			core: CoreSettings,
+			contacts: ContactSettings,
+		}
+		impl HasSettings<CoreSettings> for TestAppSettings {
+			fn get_settings(&self) -> &CoreSettings {
+				&self.core
+			}
+		}
+		impl HasSettings<ContactSettings> for TestAppSettings {
+			fn get_settings(&self) -> &ContactSettings {
+				&self.contacts
+			}
+		}
+
+		// Arrange: layered settings/base.toml + settings/local.toml where local.toml overrides [core].
+		let _env = EnvVarGuard::capture("REINHARDT_ENV");
+		// SAFETY: protected by #[serial(builtin_env)].
+		unsafe {
+			std::env::set_var("REINHARDT_ENV", "local");
+		}
+		let temp = tempfile::tempdir().unwrap();
+		let settings_dir = temp.path().join("settings");
+		std::fs::create_dir_all(&settings_dir).unwrap();
+		std::fs::write(
+			settings_dir.join("base.toml"),
+			"[core]\ndebug = true\n[core.security]\ntrusted_upstreams = [\"10.0.0.0/8\"]\n",
+		)
+		.unwrap();
+		std::fs::write(settings_dir.join("local.toml"), "[core]\ndebug = false\n").unwrap();
+
+		// Act 1: fallback without ctx.settings preserves [core.security].trusted_upstreams across deep merge.
+		let ctx_without_settings = CommandContext::new(Vec::new());
+		let fallback =
+			resolve_runserver_trusted_upstreams(&ctx_without_settings, Some(temp.path())).unwrap();
+		assert!(fallback.is_trusted(&"10.1.2.3".parse().unwrap()));
+
+		// Act 2: ctx.settings overrides file fallback (including when empty).
+		let mut core: CoreSettings = serde_json::from_value(serde_json::json!({
+			"base_dir": temp.path(),
+			"secret_key": "test-secret",
+		}))
+		.unwrap();
+		core.security.trusted_upstreams = vec!["192.0.2.0/24".to_string()];
+		let ctx_with_settings = CommandContext::new(Vec::new()).with_settings(Arc::new(
+			TestAppSettings {
+				core: core.clone(),
+				contacts: ContactSettings::default(),
+			},
+		));
+		let from_ctx =
+			resolve_runserver_trusted_upstreams(&ctx_with_settings, Some(temp.path())).unwrap();
+		assert!(from_ctx.is_trusted(&"192.0.2.7".parse().unwrap()));
+		assert!(!from_ctx.is_trusted(&"10.1.2.3".parse().unwrap()));
+
+		core.security.trusted_upstreams.clear();
+		let ctx_with_empty = CommandContext::new(Vec::new()).with_settings(Arc::new(
+			TestAppSettings {
+				core,
+				contacts: ContactSettings::default(),
+			},
+		));
+		let empty =
+			resolve_runserver_trusted_upstreams(&ctx_with_empty, Some(temp.path())).unwrap();
+		assert!(!empty.has_trusted_upstreams());
 	}
 }

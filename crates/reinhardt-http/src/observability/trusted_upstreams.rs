@@ -56,7 +56,7 @@ impl TrustedUpstreams {
 		Self {
 			networks: networks
 				.into_iter()
-				.map(|network| network.into().trunc())
+				.map(|network| canonicalize_network(network.into()))
 				.collect(),
 		}
 	}
@@ -87,11 +87,14 @@ impl TrustedUpstreams {
 
 	/// Whether `addr` belongs to a trusted upstream.
 	///
-	/// IPv4-mapped IPv6 addresses (`::ffff:10.0.0.1`) are compared as IPv4,
-	/// because dual-stack listeners report IPv4 peers that way.
+	/// IPv4-mapped IPv6 addresses (`::ffff:10.0.0.1`) match both IPv4 networks
+	/// and IPv6 networks (such as `::/0` or `::ffff:10.0.0.0/104`), because
+	/// dual-stack listeners report IPv4 peers in mapped form.
 	pub fn is_trusted(&self, addr: &IpAddr) -> bool {
-		let addr = addr.to_canonical();
-		self.networks.iter().any(|network| network.contains(&addr))
+		let canonical = addr.to_canonical();
+		self.networks.iter().any(|network| {
+			network.contains(&canonical) || (canonical != *addr && network.contains(addr))
+		})
 	}
 
 	/// Whether any upstream is trusted.
@@ -109,6 +112,21 @@ impl fmt::Debug for TrustedUpstreams {
 	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
 		f.debug_list().entries(self.networks.iter()).finish()
 	}
+}
+
+/// Normalize a trusted network, converting IPv4-mapped IPv6 addresses and
+/// sub-networks (`::ffff:0:0/96` or more specific) to their IPv4 form so
+/// dual-stack peers match regardless of how the entry was written.
+fn canonicalize_network(network: IpNet) -> IpNet {
+	let truncated = network.trunc();
+	if let IpNet::V6(v6) = truncated
+		&& v6.prefix_len() >= 96
+		&& let Some(v4) = v6.network().to_ipv4_mapped()
+		&& let Ok(net) = ipnet::Ipv4Net::new(v4, v6.prefix_len() - 96)
+	{
+		return IpNet::V4(net.trunc());
+	}
+	truncated
 }
 
 /// An entry that is neither an IP address nor a CIDR network.
@@ -130,6 +148,11 @@ mod tests {
 	#[case("192.0.2.7", "192.0.2.7", true)]
 	#[case("192.0.2.7", "192.0.2.8", false)]
 	#[case("10.0.0.0/8", "::ffff:10.0.0.1", true)]
+	#[case("::ffff:10.0.0.1", "::ffff:10.0.0.1", true)]
+	#[case("::ffff:10.0.0.1", "10.0.0.1", true)]
+	#[case("::ffff:10.0.0.0/104", "::ffff:10.0.0.1", true)]
+	#[case("::ffff:10.0.0.0/104", "10.255.0.1", true)]
+	#[case("::/0", "::ffff:10.0.0.1", true)]
 	#[case("2001:db8::/32", "2001:db8::1", true)]
 	#[case("2001:db8::/32", "2001:db9::1", false)]
 	fn is_trusted_matches_networks(

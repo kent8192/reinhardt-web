@@ -57,6 +57,8 @@ impl RequestId {
 	/// ```
 	pub fn adopt(value: &str, validator: &RequestIdValidator) -> Option<Self> {
 		if value.is_empty()
+			|| value.starts_with(' ')
+			|| value.ends_with(' ')
 			|| !value.bytes().all(|b| b.is_ascii_graphic() || b == b' ')
 			|| !validator.accepts(value)
 		{
@@ -279,12 +281,16 @@ mod tests {
 	}
 
 	#[rstest]
-	fn adopt_rejects_invalid_header_value_even_for_custom_validator() {
+	#[case("line\nbreak")]
+	#[case("   ")]
+	#[case(" leading")]
+	#[case("trailing ")]
+	fn adopt_rejects_invalid_header_value_even_for_custom_validator(#[case] value: &str) {
 		// Arrange
 		let anything = RequestIdValidator::custom(|_| true);
 
 		// Act
-		let adopted = RequestId::adopt("line\nbreak", &anything);
+		let adopted = RequestId::adopt(value, &anything);
 
 		// Assert
 		assert_eq!(adopted, None);

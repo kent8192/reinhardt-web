@@ -137,7 +137,8 @@ impl RequestEntry {
 	/// A discarded inbound request id emits one `debug` event with its
 	/// length and the reason. The value itself is never logged.
 	pub fn assign_request_id(&self, headers: &HeaderMap, peer: Option<IpAddr>) -> RequestId {
-		let Some(inbound) = headers.get(self.request_id_policy.header()) else {
+		let mut values = headers.get_all(self.request_id_policy.header()).iter();
+		let Some(inbound) = values.next() else {
 			return RequestId::generate();
 		};
 		let trusted = peer.is_some_and(|peer| self.trusted_upstreams.is_trusted(&peer));
@@ -145,6 +146,15 @@ impl RequestEntry {
 			tracing::debug!(
 				target: REQUEST_TRACING_TARGET,
 				reason = "untrusted_peer",
+				length = inbound.len(),
+				"discarded inbound request id",
+			);
+			return RequestId::generate();
+		}
+		if values.next().is_some() {
+			tracing::debug!(
+				target: REQUEST_TRACING_TARGET,
+				reason = "duplicate_header",
 				length = inbound.len(),
 				"discarded inbound request id",
 			);
@@ -732,5 +742,20 @@ mod tests {
 			grpc_headers.get("tracestate").and_then(|v| v.to_str().ok()),
 			expected_tracestate
 		);
+	}
+
+	#[rstest]
+	fn duplicate_request_id_headers_from_trusted_upstream_are_discarded() {
+		// Arrange: appending proxy leaves both client-supplied and proxy-supplied headers.
+		let mut headers = headers_with("attacker-id");
+		headers.append("x-request-id", "proxy-id".parse().unwrap());
+
+		// Act
+		let id = entry().assign_request_id(&headers, Some("10.0.0.1".parse().unwrap()));
+
+		// Assert: neither duplicate header is adopted; a fresh UUIDv7 is generated.
+		assert_ne!(id.as_str(), "attacker-id");
+		assert_ne!(id.as_str(), "proxy-id");
+		assert!(uuid::Uuid::try_parse(id.as_str()).is_ok());
 	}
 }
