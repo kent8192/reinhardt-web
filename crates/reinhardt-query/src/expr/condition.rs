@@ -16,6 +16,14 @@ pub enum ConditionType {
 	Any,
 }
 
+impl ConditionType {
+	/// The truth value that leaves a chain of this type unchanged: true for
+	/// AND, false for OR.
+	const fn identity(self) -> bool {
+		matches!(self, Self::All)
+	}
+}
+
 /// A single condition expression in a condition chain.
 #[derive(Debug, Clone)]
 pub enum ConditionExpression {
@@ -25,7 +33,64 @@ pub enum ConditionExpression {
 	Condition(Condition),
 }
 
-/// A condition chain for WHERE or HAVING clauses.
+/// A condition tree resolved in a single pass with identity sub-chains removed.
+pub(crate) enum ResolvedCondition<'a> {
+	/// A chain with no effective sub-conditions, carrying its constant truth value.
+	Constant(bool),
+	/// A chain with at least one effective sub-condition.
+	Chain {
+		condition_type: ConditionType,
+		negate: bool,
+		conditions: Vec<ResolvedConditionExpr<'a>>,
+	},
+}
+
+/// A single effective term inside a [`ResolvedCondition`] or resolved clause.
+pub(crate) enum ResolvedConditionExpr<'a> {
+	/// A simple expression.
+	SimpleExpr(&'a SimpleExpr),
+	/// A resolved nested condition.
+	Condition(ResolvedCondition<'a>),
+}
+
+/// A condition chain for WHERE, HAVING, or JOIN ON clauses.
+///
+/// # Empty chains
+///
+/// A chain with no sub-conditions stands for the identity of its operator,
+/// wherever it appears: an empty [`all`](Self::all) chain is true and an empty
+/// [`any`](Self::any) chain is false. [`not`](Self::not) flips the value.
+///
+/// An empty chain that is the identity of the chain or clause containing it is
+/// left out of the SQL, and a WHERE or HAVING clause with nothing left is
+/// omitted. Where a predicate is still required, such as `JOIN ... ON` or a
+/// lone empty any-chain, the chain renders as `TRUE` or `FALSE` on PostgreSQL
+/// and MySQL, and as `1` or `0` on SQLite so columns named `true` or `false`
+/// cannot shadow the constant predicate.
+///
+/// ```rust
+/// use reinhardt_query::{
+///     Condition, Expr, ExprTrait, PostgresQueryBuilder, Query, QueryStatementBuilder,
+/// };
+///
+/// let unchanged = Query::select()
+///     .column("id")
+///     .from("users")
+///     .and_where(Expr::col("active").eq(true))
+///     .cond_where(Condition::all())
+///     .to_string(PostgresQueryBuilder);
+/// assert_eq!(unchanged, r#"SELECT "id" FROM "users" WHERE "active" = TRUE"#);
+///
+/// let nothing = Query::select()
+///     .column("id")
+///     .from("users")
+///     .cond_where(Condition::any())
+///     .to_string(PostgresQueryBuilder);
+/// assert_eq!(nothing, r#"SELECT "id" FROM "users" WHERE FALSE"#);
+/// ```
+///
+/// An UPDATE or DELETE whose only filter is an empty all-chain therefore
+/// affects every row, like a statement without a WHERE clause.
 ///
 /// # Example
 ///
@@ -70,11 +135,17 @@ impl Condition {
 	}
 
 	/// Create a new condition that requires all sub-conditions (AND).
+	///
+	/// Without sub-conditions it is always true. See
+	/// [Empty chains](Self#empty-chains).
 	pub fn all() -> Self {
 		Self::new(ConditionType::All)
 	}
 
 	/// Create a new condition that requires any sub-condition (OR).
+	///
+	/// Without sub-conditions it is always false. See
+	/// [Empty chains](Self#empty-chains).
 	pub fn any() -> Self {
 		Self::new(ConditionType::Any)
 	}
@@ -128,6 +199,33 @@ impl Condition {
 		match self.condition_type {
 			ConditionType::All => LogicalChainOper::And,
 			ConditionType::Any => LogicalChainOper::Or,
+		}
+	}
+
+	/// Resolves this condition tree in a single bottom-up pass, dropping empty
+	/// sub-chains that equal this chain's operator identity.
+	pub(crate) fn resolve(&self) -> ResolvedCondition<'_> {
+		let identity = self.condition_type.identity();
+		let mut effective = Vec::with_capacity(self.conditions.len());
+		for expr in &self.conditions {
+			match expr {
+				ConditionExpression::SimpleExpr(simple) => {
+					effective.push(ResolvedConditionExpr::SimpleExpr(simple));
+				}
+				ConditionExpression::Condition(child) => match child.resolve() {
+					ResolvedCondition::Constant(value) if value == identity => {}
+					resolved => effective.push(ResolvedConditionExpr::Condition(resolved)),
+				},
+			}
+		}
+		if effective.is_empty() {
+			ResolvedCondition::Constant(identity != self.negate)
+		} else {
+			ResolvedCondition::Chain {
+				condition_type: self.condition_type,
+				negate: self.negate,
+				conditions: effective,
+			}
 		}
 	}
 }
@@ -267,6 +365,24 @@ impl ConditionHolder {
 	/// Returns the number of conditions.
 	pub fn len(&self) -> usize {
 		self.conditions.len()
+	}
+
+	/// Resolves the conditions that affect this clause in a single pass. The
+	/// clause joins its conditions with AND, so empty all-chains are left out.
+	pub(crate) fn resolve(&self) -> Vec<ResolvedConditionExpr<'_>> {
+		let mut effective = Vec::with_capacity(self.conditions.len());
+		for expr in &self.conditions {
+			match expr {
+				ConditionExpression::SimpleExpr(simple) => {
+					effective.push(ResolvedConditionExpr::SimpleExpr(simple));
+				}
+				ConditionExpression::Condition(child) => match child.resolve() {
+					ResolvedCondition::Constant(true) => {}
+					resolved => effective.push(ResolvedConditionExpr::Condition(resolved)),
+				},
+			}
+		}
+		effective
 	}
 
 	/// Build into a single Condition.
