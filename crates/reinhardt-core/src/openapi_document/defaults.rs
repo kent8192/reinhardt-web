@@ -22,8 +22,9 @@
 /// The values are checked when the document is generated, for each router
 /// with at least one documented operation beneath it. A status that is
 /// not an integer from 100 to 599, a range from `"1XX"` to `"5XX"`, or
-/// `"default"`, a status declared twice, and a security scheme that the
-/// document does not declare fail generation.
+/// `"default"`, a status declared twice, an empty or duplicate security
+/// scheme list, and a security scheme that the document does not declare
+/// fail generation.
 ///
 /// ```rust
 /// use reinhardt_core::openapi_document::OperationDefaults;

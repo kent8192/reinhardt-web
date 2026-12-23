@@ -500,15 +500,23 @@ impl SchemaGenerator {
 				)));
 			}
 		}
-		if let Some(undeclared) = defaults.declared_security().and_then(|names| {
-			names
-				.iter()
-				.find(|name| !self.security_scheme_names.contains(name))
-		}) {
-			return Err(SchemaError::UndeclaredSecurityScheme {
-				scheme: undeclared.clone(),
-				route: format!("router defaults above {}", describe_route(endpoint)),
-			});
+		if let Some(names) = defaults.declared_security() {
+			if names.is_empty() {
+				return Err(invalid("security must name at least one scheme".to_string()));
+			}
+			for (index, name) in names.iter().enumerate() {
+				if names[..index].iter().any(|earlier| earlier == name) {
+					return Err(invalid(format!(
+						"security scheme `{name}` is declared twice"
+					)));
+				}
+				if !self.security_scheme_names.contains(name) {
+					return Err(SchemaError::UndeclaredSecurityScheme {
+						scheme: name.clone(),
+						route: format!("router defaults above {}", describe_route(endpoint)),
+					});
+				}
+			}
 		}
 		Ok(())
 	}
@@ -1327,6 +1335,89 @@ mod tests {
 					error,
 					SchemaError::UndeclaredSecurityScheme { ref scheme, .. } if scheme == "oauth"
 				));
+			}
+
+			#[rstest]
+			fn empty_default_security_fails_generation() {
+				// Arrange
+				let operation = protected(operation(
+					&EndpointDocs::EMPTY,
+					vec![
+						OperationDefaults::new().security(["bearer_auth"]),
+						OperationDefaults::new().security::<[&str; 0], _>([]),
+					],
+				));
+
+				// Act
+				let error = generate(&with_schemes(), operation).unwrap_err();
+
+				// Assert
+				assert!(matches!(
+					error,
+					SchemaError::InvalidOperationDefaults { ref reason, .. }
+						if reason == "security must name at least one scheme"
+				));
+			}
+
+			#[rstest]
+			fn duplicate_default_security_scheme_fails_generation() {
+				// Arrange
+				let operation = protected(operation(
+					&EndpointDocs::EMPTY,
+					vec![OperationDefaults::new().security(["bearer_auth", "bearer_auth"])],
+				));
+
+				// Act
+				let error = generate(&with_schemes(), operation).unwrap_err();
+
+				// Assert
+				assert!(matches!(
+					error,
+					SchemaError::InvalidOperationDefaults { ref reason, .. }
+						if reason == "security scheme `bearer_auth` is declared twice"
+				));
+			}
+
+			#[rstest]
+			fn inferred_success_response_inherits_innermost_router_default() {
+				// Arrange
+				let operation = operation(
+					&EndpointDocs::EMPTY,
+					vec![
+						OperationDefaults::new().response(200, "Outer 200"),
+						OperationDefaults::new().response(200, "Inner 200"),
+					],
+				);
+
+				// Act
+				let json = generate(&OpenApiDocument::new(), operation).unwrap();
+
+				// Assert
+				assert_eq!(json["responses"]["200"]["description"], "Inner 200");
+			}
+
+			#[rstest]
+			fn explicit_operation_success_response_beats_router_default() {
+				// Arrange
+				static EXPLICIT_DESC: EndpointDocs =
+					EndpointDocs::EMPTY.with_response_description("Operation 200");
+				static EXPLICIT_STATUS: EndpointDocs = EndpointDocs::EMPTY.with_status_code(200);
+				let defaults = vec![OperationDefaults::new().response(200, "Router 200")];
+
+				// Act
+				let with_desc =
+					generate(&OpenApiDocument::new(), operation(&EXPLICIT_DESC, defaults.clone()))
+						.unwrap();
+				let with_status =
+					generate(&OpenApiDocument::new(), operation(&EXPLICIT_STATUS, defaults))
+						.unwrap();
+
+				// Assert
+				assert_eq!(with_desc["responses"]["200"]["description"], "Operation 200");
+				assert_eq!(
+					with_status["responses"]["200"]["description"],
+					"Successful response"
+				);
 			}
 
 			#[rstest]

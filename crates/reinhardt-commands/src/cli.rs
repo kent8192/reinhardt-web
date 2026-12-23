@@ -5841,7 +5841,9 @@ mod tests {
 	#[cfg(feature = "openapi")]
 	mod generateopenapi_registered_router {
 		use reinhardt_core::endpoint::{AuthProtection, EndpointDocs, EndpointInfo};
-		use reinhardt_core::openapi_document::{OpenApiDocument, SecurityScheme};
+		use reinhardt_core::openapi_document::{
+			OpenApiDocument, OperationDefaults, SecurityScheme,
+		};
 		use reinhardt_http::{Handler, Request, Response, Result};
 		use reinhardt_urls::routers::{ServerRouter, clear_router, register_router};
 
@@ -5927,6 +5929,175 @@ mod tests {
 				 is not declared; declare it with OpenApiDocument::security_scheme"
 			);
 			assert!(!output.exists());
+		}
+
+		struct ProtectedEmptyDefaultsEndpoint;
+
+		impl EndpointInfo for ProtectedEmptyDefaultsEndpoint {
+			fn path() -> &'static str {
+				"/items/"
+			}
+
+			fn method() -> hyper::Method {
+				hyper::Method::GET
+			}
+
+			fn name() -> &'static str {
+				"protected-items"
+			}
+
+			fn handler_identity() -> &'static str {
+				"app::views::protected_items"
+			}
+
+			fn auth_protection() -> AuthProtection {
+				AuthProtection::Protected
+			}
+		}
+
+		#[async_trait::async_trait]
+		impl Handler for ProtectedEmptyDefaultsEndpoint {
+			async fn handle(&self, _request: Request) -> Result<Response> {
+				Ok(Response::ok())
+			}
+		}
+
+		struct OptionalEmptyDefaultsEndpoint;
+
+		impl EndpointInfo for OptionalEmptyDefaultsEndpoint {
+			fn path() -> &'static str {
+				"/optional/"
+			}
+
+			fn method() -> hyper::Method {
+				hyper::Method::GET
+			}
+
+			fn name() -> &'static str {
+				"optional-items"
+			}
+
+			fn handler_identity() -> &'static str {
+				"app::views::optional_items"
+			}
+
+			fn auth_protection() -> AuthProtection {
+				AuthProtection::Optional
+			}
+		}
+
+		#[async_trait::async_trait]
+		impl Handler for OptionalEmptyDefaultsEndpoint {
+			async fn handle(&self, _request: Request) -> Result<Response> {
+				Ok(Response::ok())
+			}
+		}
+
+		struct PublicHealthEndpoint;
+
+		impl EndpointInfo for PublicHealthEndpoint {
+			fn path() -> &'static str {
+				"/health/"
+			}
+
+			fn method() -> hyper::Method {
+				hyper::Method::GET
+			}
+
+			fn name() -> &'static str {
+				"health"
+			}
+
+			fn handler_identity() -> &'static str {
+				"app::views::health"
+			}
+
+			fn auth_protection() -> AuthProtection {
+				AuthProtection::Public
+			}
+		}
+
+		#[async_trait::async_trait]
+		impl Handler for PublicHealthEndpoint {
+			async fn handle(&self, _request: Request) -> Result<Response> {
+				Ok(Response::ok())
+			}
+		}
+
+		#[tokio::test]
+		#[serial_test::serial(cli_openapi_env)]
+		async fn generateopenapi_fails_on_empty_inner_security_defaults() {
+			for is_protected in [true, false] {
+				let mut inner = ServerRouter::new()
+					.openapi_defaults(OperationDefaults::new().security::<[&str; 0], _>([]));
+				inner = if is_protected {
+					inner.endpoint(|| ProtectedEmptyDefaultsEndpoint)
+				} else {
+					inner.endpoint(|| OptionalEmptyDefaultsEndpoint)
+				};
+				let _router = RegisteredRouter::register(
+					ServerRouter::new()
+						.openapi_document(
+							OpenApiDocument::new()
+								.security_scheme("bearer_auth", SecurityScheme::http_bearer()),
+						)
+						.openapi_defaults(OperationDefaults::new().security(["bearer_auth"]))
+						.endpoint(|| PublicHealthEndpoint)
+						.mount("/inner/", inner),
+				);
+				let temp_dir = tempfile::tempdir().expect("temporary API output directory");
+				let output = temp_dir.path().join("openapi.json");
+
+				let error = super::super::execute_generateopenapi(
+					"json".to_string(),
+					output.clone(),
+					false,
+					0,
+				)
+				.await
+				.err()
+				.expect("generation fails for empty inner security defaults");
+
+				assert!(
+					error
+						.to_string()
+						.contains("security must name at least one scheme"),
+					"unexpected error: {error}"
+				);
+				assert!(!output.exists());
+			}
+		}
+
+		#[tokio::test]
+		#[serial_test::serial(cli_openapi_env)]
+		async fn generateopenapi_keeps_public_endpoints_public_under_outer_bearer_defaults() {
+			// Arrange
+			let _router = RegisteredRouter::register(
+				ServerRouter::new()
+					.openapi_document(
+						OpenApiDocument::new()
+							.security_scheme("bearer_auth", SecurityScheme::http_bearer()),
+					)
+					.openapi_defaults(OperationDefaults::new().security(["bearer_auth"]))
+					.endpoint(|| PublicHealthEndpoint),
+			);
+			let temp_dir = tempfile::tempdir().expect("temporary API output directory");
+			let output = temp_dir.path().join("openapi.json");
+
+			// Act
+			super::super::execute_generateopenapi("json".to_string(), output.clone(), false, 0)
+				.await
+				.expect("generation succeeds");
+
+			// Assert
+			let document: serde_json::Value = serde_json::from_str(
+				&std::fs::read_to_string(&output).expect("read generated document"),
+			)
+			.expect("generated JSON is parseable");
+			assert_eq!(
+				document["paths"]["/health/"]["get"]["security"],
+				serde_json::json!([{}])
+			);
 		}
 
 		#[tokio::test]

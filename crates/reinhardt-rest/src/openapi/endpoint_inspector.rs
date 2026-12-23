@@ -135,7 +135,7 @@ impl EndpointInspector {
 		if let Some(request_body) = request_body {
 			builder = builder.request_body(Some(request_body));
 		}
-		for (status, response) in merge_default_responses(build_responses(docs), defaults) {
+		for (status, response) in build_responses_with_defaults(docs, defaults) {
 			builder = builder.response(status, response);
 		}
 		builder = add_security(builder, endpoint, docs, defaults, security_schemes)?;
@@ -342,7 +342,7 @@ fn add_security(
 		None => match defaults
 			.iter()
 			.rev()
-			.find_map(|level| level.declared_security())
+			.find_map(|level| level.declared_security().filter(|names| !names.is_empty()))
 		{
 			Some(names) => names.iter().map(String::as_str).collect(),
 			None => security_schemes.iter().map(String::as_str).collect(),
@@ -611,15 +611,43 @@ fn build_parameters(path: &str, docs: &EndpointDocs) -> (Vec<Parameter>, Vec<&'s
 	(parameters, missing)
 }
 
-fn build_responses(docs: &EndpointDocs) -> Vec<(String, Response)> {
+/// Builds the responses of an operation merged with router defaults.
+///
+/// The operation's explicit responses come first and win. When the operation
+/// did not explicitly declare its success status or description, the innermost
+/// router default response for that status supplies the description before the
+/// inferred `"Successful response"` fallback is used, while preserving any
+/// operation-declared body, headers, content type, or examples. Remaining
+/// default responses follow in order of first declaration, outermost router
+/// first, with inner routers overriding outer ones of the same status.
+fn build_responses_with_defaults(
+	docs: &EndpointDocs,
+	defaults: &[Arc<OperationDefaults>],
+) -> Vec<(String, Response)> {
+	let mut inherited: indexmap::IndexMap<&str, &str> = indexmap::IndexMap::new();
+	for response in defaults.iter().flat_map(|level| level.declared_responses()) {
+		inherited.insert(&response.status, &response.description);
+	}
+
 	let success_status = docs.status_code.to_string();
 	let merged = docs
 		.responses
 		.iter()
 		.find(|response| response.status == success_status);
 
-	let mut success = ResponseDocs::new("")
-		.with_description(docs.response_description.unwrap_or("Successful response"));
+	let explicit_description = docs
+		.response_description
+		.or_else(|| merged.and_then(|response| response.description));
+	let description = match explicit_description {
+		Some(description) => description,
+		None if !docs.status_code_explicit => inherited
+			.get(success_status.as_str())
+			.copied()
+			.unwrap_or("Successful response"),
+		None => "Successful response",
+	};
+
+	let mut success = ResponseDocs::new("").with_description(description);
 	if let Some(body) = docs.response {
 		success = success.with_body(body);
 	}
@@ -640,23 +668,6 @@ fn build_responses(docs: &EndpointDocs) -> Vec<(String, Response)> {
 			.filter(|response| response.status != success_status)
 			.map(|response| (response.status.to_string(), build_response(response))),
 	);
-	responses
-}
-
-/// Adds the responses of router defaults that the operation does not declare.
-///
-/// The operation's responses come first and win. Default responses follow in
-/// order of first declaration, outermost router first; an inner router's
-/// response replaces an outer one with the same status.
-fn merge_default_responses(
-	operation: Vec<(String, Response)>,
-	defaults: &[Arc<OperationDefaults>],
-) -> Vec<(String, Response)> {
-	let mut inherited: indexmap::IndexMap<&str, &str> = indexmap::IndexMap::new();
-	for response in defaults.iter().flat_map(|level| level.declared_responses()) {
-		inherited.insert(&response.status, &response.description);
-	}
-	let mut responses = operation;
 	for (status, description) in inherited {
 		if !responses.iter().any(|(declared, _)| declared == status) {
 			responses.push((

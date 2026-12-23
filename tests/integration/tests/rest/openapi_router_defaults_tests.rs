@@ -10,8 +10,20 @@ use reinhardt_http::{Handler, Request, Response, ViewResult};
 use reinhardt_macros::get;
 use reinhardt_rest::openapi::SchemaError;
 use reinhardt_urls::routers::ServerRouter;
+use reinhardt_views::viewsets::{Action, ViewSet};
 use rstest::rstest;
 use serde_json::json;
+
+mod schemas {
+	use reinhardt_rest::openapi::ToSchema;
+
+	#[derive(reinhardt_rest::openapi::Schema)]
+	pub(super) struct ItemSummary {
+		pub(super) title: String,
+	}
+}
+
+use schemas::ItemSummary;
 
 #[get("/health/", name = "health", auth = "public")]
 async fn health() -> ViewResult<Response> {
@@ -250,4 +262,142 @@ fn undeclared_default_security_scheme_fails_wrap() {
 		error,
 		Some(SchemaError::UndeclaredSecurityScheme { ref scheme, .. }) if scheme == "oauth"
 	));
+}
+
+#[get("/optional/", name = "optional-items", auth = "optional")]
+async fn optional_items() -> ViewResult<Response> {
+	Ok(Response::ok())
+}
+
+#[get("/bare/", name = "bare-item")]
+async fn bare_item() -> ViewResult<Response> {
+	Ok(Response::ok())
+}
+
+#[get("/typed/", name = "typed-item", response = ItemSummary)]
+async fn typed_item() -> ViewResult<Response> {
+	Ok(Response::ok())
+}
+
+#[get(
+	"/explicit-desc/",
+	name = "explicit-desc-item",
+	response_description = "Explicit operation 200"
+)]
+async fn explicit_desc_item() -> ViewResult<Response> {
+	Ok(Response::ok())
+}
+
+#[get("/explicit-status/", name = "explicit-status-item", status_code = 200)]
+async fn explicit_status_item() -> ViewResult<Response> {
+	Ok(Response::ok())
+}
+
+struct SimpleViewSet;
+
+#[async_trait::async_trait]
+impl ViewSet for SimpleViewSet {
+	fn get_basename(&self) -> &str {
+		"widgets"
+	}
+
+	async fn dispatch(&self, _request: Request, _action: Action) -> reinhardt_http::Result<Response> {
+		Ok(Response::ok())
+	}
+}
+
+#[rstest]
+#[case::protected_endpoint(true)]
+#[case::optional_endpoint(false)]
+fn empty_inner_default_security_fails_wrap(#[case] use_protected: bool) {
+	// Arrange: outer router declares bearer_auth; inner router attempts empty security([]).
+	let mut inner =
+		ServerRouter::new().openapi_defaults(OperationDefaults::new().security::<[&str; 0], _>([]));
+	inner = if use_protected {
+		inner.endpoint(thread_list)
+	} else {
+		inner.endpoint(optional_items)
+	};
+	let router = ServerRouter::new()
+		.openapi_document(document())
+		.openapi_defaults(OperationDefaults::new().security(["bearer_auth"]))
+		.endpoint(health)
+		.mount("/inner/", inner);
+
+	// Act
+	let error = OpenApiRouter::wrap(router).err();
+
+	// Assert
+	assert!(matches!(
+		error,
+		Some(SchemaError::InvalidOperationDefaults { ref reason, .. })
+			if reason == "security must name at least one scheme"
+	));
+}
+
+#[rstest]
+#[tokio::test]
+async fn inferred_200_uses_innermost_router_default_while_explicit_and_viewset_contracts_win() {
+	// Arrange
+	let inner = ServerRouter::new()
+		.openapi_defaults(OperationDefaults::new().response(200, "Inner 200"))
+		.endpoint(bare_item)
+		.endpoint(typed_item)
+		.endpoint(explicit_desc_item)
+		.endpoint(explicit_status_item)
+		.viewset("widgets", SimpleViewSet);
+	let router = ServerRouter::new()
+		.openapi_defaults(
+			OperationDefaults::new()
+				.response(200, "Outer 200")
+				.response(201, "Outer 201")
+				.response(404, "Outer 404"),
+		)
+		.mount("/items/", inner);
+
+	// Act
+	let served = served_document(router).await;
+
+	// Assert: bare GET and response-only GET inherit innermost router 200 (preserving body schema).
+	assert_eq!(
+		served["paths"]["/items/bare/"]["get"]["responses"]["200"]["description"],
+		"Inner 200"
+	);
+	assert_eq!(
+		served["paths"]["/items/typed/"]["get"]["responses"]["200"]["description"],
+		"Inner 200"
+	);
+	assert!(
+		served["paths"]["/items/typed/"]["get"]["responses"]["200"]["content"]
+			.get("application/json")
+			.is_some()
+	);
+
+	// Explicit operation 200 declarations win over the router default.
+	assert_eq!(
+		served["paths"]["/items/explicit-desc/"]["get"]["responses"]["200"]["description"],
+		"Explicit operation 200"
+	);
+	assert_eq!(
+		served["paths"]["/items/explicit-status/"]["get"]["responses"]["200"]["description"],
+		"Successful response"
+	);
+
+	// Documented ViewSet built-ins retain their conventional explicit contracts.
+	assert_eq!(
+		served["paths"]["/items/widgets/"]["get"]["responses"]["200"]["description"],
+		"Successful response"
+	);
+	assert_eq!(
+		served["paths"]["/items/widgets/"]["post"]["responses"]["201"]["description"],
+		"Successful response"
+	);
+	assert_eq!(
+		served["paths"]["/items/widgets/{id}/"]["get"]["responses"]["200"]["description"],
+		"Successful response"
+	);
+	assert_eq!(
+		served["paths"]["/items/widgets/{id}/"]["get"]["responses"]["404"]["description"],
+		"Not found"
+	);
 }

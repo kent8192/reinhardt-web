@@ -81,14 +81,18 @@ mod viewset_docs {
 	static DETAIL_RESPONSES: [ResponseDocs; 1] = [NOT_FOUND];
 	static UPDATE_RESPONSES: [ResponseDocs; 2] = [BAD_REQUEST, NOT_FOUND];
 
-	/// Success only: a list, or a custom action, which declares no statuses.
+	/// Custom actions declare no statuses, so router defaults apply.
 	static UNDECLARED: EndpointDocs = EndpointDocs::EMPTY;
+	static LIST: EndpointDocs = EndpointDocs::EMPTY.with_status_code(200);
 	static CREATE: EndpointDocs = EndpointDocs::EMPTY
 		.with_status_code(201)
 		.with_request_body(JSON_BODY)
 		.with_responses(&CREATE_RESPONSES);
-	static RETRIEVE: EndpointDocs = EndpointDocs::EMPTY.with_responses(&DETAIL_RESPONSES);
+	static RETRIEVE: EndpointDocs = EndpointDocs::EMPTY
+		.with_status_code(200)
+		.with_responses(&DETAIL_RESPONSES);
 	static UPDATE: EndpointDocs = EndpointDocs::EMPTY
+		.with_status_code(200)
 		.with_request_body(JSON_BODY)
 		.with_responses(&UPDATE_RESPONSES);
 	static DESTROY: EndpointDocs = EndpointDocs::EMPTY
@@ -99,11 +103,12 @@ mod viewset_docs {
 	pub(super) fn for_target(target: &ViewSetRouteTarget) -> &'static EndpointDocs {
 		match target {
 			ViewSetRouteTarget::Builtin(action) => match action.action_type {
+				ActionType::List => &LIST,
 				ActionType::Create => &CREATE,
 				ActionType::Retrieve => &RETRIEVE,
 				ActionType::Update | ActionType::PartialUpdate => &UPDATE,
 				ActionType::Destroy => &DESTROY,
-				ActionType::List | ActionType::Custom(_) => &UNDECLARED,
+				ActionType::Custom(_) => &UNDECLARED,
 			},
 			ViewSetRouteTarget::Custom(_) => &UNDECLARED,
 		}
