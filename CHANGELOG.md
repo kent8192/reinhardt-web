@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.27](https://github.com/kent8192/reinhardt-web/compare/reinhardt-web@v0.3.26...reinhardt-web@v0.3.27) - 2026-12-23
+
+### Documentation
+
+- add release announcement(s)
+
+### Fixed
+
+- *(ci)* allow parking_lot 0.12 family duplicates in deny policy
+
+### Maintenance
+
+- merge main to pick up inventory clippy fix ([[#7005](https://github.com/kent8192/reinhardt-web/issues/7005)](https://github.com/kent8192/reinhardt-web/issues/7005))
+
 ## [0.3.26](https://github.com/kent8192/reinhardt-web/compare/reinhardt-web@v0.3.25...reinhardt-web@v0.3.26) - 2026-12-15
 
 ### Documentation
