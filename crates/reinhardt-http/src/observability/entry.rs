@@ -643,4 +643,94 @@ mod tests {
 		assert_eq!(header("traceparent").as_deref(), expected_traceparent);
 		assert_eq!(header("tracestate").as_deref(), expected_tracestate);
 	}
+
+	#[rstest]
+	#[case::duplicate_across_headers(&["vendor=a", "vendor=b"], None)]
+	#[case::digit_start_system_id(&["tenant@1app=value"], None)]
+	#[case::digit_start_tenant_id(&["0tenant@app=value"], Some("0tenant@app=value"))]
+	fn trusted_http_and_grpc_entry_validate_tracestate_and_preserve_trace_id(
+		#[case] raw_states: &[&str],
+		#[case] expected_tracestate: Option<&str>,
+	) {
+		let expected_trace_id = "4bf92f3577b34da6a3ce929d0e0e4736";
+		let peer = Some("10.0.0.1".parse().unwrap());
+
+		// HTTP entry
+		let http_hook_seen = Arc::new(std::sync::Mutex::new(None));
+		let http_hook_capture = Arc::clone(&http_hook_seen);
+		let http_entry = entry().with_span_hook(RequestSpanHook::new(move |_, context| {
+			*http_hook_capture.lock().unwrap() = context.map(|c| {
+				(
+					c.trace_id().to_owned(),
+					c.tracestate().map(str::to_owned),
+				)
+			});
+		}));
+		let mut http_headers = headers_with_traceparent(TRACEPARENT);
+		for state in raw_states {
+			http_headers.append("tracestate", state.parse().unwrap());
+		}
+		let entered_http = http_entry.enter_http(&Method::GET, "/", &mut http_headers, peer);
+		let request = crate::Request::builder().uri("/").build().unwrap();
+		entered_http.attach(&request);
+
+		assert_eq!(
+			*http_hook_seen.lock().unwrap(),
+			Some((
+				expected_trace_id.to_owned(),
+				expected_tracestate.map(str::to_owned)
+			))
+		);
+		let attached = request.extensions.get::<TraceContext>().unwrap();
+		assert_eq!(attached.trace_id(), expected_trace_id);
+		assert_eq!(attached.tracestate(), expected_tracestate);
+		assert_eq!(
+			http_headers
+				.get("traceparent")
+				.and_then(|v| v.to_str().ok()),
+			Some(TRACEPARENT)
+		);
+		assert_eq!(
+			http_headers.get("tracestate").and_then(|v| v.to_str().ok()),
+			expected_tracestate
+		);
+
+		// gRPC entry
+		let grpc_hook_seen = Arc::new(std::sync::Mutex::new(None));
+		let grpc_hook_capture = Arc::clone(&grpc_hook_seen);
+		let grpc_entry = entry().with_span_hook(RequestSpanHook::new(move |_, context| {
+			*grpc_hook_capture.lock().unwrap() = context.map(|c| {
+				(
+					c.trace_id().to_owned(),
+					c.tracestate().map(str::to_owned),
+				)
+			});
+		}));
+		let mut grpc_headers = headers_with_traceparent(TRACEPARENT);
+		for state in raw_states {
+			grpc_headers.append("tracestate", state.parse().unwrap());
+		}
+		let entered_grpc = grpc_entry.enter_grpc("/pkg.Service/Call", &mut grpc_headers, peer);
+
+		assert_eq!(
+			*grpc_hook_seen.lock().unwrap(),
+			Some((
+				expected_trace_id.to_owned(),
+				expected_tracestate.map(str::to_owned)
+			))
+		);
+		let grpc_ctx = entered_grpc.trace_context().unwrap();
+		assert_eq!(grpc_ctx.trace_id(), expected_trace_id);
+		assert_eq!(grpc_ctx.tracestate(), expected_tracestate);
+		assert_eq!(
+			grpc_headers
+				.get("traceparent")
+				.and_then(|v| v.to_str().ok()),
+			Some(TRACEPARENT)
+		);
+		assert_eq!(
+			grpc_headers.get("tracestate").and_then(|v| v.to_str().ok()),
+			expected_tracestate
+		);
+	}
 }

@@ -109,7 +109,6 @@
 //! - `rate_limit`: API rate limiting (requires `rate-limit` feature)
 //! - [`session`]: Session management with pluggable storage backends
 //! - [`timeout`]: Request timeout enforcement
-//! - [`tracing`]: Distributed tracing with trace/span ID propagation
 //! - [`xframe`]: X-Frame-Options clickjacking protection
 //!
 //! ## Feature Flags

@@ -176,26 +176,23 @@ fn joined_tracestate(headers: &HeaderMap) -> Option<String> {
 
 /// Validate a `tracestate` list and drop empty members.
 ///
-/// Returns `None` when any member is invalid, when there are more than 32
-/// members, or when no member remains.
+/// Returns `None` when any member is invalid, when any key is duplicated,
+/// when there are more than 32 members, or when no member remains.
 fn normalize_tracestate(value: &str) -> Option<String> {
 	let members = value
 		.split(',')
 		.map(str::trim)
 		.filter(|member| !member.is_empty())
 		.collect::<Vec<_>>();
+	let mut seen = std::collections::HashSet::with_capacity(members.len());
 	let valid = !members.is_empty()
 		&& members.len() <= MAX_TRACESTATE_MEMBERS
-		&& members.iter().all(|member| is_tracestate_member(member));
+		&& members.iter().all(|member| {
+			member.split_once('=').is_some_and(|(key, value)| {
+				is_tracestate_key(key) && is_tracestate_value(value) && seen.insert(key)
+			})
+		});
 	valid.then(|| members.join(","))
-}
-
-/// Whether `member` is a valid `key=value` list member.
-fn is_tracestate_member(member: &str) -> bool {
-	let Some((key, value)) = member.split_once('=') else {
-		return false;
-	};
-	is_tracestate_key(key) && is_tracestate_value(value)
 }
 
 /// A simple key, or a multi-tenant `tenant@system` key.
@@ -212,7 +209,11 @@ fn is_tracestate_key(key: &str) -> bool {
 	};
 	match key.split_once('@') {
 		None => starts_well(key, 256) && key.as_bytes()[0].is_ascii_lowercase(),
-		Some((tenant, system)) => starts_well(tenant, 241) && starts_well(system, 14),
+		Some((tenant, system)) => {
+			starts_well(tenant, 241)
+				&& starts_well(system, 14)
+				&& system.as_bytes()[0].is_ascii_lowercase()
+		}
 	}
 }
 
@@ -301,6 +302,9 @@ mod tests {
 		Some("rojo=00f067aa0ba902b7,congo=t61rcWkgMzE")
 	)]
 	#[case::multi_tenant_key("tenant@vendor=value", Some("tenant@vendor=value"))]
+	#[case::digit_start_tenant("0tenant@vendor=value", Some("0tenant@vendor=value"))]
+	#[case::digit_start_system("tenant@1vendor=value", None)]
+	#[case::duplicate_key("vendor=a,vendor=b", None)]
 	#[case::missing_equals("rojo", None)]
 	#[case::uppercase_key("Rojo=1", None)]
 	#[case::value_with_equals("rojo=a=b", None)]
@@ -344,5 +348,21 @@ mod tests {
 		// Assert
 		assert_eq!(joined.tracestate(), Some("a=1,b=2"));
 		assert_eq!(duplicate, Err(TraceContextRejection::DuplicateHeader));
+	}
+
+	#[rstest]
+	fn duplicate_tracestate_keys_across_headers_are_dropped_keeping_traceparent() {
+		// Arrange
+		let mut headers = HeaderMap::new();
+		headers.insert(TRACEPARENT_HEADER, VALID.parse().unwrap());
+		headers.append(TRACESTATE_HEADER, "vendor=a".parse().unwrap());
+		headers.append(TRACESTATE_HEADER, "vendor=b".parse().unwrap());
+
+		// Act
+		let context = TraceContext::from_headers(&headers).unwrap().unwrap();
+
+		// Assert
+		assert_eq!(context.trace_id(), TRACE_ID);
+		assert_eq!(context.tracestate(), None);
 	}
 }
