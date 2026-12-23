@@ -567,12 +567,18 @@ fn doc_comment_description(attrs: &[syn::Attribute]) -> Option<String> {
 	let indent = lines
 		.iter()
 		.filter(|line| !line.trim().is_empty())
-		.map(|line| line.len() - line.trim_start().len())
+		.map(|line| line.chars().take_while(|c| c.is_whitespace()).count())
 		.min()
 		.unwrap_or(0);
 	let unindented: Vec<&str> = lines
 		.iter()
-		.map(|line| line.get(indent..).unwrap_or("").trim_end())
+		.map(|line| {
+			let rest = line
+				.char_indices()
+				.nth(indent)
+				.map_or("", |(idx, _)| &line[idx..]);
+			rest.trim_end()
+		})
 		.collect();
 	let description = unindented.join("\n").trim_matches('\n').to_string();
 	(!description.trim().is_empty()).then_some(description)
@@ -2251,6 +2257,8 @@ mod route_option_tests {
 	#[case::form_feed_cut(&[" Public.", " \\f", " Internal."], Some("Public."))]
 	#[case::form_feed_character(&[" Public.", "\u{000C}", " Internal."], Some("Public."))]
 	#[case::indented_code(&[" Example:", "", "     let x = 1;"], Some("Example:\n\n    let x = 1;"))]
+	#[case::unicode_whitespace(&["  Summary", "\u{3000}Details"], Some(" Summary\nDetails"))]
+	#[case::nbsp_whitespace(&[" Summary", "\u{00A0}Details"], Some("Summary\nDetails"))]
 	#[case::blank(&["", " "], None)]
 	#[case::none(&[], None)]
 	fn doc_comment_description_follows_fastapi_rules(

@@ -414,7 +414,7 @@ impl SchemaGenerator {
 			operation
 				.endpoint
 				.docs
-				.is_none_or(|docs| docs.include_in_schema)
+				.is_some_and(|docs| docs.include_in_schema)
 		});
 		for DocumentedOperation {
 			endpoint, defaults, ..
