@@ -322,6 +322,9 @@ pub(crate) fn join_path(prefix: &str, suffix: &str) -> String {
 /// Handler information stored in matchit router
 #[derive(Clone)]
 pub(crate) struct RouteHandler {
+	/// Declared route template relative to this router's prefix.
+	pub(crate) template: Arc<str>,
+
 	/// Typed path captures that require traversal validation before dispatch.
 	pub(crate) path_type_params: Vec<String>,
 
@@ -352,6 +355,9 @@ impl RouteHandler {
 
 /// Route match result with metadata
 pub(crate) struct RouteMatch<'a> {
+	/// Matched route template including every mounted router prefix.
+	pub route_template: std::borrow::Cow<'a, str>,
+
 	/// Matched handler
 	pub handler: &'a Arc<dyn Handler>,
 
@@ -402,6 +408,18 @@ pub(crate) struct FunctionRoute {
 	pub metadata: RouteContractMetadata,
 	/// Middleware stack for this route
 	pub middleware: Vec<Arc<dyn Middleware>>,
+}
+
+/// Prepend `prefix` to a matched route template when `prefix` is non-empty.
+pub(crate) fn prefixed_route_template<'a>(
+	prefix: &str,
+	template: std::borrow::Cow<'a, str>,
+) -> std::borrow::Cow<'a, str> {
+	if prefix.is_empty() {
+		template
+	} else {
+		std::borrow::Cow::Owned(join_path(prefix, template.as_ref()))
+	}
 }
 
 /// Class-based view route

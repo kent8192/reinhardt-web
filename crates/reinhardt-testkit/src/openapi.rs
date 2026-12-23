@@ -183,11 +183,23 @@ impl OpenApiContract {
 		response: &TestResponse,
 	) -> Result<(), ContractViolation> {
 		let path = request_path(path);
-		let matched = self.find_operation(method, path).ok_or_else(|| {
-			ContractViolation::UndocumentedOperation {
-				method: method.to_string(),
-				path: path.to_string(),
+		let matched_template = match response.recorded_request() {
+			Some(RecordedRequest::Exact {
+				method: recorded_method,
+				path: recorded_path,
+				matched_template: Some(template),
+			}) if recorded_method == method && request_path(recorded_path) == path => {
+				Some(template.as_str())
 			}
+			_ => None,
+		};
+		let matched = match matched_template {
+			Some(template) => self.find_operation_by_template(method, template),
+			None => self.find_operation(method, path),
+		}
+		.ok_or_else(|| ContractViolation::UndocumentedOperation {
+			method: method.to_string(),
+			path: path.to_string(),
 		})?;
 		let operation = describe_operation(method, &matched);
 		let status = response.status_code();
@@ -211,7 +223,48 @@ impl OpenApiContract {
 		Ok(())
 	}
 
+	fn find_operation_by_template(
+		&self,
+		method: &Method,
+		matched_template: &str,
+	) -> Option<MatchedOperation<'_>> {
+		let method = method.as_str().to_ascii_lowercase();
+		let paths = self.document.get("paths")?.as_object()?;
+		let (normalized, matched_catchall) = normalize_route_template(matched_template);
+
+		if let Some((template, item)) = paths.get_key_value(&normalized) {
+			let resolved_item = resolve_local_ref(&self.document, item).ok()?.as_object()?;
+			let operation = resolved_item.get(&method)?.as_object()?;
+			return Some(MatchedOperation {
+				template,
+				operation,
+			});
+		}
+
+		// Fall back to structural template matching (ignoring parameter names)
+		// for hand-written documents whose placeholder names differ from the
+		// router's, without ever confusing a parameterized template with a
+		// literal route such as `/users/me/`.
+		paths.iter().find_map(|(template, item)| {
+			let resolved_item = resolve_local_ref(&self.document, item).ok()?.as_object()?;
+			let operation = resolved_item.get(&method)?.as_object()?;
+			let catchall_params = catchall_path_params(&self.document, resolved_item, operation);
+			templates_structurally_equal(&normalized, matched_catchall, template, &catchall_params)
+				.then_some(MatchedOperation {
+					template,
+					operation,
+				})
+		})
+	}
+
 	fn find_operation(&self, method: &Method, path: &str) -> Option<MatchedOperation<'_>> {
+		self.match_operation_exact(method, path).or_else(|| {
+			let fallback = alternate_trailing_slash(path)?;
+			self.match_operation_exact(method, &fallback)
+		})
+	}
+
+	fn match_operation_exact(&self, method: &Method, path: &str) -> Option<MatchedOperation<'_>> {
 		let method = method.as_str().to_ascii_lowercase();
 		self.document
 			.get("paths")?
@@ -339,7 +392,7 @@ impl TestResponse {
 	/// [`OpenApiContract::check`] instead.
 	pub fn assert_documented(&self, contract: &OpenApiContract) -> &Self {
 		let (method, path) = match self.recorded_request() {
-			Some(RecordedRequest::Exact(method, path)) => (method, path.as_str()),
+			Some(RecordedRequest::Exact { method, path, .. }) => (method, path.as_str()),
 			Some(RecordedRequest::RedirectedNonIdempotent) => {
 				panic!(
 					"the response followed a redirect for a non-GET/HEAD request, so its final \
@@ -442,32 +495,147 @@ enum SegmentPart<'a> {
 
 fn parse_segment(segment: &str) -> Vec<SegmentPart<'_>> {
 	let mut parts = Vec::new();
+	let mut lit_start = 0;
 	let mut cursor = 0;
 	let bytes = segment.as_bytes();
 	while cursor < bytes.len() {
-		let Some(rel_open) = segment[cursor..].find('{') else {
-			parts.push(SegmentPart::Literal(&segment[cursor..]));
-			break;
-		};
-		let open = cursor + rel_open;
-		let Some(rel_close) = segment[open + 1..].find('}') else {
-			parts.push(SegmentPart::Literal(&segment[cursor..]));
-			break;
-		};
-		let close = open + 1 + rel_close;
-		let name = &segment[open + 1..close];
-		if name.is_empty() || name.contains('{') {
-			parts.push(SegmentPart::Literal(&segment[cursor..open + 1]));
-			cursor = open + 1;
+		if bytes[cursor] == b'{' {
+			if bytes.get(cursor + 1) == Some(&b'{') {
+				cursor += 2;
+				continue;
+			}
+			if let Some(rel_close) = segment[cursor + 1..].find('}') {
+				let close = cursor + 1 + rel_close;
+				let name = &segment[cursor + 1..close];
+				if !name.is_empty() && !name.contains('{') {
+					if cursor > lit_start {
+						parts.push(SegmentPart::Literal(&segment[lit_start..cursor]));
+					}
+					parts.push(SegmentPart::Param(name));
+					cursor = close + 1;
+					lit_start = cursor;
+					continue;
+				}
+			}
+		} else if bytes[cursor] == b'}' && bytes.get(cursor + 1) == Some(&b'}') {
+			cursor += 2;
 			continue;
 		}
-		if open > cursor {
-			parts.push(SegmentPart::Literal(&segment[cursor..open]));
-		}
-		parts.push(SegmentPart::Param(name));
-		cursor = close + 1;
+		cursor += 1;
+	}
+	if lit_start < bytes.len() {
+		parts.push(SegmentPart::Literal(&segment[lit_start..]));
 	}
 	parts
+}
+
+/// Normalize router route templates (`{*asset}`, `{<int:id>}`, `{<path:asset>}`)
+/// to OpenAPI path template syntax (`{asset}`, `{id}`), while reporting whether
+/// the final segment is a catch-all placeholder.
+fn normalize_route_template(template: &str) -> (String, bool) {
+	let mut out = String::with_capacity(template.len());
+	let mut is_catchall = false;
+	let bytes = template.as_bytes();
+	let mut cursor = 0;
+	while cursor < bytes.len() {
+		if bytes[cursor] == b'{' {
+			if bytes.get(cursor + 1) == Some(&b'{') {
+				out.push_str("{{");
+				cursor += 2;
+				continue;
+			}
+			if let Some(rel_close) = template[cursor + 1..].find('}') {
+				let close = cursor + 1 + rel_close;
+				let inner = &template[cursor + 1..close];
+				if !inner.is_empty() && !inner.contains('{') {
+					let at_end = close + 1 == bytes.len();
+					if let Some(name) = inner.strip_prefix('*') {
+						out.push('{');
+						out.push_str(name);
+						out.push('}');
+						if at_end {
+							is_catchall = true;
+						}
+					} else if let Some(angled) =
+						inner.strip_prefix('<').and_then(|s| s.strip_suffix('>'))
+						&& let Some((converter, name)) = angled.split_once(':')
+					{
+						out.push('{');
+						out.push_str(name);
+						out.push('}');
+						if converter == "path" && at_end {
+							is_catchall = true;
+						}
+					} else {
+						out.push_str(&template[cursor..=close]);
+					}
+					cursor = close + 1;
+					continue;
+				}
+			}
+		} else if bytes[cursor] == b'}' && bytes.get(cursor + 1) == Some(&b'}') {
+			out.push_str("}}");
+			cursor += 2;
+			continue;
+		}
+		let Some(ch) = template[cursor..].chars().next() else {
+			break;
+		};
+		out.push(ch);
+		cursor += ch.len_utf8();
+	}
+	(out, is_catchall)
+}
+
+fn template_is_catchall(template_segments: &[&str], catchall_params: &HashSet<&str>) -> bool {
+	let last_parts = template_segments.last().map(|seg| parse_segment(seg));
+	matches!(
+		last_parts.as_deref(),
+		Some([SegmentPart::Param(name)])
+			if name.starts_with('*') || catchall_params.contains(name)
+	)
+}
+
+fn templates_structurally_equal(
+	matched: &str,
+	matched_catchall: bool,
+	candidate: &str,
+	candidate_catchalls: &HashSet<&str>,
+) -> bool {
+	let matched_segments: Vec<&str> = matched.split('/').collect();
+	let candidate_segments: Vec<&str> = candidate.split('/').collect();
+	if matched_segments.len() != candidate_segments.len() {
+		return false;
+	}
+	let candidate_catchall = template_is_catchall(&candidate_segments, candidate_catchalls);
+	if matched_catchall != candidate_catchall {
+		return false;
+	}
+	matched_segments
+		.iter()
+		.zip(&candidate_segments)
+		.all(|(m_seg, c_seg)| {
+			let m_parts = parse_segment(m_seg);
+			let c_parts = parse_segment(c_seg);
+			m_parts.len() == c_parts.len()
+				&& m_parts.iter().zip(&c_parts).all(|pair| match pair {
+					(SegmentPart::Literal(a), SegmentPart::Literal(b)) => a == b,
+					(SegmentPart::Param(_), SegmentPart::Param(_)) => true,
+					_ => false,
+				})
+		})
+}
+
+/// Alternate trailing-slash form matching `ServerRouter`'s Django-style
+/// fallback (`dispatch.rs`).
+fn alternate_trailing_slash(path: &str) -> Option<String> {
+	if path.ends_with('/') {
+		let trimmed = path.trim_end_matches('/');
+		let fallback = if trimmed.is_empty() { "/" } else { trimmed };
+		(fallback != path).then(|| fallback.to_string())
+	} else {
+		Some(format!("{path}/"))
+	}
 }
 
 fn match_parts(parts: &[SegmentPart<'_>], actual: &str) -> bool {
@@ -519,12 +687,7 @@ fn template_priority(
 	let template_segments: Vec<&str> = template.split('/').collect();
 	let path_segments: Vec<&str> = path.split('/').collect();
 
-	let last_parts = template_segments.last().map(|seg| parse_segment(seg));
-	let is_catchall = matches!(
-		last_parts.as_deref(),
-		Some([SegmentPart::Param(name)])
-			if name.starts_with('*') || catchall_params.contains(name)
-	);
+	let is_catchall = template_is_catchall(&template_segments, catchall_params);
 
 	if is_catchall {
 		let prefix_len = template_segments.len() - 1;
@@ -741,7 +904,10 @@ mod tests {
 		Some("GET /users/{id}/ (operationId `user-detail`)")
 	)]
 	#[case::empty_placeholder("/users//", None)]
-	#[case::missing_trailing_slash("/users/42", None)]
+	#[case::missing_trailing_slash(
+		"/users/42",
+		Some("GET /users/{id}/ (operationId `user-detail`)")
+	)]
 	fn requests_match_the_most_literal_template(
 		#[case] path: &str,
 		#[case] expected: Option<&str>,
@@ -1180,5 +1346,83 @@ mod tests {
 			),
 			Err(ContractViolation::InvalidBody { .. })
 		));
+	}
+
+	#[rstest]
+	fn trailing_slash_fallback_matches_without_conflating_distinct_exact_routes() {
+		let doc = json!({
+			"openapi": "3.1.0",
+			"paths": {
+				"/threads/{id}/": {
+					"get": {
+						"operationId": "thread-detail",
+						"responses": { "200": { "description": "ok" } }
+					}
+				},
+				"/notes/{id}": {
+					"get": {
+						"operationId": "note-detail",
+						"responses": { "200": { "description": "ok" } }
+					}
+				},
+				"/items": {
+					"get": {
+						"operationId": "items-no-slash",
+						"responses": { "200": { "description": "no slash" } }
+					}
+				},
+				"/items/": {
+					"get": {
+						"operationId": "items-with-slash",
+						"responses": { "201": { "description": "with slash" } }
+					}
+				}
+			}
+		});
+		let contract = OpenApiContract::new(doc);
+
+		// Fallback matches both missing and extra trailing slash against a single route.
+		assert_eq!(
+			contract.check(&Method::GET, "/threads/7", &response(200, None, "")),
+			Ok(())
+		);
+		assert_eq!(
+			contract.check(&Method::GET, "/notes/7/", &response(200, None, "")),
+			Ok(())
+		);
+
+		// Distinct exact routes keep their own contracts.
+		assert_eq!(
+			contract.check(&Method::GET, "/items", &response(200, None, "")),
+			Ok(())
+		);
+		assert!(matches!(
+			contract.check(&Method::GET, "/items", &response(201, None, "")),
+			Err(ContractViolation::UndeclaredStatus { .. })
+		));
+		assert_eq!(
+			contract.check(&Method::GET, "/items/", &response(201, None, "")),
+			Ok(())
+		);
+		assert!(matches!(
+			contract.check(&Method::GET, "/items/", &response(200, None, "")),
+			Err(ContractViolation::UndeclaredStatus { .. })
+		));
+	}
+
+	#[rstest]
+	fn normalize_route_template_rewrites_catchall_and_django_converters() {
+		assert_eq!(
+			normalize_route_template("/files/{*asset}"),
+			("/files/{asset}".to_string(), true)
+		);
+		assert_eq!(
+			normalize_route_template("/files/{<path:asset>}"),
+			("/files/{asset}".to_string(), true)
+		);
+		assert_eq!(
+			normalize_route_template("/items/{<int:id>}/{{literal}}/"),
+			("/items/{id}/{{literal}}/".to_string(), false)
+		);
 	}
 }

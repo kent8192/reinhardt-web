@@ -9,8 +9,13 @@ use serde_json::Value;
 /// Request provenance attached to a [`TestResponse`] by `APIClient`.
 #[cfg(feature = "openapi")]
 pub(crate) enum RecordedRequest {
-	/// The exact HTTP method and request target that produced this response.
-	Exact(http::Method, String),
+	/// The exact HTTP method, request target, and optional router-matched
+	/// template that produced this response.
+	Exact {
+		method: http::Method,
+		path: String,
+		matched_template: Option<String>,
+	},
 	/// A non-`GET`/`HEAD` request followed at least one HTTP redirect, so the
 	/// final HTTP method cannot be inferred from `reqwest::Response`.
 	RedirectedNonIdempotent,

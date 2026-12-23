@@ -3,15 +3,19 @@
 //! The router is documented through `OpenApiRouter`, and its responses are
 //! received through `APIClient` and checked with `OpenApiContract`.
 
+use async_trait::async_trait;
 use hyper::StatusCode;
 use reinhardt::{OpenApiRouter, OperationDefaults};
 use reinhardt_http::{Handler, Request, Response, ViewResult};
 use reinhardt_macros::get;
 use reinhardt_test::client::APIClient;
+use reinhardt_test::fixtures::test_server_guard;
 use reinhardt_test::openapi::{ContractViolation, OpenApiContract};
 use reinhardt_urls::routers::ServerRouter;
 use rstest::rstest;
 use serde_json::json;
+use std::sync::Arc;
+use tokio::sync::Notify;
 
 mod schemas {
 	// The `Schema` derive calls `ToSchema` methods unqualified.
@@ -21,9 +25,29 @@ mod schemas {
 	pub(super) struct Thread {
 		pub(super) title: String,
 	}
+
+	#[derive(reinhardt_rest::openapi::Schema)]
+	pub(super) struct ChildUser {
+		pub(super) child_id: String,
+	}
+
+	#[derive(reinhardt_rest::openapi::Schema)]
+	pub(super) struct RootMe {
+		pub(super) root_only: bool,
+	}
+
+	#[derive(reinhardt_rest::openapi::Schema)]
+	pub(super) struct ExactNoSlash {
+		pub(super) without_slash: bool,
+	}
+
+	#[derive(reinhardt_rest::openapi::Schema)]
+	pub(super) struct ExactWithSlash {
+		pub(super) with_slash: bool,
+	}
 }
 
-use schemas::Thread;
+use schemas::{ChildUser, ExactNoSlash, ExactWithSlash, RootMe, Thread};
 
 #[get("/threads/", name = "thread-list", response = Thread)]
 async fn thread_list() -> ViewResult<Response> {
@@ -60,6 +84,36 @@ async fn asset_file() -> ViewResult<Response> {
 	Ok(Response::ok().with_header("content-type", "text/plain").with_body("ok"))
 }
 
+#[get("/threads/{id}/", name = "thread-detail", response = Thread)]
+async fn thread_detail() -> ViewResult<Response> {
+	Ok(Response::ok().with_json(&json!({ "title": "Detail" }))?)
+}
+
+#[get("/exact", name = "exact-no-slash", status_code = 200, response = ExactNoSlash)]
+async fn exact_no_slash() -> ViewResult<Response> {
+	Ok(Response::ok().with_json(&json!({ "without_slash": true }))?)
+}
+
+#[get("/exact/", name = "exact-with-slash", status_code = 201, response = ExactWithSlash)]
+async fn exact_with_slash() -> ViewResult<Response> {
+	Ok(Response::new(StatusCode::CREATED).with_json(&json!({ "with_slash": true }))?)
+}
+
+#[get("/{id}/", name = "child-user-detail", status_code = 200, response = ChildUser)]
+async fn child_user_detail() -> ViewResult<Response> {
+	Ok(Response::ok().with_json(&json!({ "child_id": "me" }))?)
+}
+
+#[get("/{id}/", name = "child-user-detail", status_code = 200, response = ChildUser)]
+async fn child_user_detail_returning_root_contract() -> ViewResult<Response> {
+	Ok(Response::new(StatusCode::CREATED).with_json(&json!({ "root_only": true }))?)
+}
+
+#[get("/users/me/", name = "root-user-me", status_code = 201, response = RootMe)]
+async fn root_user_me() -> ViewResult<Response> {
+	Ok(Response::new(StatusCode::CREATED).with_json(&json!({ "root_only": true }))?)
+}
+
 fn router() -> ServerRouter {
 	let threads = ServerRouter::new()
 		.openapi_defaults(
@@ -72,6 +126,9 @@ fn router() -> ServerRouter {
 		.endpoint(thread_missing)
 		.endpoint(thread_failing)
 		.endpoint(thread_conflict)
+		.endpoint(thread_detail)
+		.endpoint(exact_no_slash)
+		.endpoint(exact_with_slash)
 		.endpoint(asset_file);
 	ServerRouter::new().mount("/api/", threads)
 }
@@ -185,6 +242,224 @@ async fn statuses_are_checked_without_opting_into_bodies() {
 		.get("/api/threads/broken/")
 		.await
 		.expect("request succeeds");
+
+	// Assert
+	response.assert_documented(&contract);
+}
+
+#[rstest]
+#[tokio::test]
+async fn mounted_child_priority_is_preserved_over_root_literal_route() {
+	// Arrange: ServerRouter dispatches mounted child `/users/{id}/` ahead of root `/users/me/`.
+	let build_router = || {
+		let users_child = ServerRouter::new().endpoint(child_user_detail);
+		ServerRouter::new()
+			.mount("/users/", users_child)
+			.endpoint(root_user_me)
+	};
+	let wrapped = OpenApiRouter::wrap(build_router()).expect("document generation succeeds");
+	let doc_request = Request::builder()
+		.uri("/api/openapi.json")
+		.build()
+		.expect("request is valid");
+	let doc_response = wrapped.handle(doc_request).await.expect("document served");
+	let contract = OpenApiContract::new(
+		serde_json::from_slice(&doc_response.body).expect("document is JSON"),
+	)
+	.validate_bodies();
+	let client = APIClient::from_handler(build_router());
+
+	// Act: `/users/me/` is served by the mounted child handler (200 + ChildUser).
+	let response = client.get("/users/me/").await.expect("request succeeds");
+
+	// Assert: both `assert_documented` and `contract.check` validate against child `/users/{id}/`.
+	assert_eq!(response.status_code(), 200);
+	response.assert_documented(&contract);
+	assert_eq!(
+		contract.check(&hyper::Method::GET, "/users/me/", &response),
+		Ok(())
+	);
+
+	// A mounted child returning the root route's 201/RootMe response must still fail
+	// against the child's `/users/{id}/` contract rather than silently matching `/users/me/`.
+	let misbehaving_router = ServerRouter::new()
+		.mount(
+			"/users/",
+			ServerRouter::new().endpoint(child_user_detail_returning_root_contract),
+		)
+		.endpoint(root_user_me);
+	let misbehaving_client = APIClient::from_handler(misbehaving_router);
+	let wrong_response = misbehaving_client
+		.get("/users/me/")
+		.await
+		.expect("request succeeds");
+	let violation = contract
+		.check(&hyper::Method::GET, "/users/me/", &wrong_response)
+		.unwrap_err();
+	assert_eq!(
+		violation,
+		ContractViolation::UndeclaredStatus {
+			operation: "GET /users/{id}/ (operationId `child-user-detail`)".to_string(),
+			status: 201,
+			declared: vec!["200".to_string()],
+		}
+	);
+}
+
+#[rstest]
+#[tokio::test]
+async fn trailing_slash_fallback_and_distinct_exact_routes_match_router() {
+	// Arrange
+	let contract = contract().await.validate_bodies();
+	let client = APIClient::from_handler(router());
+
+	// Act: both slash forms hit the single `/api/threads/{id}/` route, while distinct exact routes
+	// keep their own contracts.
+	let without_slash = client
+		.get("/api/threads/7")
+		.await
+		.expect("request succeeds");
+	let with_slash = client
+		.get("/api/threads/7/")
+		.await
+		.expect("request succeeds");
+	let exact_plain = client.get("/api/exact").await.expect("request succeeds");
+	let exact_trailing = client.get("/api/exact/").await.expect("request succeeds");
+
+	// Assert
+	without_slash.assert_documented(&contract);
+	with_slash.assert_documented(&contract);
+	assert_eq!(exact_plain.status_code(), 200);
+	exact_plain.assert_documented(&contract);
+	assert_eq!(exact_trailing.status_code(), 201);
+	exact_trailing.assert_documented(&contract);
+}
+
+struct GateRedirectHandler {
+	post_entered: Arc<Notify>,
+}
+
+#[async_trait]
+impl Handler for GateRedirectHandler {
+	async fn handle(&self, _req: Request) -> reinhardt_http::Result<Response> {
+		self.post_entered.notified().await;
+		Ok(Response::new(StatusCode::FOUND).with_header("Location", "/done/"))
+	}
+}
+
+struct NotifyDoneHandler {
+	redirect_done: Arc<Notify>,
+}
+
+#[async_trait]
+impl Handler for NotifyDoneHandler {
+	async fn handle(&self, _req: Request) -> reinhardt_http::Result<Response> {
+		self.redirect_done.notify_one();
+		Ok(Response::ok())
+	}
+}
+
+struct SlowPostHandler {
+	post_entered: Arc<Notify>,
+	redirect_done: Arc<Notify>,
+}
+
+#[async_trait]
+impl Handler for SlowPostHandler {
+	async fn handle(&self, _req: Request) -> reinhardt_http::Result<Response> {
+		self.post_entered.notify_one();
+		self.redirect_done.notified().await;
+		Ok(Response::new(StatusCode::CREATED))
+	}
+}
+
+struct SelfRedirectPostHandler;
+
+#[async_trait]
+impl Handler for SelfRedirectPostHandler {
+	async fn handle(&self, req: Request) -> reinhardt_http::Result<Response> {
+		if req.method == hyper::Method::POST {
+			Ok(Response::new(StatusCode::FOUND).with_header("Location", "/loop/"))
+		} else {
+			Ok(Response::ok())
+		}
+	}
+}
+
+#[rstest]
+#[tokio::test]
+async fn concurrent_network_redirect_does_not_taint_in_flight_post() {
+	// Arrange
+	let post_entered = Arc::new(Notify::new());
+	let redirect_done = Arc::new(Notify::new());
+	let net_router = ServerRouter::new()
+		.handler(
+			"/redirect/",
+			GateRedirectHandler {
+				post_entered: Arc::clone(&post_entered),
+			},
+		)
+		.handler(
+			"/done/",
+			NotifyDoneHandler {
+				redirect_done: Arc::clone(&redirect_done),
+			},
+		)
+		.handler(
+			"/slow/",
+			SlowPostHandler {
+				post_entered,
+				redirect_done,
+			},
+		);
+	let server = test_server_guard(net_router).await;
+	let client = APIClient::builder().base_url(&server.url).build();
+	let contract = OpenApiContract::new(json!({
+		"openapi": "3.1.0",
+		"paths": {
+			"/slow/": {
+				"post": { "responses": { "201": { "description": "Created" } } }
+			},
+			"/done/": {
+				"get": { "responses": { "200": { "description": "OK" } } }
+			}
+		}
+	}));
+
+	// Act: run a non-redirecting POST concurrently with a redirecting GET on the same client.
+	let (post_res, get_res) = tokio::join!(
+		client.post("/slow/", &json!({}), "json"),
+		client.get("/redirect/"),
+	);
+
+	// Assert
+	post_res.expect("POST succeeds").assert_documented(&contract);
+	get_res.expect("GET succeeds").assert_documented(&contract);
+}
+
+#[rstest]
+#[tokio::test]
+#[should_panic(expected = "non-GET/HEAD")]
+async fn self_redirecting_post_is_rejected_by_assert_documented() {
+	// Arrange
+	let net_router = ServerRouter::new().handler("/loop/", SelfRedirectPostHandler);
+	let server = test_server_guard(net_router).await;
+	let client = APIClient::builder().base_url(&server.url).build();
+	let contract = OpenApiContract::new(json!({
+		"openapi": "3.1.0",
+		"paths": {
+			"/loop/": {
+				"post": { "responses": { "200": { "description": "OK" } } },
+				"get": { "responses": { "200": { "description": "OK" } } }
+			}
+		}
+	}));
+
+	// Act
+	let response = client
+		.post("/loop/", &json!({}), "json")
+		.await
+		.expect("POST succeeds");
 
 	// Assert
 	response.assert_documented(&contract);
