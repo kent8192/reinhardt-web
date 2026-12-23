@@ -51,7 +51,7 @@ pub async fn channel_message_list() -> ViewResult<Response> {
 pub fn routes() -> UnifiedRouter {
     UnifiedRouter::new().mount(
         "/api/",
-        UnifiedRouter::new()
+        ServerRouter::new()
             .with_namespace("api")
             .endpoint(channel_message_list),
     )
