@@ -1,11 +1,16 @@
 //! Authorization, issuance, and inspection rules.
 
+use super::metadata_document::{
+	ClientMetadataDocument, DocumentCache, MetadataDocumentClientPolicy, MetadataDocumentRejection,
+	client_id_url, is_metadata_document_id, parse_document,
+};
 use super::store::{
-	AuthorizationCommit, ClientKind, ClientRegistration, CodeInspection, CodeRedemption,
-	CodeRedemptionRequest, CodeRedemptionWithRefresh, DeviceApproval, DeviceDecisionCommit,
-	DevicePoll, DeviceRedemption, DeviceRedemptionRequest, OAuthServerStore, PendingRecord,
-	RefreshInspection, RefreshRotation, RefreshRotationRequest, ResourceRegistration, StoredCode,
-	StoredDeviceAuthorization, StoredRefreshToken, StoredToken, StoredTokenFamily,
+	AuthorizationCommit, AuthorizedClient, ClientKind, ClientRegistration, CodeInspection,
+	CodeRedemption, CodeRedemptionRequest, CodeRedemptionWithRefresh, DeviceApproval,
+	DeviceDecisionCommit, DevicePoll, DeviceRedemption, DeviceRedemptionRequest, OAuthServerStore,
+	PendingRecord, RefreshInspection, RefreshRotation, RefreshRotationRequest,
+	ResourceRegistration, StoredCode, StoredDeviceAuthorization, StoredRefreshToken, StoredToken,
+	StoredTokenFamily,
 };
 use crate::repository::UserRepository;
 use argon2::Argon2;
@@ -223,6 +228,9 @@ pub struct OAuthServerConfig {
 	pub refresh_tokens: Option<RefreshTokenPolicy>,
 	/// RFC 8628 Device Authorization Grant settings; `None` disables the grant.
 	pub device_authorization: Option<DeviceAuthorizationConfig>,
+	/// What metadata-document clients may receive; `None` (the default) accepts only
+	/// registered clients. Enable with [`OAuthServerConfig::with_metadata_document_clients`].
+	pub metadata_document_clients: Option<MetadataDocumentClientPolicy>,
 }
 
 /// Settings of the RFC 8628 Device Authorization Grant.
@@ -288,6 +296,7 @@ impl OAuthServerConfig {
 			token_ttl: Duration::from_secs(3600),
 			refresh_tokens: None,
 			device_authorization: None,
+			metadata_document_clients: None,
 		};
 		if Url::parse(&config.issuer)
 			.map_err(|_| OAuthError::InvalidRequest)?
@@ -317,6 +326,7 @@ impl OAuthServerConfig {
 			token_ttl: Duration::from_secs(3600),
 			refresh_tokens: None,
 			device_authorization: None,
+			metadata_document_clients: None,
 		};
 		if Url::parse(&config.issuer)
 			.map_err(|_| OAuthError::InvalidRequest)?
@@ -333,6 +343,19 @@ impl OAuthServerConfig {
 		device_authorization: DeviceAuthorizationConfig,
 	) -> Result<Self, OAuthError> {
 		self.device_authorization = Some(device_authorization);
+		self.validate()?;
+		Ok(self)
+	}
+	/// Accept metadata-document clients under `policy` and validate the configuration.
+	///
+	/// Metadata then advertises `client_id_metadata_document_supported`. An authorization
+	/// request whose `client_id` is an HTTPS URL that no administrator registered is
+	/// resolved by fetching the client metadata document at that URL.
+	pub fn with_metadata_document_clients(
+		mut self,
+		policy: MetadataDocumentClientPolicy,
+	) -> Result<Self, OAuthError> {
+		self.metadata_document_clients = Some(policy);
 		self.validate()?;
 		Ok(self)
 	}
@@ -401,6 +424,9 @@ impl OAuthServerConfig {
 		if let Some(policy) = &self.refresh_tokens {
 			policy.validate()?;
 		}
+		if let Some(policy) = &self.metadata_document_clients {
+			validate_metadata_document_policy(policy)?;
+		}
 		if let Some(device) = device
 			&& (device.code_ttl < Duration::from_secs(1)
 				|| device.code_ttl > Duration::from_secs(1800)
@@ -414,7 +440,13 @@ impl OAuthServerConfig {
 }
 
 /// Validated request shown to the host's login and consent UI.
+///
+/// The consent screen must show the client identifier and the host of `redirect_uri`
+/// beside `client_name`, because the name is chosen by the client itself. When
+/// `loopback_redirect` is true, any application on the user's device could be listening
+/// on that address, so the screen should say so.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct PendingAuthorization {
 	/// Opaque, one-time pending-request identifier.
 	pub id: String,
@@ -430,6 +462,17 @@ pub struct PendingAuthorization {
 	pub code_challenge: String,
 	/// Client state, passed through unchanged.
 	pub state: Option<String>,
+	/// Display name of the client, if it has one. Self-asserted by the client.
+	#[serde(default)]
+	pub client_name: Option<String>,
+	/// Whether the client identified itself with a client metadata document instead of
+	/// an administrative registration.
+	#[serde(default)]
+	pub metadata_document_client: bool,
+	/// Whether `redirect_uri` is a loopback redirect URI (`127.0.0.1`, `::1`, or
+	/// `localhost` with any port).
+	#[serde(default)]
+	pub loopback_redirect: bool,
 }
 
 /// Device Authorization shown on the Verification Page for the user to approve or deny.
@@ -486,6 +529,40 @@ pub struct AuthorizationRequest {
 	pub state: Option<String>,
 }
 
+/// Why an authorization request was refused.
+///
+/// Returned by [`OAuthServer::begin_authorization_detailed`] and passed to
+/// `OAuthConsentPresenter::present_error` when the error cannot be redirected to the
+/// client.
+#[derive(Clone, Debug)]
+#[non_exhaustive]
+pub struct AuthorizationFailure {
+	/// OAuth error code.
+	pub error: OAuthError,
+	/// Why a metadata-document client was refused, if that was the cause.
+	pub rejection: Option<MetadataDocumentRejection>,
+	/// Error redirect to a metadata-document client's validated redirect URI.
+	pub(crate) redirect: Option<String>,
+}
+impl From<OAuthError> for AuthorizationFailure {
+	fn from(error: OAuthError) -> Self {
+		Self {
+			error,
+			rejection: None,
+			redirect: None,
+		}
+	}
+}
+impl From<MetadataDocumentRejection> for AuthorizationFailure {
+	fn from(rejection: MetadataDocumentRejection) -> Self {
+		Self {
+			error: rejection.error(),
+			rejection: Some(rejection),
+			redirect: None,
+		}
+	}
+}
+
 /// Host decision bound to the pending request and browser session.
 #[derive(Clone, Debug)]
 pub enum AuthorizationDecision {
@@ -520,6 +597,7 @@ pub struct IssuedToken {
 
 /// Active token metadata; never includes the raw token.
 #[derive(Clone, Debug, Serialize)]
+#[non_exhaustive]
 pub struct TokenInfo {
 	/// Owning client.
 	pub client_id: String,
@@ -533,6 +611,9 @@ pub struct TokenInfo {
 	pub issued_at: i64,
 	/// UNIX expiry time.
 	pub expires_at: i64,
+	/// Client name recorded when the grant was approved. Self-asserted by the client,
+	/// so show it beside `client_id`.
+	pub client_name: Option<String>,
 }
 impl TokenInfo {
 	/// Check whether the token includes the requested scope.
@@ -557,6 +638,8 @@ pub struct OAuthServer {
 	users: Arc<dyn UserRepository>,
 	limiter: Arc<dyn OAuthRateLimiter>,
 	production: bool,
+	/// Validated client metadata documents, reused while fresh.
+	documents: DocumentCache,
 }
 impl OAuthServer {
 	/// Validated configuration used by this server.
@@ -577,6 +660,7 @@ impl OAuthServer {
 			users,
 			limiter,
 			production: false,
+			documents: DocumentCache::default(),
 		})
 	}
 	/// Production constructor requiring PostgreSQL and a host-provided shared limiter.
@@ -600,6 +684,7 @@ impl OAuthServer {
 			users,
 			limiter,
 			production: true,
+			documents: DocumentCache::default(),
 		})
 	}
 	/// Whether this server requires transport security for incoming requests.
@@ -644,6 +729,15 @@ impl OAuthServer {
 		{
 			return None;
 		}
+		self.error_location(redirect_uri, state, error)
+	}
+	/// Authorization error redirect to an already validated redirect URI.
+	pub(crate) fn error_location(
+		&self,
+		redirect_uri: &str,
+		state: Option<&str>,
+		error: OAuthError,
+	) -> Option<String> {
 		let mut url = Url::parse(redirect_uri).ok()?;
 		url.query_pairs_mut().append_pair("error", error.as_str());
 		if let Some(state) = state {
@@ -831,11 +925,26 @@ impl OAuthServer {
 		Ok(raw)
 	}
 	/// Validate a browser authorization request and persist a pending decision.
+	///
+	/// See [`OAuthServer::begin_authorization_detailed`] for the reason behind a refusal.
 	pub async fn begin_authorization(
 		&self,
 		request: AuthorizationRequest,
 		browser_session: &str,
 	) -> Result<PendingAuthorization, OAuthError> {
+		self.begin_authorization_inner(request, browser_session, false)
+			.await
+			.map_err(|failure| failure.error)
+	}
+	/// Like [`OAuthServer::begin_authorization`], but explain a refusal.
+	///
+	/// The failure carries the metadata-document rejection, if any, and whether the
+	/// client and redirect URI were validated so the error may be redirected to it.
+	pub async fn begin_authorization_detailed(
+		&self,
+		request: AuthorizationRequest,
+		browser_session: &str,
+	) -> Result<PendingAuthorization, AuthorizationFailure> {
 		self.begin_authorization_inner(request, browser_session, false)
 			.await
 	}
@@ -848,49 +957,65 @@ impl OAuthServer {
 	) -> Result<PendingAuthorization, OAuthError> {
 		self.begin_authorization_inner(request, browser_session, true)
 			.await
+			.map_err(|failure| failure.error)
 	}
 	async fn begin_authorization_inner(
 		&self,
 		request: AuthorizationRequest,
 		browser_session: &str,
 		oidc: bool,
-	) -> Result<PendingAuthorization, OAuthError> {
+	) -> Result<PendingAuthorization, AuthorizationFailure> {
 		if request.response_type != "code" {
-			return Err(OAuthError::UnsupportedResponseType);
+			return Err(OAuthError::UnsupportedResponseType.into());
 		}
 		if browser_session.is_empty()
 			|| request.code_challenge_method != "S256"
 			|| !valid_challenge(&request.code_challenge)
 		{
-			return Err(OAuthError::InvalidRequest);
+			return Err(OAuthError::InvalidRequest.into());
 		}
-		let client = self.active_client(&request.client_id).await?;
-		if !client.authorization_code {
-			return Err(OAuthError::UnauthorizedClient);
-		}
-		if !client
-			.redirect_uris
-			.iter()
-			.any(|uri| redirect_matches(uri, &request.redirect_uri))
-		{
-			return Err(OAuthError::InvalidRequest);
-		}
-		let scopes = choose_scopes(&client, request.scope.as_deref())?;
+		let revocation_generation = self
+			.store
+			.client_revocation_generation(&request.client_id)
+			.await
+			.map_err(|_| OAuthError::ServerError)?;
+		let (client, document) = self.authorization_client(&request).await?;
+		// The client and redirect URI are valid from here on, so a metadata-document
+		// client's later errors may be redirected like a registered client's.
+		let redirectable = |error: OAuthError| AuthorizationFailure {
+			error,
+			rejection: None,
+			redirect: document.as_ref().and_then(|_| {
+				self.error_location(&request.redirect_uri, request.state.as_deref(), error)
+			}),
+		};
+		let scopes = choose_scopes(&client, request.scope.as_deref()).map_err(redirectable)?;
 		if (oidc && (!client.oidc_enabled || scopes.len() != 1 || scopes[0] != "openid"))
 			|| (!oidc && scopes.iter().any(|scope| scope == "openid"))
 		{
-			return Err(OAuthError::InvalidScope);
+			return Err(redirectable(OAuthError::InvalidScope));
 		}
-		let audience = choose_audience(&client, request.resource.as_deref())?;
-		self.active_audience(&audience).await?;
+		let audience =
+			choose_audience(&client, request.resource.as_deref()).map_err(redirectable)?;
+		self.active_audience(&audience)
+			.await
+			.map_err(redirectable)?;
+		let loopback_redirect = is_loopback_redirect(&request.redirect_uri);
+		let (client_name, metadata_document_client) = match document {
+			Some(document) => (Some(document.client_name), true),
+			None => (client.client_name, false),
+		};
 		let pending = PendingAuthorization {
 			id: random_secret(),
 			client_id: client.client_id,
 			redirect_uri: request.redirect_uri,
 			scopes,
 			audience,
+			loopback_redirect,
 			code_challenge: request.code_challenge,
 			state: request.state,
+			client_name,
+			metadata_document_client,
 		};
 		let record = PendingRecord {
 			request: pending.clone(),
@@ -898,11 +1023,106 @@ impl OAuthServer {
 			session_digest: digest(browser_session),
 			expires_at: now() + self.config.pending_ttl.as_secs() as i64,
 		};
-		self.store
-			.put_pending(&pending.id, record)
+		let stored = self
+			.store
+			.put_pending_if_generation(&pending.id, record, revocation_generation)
+			.await
+			.map_err(|_| AuthorizationFailure::from(OAuthError::ServerError))?;
+		if !stored {
+			return Err(if pending.metadata_document_client {
+				MetadataDocumentRejection::NotTrusted.into()
+			} else {
+				OAuthError::InvalidClient.into()
+			});
+		}
+		Ok(pending)
+	}
+	/// Resolve the requesting client and check the redirect URI against it.
+	///
+	/// Registered clients come first. An unregistered `https:` identifier is resolved as a
+	/// metadata-document client when the policy allows them; its document is returned too.
+	async fn authorization_client(
+		&self,
+		request: &AuthorizationRequest,
+	) -> Result<(ClientRegistration, Option<ClientMetadataDocument>), AuthorizationFailure> {
+		let registered = self
+			.store
+			.client(&request.client_id)
 			.await
 			.map_err(|_| OAuthError::ServerError)?;
-		Ok(pending)
+		let (client, document, redirect_uris) =
+			match (registered, &self.config.metadata_document_clients) {
+				(Some(client), _) => {
+					let redirect_uris = client.redirect_uris.clone();
+					(client, None, redirect_uris)
+				}
+				(None, Some(policy)) if is_metadata_document_id(&request.client_id) => {
+					let document = self.resolve_document(policy, &request.client_id).await?;
+					let redirect_uris = document.redirect_uris.clone();
+					(
+						policy.registration(&request.client_id),
+						Some(document),
+						redirect_uris,
+					)
+				}
+				(None, _) => return Err(OAuthError::InvalidClient.into()),
+			};
+		if !client.enabled {
+			return Err(OAuthError::InvalidClient.into());
+		}
+		if !client.authorization_code {
+			return Err(OAuthError::UnauthorizedClient.into());
+		}
+		if !redirect_uris
+			.iter()
+			.any(|uri| redirect_matches(uri, &request.redirect_uri))
+		{
+			return Err(match document {
+				Some(_) => MetadataDocumentRejection::RedirectUriNotListed.into(),
+				None => OAuthError::InvalidRequest.into(),
+			});
+		}
+		Ok((client, document))
+	}
+	/// Fetch, validate, and trust-check the client metadata document for `client_id`,
+	/// reusing a cached document while it is fresh.
+	async fn resolve_document(
+		&self,
+		policy: &MetadataDocumentClientPolicy,
+		client_id: &str,
+	) -> Result<ClientMetadataDocument, MetadataDocumentRejection> {
+		let url = client_id_url(client_id)?;
+		let (document, freshly_fetched) = match self.documents.get(client_id) {
+			Some(document) => (document, None),
+			None => {
+				let host = url.host_str().unwrap_or_default();
+				if !self
+					.limiter
+					.allow(&format!("MetadataFetch:host:{host}"))
+					.await
+				{
+					return Err(MetadataDocumentRejection::RateLimited);
+				}
+				let fetched = policy.fetcher.fetch(&url).await?;
+				let document = parse_document(client_id, &fetched.body)?;
+				let lifetime = fetched
+					.freshness
+					.map_or(Duration::ZERO, |fresh| fresh.min(policy.max_cache_lifetime));
+				(document, Some(lifetime))
+			}
+		};
+		if let Some(trust) = &policy.trust_policy
+			&& !trust.trusts(&document).await
+		{
+			if freshly_fetched.is_none() {
+				self.documents.remove(client_id);
+			}
+			return Err(MetadataDocumentRejection::NotTrusted);
+		}
+		if let Some(lifetime) = freshly_fetched {
+			self.documents.put(&document, lifetime);
+		}
+		Ok(document)
 	}
 	/// Complete exactly one pending request. Failed persistence leaves it retryable.
 	pub async fn complete_authorization(
@@ -967,14 +1187,19 @@ impl OAuthServer {
 			.ok_or(OAuthError::InvalidGrant)?;
 		let request = &pending.request;
 		let mut code = None;
-		let client = self.active_client(&request.client_id).await?;
-		if !client.authorization_code
-			|| (oidc && !client.oidc_enabled)
-			|| !client
-				.redirect_uris
-				.iter()
-				.any(|uri| redirect_matches(uri, &request.redirect_uri))
-		{
+		let client = self.active_known_client(&request.client_id).await?;
+		// A metadata-document client's redirect URI was checked against its document when
+		// the request began; the pending record binds it, so it is not fetched again.
+		let redirect_allowed = if request.metadata_document_client {
+			client.metadata_document
+		} else {
+			!client.metadata_document
+				&& client
+					.redirect_uris
+					.iter()
+					.any(|uri| redirect_matches(uri, &request.redirect_uri))
+		};
+		if !client.authorization_code || (oidc && !client.oidc_enabled) || !redirect_allowed {
 			return Err(OAuthError::InvalidGrant);
 		}
 		let mut redirect =
@@ -1009,6 +1234,8 @@ impl OAuthServer {
 						scopes,
 						audience: request.audience.clone(),
 						oidc,
+						client_name: request.client_name.clone(),
+						metadata_document_client: request.metadata_document_client,
 						expires_at: now() + self.config.code_ttl.as_secs() as i64,
 						redeemed: false,
 						replayed: false,
@@ -1096,6 +1323,9 @@ impl OAuthServer {
 			.await
 			.map_err(|_| OAuthError::ServerError)?
 			.ok_or(OAuthError::InvalidGrant)?;
+		if client.metadata_document != record.metadata_document_client {
+			return Err(OAuthError::InvalidGrant);
+		}
 		Ok((client, record))
 	}
 	async fn exchange_code_inner(
@@ -1127,9 +1357,7 @@ impl OAuthServer {
 		let issued_at = now();
 		// Both Code profiles may opt into the same rotating token-family contract.
 		let refresh_policy = self
-			.config
-			.refresh_tokens
-			.as_ref()
+			.refresh_policy(&client)
 			.filter(|_| client.refresh_token);
 		let family_id = refresh_policy.map(|_| random_secret());
 		let token = StoredToken {
@@ -1143,6 +1371,8 @@ impl OAuthServer {
 			revoked: false,
 			code_digest: Some(code_digest.clone()),
 			family_id: family_id.clone(),
+			client_name: record.client_name.clone(),
+			metadata_document_client: record.metadata_document_client,
 		};
 		let redemption = CodeRedemptionRequest {
 			digest: &code_digest,
@@ -1168,6 +1398,8 @@ impl OAuthServer {
 					created_at: issued_at,
 					absolute_expires_at,
 					revoked: false,
+					client_name: record.client_name.clone(),
+					metadata_document_client: record.metadata_document_client,
 				};
 				let refresh_token = StoredRefreshToken {
 					digest: digest(&raw_refresh),
@@ -1232,7 +1464,9 @@ impl OAuthServer {
 			.map_err(|_| OAuthError::ServerError)?
 		{
 			RefreshInspection::Active(_, family)
-				if family.audience == userinfo && family.scopes == ["openid"] =>
+				if family.audience == userinfo
+					&& family.scopes == ["openid"]
+					&& !family.metadata_document_client =>
 			{
 				if !self.refresh_family_has_profile(&family, true).await? {
 					return Err(OAuthError::InvalidGrant);
@@ -1255,7 +1489,10 @@ impl OAuthServer {
 			.code(&family.code_digest)
 			.await
 			.map_err(|_| OAuthError::ServerError)?
-			.is_some_and(|code| code.oidc == expect_oidc))
+			.is_some_and(|code| {
+				code.oidc == expect_oidc
+					&& code.metadata_document_client == family.metadata_document_client
+			}))
 	}
 
 	#[cfg(feature = "oidc-op")]
@@ -1321,12 +1558,19 @@ impl OAuthServer {
 			expect_oidc,
 			ttl,
 		} = request;
-		let policy = self
-			.config
-			.refresh_tokens
-			.as_ref()
-			.ok_or(OAuthError::UnsupportedGrantType)?;
+		if self.config.refresh_tokens.is_none()
+			&& self
+				.config
+				.metadata_document_clients
+				.as_ref()
+				.is_none_or(|policy| policy.refresh_tokens.is_none())
+		{
+			return Err(OAuthError::UnsupportedGrantType);
+		}
 		let client = self.authenticate_client(client_id, client_secret).await?;
+		let policy = self
+			.refresh_policy(&client)
+			.ok_or(OAuthError::UnsupportedGrantType)?;
 		if !client.refresh_token
 			|| !client.authorization_code
 			|| (expect_oidc && !client.oidc_enabled)
@@ -1351,6 +1595,9 @@ impl OAuthServer {
 			}
 			RefreshInspection::Invalid => return Err(OAuthError::InvalidGrant),
 		};
+		if client.metadata_document != family.metadata_document_client {
+			return Err(OAuthError::InvalidGrant);
+		}
 		if !self
 			.refresh_family_has_profile(&family, expect_oidc)
 			.await?
@@ -1425,6 +1672,8 @@ impl OAuthServer {
 			revoked: false,
 			code_digest: None,
 			family_id: Some(family.family_id.clone()),
+			client_name: family.client_name.clone(),
+			metadata_document_client: family.metadata_document_client,
 		};
 		match self
 			.store
@@ -1712,6 +1961,8 @@ impl OAuthServer {
 			revoked: false,
 			code_digest: None,
 			family_id: None,
+			client_name: client.client_name.clone(),
+			metadata_document_client: client.metadata_document,
 		};
 		let redeemed = self
 			.store
@@ -1788,6 +2039,8 @@ impl OAuthServer {
 				revoked: false,
 				code_digest,
 				family_id: None,
+				client_name: client.client_name.clone(),
+				metadata_document_client: client.metadata_document,
 			})
 			.await
 			.map_err(|_| OAuthError::ServerError)?;
@@ -1818,9 +2071,11 @@ impl OAuthServer {
 			.await
 			.map_err(|_| OAuthError::ServerError)?;
 		if !self
-			.client(&record.client_id)
+			.known_client(&record.client_id)
 			.await?
-			.is_some_and(|c| c.enabled)
+			.is_some_and(|c| {
+				c.enabled && c.metadata_document == record.metadata_document_client
+			})
 			|| !resource.is_some_and(|r| r.enabled)
 		{
 			return Ok(None);
@@ -1842,6 +2097,7 @@ impl OAuthServer {
 			audience: record.audience,
 			issued_at: record.issued_at,
 			expires_at: record.expires_at,
+			client_name: record.client_name,
 		}))
 	}
 	/// Revoke an access token or a refresh token, limited to its owning client.
@@ -1930,11 +2186,45 @@ impl OAuthServer {
 			.await
 			.map_err(|_| OAuthError::ServerError)
 	}
-	/// Revoke all tokens and token families issued to a client. Returns the number of
+	/// Revoke all tokens and token families issued to a client, and invalidate its
+	/// pending authorizations, unredeemed codes, and unredeemed Device Authorizations, so
+	/// no grant started before the call can still issue a token. Returns the number of
 	/// newly revoked access tokens.
+	///
+	/// To cut off a metadata-document client for good, also refuse it in the
+	/// [`ClientTrustPolicy`](super::ClientTrustPolicy); otherwise it can authorize again.
 	pub async fn revoke_client(&self, client_id: &str) -> Result<u64, OAuthError> {
 		self.store
 			.revoke_client(client_id)
+			.await
+			.map_err(|_| OAuthError::ServerError)
+	}
+	/// List the clients `user_id` has authorized and that still hold live grants, for an
+	/// account page where the user reviews and revokes them.
+	///
+	/// Fails with `ServerError` when the store does not support listing.
+	pub async fn authorized_clients(
+		&self,
+		user_id: &str,
+	) -> Result<Vec<AuthorizedClient>, OAuthError> {
+		self.store
+			.authorized_clients(user_id, now())
+			.await
+			.map_err(|_| OAuthError::ServerError)
+	}
+	/// Revoke one user's authorization of one client: its token families, access tokens,
+	/// unredeemed codes, and approved Device Authorizations, in one atomic step. Other
+	/// users and the client's registration are untouched, and the user may authorize the
+	/// client again. Returns the number of newly revoked access tokens.
+	///
+	/// Fails with `ServerError` when the store does not support it.
+	pub async fn revoke_authorization(
+		&self,
+		user_id: &str,
+		client_id: &str,
+	) -> Result<u64, OAuthError> {
+		self.store
+			.revoke_authorization(user_id, client_id)
 			.await
 			.map_err(|_| OAuthError::ServerError)
 	}
@@ -1945,6 +2235,42 @@ impl OAuthServer {
 			.map_err(|_| OAuthError::ServerError)?
 			.filter(|c| c.enabled)
 			.ok_or(OAuthError::InvalidClient)
+	}
+	/// A registered client, or else the registration a metadata-document client is
+	/// treated as having under the current policy. Never fetches a document.
+	async fn known_client(&self, id: &str) -> Result<Option<ClientRegistration>, OAuthError> {
+		if let Some(client) = self
+			.store
+			.client(id)
+			.await
+			.map_err(|_| OAuthError::ServerError)?
+		{
+			return Ok(Some(client));
+		}
+		Ok(self
+			.config
+			.metadata_document_clients
+			.as_ref()
+			.filter(|_| client_id_url(id).is_ok())
+			.map(|policy| policy.registration(id)))
+	}
+	async fn active_known_client(&self, id: &str) -> Result<ClientRegistration, OAuthError> {
+		self.known_client(id)
+			.await?
+			.filter(|c| c.enabled)
+			.ok_or(OAuthError::InvalidClient)
+	}
+	/// Refresh lifetimes for `client`: the metadata-document client policy's own for
+	/// metadata-document clients, the server-wide policy for registered clients.
+	fn refresh_policy(&self, client: &ClientRegistration) -> Option<&RefreshTokenPolicy> {
+		if client.metadata_document {
+			self.config
+				.metadata_document_clients
+				.as_ref()
+				.and_then(|policy| policy.refresh_tokens.as_ref())
+		} else {
+			self.config.refresh_tokens.as_ref()
+		}
 	}
 	async fn active_audience(&self, audience: &str) -> Result<(), OAuthError> {
 		let resource = self
@@ -1963,7 +2289,7 @@ impl OAuthServer {
 		id: &str,
 		secret: Option<&str>,
 	) -> Result<ClientRegistration, OAuthError> {
-		let client = self.active_client(id).await?;
+		let client = self.active_known_client(id).await?;
 		match client.kind {
 			ClientKind::Public if secret.is_none() => Ok(client),
 			ClientKind::Confidential => {
@@ -1993,6 +2319,32 @@ impl OAuthServer {
 	}
 }
 
+/// Check a metadata-document client policy as strictly as a client registration.
+fn validate_metadata_document_policy(
+	policy: &MetadataDocumentClientPolicy,
+) -> Result<(), OAuthError> {
+	if policy.audiences.is_empty()
+		|| policy.audiences.iter().any(|a| !valid_resource_uri(a))
+		|| policy
+			.default_audience
+			.as_ref()
+			.is_some_and(|a| !policy.audiences.contains(a))
+		|| policy
+			.scopes
+			.iter()
+			.any(|s| !valid_scope(s) || s == "openid")
+		|| policy.scopes.iter().collect::<HashSet<_>>().len() != policy.scopes.len()
+		|| !subset(&policy.default_scopes, &policy.scopes)
+		|| policy.max_cache_lifetime.is_zero()
+	{
+		return Err(OAuthError::InvalidRequest);
+	}
+	if let Some(refresh) = &policy.refresh_tokens {
+		refresh.validate()?;
+	}
+	Ok(())
+}
+
 fn validate_client_registration(
 	client: &ClientRegistration,
 	config: &OAuthServerConfig,
@@ -2020,6 +2372,13 @@ fn validate_client_registration(
 		return Err(OAuthError::InvalidRequest);
 	}
 	if client.authorization_code && client.redirect_uris.is_empty() {
+		return Err(OAuthError::InvalidRequest);
+	}
+	if client
+		.client_name
+		.as_deref()
+		.is_some_and(|name| !valid_client_name(name))
+	{
 		return Err(OAuthError::InvalidRequest);
 	}
 	for redirect in &client.redirect_uris {
@@ -2094,14 +2453,14 @@ fn valid_resource_url(url: &Url) -> bool {
 		&& url.username().is_empty()
 		&& url.password().is_none()
 }
-fn validate_redirect(value: &str) -> Result<(), OAuthError> {
+pub(super) fn validate_redirect(value: &str) -> Result<(), OAuthError> {
 	let url = Url::parse(value).map_err(|_| OAuthError::InvalidRequest)?;
 	if url.fragment().is_some() || url.username() != "" || url.password().is_some() {
 		return Err(OAuthError::InvalidRequest);
 	}
 	match url.scheme() {
 		"https" if url.host_str().is_some() => Ok(()),
-		"http" if matches!(url.host_str(), Some("127.0.0.1" | "[::1]" | "::1")) => Ok(()),
+		"http" if is_loopback_host(url.host_str()) => Ok(()),
 		"http" => Err(OAuthError::InvalidRequest),
 		scheme
 			if scheme.contains('.')
@@ -2114,6 +2473,25 @@ fn validate_redirect(value: &str) -> Result<(), OAuthError> {
 		_ => Err(OAuthError::InvalidRequest),
 	}
 }
+/// Longest client name, in characters, that a registration or document may state.
+const MAX_CLIENT_NAME_CHARS: usize = 200;
+
+/// A client name must be non-empty, free of control characters, and short enough that
+/// a consent screen cannot be filled with it.
+pub(crate) fn valid_client_name(name: &str) -> bool {
+	!name.trim().is_empty()
+		&& !name.chars().any(char::is_control)
+		&& name.chars().count() <= MAX_CLIENT_NAME_CHARS
+}
+/// Hosts whose `http` redirects reach the user's own device. RFC 8252 section 8.3
+/// does not recommend `localhost`, but MCP clients publish it, so it shares the rule.
+fn is_loopback_host(host: Option<&str>) -> bool {
+	matches!(host, Some("127.0.0.1" | "[::1]" | "::1" | "localhost"))
+}
+/// Whether a redirect URI is an `http` loopback redirect URI.
+fn is_loopback_redirect(value: &str) -> bool {
+	Url::parse(value).is_ok_and(|url| url.scheme() == "http" && is_loopback_host(url.host_str()))
+}
 fn redirect_matches(registered: &str, supplied: &str) -> bool {
 	if registered == supplied {
 		return true;
@@ -2123,7 +2501,7 @@ fn redirect_matches(registered: &str, supplied: &str) -> bool {
 	};
 	if a.scheme() != "http"
 		|| b.scheme() != "http"
-		|| !matches!(a.host_str(), Some("127.0.0.1" | "[::1]" | "::1"))
+		|| !is_loopback_host(a.host_str())
 		|| a.host_str() != b.host_str()
 		|| b.port().is_none()
 	{

@@ -2,12 +2,12 @@
 
 use super::protocol::TokenPrincipal;
 use super::store::{
-	AuthorizationCommit, ClientRegistration, CodeInspection, CodeRedemption, CodeRedemptionRequest,
-	CodeRedemptionWithRefresh, DeviceAuthorizationStatus, DeviceDecisionCommit, DevicePoll,
-	DeviceRedemption, DeviceRedemptionRequest, OAuthServerStore, PendingRecord, RefreshInspection,
-	RefreshRotation, RefreshRotationRequest, ResourceRegistration, StoredCode,
-	StoredDeviceAuthorization, StoredRefreshToken, StoredToken, StoredTokenFamily,
-	token_matches_code,
+	AuthorizationCommit, AuthorizedClient, ClientRegistration, CodeInspection, CodeRedemption,
+	CodeRedemptionRequest, CodeRedemptionWithRefresh, DeviceAuthorizationStatus,
+	DeviceDecisionCommit, DevicePoll, DeviceRedemption, DeviceRedemptionRequest, OAuthServerStore,
+	PendingRecord, RefreshInspection, RefreshRotation, RefreshRotationRequest,
+	ResourceRegistration, StoredCode, StoredDeviceAuthorization, StoredRefreshToken, StoredToken,
+	StoredTokenFamily, summarize_authorized_clients, token_matches_code,
 };
 use crate::database_query::{json_text_path, prepare, schema_operation};
 use async_trait::async_trait;
@@ -22,6 +22,7 @@ use sqlx::{PgPool, Postgres, Transaction, types::Json};
 const DEVICE_TABLE: &str = "oauth_server_device_authorizations";
 const FAMILIES: &str = "oauth_server_token_families";
 const REFRESH_TOKENS: &str = "oauth_server_refresh_tokens";
+const CLIENT_REVOCATIONS: &str = "oauth_server_client_revocations";
 
 /// OAuth state store shared by PostgreSQL-backed server instances.
 #[derive(Clone)]
@@ -37,13 +38,88 @@ impl PostgresOAuthStore {
 	///
 	/// The initial migration keeps its published identity. The second migration
 	/// depends on it and adds the Device Authorization table; the third depends on the
-	/// second and adds token families and refresh tokens. The store requires all of them.
+	/// second and adds token families and refresh tokens; the fourth records the approved
+	/// client name on token families; the fifth adds persistent per-client revocation
+	/// generations used to fence in-flight authorizations against `revoke_client`; the
+	/// sixth records whether each token family originated from a metadata-document client
+	/// (defaulting existing rows to `false`, i.e. registered). The store requires all of
+	/// them.
+	///
+	/// If a deployment previously issued untagged metadata-document grants before
+	/// applying migration `0006_oauth_server_family_mechanism`, revoke those grants via
+	/// `revoke_client` (or backfill rows whose `client_id` is absent from
+	/// `oauth_server_clients` across `oauth_server_token_families`,
+	/// `oauth_server_tokens.payload`, and `oauth_server_codes.payload`, revoking any
+	/// colliding IDs that already have a registered client row) before serving traffic.
 	pub fn migrations() -> Vec<Migration> {
 		vec![
 			Self::initial_migration(),
 			Self::device_authorization_migration(),
 			Self::refresh_token_migration(),
+			Self::family_client_name_migration(),
+			Self::client_revocation_migration(),
+			Self::family_mechanism_migration(),
 		]
+	}
+	/// Issuing-mechanism migration (`0006_oauth_server_family_mechanism`): records
+	/// whether each token family was issued to a metadata-document client so an explicit
+	/// registration override for the same `client_id` cannot reclassify prior grants.
+	fn family_mechanism_migration() -> Migration {
+		Migration::new("0006_oauth_server_family_mechanism", "oauth_server")
+			.add_dependency("oauth_server", "0005_oauth_server_client_revocations")
+			.add_operation(schema_operation(
+				Query::alter_table()
+					.table(FAMILIES)
+					.add_column(
+						ColumnDef::new("metadata_document_client")
+							.boolean()
+							.not_null(true)
+							.default(Expr::constant_false().into_simple_expr())
+							.clone(),
+					)
+					.take(),
+				Query::alter_table()
+					.table(FAMILIES)
+					.drop_column("metadata_document_client")
+					.take(),
+			))
+	}
+	/// Client-revocation generation migration (`0005_oauth_server_client_revocations`):
+	/// monotonically incremented on `revoke_client` / `disable_client` so an in-flight
+	/// `begin_authorization` that passed trust checks before a cut-off cannot persist a
+	/// pending authorization afterwards.
+	fn client_revocation_migration() -> Migration {
+		Migration::new("0005_oauth_server_client_revocations", "oauth_server")
+			.add_dependency("oauth_server", "0004_oauth_server_family_client_names")
+			.add_operation(schema_operation(
+				Query::create_table()
+					.table(CLIENT_REVOCATIONS)
+					.col(ColumnDef::new("client_id").text().primary_key(true))
+					.col(
+						ColumnDef::new("generation")
+							.big_integer()
+							.not_null(true)
+							.default(Expr::val(0_i64).into_simple_expr()),
+					)
+					.take(),
+				Query::drop_table().table(CLIENT_REVOCATIONS).take(),
+			))
+	}
+	/// Client-name migration (`0004_oauth_server_family_client_names`): a nullable column
+	/// holding the client name the user approved when each token family started.
+	fn family_client_name_migration() -> Migration {
+		Migration::new("0004_oauth_server_family_client_names", "oauth_server")
+			.add_dependency("oauth_server", "0003_oauth_server_refresh_tokens")
+			.add_operation(schema_operation(
+				Query::alter_table()
+					.table(FAMILIES)
+					.add_column(ColumnDef::new("client_name").text().clone())
+					.take(),
+				Query::alter_table()
+					.table(FAMILIES)
+					.drop_column("client_name")
+					.take(),
+			))
 	}
 	fn device_authorization_migration() -> Migration {
 		[
@@ -490,7 +566,8 @@ impl PostgresOAuthStore {
 		if let Some((family, _)) = family
 			&& (family.user_id != code.user_id
 				|| family.scopes != code.scopes
-				|| family.audience != code.audience)
+				|| family.audience != code.audience
+				|| family.metadata_document_client != code.metadata_document_client)
 		{
 			return Ok(CodeRedemption::Invalid);
 		}
@@ -683,6 +760,8 @@ async fn insert_family(
 				family.created_at.into(),
 				family.absolute_expires_at.into(),
 				family.revoked.into(),
+				Value::String(family.client_name.clone().map(Box::new)),
+				family.metadata_document_client.into(),
 			])?
 			.take(),
 	)?;
@@ -710,7 +789,7 @@ async fn insert_refresh_token(
 	execute(tx, prepared).await.map(drop)
 }
 
-const FAMILY_COLUMNS: [&str; 9] = [
+const FAMILY_COLUMNS: [&str; 11] = [
 	"family_id",
 	"client_id",
 	"user_id",
@@ -720,6 +799,8 @@ const FAMILY_COLUMNS: [&str; 9] = [
 	"created_at",
 	"absolute_expires_at",
 	"revoked",
+	"client_name",
+	"metadata_document_client",
 ];
 const REFRESH_TOKEN_COLUMNS: [&str; 6] = [
 	"digest",
@@ -740,6 +821,8 @@ type FamilyRow = (
 	i64,
 	i64,
 	bool,
+	Option<String>,
+	bool,
 );
 type RefreshTokenRow = (String, String, Option<String>, i64, i64, bool);
 
@@ -754,6 +837,8 @@ fn family_from_row(row: FamilyRow) -> StoredTokenFamily {
 		created_at,
 		absolute_expires_at,
 		revoked,
+		client_name,
+		metadata_document_client,
 	) = row;
 	StoredTokenFamily {
 		family_id,
@@ -765,6 +850,8 @@ fn family_from_row(row: FamilyRow) -> StoredTokenFamily {
 		created_at,
 		absolute_expires_at,
 		revoked,
+		client_name,
+		metadata_document_client,
 	}
 }
 
@@ -862,6 +949,23 @@ async fn revoke_code_families(
 	execute(tx, prepared).await.map(drop)
 }
 
+/// Mark the codes matching `filter` redeemed and replayed, so a later exchange is
+/// refused and revokes anything it would have issued.
+async fn invalidate_codes(
+	tx: &mut Transaction<'_, Postgres>,
+	filter: reinhardt_query::SimpleExpr,
+) -> Result<(), String> {
+	let prepared = prepare(
+		Query::update()
+			.table(Alias::new("oauth_server_codes"))
+			.value(Alias::new("redeemed"), true)
+			.value(Alias::new("replayed"), true)
+			.and_where(filter)
+			.take(),
+	)?;
+	execute(tx, prepared).await.map(drop)
+}
+
 /// Revoke the token families of one owner (`client_id` or `user_id`).
 async fn revoke_owner_families(
 	tx: &mut Transaction<'_, Postgres>,
@@ -910,6 +1014,47 @@ async fn save_device_authorization(
 		.map_err(|e| e.to_string())?;
 	Ok(())
 }
+/// Atomically increments the persistent revocation generation of `client_id`
+/// inside `tx`, creating the row if this is the first revocation for that client.
+async fn bump_client_revocation_generation(
+	tx: &mut Transaction<'_, Postgres>,
+	client_id: &str,
+) -> Result<(), String> {
+	let prepared = prepare(
+		Query::insert()
+			.into_table(Alias::new(CLIENT_REVOCATIONS))
+			.columns(["client_id", "generation"])
+			.values(vec![client_id.into(), 0_i64.into()])?
+			.on_conflict(OnConflict::column("client_id").do_nothing())
+			.take(),
+	)?;
+	execute(tx, prepared).await?;
+	let (sql, arguments) = prepare(
+		Query::select()
+			.column(Alias::new("generation"))
+			.from(Alias::new(CLIENT_REVOCATIONS))
+			.and_where(Expr::col(Alias::new("client_id").into_iden()).eq(client_id))
+			.lock_exclusive()
+			.take(),
+	)?;
+	let (current,): (i64,) = sqlx::query_as_with(&sql, arguments)
+		.fetch_one(&mut **tx)
+		.await
+		.map_err(|e| e.to_string())?;
+	let next = current
+		.checked_add(1)
+		.ok_or_else(|| "client revocation generation overflow".to_owned())?;
+	let prepared = prepare(
+		Query::update()
+			.table(Alias::new(CLIENT_REVOCATIONS))
+			.value(Alias::new("generation"), next)
+			.and_where(Expr::col(Alias::new("client_id").into_iden()).eq(client_id))
+			.take(),
+	)?;
+	execute(tx, prepared).await?;
+	Ok(())
+}
+
 /// Lock the Device Authorizations matching `filter` and invalidate them.
 /// With `only_approved`, records in any other state are left untouched.
 async fn invalidate_device_authorizations(
@@ -1075,6 +1220,7 @@ impl OAuthServerStore for PostgresOAuthStore {
 			.execute(&mut *tx)
 			.await
 			.map_err(|e| e.to_string())?;
+		bump_client_revocation_generation(&mut tx, id).await?;
 		let (sql, arguments) = prepare(
 			Query::delete()
 				.from_table(Alias::new("oauth_server_pending"))
@@ -1297,6 +1443,69 @@ impl OAuthServerStore for PostgresOAuthStore {
 			.await
 			.map_err(|e| e.to_string())?;
 		Ok(())
+	}
+	async fn client_revocation_generation(&self, client_id: &str) -> Result<i64, String> {
+		let (sql, arguments) = prepare(
+			Query::select()
+				.column(Alias::new("generation"))
+				.from(Alias::new(CLIENT_REVOCATIONS))
+				.and_where(Expr::col(Alias::new("client_id").into_iden()).eq(client_id))
+				.take(),
+		)?;
+		let row: Option<(i64,)> = sqlx::query_as_with(&sql, arguments)
+			.fetch_optional(&self.pool)
+			.await
+			.map_err(|e| e.to_string())?;
+		Ok(row.map_or(0, |(generation,)| generation))
+	}
+	async fn put_pending_if_generation(
+		&self,
+		id: &str,
+		pending: PendingRecord,
+		expected_generation: i64,
+	) -> Result<bool, String> {
+		let mut tx = self.pool.begin().await.map_err(|e| e.to_string())?;
+		let client_id = pending.request.client_id.as_str();
+		// Ensure a generation row exists so `SELECT ... FOR SHARE` always acquires a
+		// row lock that serializes against a concurrent first `revoke_client`.
+		let prepared = prepare(
+			Query::insert()
+				.into_table(Alias::new(CLIENT_REVOCATIONS))
+				.columns(["client_id", "generation"])
+				.values(vec![client_id.into(), 0_i64.into()])?
+				.on_conflict(OnConflict::column("client_id").do_nothing())
+				.take(),
+		)?;
+		execute(&mut tx, prepared).await?;
+		let (sql, arguments) = prepare(
+			Query::select()
+				.column(Alias::new("generation"))
+				.from(Alias::new(CLIENT_REVOCATIONS))
+				.and_where(Expr::col(Alias::new("client_id").into_iden()).eq(client_id))
+				.lock_shared()
+				.take(),
+		)?;
+		let row: Option<(i64,)> = sqlx::query_as_with(&sql, arguments)
+			.fetch_optional(&mut *tx)
+			.await
+			.map_err(|e| e.to_string())?;
+		if row.map_or(0, |(generation,)| generation) != expected_generation {
+			return Ok(false);
+		}
+		let prepared = prepare(
+			Query::insert()
+				.into_table(Alias::new("oauth_server_pending"))
+				.columns(["id", "payload", "expires_at"])
+				.values(vec![
+					id.into(),
+					json_value(&pending)?,
+					pending.expires_at.into(),
+				])?
+				.take(),
+		)?;
+		execute(&mut tx, prepared).await?;
+		tx.commit().await.map_err(|e| e.to_string())?;
+		Ok(true)
 	}
 	async fn pending(&self, id: &str) -> Result<Option<PendingRecord>, String> {
 		let (sql, arguments) = prepare(
@@ -1581,7 +1790,18 @@ impl OAuthServerStore for PostgresOAuthStore {
 	}
 	async fn revoke_client(&self, client_id: &str) -> Result<u64, String> {
 		let mut tx = self.pool.begin().await.map_err(|e| e.to_string())?;
+		let client = || Expr::col(Alias::new("client_id").into_iden()).eq(client_id);
+		bump_client_revocation_generation(&mut tx, client_id).await?;
+		let prepared = prepare(
+			Query::delete()
+				.from_table(Alias::new("oauth_server_pending"))
+				.and_where(json_text_path(&["request", "client_id"]).eq(client_id))
+				.take(),
+		)?;
+		execute(&mut tx, prepared).await?;
+		invalidate_codes(&mut tx, client()).await?;
 		revoke_owner_families(&mut tx, "client_id", client_id).await?;
+		invalidate_device_authorizations(&mut tx, client(), false).await?;
 		let (sql, arguments) = prepare(
 			Query::update()
 				.table(Alias::new("oauth_server_tokens"))
@@ -1591,6 +1811,152 @@ impl OAuthServerStore for PostgresOAuthStore {
 				.take(),
 		)?;
 		let revoked = execute(&mut tx, (sql, arguments)).await?;
+		tx.commit().await.map_err(|e| e.to_string())?;
+		Ok(revoked)
+	}
+	async fn authorized_clients(
+		&self,
+		user_id: &str,
+		now: i64,
+	) -> Result<Vec<AuthorizedClient>, String> {
+		let mut tx = self
+			.pool
+			.begin_with("BEGIN ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+			.await
+			.map_err(|e| e.to_string())?;
+		let mut live_refresh = Query::select();
+		live_refresh
+			.expr(Expr::val(1_i32).into_simple_expr())
+			.from(Alias::new(REFRESH_TOKENS))
+			.and_where(
+				Expr::col((Alias::new(REFRESH_TOKENS), Alias::new("family_id")))
+					.eq(Expr::col((Alias::new(FAMILIES), Alias::new("family_id")))),
+			)
+			.and_where(Expr::col((Alias::new(REFRESH_TOKENS), Alias::new("rotated"))).eq(false))
+			.and_where(
+				Expr::col((Alias::new(REFRESH_TOKENS), Alias::new("idle_expires_at"))).gt(now),
+			);
+		let live_families = Expr::col((Alias::new(FAMILIES), Alias::new("user_id")))
+			.eq(user_id)
+			.and(Expr::col((Alias::new(FAMILIES), Alias::new("revoked"))).eq(false))
+			.and(Expr::col((Alias::new(FAMILIES), Alias::new("absolute_expires_at"))).gt(now))
+			.and(Expr::exists(live_refresh).into_simple_expr());
+		let (sql, arguments) = prepare(
+			Query::select()
+				.columns(FAMILY_COLUMNS)
+				.from(Alias::new(FAMILIES))
+				.and_where(live_families)
+				.take(),
+		)?;
+		let families: Vec<FamilyRow> = sqlx::query_as_with(&sql, arguments)
+			.fetch_all(&mut *tx)
+			.await
+			.map_err(|e| e.to_string())?;
+		let families: Vec<StoredTokenFamily> = families.into_iter().map(family_from_row).collect();
+		let (sql, arguments) = prepare(
+			Query::select()
+				.column(Alias::new("payload"))
+				.from(Alias::new("oauth_server_tokens"))
+				.and_where(Expr::col(Alias::new("user_id").into_iden()).eq(user_id))
+				.and_where(Expr::col(Alias::new("revoked").into_iden()).eq(false))
+				.and_where(Expr::col(Alias::new("expires_at").into_iden()).gt(now))
+				.take(),
+		)?;
+		let tokens: Vec<(Json<StoredToken>,)> = sqlx::query_as_with(&sql, arguments)
+			.fetch_all(&mut *tx)
+			.await
+			.map_err(|e| e.to_string())?;
+		let tokens: Vec<StoredToken> = tokens.into_iter().map(|(Json(token),)| token).collect();
+		let live_family_ids: std::collections::HashSet<&str> =
+			families.iter().map(|f| f.family_id.as_str()).collect();
+		let refreshes: Vec<StoredRefreshToken> = if families.is_empty() {
+			Vec::new()
+		} else {
+			let (sql, arguments) = prepare(
+				Query::select()
+					.columns(REFRESH_TOKEN_COLUMNS)
+					.from(Alias::new(REFRESH_TOKENS))
+					.and_where(
+						Expr::col(Alias::new("family_id").into_iden())
+							.is_in(families.iter().map(|f| Expr::val(f.family_id.as_str()))),
+					)
+					.and_where(Expr::col(Alias::new("parent_digest").into_iden()).is_not_null())
+					.take(),
+			)?;
+			let rows: Vec<RefreshTokenRow> = sqlx::query_as_with(&sql, arguments)
+				.fetch_all(&mut *tx)
+				.await
+				.map_err(|e| e.to_string())?;
+			rows.into_iter().map(refresh_token_from_row).collect()
+		};
+		let orphan_family_ids: Vec<&str> = tokens
+			.iter()
+			.filter_map(|t| t.family_id.as_deref())
+			.filter(|fid| !live_family_ids.contains(fid))
+			.collect::<std::collections::HashSet<_>>()
+			.into_iter()
+			.collect();
+		let expired_family_created_at: std::collections::HashMap<String, i64> =
+			if orphan_family_ids.is_empty() {
+				std::collections::HashMap::new()
+			} else {
+				let (sql, arguments) = prepare(
+					Query::select()
+						.columns([Alias::new("family_id"), Alias::new("created_at")])
+						.from(Alias::new(FAMILIES))
+						.and_where(
+							Expr::col(Alias::new("family_id").into_iden())
+								.is_in(orphan_family_ids.iter().map(|id| Expr::val(*id))),
+						)
+						.take(),
+				)?;
+				let rows: Vec<(String, i64)> = sqlx::query_as_with(&sql, arguments)
+					.fetch_all(&mut *tx)
+					.await
+					.map_err(|e| e.to_string())?;
+				rows.into_iter().collect()
+			};
+		tx.commit().await.map_err(|e| e.to_string())?;
+		Ok(summarize_authorized_clients(
+			&families,
+			&tokens,
+			&refreshes,
+			&expired_family_created_at,
+		))
+	}
+	async fn revoke_authorization(&self, user_id: &str, client_id: &str) -> Result<u64, String> {
+		let mut tx = self.pool.begin().await.map_err(|e| e.to_string())?;
+		let client = || Expr::col(Alias::new("client_id").into_iden()).eq(client_id);
+		invalidate_codes(
+			&mut tx,
+			client().and(json_text_path(&["user_id"]).eq(user_id)),
+		)
+		.await?;
+		let prepared = prepare(
+			Query::update()
+				.table(Alias::new(FAMILIES))
+				.value(Alias::new("revoked"), true)
+				.and_where(client())
+				.and_where(Expr::col(Alias::new("user_id").into_iden()).eq(user_id))
+				.take(),
+		)?;
+		execute(&mut tx, prepared).await?;
+		invalidate_device_authorizations(
+			&mut tx,
+			client().and(json_text_path(&["user_id"]).eq(user_id)),
+			true,
+		)
+		.await?;
+		let prepared = prepare(
+			Query::update()
+				.table(Alias::new("oauth_server_tokens"))
+				.value(Alias::new("revoked"), true)
+				.and_where(client())
+				.and_where(Expr::col(Alias::new("user_id").into_iden()).eq(user_id))
+				.and_where(Expr::col(Alias::new("revoked").into_iden()).eq(false))
+				.take(),
+		)?;
+		let revoked = execute(&mut tx, prepared).await?;
 		tx.commit().await.map_err(|e| e.to_string())?;
 		Ok(revoked)
 	}

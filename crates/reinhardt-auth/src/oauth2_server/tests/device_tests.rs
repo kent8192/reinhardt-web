@@ -1130,6 +1130,83 @@ async fn revoke_client_revokes_device_issued_tokens(store: Arc<dyn OAuthServerSt
 }
 on_each_store!(revoke_client_revokes_device_issued_tokens);
 
+async fn revoke_client_invalidates_unredeemed_authorizations(store: Arc<dyn OAuthServerStore>) {
+	// Arrange
+	let server = device_server(store.clone()).await;
+	let approved = issue(&server).await;
+	approve(&server, &approved, "session-a", "user-a", &["read"]).await;
+	let undecided = issue(&server).await;
+	let unrelated = server
+		.begin_device_authorization("other-tv", None, None, None)
+		.await
+		.unwrap();
+
+	// Act
+	server.revoke_client("tv-app").await.unwrap();
+
+	// Assert
+	for issued in [&approved, &undecided] {
+		assert_eq!(
+			record_of(&store, issued).await.status,
+			DeviceAuthorizationStatus::Invalidated
+		);
+	}
+	assert_eq!(
+		poll(&server, &approved).await.unwrap_err(),
+		OAuthError::InvalidGrant
+	);
+	assert_eq!(
+		record_of(&store, &unrelated).await.status,
+		DeviceAuthorizationStatus::Pending
+	);
+}
+on_each_store!(revoke_client_invalidates_unredeemed_authorizations);
+
+async fn revoke_authorization_invalidates_only_the_pairs_approvals(
+	store: Arc<dyn OAuthServerStore>,
+) {
+	// Arrange
+	let server = device_server(store.clone()).await;
+	let pair = issue(&server).await;
+	approve(&server, &pair, "session-a", "user-a", &["read"]).await;
+	let other_user = issue(&server).await;
+	approve(&server, &other_user, "session-b", "user-b", &["read"]).await;
+	let other_client = server
+		.begin_device_authorization("other-tv", None, None, None)
+		.await
+		.unwrap();
+	approve(&server, &other_client, "session-c", "user-a", &["read"]).await;
+	let undecided = issue(&server).await;
+
+	// Act
+	server
+		.revoke_authorization("user-a", "tv-app")
+		.await
+		.unwrap();
+
+	// Assert
+	assert_eq!(
+		record_of(&store, &pair).await.status,
+		DeviceAuthorizationStatus::Invalidated
+	);
+	assert_eq!(
+		poll(&server, &pair).await.unwrap_err(),
+		OAuthError::InvalidGrant
+	);
+	for issued in [&other_user, &other_client] {
+		assert_eq!(
+			record_of(&store, issued).await.status,
+			DeviceAuthorizationStatus::Approved
+		);
+	}
+	assert_eq!(
+		record_of(&store, &undecided).await.status,
+		DeviceAuthorizationStatus::Pending
+	);
+	assert!(poll(&server, &other_user).await.is_ok());
+}
+on_each_store!(revoke_authorization_invalidates_only_the_pairs_approvals);
+
 async fn user_code_collisions_are_rejected_until_expiry(store: Arc<dyn OAuthServerStore>) {
 	// Arrange
 	let now = unix_now();
@@ -1400,8 +1477,40 @@ async fn migrations_apply_and_roll_back_every_step() {
 		exists("oauth_server_token_families").await,
 		exists("oauth_server_refresh_tokens").await,
 	);
+	let family_column = |column: &'static str| {
+		let pool = pool.clone();
+		async move {
+			let row: (bool,) = sqlx::query_as(
+				"SELECT EXISTS (SELECT 1 FROM information_schema.columns \
+				 WHERE table_name = 'oauth_server_token_families' AND column_name = $1)",
+			)
+			.bind(column)
+			.fetch_one(&pool)
+			.await
+			.unwrap();
+			row.0
+		}
+	};
+	let client_name_applied = family_column("client_name").await;
+	let revocations_applied = exists("oauth_server_client_revocations").await;
+	let mechanism_applied = family_column("metadata_document_client").await;
+	let rolled_back_sixth = executor
+		.rollback_migrations(&migrations[5..])
+		.await
+		.unwrap();
+	let mechanism_after_sixth = family_column("metadata_document_client").await;
+	let rolled_back_fifth = executor
+		.rollback_migrations(&migrations[4..5])
+		.await
+		.unwrap();
+	let revocations_after_fifth = exists("oauth_server_client_revocations").await;
+	let rolled_back_fourth = executor
+		.rollback_migrations(&migrations[3..4])
+		.await
+		.unwrap();
+	let client_name_after_fourth = family_column("client_name").await;
 	let rolled_back_third = executor
-		.rollback_migrations(&migrations[2..])
+		.rollback_migrations(&migrations[2..3])
 		.await
 		.unwrap();
 	let after_third = (
@@ -1425,7 +1534,7 @@ async fn migrations_apply_and_roll_back_every_step() {
 	let after_first = exists("oauth_server_tokens").await;
 
 	// Assert
-	assert_eq!(migrations.len(), 3);
+	assert_eq!(migrations.len(), 6);
 	assert_eq!(migrations[0].name, "0001_oauth_server");
 	assert!(migrations[0].dependencies.is_empty());
 	assert_eq!(
@@ -1444,9 +1553,42 @@ async fn migrations_apply_and_roll_back_every_step() {
 			"0002_oauth_server_device_authorizations".to_owned()
 		)]
 	);
-	assert_eq!(applied.applied.len(), 3);
+	assert_eq!(migrations[3].name, "0004_oauth_server_family_client_names");
+	assert_eq!(
+		migrations[3].dependencies,
+		vec![(
+			"oauth_server".to_owned(),
+			"0003_oauth_server_refresh_tokens".to_owned()
+		)]
+	);
+	assert_eq!(migrations[4].name, "0005_oauth_server_client_revocations");
+	assert_eq!(
+		migrations[4].dependencies,
+		vec![(
+			"oauth_server".to_owned(),
+			"0004_oauth_server_family_client_names".to_owned()
+		)]
+	);
+	assert_eq!(migrations[5].name, "0006_oauth_server_family_mechanism");
+	assert_eq!(
+		migrations[5].dependencies,
+		vec![(
+			"oauth_server".to_owned(),
+			"0005_oauth_server_client_revocations".to_owned()
+		)]
+	);
+	assert_eq!(applied.applied.len(), 6);
 	assert!(repeated.applied.is_empty());
 	assert_eq!(all_tables, (true, true, true, true));
+	assert!(client_name_applied);
+	assert!(revocations_applied);
+	assert!(mechanism_applied);
+	assert_eq!(rolled_back_sixth.applied.len(), 1);
+	assert!(!mechanism_after_sixth);
+	assert_eq!(rolled_back_fifth.applied.len(), 1);
+	assert!(!revocations_after_fifth);
+	assert_eq!(rolled_back_fourth.applied.len(), 1);
+	assert!(!client_name_after_fourth);
 	assert_eq!(rolled_back_third.applied.len(), 1);
 	assert_eq!(after_third, (true, true, false, false));
 	assert_eq!(rolled_back_second.applied.len(), 1);

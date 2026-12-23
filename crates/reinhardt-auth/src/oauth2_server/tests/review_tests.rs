@@ -563,6 +563,29 @@ impl OAuthServerStore for ResourceReadBarrier {
 	async fn put_pending(&self, id: &str, pending: PendingRecord) -> Result<(), String> {
 		self.inner.put_pending(id, pending).await
 	}
+	async fn client_revocation_generation(&self, client_id: &str) -> Result<i64, String> {
+		self.inner.client_revocation_generation(client_id).await
+	}
+	async fn put_pending_if_generation(
+		&self,
+		id: &str,
+		pending: PendingRecord,
+		expected_generation: i64,
+	) -> Result<bool, String> {
+		self.inner
+			.put_pending_if_generation(id, pending, expected_generation)
+			.await
+	}
+	async fn authorized_clients(
+		&self,
+		user_id: &str,
+		now: i64,
+	) -> Result<Vec<crate::oauth2_server::AuthorizedClient>, String> {
+		self.inner.authorized_clients(user_id, now).await
+	}
+	async fn revoke_authorization(&self, user_id: &str, client_id: &str) -> Result<u64, String> {
+		self.inner.revoke_authorization(user_id, client_id).await
+	}
 	async fn pending(&self, id: &str) -> Result<Option<PendingRecord>, String> {
 		self.inner.pending(id).await
 	}

@@ -29,6 +29,10 @@ pub struct ClientRegistration {
 	pub client_id: String,
 	/// Public or confidential.
 	pub kind: ClientKind,
+	/// Display name the client is known by, if any. It is shown to users beside the
+	/// client identifier and recorded with every grant it receives.
+	#[serde(default)]
+	pub client_name: Option<String>,
 	/// Password hash for a confidential client's secret.
 	pub secret_hash: Option<String>,
 	/// Previous secret during a bounded administrative rotation overlap.
@@ -65,6 +69,10 @@ pub struct ClientRegistration {
 	pub browser_origins: Vec<String>,
 	/// Disabled registrations cannot issue tokens.
 	pub enabled: bool,
+	/// Whether this registration was derived from the metadata-document client policy
+	/// rather than stored by an administrator. Never persisted.
+	#[serde(skip)]
+	pub(crate) metadata_document: bool,
 }
 
 impl ClientRegistration {
@@ -86,6 +94,7 @@ impl ClientRegistration {
 		Self {
 			client_id: client_id.into(),
 			kind,
+			client_name: None,
 			secret_hash: None,
 			previous_secret_hash: None,
 			previous_secret_expires_at: None,
@@ -101,6 +110,7 @@ impl ClientRegistration {
 			default_audience: None,
 			browser_origins: Vec::new(),
 			enabled: true,
+			metadata_document: false,
 		}
 	}
 }
@@ -152,6 +162,12 @@ pub struct StoredCode {
 	/// Whether this code belongs to the OpenID Connect token endpoint.
 	#[serde(default)]
 	pub oidc: bool,
+	/// Client name the user approved, carried into the tokens the code issues.
+	#[serde(default)]
+	pub client_name: Option<String>,
+	/// Whether this code was issued to a metadata-document client.
+	#[serde(default)]
+	pub metadata_document_client: bool,
 	/// UNIX expiry time.
 	pub expires_at: i64,
 	/// Whether a successful redemption has occurred.
@@ -181,6 +197,7 @@ impl AuthorizationCommit<'_> {
 					&& code.challenge == request.code_challenge
 					&& code.audience == request.audience
 					&& code.oidc == pending.oidc
+					&& code.client_name == request.client_name
 					&& !code.user_id.is_empty()
 					&& !code.digest.is_empty()
 					&& code
@@ -195,6 +212,9 @@ impl AuthorizationCommit<'_> {
 }
 
 /// Result of atomic code redemption.
+// Allowed: the value is returned once per code exchange and destructured immediately, so
+// boxing the redeemed code would only add a heap allocation to every exchange.
+#[allow(clippy::large_enum_variant)]
 #[derive(Clone, Debug)]
 pub enum CodeRedemption {
 	/// First and only valid redemption.
@@ -497,6 +517,12 @@ pub struct StoredToken {
 	/// Token family that issued this access token, if it came from a refresh-enabled grant.
 	#[serde(default)]
 	pub family_id: Option<String>,
+	/// Client name recorded when the grant was approved.
+	#[serde(default)]
+	pub client_name: Option<String>,
+	/// Whether this token was issued to a metadata-document client.
+	#[serde(default)]
+	pub metadata_document_client: bool,
 }
 
 /// One token family: the refresh-token chain started by a single code redemption
@@ -522,6 +548,12 @@ pub struct StoredTokenFamily {
 	pub absolute_expires_at: i64,
 	/// Whether the whole family has been revoked.
 	pub revoked: bool,
+	/// Client name the user approved when the family started.
+	#[serde(default)]
+	pub client_name: Option<String>,
+	/// Whether this family was issued to a metadata-document client.
+	#[serde(default)]
+	pub metadata_document_client: bool,
 }
 
 /// Persisted refresh token, stored only under a digest.
@@ -550,6 +582,122 @@ pub struct CodeRedemptionWithRefresh<'a> {
 	pub family: StoredTokenFamily,
 	/// First refresh token of the family.
 	pub refresh_token: StoredRefreshToken,
+}
+
+/// A client the user has authorized, summarized from the user's live grants.
+///
+/// Live grants are unrevoked, unexpired token families and access tokens issued to the
+/// user. A client drops out of the list once all of them have ended.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct AuthorizedClient {
+	/// Authorized client.
+	pub client_id: String,
+	/// Client name recorded on the most recent live grant that has one. It is the name
+	/// the user approved, so it may differ from the client's current name.
+	pub client_name: Option<String>,
+	/// UNIX time the oldest live grant started.
+	pub first_authorized_at: i64,
+	/// UNIX time of the latest refresh-token rotation, if any. It approximates the last
+	/// use, because using an access token records nothing.
+	pub last_refreshed_at: Option<i64>,
+}
+
+/// Summarize live grants of one user per client, ordered by `client_id`.
+///
+/// Callers pass only the user's unrevoked, unexpired families and access tokens,
+/// the rotated-in refresh tokens (those with a parent) of those families, and
+/// `expired_family_created_at` mapping expired `family_id`s still referenced by
+/// live access tokens to their original family creation timestamps.
+pub(crate) fn summarize_authorized_clients(
+	families: &[StoredTokenFamily],
+	tokens: &[StoredToken],
+	refreshes: &[StoredRefreshToken],
+	expired_family_created_at: &HashMap<String, i64>,
+) -> Vec<AuthorizedClient> {
+	#[derive(Default)]
+	struct Summary {
+		first: Option<i64>,
+		named_at: Option<i64>,
+		name: Option<String>,
+		refreshed: Option<i64>,
+	}
+	impl Summary {
+		fn grant(&mut self, started_at: i64, name: Option<&String>) {
+			self.started(started_at);
+			self.record_name(started_at, name);
+		}
+		fn record_name(&mut self, named_at: i64, name: Option<&String>) {
+			// Later grants win; equal start times fall back to the name itself so the
+			// result does not depend on iteration order.
+			if let Some(name) = name
+				&& self
+					.named_at
+					.zip(self.name.as_ref())
+					.is_none_or(|current| (named_at, name) > (current.0, current.1))
+			{
+				self.named_at = Some(named_at);
+				self.name = Some(name.clone());
+			}
+		}
+		fn started(&mut self, started_at: i64) {
+			self.first = Some(self.first.map_or(started_at, |first| first.min(started_at)));
+		}
+	}
+	let mut summaries: std::collections::BTreeMap<&str, Summary> = Default::default();
+	let mut family_clients: HashMap<&str, &str> = HashMap::new();
+	for family in families {
+		family_clients.insert(&family.family_id, &family.client_id);
+		summaries
+			.entry(&family.client_id)
+			.or_default()
+			.grant(family.created_at, family.client_name.as_ref());
+	}
+	for token in tokens {
+		let summary = summaries.entry(&token.client_id).or_default();
+		match token.family_id.as_deref() {
+			// Live family already contributed its original grant time and name.
+			Some(fid) if family_clients.contains_key(fid) => {
+				summary.started(token.issued_at);
+			}
+			// Orphan token of an expired or purged family: preserve `client_name`,
+			// ranking by the family's original `created_at` when still known.
+			Some(fid) => {
+				summary.started(token.issued_at);
+				let named_at = expired_family_created_at
+					.get(fid)
+					.copied()
+					.unwrap_or(token.issued_at);
+				summary.record_name(named_at, token.client_name.as_ref());
+			}
+			None => {
+				summary.grant(token.issued_at, token.client_name.as_ref());
+			}
+		}
+	}
+	for refresh in refreshes.iter().filter(|r| r.parent_digest.is_some()) {
+		if let Some(summary) = family_clients
+			.get(refresh.family_id.as_str())
+			.and_then(|client_id| summaries.get_mut(client_id))
+		{
+			summary.refreshed = Some(
+				summary
+					.refreshed
+					.map_or(refresh.issued_at, |at| at.max(refresh.issued_at)),
+			);
+		}
+	}
+	summaries
+		.into_iter()
+		.filter_map(|(client_id, summary)| {
+			Some(AuthorizedClient {
+				client_id: client_id.to_owned(),
+				client_name: summary.name,
+				first_authorized_at: summary.first?,
+				last_refreshed_at: summary.refreshed,
+			})
+		})
+		.collect()
 }
 
 /// Result of inspecting a presented refresh token.
@@ -722,9 +870,44 @@ pub trait OAuthServerStore: Send + Sync {
 	/// Invalidate a retired user's codes, approved Device Authorizations, tokens, and token
 	/// families together.
 	async fn retire_user(&self, user_id: &str) -> Result<(), String>;
-	/// Revoke all client tokens and token families (administrative operation).
-	/// Returns the newly revoked access-token count.
+	/// Revoke all client tokens and token families, and invalidate the client's pending
+	/// authorizations, unredeemed codes, and unredeemed Device Authorizations, in one
+	/// atomic step (administrative operation). Returns the newly revoked access-token
+	/// count.
 	async fn revoke_client(&self, client_id: &str) -> Result<u64, String>;
+	/// Current persistent revocation generation for `client_id` (`0` if never revoked).
+	/// Stores without fencing support must keep this default fail-closed error so
+	/// concurrent `revoke_client` cut-offs cannot race with in-flight authorizations.
+	async fn client_revocation_generation(&self, _client_id: &str) -> Result<i64, String> {
+		Err("store does not support client revocation fencing".to_owned())
+	}
+	/// Save a pending authorization only if `pending.request.client_id`'s current
+	/// revocation generation still equals `expected_generation`.
+	/// Stores without fencing support must keep this default fail-closed error.
+	async fn put_pending_if_generation(
+		&self,
+		_id: &str,
+		_pending: PendingRecord,
+		_expected_generation: i64,
+	) -> Result<bool, String> {
+		Err("store does not support client revocation fencing".to_owned())
+	}
+	/// Summarize the user's live grants per client. Stores without support must keep
+	/// this default error, so hosts never show an incomplete list.
+	async fn authorized_clients(
+		&self,
+		_user_id: &str,
+		_now: i64,
+	) -> Result<Vec<AuthorizedClient>, String> {
+		Err("store does not support authorized-client listing".to_owned())
+	}
+	/// Revoke one user's authorization of one client in one atomic step: its token
+	/// families, access tokens, unredeemed codes, and approved Device Authorizations.
+	/// Returns the newly revoked access-token count. Stores without support must keep
+	/// this default error, so a revocation never silently does nothing.
+	async fn revoke_authorization(&self, _user_id: &str, _client_id: &str) -> Result<u64, String> {
+		Err("store does not support per-client authorization revocation".to_owned())
+	}
 	/// Atomically redeem a bound code, store its access token, and start a token family.
 	/// Replay and invalid outcomes match `redeem_code_and_store_token` and write nothing new.
 	/// Stores without refresh-token support must keep this default error.
@@ -838,6 +1021,7 @@ struct MemoryState {
 	families: HashMap<String, StoredTokenFamily>,
 	refresh_tokens: HashMap<String, StoredRefreshToken>,
 	device_authorizations: HashMap<String, StoredDeviceAuthorization>,
+	client_revocation_generations: HashMap<String, i64>,
 }
 impl MemoryState {
 	/// Revoke a family and every access token issued from it.
@@ -863,6 +1047,14 @@ impl MemoryState {
 			.collect();
 		for id in ids {
 			self.revoke_family(&id);
+		}
+	}
+	/// Mark matching codes redeemed and replayed, so a later exchange is refused and
+	/// revokes anything it would have issued.
+	fn invalidate_codes(&mut self, matches: impl Fn(&StoredCode) -> bool) {
+		for code in self.codes.values_mut().filter(|code| matches(code)) {
+			code.redeemed = true;
+			code.replayed = true;
 		}
 	}
 	/// Mark matching families revoked without touching access tokens, which the caller
@@ -1012,6 +1204,10 @@ impl OAuthServerStore for MemoryOAuthStore {
 			return Ok(None);
 		};
 		client.enabled = false;
+		*state
+			.client_revocation_generations
+			.entry(id.to_owned())
+			.or_insert(0) += 1;
 		state
 			.pending
 			.retain(|_, pending| pending.request.client_id != id);
@@ -1130,6 +1326,32 @@ impl OAuthServerStore for MemoryOAuthStore {
 			.pending
 			.insert(id.to_owned(), pending);
 		Ok(())
+	}
+	async fn client_revocation_generation(&self, client_id: &str) -> Result<i64, String> {
+		Ok(*self
+			.state
+			.lock()
+			.await
+			.client_revocation_generations
+			.get(client_id)
+			.unwrap_or(&0))
+	}
+	async fn put_pending_if_generation(
+		&self,
+		id: &str,
+		pending: PendingRecord,
+		expected_generation: i64,
+	) -> Result<bool, String> {
+		let mut state = self.state.lock().await;
+		let current = *state
+			.client_revocation_generations
+			.get(&pending.request.client_id)
+			.unwrap_or(&0);
+		if current != expected_generation {
+			return Ok(false);
+		}
+		state.pending.insert(id.to_owned(), pending);
+		Ok(true)
 	}
 	async fn pending(&self, id: &str) -> Result<Option<PendingRecord>, String> {
 		Ok(self.state.lock().await.pending.get(id).cloned())
@@ -1294,6 +1516,21 @@ impl OAuthServerStore for MemoryOAuthStore {
 	}
 	async fn revoke_client(&self, client_id: &str) -> Result<u64, String> {
 		let mut state = self.state.lock().await;
+		*state
+			.client_revocation_generations
+			.entry(client_id.to_owned())
+			.or_insert(0) += 1;
+		state
+			.pending
+			.retain(|_, pending| pending.request.client_id != client_id);
+		for record in state
+			.device_authorizations
+			.values_mut()
+			.filter(|record| record.client_id == client_id)
+		{
+			record.invalidate();
+		}
+		state.invalidate_codes(|code| code.client_id == client_id);
 		let mut count = 0;
 		for token in state.tokens.values_mut() {
 			if token.client_id == client_id && !token.revoked {
@@ -1302,6 +1539,85 @@ impl OAuthServerStore for MemoryOAuthStore {
 			}
 		}
 		state.mark_families_revoked(|family| family.client_id == client_id);
+		Ok(count)
+	}
+	async fn authorized_clients(
+		&self,
+		user_id: &str,
+		now: i64,
+	) -> Result<Vec<AuthorizedClient>, String> {
+		let state = self.state.lock().await;
+		let active_families: std::collections::HashSet<&str> = state
+			.refresh_tokens
+			.values()
+			.filter(|r| !r.rotated && r.idle_expires_at > now)
+			.map(|r| r.family_id.as_str())
+			.collect();
+		let families: Vec<StoredTokenFamily> = state
+			.families
+			.values()
+			.filter(|f| {
+				f.user_id == user_id
+					&& !f.revoked
+					&& f.absolute_expires_at > now
+					&& active_families.contains(f.family_id.as_str())
+			})
+			.cloned()
+			.collect();
+		let live_family_ids: std::collections::HashSet<&str> =
+			families.iter().map(|f| f.family_id.as_str()).collect();
+		let principal = TokenPrincipal::User(user_id.to_owned());
+		let tokens: Vec<StoredToken> = state
+			.tokens
+			.values()
+			.filter(|t| t.principal == principal && !t.revoked && t.expires_at > now)
+			.cloned()
+			.collect();
+		let expired_family_created_at: HashMap<String, i64> = tokens
+			.iter()
+			.filter_map(|t| t.family_id.as_deref())
+			.filter(|fid| !live_family_ids.contains(fid))
+			.filter_map(|fid| {
+				state
+					.families
+					.get(fid)
+					.map(|family| (fid.to_owned(), family.created_at))
+			})
+			.collect();
+		let refreshes: Vec<StoredRefreshToken> = state
+			.refresh_tokens
+			.values()
+			.filter(|r| live_family_ids.contains(r.family_id.as_str()))
+			.cloned()
+			.collect();
+		Ok(summarize_authorized_clients(
+			&families,
+			&tokens,
+			&refreshes,
+			&expired_family_created_at,
+		))
+	}
+	async fn revoke_authorization(&self, user_id: &str, client_id: &str) -> Result<u64, String> {
+		let mut state = self.state.lock().await;
+		for record in state.device_authorizations.values_mut().filter(|record| {
+			record.client_id == client_id
+				&& record.user_id.as_deref() == Some(user_id)
+				&& record.status == DeviceAuthorizationStatus::Approved
+		}) {
+			record.invalidate();
+		}
+		state.invalidate_codes(|code| code.client_id == client_id && code.user_id == user_id);
+		let principal = TokenPrincipal::User(user_id.to_owned());
+		let mut count = 0;
+		for token in state.tokens.values_mut() {
+			if token.client_id == client_id && token.principal == principal && !token.revoked {
+				token.revoked = true;
+				count += 1;
+			}
+		}
+		state.mark_families_revoked(|family| {
+			family.client_id == client_id && family.user_id == user_id
+		});
 		Ok(count)
 	}
 	async fn inspect_refresh_token(
@@ -1526,6 +1842,7 @@ fn family_matches_code(
 		&& family.user_id == code.user_id
 		&& family.scopes == code.scopes
 		&& family.audience == code.audience
+		&& family.metadata_document_client == code.metadata_document_client
 		&& token.family_id.as_deref() == Some(family.family_id.as_str())
 		&& refresh.family_id == family.family_id
 		&& refresh.parent_digest.is_none()
@@ -1550,6 +1867,7 @@ pub(crate) fn token_matches_code(token: &StoredToken, code: &StoredCode) -> bool
 		&& token.scopes == code.scopes
 		&& token.audience == code.audience
 		&& token.code_digest.as_deref() == Some(code.digest.as_str())
+		&& token.metadata_document_client == code.metadata_document_client
 		&& !token.revoked
 }
 
