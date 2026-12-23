@@ -566,7 +566,6 @@ impl Default for SchemaGenerator {
 	}
 }
 
-/// Describes a route for generation errors and warnings.
 /// Converts a declared security scheme to its OpenAPI form.
 fn security_scheme(scheme: &DeclaredSecurityScheme) -> SecurityScheme {
 	let mut converted = match scheme.kind() {
@@ -628,6 +627,7 @@ fn is_response_status(status: &str) -> bool {
 	)
 }
 
+/// Describes a route for generation errors and warnings.
 pub(crate) fn describe_route(endpoint: &ResolvedEndpoint) -> String {
 	format!(
 		"{} {} ({})",
