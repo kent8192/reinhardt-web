@@ -2311,7 +2311,9 @@ MySQL pools.
 - **Migration Operations**: Comprehensive set of operations for schema changes
   - Model operations: `CreateModel`, `DeleteModel`, `RenameModel`
   - Field operations: `AddField`, `RemoveField`, `AlterField`, `RenameField`
-  - Special operations: `RunSQL`, `RunCode` (Rust equivalent of Django's RunPython)
+  - Special operations: `RunSQL`. There is no `RunPython` equivalent: migration
+    files are parsed, not compiled, so the deprecated `Operation::RunRust` and
+    `RunCode` never run and are removed in 0.4.0
   - PostgreSQL-specific: `CreateExtension`, `DropExtension`, `CreateCollation`
 
 - **State Management**: Track schema state across migrations
