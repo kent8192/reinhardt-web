@@ -24,11 +24,6 @@ use syn::{
 // release builds of the proc-macro.
 #[cfg_attr(test, derive(Debug))]
 pub(crate) struct ActionMeta {
-	// `methods` is parsed for parity with `action_impl` but is not consumed
-	// by the impl-form `#[viewset]` expansion (which only needs the URL
-	// metadata). Kept on the struct so future callers do not need to
-	// re-parse the attribute. Refs Issue #4507.
-	#[allow(dead_code)]
 	pub methods: Vec<String>,
 	pub detail: bool,
 	/// Empty string when `url_path` is absent from the attribute.
@@ -36,6 +31,8 @@ pub(crate) struct ActionMeta {
 	/// Defaults to the annotated function's identifier when `url_name` is
 	/// absent. Always non-empty.
 	pub url_name: String,
+	/// Whether `#[inject]` parameters are allowed.
+	pub use_inject: bool,
 }
 
 /// Parse the `#[action(...)]` attribute argument list into an `ActionMeta`.
@@ -57,6 +54,7 @@ pub(crate) fn parse_action_args_with_defaults(
 	let mut detail = false;
 	let mut url_path: Option<String> = None;
 	let mut url_name: Option<String> = None;
+	let mut use_inject = false;
 	let mut has_methods = false;
 	let mut has_detail = false;
 
@@ -160,6 +158,18 @@ pub(crate) fn parse_action_args_with_defaults(
 					));
 				}
 				url_name = Some(value);
+			} else if nv.path.is_ident("use_inject") {
+				let Expr::Lit(ExprLit {
+					lit: Lit::Bool(lit),
+					..
+				}) = &nv.value
+				else {
+					return Err(syn::Error::new_spanned(
+						&nv.value,
+						"use_inject parameter must be a boolean literal (true or false)",
+					));
+				};
+				use_inject = lit.value;
 			}
 		}
 	}
@@ -185,6 +195,7 @@ pub(crate) fn parse_action_args_with_defaults(
 		detail,
 		url_path: url_path.unwrap_or_default(),
 		url_name: url_name.unwrap_or_else(|| fn_ident.to_string()),
+		use_inject,
 	})
 }
 
