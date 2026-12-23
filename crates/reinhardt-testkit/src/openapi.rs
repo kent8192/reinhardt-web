@@ -86,10 +86,10 @@ pub enum ContractViolation {
 		declared: Vec<String>,
 	},
 
-	/// The response for the received status declares content and carries a
-	/// non-empty body, but has no valid `Content-Type` header.
+	/// The response for the received status declares content, but has no
+	/// valid `Content-Type` header.
 	#[error(
-		"{operation} returned status {status} with a body but no valid `Content-Type` header; \
+		"{operation} returned status {status} without a valid `Content-Type` header; \
 		 declared: {}",
 		.declared.join(", ")
 	)]
@@ -156,10 +156,12 @@ impl OpenApiContract {
 	/// Schemas are validated as JSON Schema 2020-12, the dialect of
 	/// OpenAPI 3.1, which Reinhardt generates. Local `#/components/...`
 	/// references resolve against the document; external references are
-	/// rejected. Responses that declare no content or no schema, empty
-	/// bodies, and non-JSON media types are not validated. A non-empty body
-	/// without a valid `Content-Type` header fails when the response
-	/// declares content.
+	/// rejected. Responses that declare no content or no schema,
+	/// intentionally bodyless responses (`HEAD`, `1xx`, `204`, `304`), and
+	/// non-JSON media types are not validated. A body-bearing response whose
+	/// declared operation includes content must carry a matching
+	/// `Content-Type` header and, for JSON media types with a schema, a
+	/// valid JSON body (including rejecting an empty body).
 	pub fn validate_bodies(mut self) -> Self {
 		self.validate_bodies = true;
 		self
@@ -218,7 +220,7 @@ impl OpenApiContract {
 			});
 		};
 		if self.validate_bodies {
-			self.check_body(&operation, status, declared, response)?;
+			self.check_body(method, &operation, status, declared, response)?;
 		}
 		Ok(())
 	}
@@ -289,6 +291,7 @@ impl OpenApiContract {
 
 	fn check_body(
 		&self,
+		method: &Method,
 		operation: &str,
 		status: u16,
 		declared: &Value,
@@ -299,12 +302,15 @@ impl OpenApiContract {
 			status,
 			errors,
 		};
+		if is_bodyless_response(method, status) && response.body().is_empty() {
+			return Ok(());
+		}
 		let declared =
 			resolve_local_ref(&self.document, declared).map_err(|error| invalid(vec![error]))?;
 		let Some(content) = declared.get("content").and_then(Value::as_object) else {
 			return Ok(());
 		};
-		if content.is_empty() || response.body().is_empty() {
+		if content.is_empty() {
 			return Ok(());
 		}
 		let Some(content_type) = response
@@ -771,6 +777,10 @@ fn describe_operation(method: &Method, matched: &MatchedOperation<'_>) -> String
 	}
 }
 
+fn is_bodyless_response(method: &Method, status: u16) -> bool {
+	*method == Method::HEAD || (100..200).contains(&status) || matches!(status, 204 | 304)
+}
+
 fn is_json(media_type: &str) -> bool {
 	media_type == "application/json" || media_type.ends_with("+json")
 }
@@ -949,7 +959,6 @@ mod tests {
 	#[rstest]
 	#[case::matching_body("application/json", r#"{"name": "Ada"}"#)]
 	#[case::content_type_parameters("application/json; charset=utf-8", r#"{"name": "Ada"}"#)]
-	#[case::empty_body("application/json", "")]
 	fn bodies_matching_the_schema_pass(#[case] content_type: &str, #[case] body: &str) {
 		// Arrange
 		let contract = OpenApiContract::new(document()).validate_bodies();
@@ -1423,6 +1432,94 @@ mod tests {
 		assert_eq!(
 			normalize_route_template("/items/{<int:id>}/{{literal}}/"),
 			("/items/{id}/{{literal}}/".to_string(), false)
+		);
+	}
+
+	#[rstest]
+	fn empty_json_body_fails_when_schema_is_declared() {
+		// Arrange
+		let contract = OpenApiContract::new(document()).validate_bodies();
+
+		// Act
+		let violation = contract
+			.check(
+				&Method::GET,
+				"/users/7/",
+				&response(200, Some("application/json"), ""),
+			)
+			.unwrap_err();
+
+		// Assert
+		assert!(matches!(
+			violation,
+			ContractViolation::InvalidBody { status: 200, .. }
+		));
+	}
+
+	#[rstest]
+	fn bodyless_head_204_and_304_pass_body_validation() {
+		let doc = json!({
+			"openapi": "3.1.0",
+			"paths": {
+				"/items/": {
+					"head": {
+						"operationId": "item-head",
+						"responses": {
+							"200": {
+								"description": "OK",
+								"content": {
+									"application/json": {
+										"schema": {
+											"type": "object",
+											"required": ["name"],
+											"properties": { "name": { "type": "string" } }
+										}
+									}
+								}
+							}
+						}
+					},
+					"get": {
+						"operationId": "item-get",
+						"responses": {
+							"204": {
+								"description": "No content",
+								"content": {
+									"application/json": {
+										"schema": { "type": "object", "required": ["name"] }
+									}
+								}
+							},
+							"304": {
+								"description": "Not modified",
+								"content": {
+									"application/json": {
+										"schema": { "type": "object", "required": ["name"] }
+									}
+								}
+							}
+						}
+					}
+				}
+			}
+		});
+		let contract = OpenApiContract::new(doc).validate_bodies();
+
+		assert_eq!(
+			contract.check(
+				&Method::HEAD,
+				"/items/",
+				&response(200, Some("application/json"), "")
+			),
+			Ok(())
+		);
+		assert_eq!(
+			contract.check(&Method::GET, "/items/", &response(204, None, "")),
+			Ok(())
+		);
+		assert_eq!(
+			contract.check(&Method::GET, "/items/", &response(304, None, "")),
+			Ok(())
 		);
 	}
 }

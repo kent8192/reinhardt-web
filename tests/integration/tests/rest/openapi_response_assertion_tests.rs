@@ -6,8 +6,10 @@
 use async_trait::async_trait;
 use hyper::StatusCode;
 use reinhardt::{OpenApiRouter, OperationDefaults};
+use reinhardt_core::endpoint::{EndpointDocs, EndpointInfo, TypeSchema};
 use reinhardt_http::{Handler, Request, Response, ViewResult};
 use reinhardt_macros::get;
+use reinhardt_rest::openapi::ToSchema;
 use reinhardt_test::client::APIClient;
 use reinhardt_test::fixtures::test_server_guard;
 use reinhardt_test::openapi::{ContractViolation, OpenApiContract};
@@ -57,6 +59,56 @@ async fn thread_list() -> ViewResult<Response> {
 #[get("/threads/broken/", name = "thread-broken", response = Thread)]
 async fn thread_broken() -> ViewResult<Response> {
 	Ok(Response::ok().with_json(&json!({ "title": 7 }))?)
+}
+
+#[get("/threads/empty/", name = "thread-empty", response = Thread)]
+async fn thread_empty() -> ViewResult<Response> {
+	Ok(Response::ok().with_header("content-type", "application/json"))
+}
+
+#[get("/threads/no-content/", name = "thread-no-content", status_code = 204)]
+async fn thread_no_content() -> ViewResult<Response> {
+	Ok(Response::new(StatusCode::NO_CONTENT))
+}
+
+struct ThreadHead;
+
+fn thread_type_schema() -> Option<Box<dyn std::any::Any>> {
+	Some(Box::new(<Thread as ToSchema>::schema()))
+}
+
+static THREAD_HEAD_DOCS: EndpointDocs = EndpointDocs::EMPTY.with_response(TypeSchema::new(
+	std::any::type_name::<Thread>,
+	thread_type_schema,
+));
+
+impl EndpointInfo for ThreadHead {
+	fn path() -> &'static str {
+		"/threads/head/"
+	}
+
+	fn method() -> hyper::Method {
+		hyper::Method::HEAD
+	}
+
+	fn name() -> &'static str {
+		"thread-head"
+	}
+
+	fn handler_identity() -> &'static str {
+		"openapi_response_assertion_tests::thread_head"
+	}
+
+	fn docs() -> &'static EndpointDocs {
+		&THREAD_HEAD_DOCS
+	}
+}
+
+#[async_trait]
+impl Handler for ThreadHead {
+	async fn handle(&self, _req: Request) -> reinhardt_http::Result<Response> {
+		Ok(Response::ok().with_header("content-type", "application/json"))
+	}
 }
 
 #[get("/threads/missing/", name = "thread-missing", response = Thread)]
@@ -123,6 +175,9 @@ fn router() -> ServerRouter {
 		)
 		.endpoint(thread_list)
 		.endpoint(thread_broken)
+		.endpoint(thread_empty)
+		.endpoint(thread_no_content)
+		.endpoint(|| ThreadHead)
 		.endpoint(thread_missing)
 		.endpoint(thread_failing)
 		.endpoint(thread_conflict)
@@ -463,4 +518,46 @@ async fn self_redirecting_post_is_rejected_by_assert_documented() {
 
 	// Assert
 	response.assert_documented(&contract);
+}
+
+#[rstest]
+#[tokio::test]
+async fn empty_json_200_fails_while_valid_json_and_bodyless_head_and_204_pass() {
+	// Arrange
+	let contract = contract().await.validate_bodies();
+	let client = APIClient::from_handler(router());
+
+	// Act
+	let valid_200 = client
+		.get("/api/threads/")
+		.await
+		.expect("valid GET succeeds");
+	let empty_json_200 = client
+		.get("/api/threads/empty/")
+		.await
+		.expect("empty GET succeeds");
+	let bodyless_204 = client
+		.get("/api/threads/no-content/")
+		.await
+		.expect("204 GET succeeds");
+	let bodyless_head = client
+		.head("/api/threads/head/")
+		.await
+		.expect("HEAD succeeds");
+
+	// Assert
+	valid_200.assert_documented(&contract);
+	bodyless_204.assert_documented(&contract);
+	bodyless_head.assert_documented(&contract);
+	let violation = contract
+		.check(&hyper::Method::GET, "/api/threads/empty/", &empty_json_200)
+		.unwrap_err();
+	assert!(matches!(
+		violation,
+		ContractViolation::InvalidBody {
+			status: 200,
+			ref operation,
+			..
+		} if operation == "GET /api/threads/empty/ (operationId `thread-empty`)"
+	));
 }
