@@ -40,8 +40,17 @@ impl PostgresOAuthStore {
 	/// depends on it and adds the Device Authorization table; the third depends on the
 	/// second and adds token families and refresh tokens; the fourth records the approved
 	/// client name on token families; the fifth adds persistent per-client revocation
-	/// generations used to fence in-flight authorizations against `revoke_client`. The
-	/// store requires all of them.
+	/// generations used to fence in-flight authorizations against `revoke_client`; the
+	/// sixth records whether each token family originated from a metadata-document client
+	/// (defaulting existing rows to `false`, i.e. registered). The store requires all of
+	/// them.
+	///
+	/// If a deployment previously issued untagged metadata-document grants before
+	/// applying migration `0006_oauth_server_family_mechanism`, revoke those grants via
+	/// `revoke_client` (or backfill rows whose `client_id` is absent from
+	/// `oauth_server_clients` across `oauth_server_token_families`,
+	/// `oauth_server_tokens.payload`, and `oauth_server_codes.payload`, revoking any
+	/// colliding IDs that already have a registered client row) before serving traffic.
 	pub fn migrations() -> Vec<Migration> {
 		vec![
 			Self::initial_migration(),
@@ -49,7 +58,31 @@ impl PostgresOAuthStore {
 			Self::refresh_token_migration(),
 			Self::family_client_name_migration(),
 			Self::client_revocation_migration(),
+			Self::family_mechanism_migration(),
 		]
+	}
+	/// Issuing-mechanism migration (`0006_oauth_server_family_mechanism`): records
+	/// whether each token family was issued to a metadata-document client so an explicit
+	/// registration override for the same `client_id` cannot reclassify prior grants.
+	fn family_mechanism_migration() -> Migration {
+		Migration::new("0006_oauth_server_family_mechanism", "oauth_server")
+			.add_dependency("oauth_server", "0005_oauth_server_client_revocations")
+			.add_operation(schema_operation(
+				Query::alter_table()
+					.table(FAMILIES)
+					.add_column(
+						ColumnDef::new("metadata_document_client")
+							.boolean()
+							.not_null(true)
+							.default(Expr::constant_false().into_simple_expr())
+							.clone(),
+					)
+					.take(),
+				Query::alter_table()
+					.table(FAMILIES)
+					.drop_column("metadata_document_client")
+					.take(),
+			))
 	}
 	/// Client-revocation generation migration (`0005_oauth_server_client_revocations`):
 	/// monotonically incremented on `revoke_client` / `disable_client` so an in-flight
@@ -533,7 +566,8 @@ impl PostgresOAuthStore {
 		if let Some((family, _)) = family
 			&& (family.user_id != code.user_id
 				|| family.scopes != code.scopes
-				|| family.audience != code.audience)
+				|| family.audience != code.audience
+				|| family.metadata_document_client != code.metadata_document_client)
 		{
 			return Ok(CodeRedemption::Invalid);
 		}
@@ -727,6 +761,7 @@ async fn insert_family(
 				family.absolute_expires_at.into(),
 				family.revoked.into(),
 				Value::String(family.client_name.clone().map(Box::new)),
+				family.metadata_document_client.into(),
 			])?
 			.take(),
 	)?;
@@ -754,7 +789,7 @@ async fn insert_refresh_token(
 	execute(tx, prepared).await.map(drop)
 }
 
-const FAMILY_COLUMNS: [&str; 10] = [
+const FAMILY_COLUMNS: [&str; 11] = [
 	"family_id",
 	"client_id",
 	"user_id",
@@ -765,6 +800,7 @@ const FAMILY_COLUMNS: [&str; 10] = [
 	"absolute_expires_at",
 	"revoked",
 	"client_name",
+	"metadata_document_client",
 ];
 const REFRESH_TOKEN_COLUMNS: [&str; 6] = [
 	"digest",
@@ -786,6 +822,7 @@ type FamilyRow = (
 	i64,
 	bool,
 	Option<String>,
+	bool,
 );
 type RefreshTokenRow = (String, String, Option<String>, i64, i64, bool);
 
@@ -801,6 +838,7 @@ fn family_from_row(row: FamilyRow) -> StoredTokenFamily {
 		absolute_expires_at,
 		revoked,
 		client_name,
+		metadata_document_client,
 	) = row;
 	StoredTokenFamily {
 		family_id,
@@ -813,6 +851,7 @@ fn family_from_row(row: FamilyRow) -> StoredTokenFamily {
 		absolute_expires_at,
 		revoked,
 		client_name,
+		metadata_document_client,
 	}
 }
 

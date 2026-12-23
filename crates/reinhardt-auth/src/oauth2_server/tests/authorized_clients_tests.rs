@@ -54,6 +54,7 @@ impl Grant {
 			audience: AUDIENCE.into(),
 			oidc: false,
 			client_name: self.name.map(str::to_owned),
+			metadata_document_client: false,
 			expires_at: self.expires_at,
 			redeemed: false,
 			replayed: false,
@@ -72,6 +73,7 @@ impl Grant {
 			code_digest: Some(self.digest("code")),
 			family_id: family.then(|| self.digest("family")),
 			client_name: self.name.map(str::to_owned),
+			metadata_document_client: false,
 		}
 	}
 	fn redemption(&self, family: bool) -> CodeRedemptionRequest<'_> {
@@ -103,6 +105,7 @@ impl Grant {
 					absolute_expires_at: self.expires_at,
 					revoked: false,
 					client_name: self.name.map(str::to_owned),
+					metadata_document_client: false,
 				},
 				refresh_token: StoredRefreshToken {
 					digest: self.digest("refresh"),
@@ -532,6 +535,7 @@ async fn expired_family_with_live_access_token_preserves_client_name_and_orderin
 				absolute_expires_at: 50,
 				revoked: false,
 				client_name: Some("Fresh Name".into()),
+				metadata_document_client: false,
 			},
 			refresh_token: StoredRefreshToken {
 				digest: grant_a.digest("refresh"),
@@ -582,11 +586,12 @@ async fn expired_family_with_live_access_token_preserves_client_name_and_orderin
 				code_digest: Some(grant_b1.digest("code")),
 				family_id: Some(grant_b1.digest("family")),
 				client_name: Some("Old Name".into()),
+				metadata_document_client: false,
 			},
 		})
 		.await
 		.unwrap();
-	assert!(matches!(rotated, RefreshRotation::Rotated(_)));
+	assert!(matches!(rotated, RefreshRotation::Rotated));
 
 	let grant_b2 = Grant {
 		started_at: 40,
@@ -642,6 +647,7 @@ async fn idle_expired_family_is_excluded_from_authorized_clients(store: &dyn OAu
 				absolute_expires_at: 10_000,
 				revoked: false,
 				client_name: Some("Idle Dead".into()),
+				metadata_document_client: false,
 			},
 			refresh_token: StoredRefreshToken {
 				digest: idle_dead.digest("refresh"),
@@ -678,6 +684,7 @@ async fn idle_expired_family_is_excluded_from_authorized_clients(store: &dyn OAu
 				absolute_expires_at: 10_000,
 				revoked: false,
 				client_name: Some("Still Live Token".into()),
+				metadata_document_client: false,
 			},
 			refresh_token: StoredRefreshToken {
 				digest: idle_with_live_token.digest("refresh"),
@@ -973,6 +980,432 @@ async fn memory_in_flight_begin_authorization_is_fenced_against_revoke_client() 
 	in_flight_begin_authorization_is_fenced_against_revoke_client(store.clone(), store).await;
 }
 
+const MECHANISM_CIMD_ID: &str = "https://cimd-override.example/oauth/client.json";
+const MECHANISM_CIMD_REDIRECT: &str = "https://cimd-override.example/callback";
+
+struct MechanismTestFetcher;
+
+#[async_trait]
+impl crate::oauth2_server::MetadataFetcher for MechanismTestFetcher {
+	async fn fetch(
+		&self,
+		_url: &url::Url,
+	) -> Result<
+		crate::oauth2_server::FetchedMetadataDocument,
+		crate::oauth2_server::MetadataFetchError,
+	> {
+		let body = serde_json::to_vec(&serde_json::json!({
+			"client_id": MECHANISM_CIMD_ID,
+			"client_name": "CIMD Client",
+			"redirect_uris": [MECHANISM_CIMD_REDIRECT],
+			"token_endpoint_auth_method": "none",
+			"grant_types": ["authorization_code", "refresh_token"],
+			"response_types": ["code"],
+		}))
+		.unwrap();
+		Ok(crate::oauth2_server::FetchedMetadataDocument::new(
+			body, None,
+		))
+	}
+}
+
+fn mechanism_server(
+	store: Arc<dyn OAuthServerStore>,
+	enable_cimd: bool,
+) -> OAuthServer {
+	use crate::oauth2_server::MetadataDocumentClientPolicy;
+	let hour = std::time::Duration::from_secs(3600);
+	let mut cfg = config();
+	cfg.refresh_tokens = Some(RefreshTokenPolicy::new(hour, 2 * hour).unwrap());
+	if enable_cimd {
+		let mut policy =
+			MetadataDocumentClientPolicy::new(Arc::new(MechanismTestFetcher), vec![AUDIENCE.into()]);
+		policy.scopes = vec!["read".into()];
+		policy.default_scopes = vec!["read".into()];
+		policy.refresh_tokens = Some(RefreshTokenPolicy::new(2 * hour, 4 * hour).unwrap());
+		cfg.metadata_document_clients = Some(policy);
+	}
+	OAuthServer::for_development(
+		cfg,
+		store,
+		Arc::new(SimpleUserRepository),
+		Arc::new(AllowAll),
+	)
+	.unwrap()
+}
+
+async fn authorize_https_client(server: &OAuthServer, expect_cimd: bool) -> IssuedToken {
+	let req = AuthorizationRequest {
+		client_id: MECHANISM_CIMD_ID.into(),
+		redirect_uri: MECHANISM_CIMD_REDIRECT.into(),
+		..request(MECHANISM_CIMD_REDIRECT)
+	};
+	let pending = server
+		.begin_authorization_detailed(req, "session")
+		.await
+		.unwrap();
+	assert_eq!(pending.metadata_document_client, expect_cimd);
+	let location = server
+		.complete_authorization(
+			&pending.id,
+			"session",
+			AuthorizationDecision::Approve {
+				user_id: USER.into(),
+				scopes: vec!["read".into()],
+			},
+		)
+		.await
+		.unwrap();
+	let code = url::Url::parse(&location)
+		.unwrap()
+		.query_pairs()
+		.find(|(key, _)| key == "code")
+		.unwrap()
+		.1
+		.into_owned();
+	server
+		.exchange_code(
+			&code,
+			MECHANISM_CIMD_ID,
+			None,
+			MECHANISM_CIMD_REDIRECT,
+			verifier(),
+			Some(AUDIENCE),
+		)
+		.await
+		.unwrap()
+}
+
+fn overriding_registration() -> ClientRegistration {
+	let mut reg = ClientRegistration::new(MECHANISM_CIMD_ID, ClientKind::Public);
+	reg.authorization_code = true;
+	reg.refresh_token = true;
+	reg.redirect_uris = vec![MECHANISM_CIMD_REDIRECT.into()];
+	reg.scopes = vec!["read".into()];
+	reg.default_scopes = vec!["read".into()];
+	reg.audiences = vec![AUDIENCE.into()];
+	reg.default_audience = Some(AUDIENCE.into());
+	reg.client_name = Some("Registered Override".into());
+	reg
+}
+
+async fn cimd_grants_fail_closed_after_same_id_registration_and_policy_removal(
+	store: Arc<dyn OAuthServerStore>,
+) {
+	// Arrange: issue CIMD access + refresh tokens for MECHANISM_CIMD_ID.
+	let cimd_server = mechanism_server(store.clone(), true);
+	cimd_server
+		.register_resource("resource-a", AUDIENCE)
+		.await
+		.unwrap();
+	let cimd_tokens = authorize_https_client(&cimd_server, true).await;
+	assert!(
+		cimd_server
+			.token_info(&cimd_tokens.access_token)
+			.await
+			.unwrap()
+			.is_some()
+	);
+
+	// Act 1: install explicit public registration with the same HTTPS ID while CIMD is still on.
+	cimd_server
+		.register_client(overriding_registration())
+		.await
+		.unwrap();
+
+	// Assert 1: old CIMD grants fail closed on mode mismatch even before policy removal.
+	assert!(
+		cimd_server
+			.token_info(&cimd_tokens.access_token)
+			.await
+			.unwrap()
+			.is_none()
+	);
+	assert_eq!(
+		cimd_server
+			.refresh(
+				cimd_tokens.refresh_token.as_deref().unwrap(),
+				MECHANISM_CIMD_ID,
+				None,
+				None,
+				None,
+			)
+			.await
+			.unwrap_err(),
+		OAuthError::InvalidGrant
+	);
+
+	// Act 2: disable CIMD policy completely; keep server-wide registered refresh policy enabled.
+	let registered_only = mechanism_server(store, false);
+
+	// Assert 2: old CIMD access token remains inactive and old CIMD refresh is rejected.
+	assert!(
+		registered_only
+			.token_info(&cimd_tokens.access_token)
+			.await
+			.unwrap()
+			.is_none()
+	);
+	assert_eq!(
+		registered_only
+			.refresh(
+				cimd_tokens.refresh_token.as_deref().unwrap(),
+				MECHANISM_CIMD_ID,
+				None,
+				None,
+				None,
+			)
+			.await
+			.unwrap_err(),
+		OAuthError::InvalidGrant
+	);
+
+	// Assert 3: newly authorized registered grant under the same ID works for introspection & refresh.
+	let registered_tokens = authorize_https_client(&registered_only, false).await;
+	assert!(
+		registered_only
+			.token_info(&registered_tokens.access_token)
+			.await
+			.unwrap()
+			.is_some()
+	);
+	let refreshed = registered_only
+		.refresh(
+			registered_tokens.refresh_token.as_deref().unwrap(),
+			MECHANISM_CIMD_ID,
+			None,
+			None,
+			None,
+		)
+		.await
+		.unwrap();
+	assert!(
+		registered_only
+			.token_info(&refreshed.access_token)
+			.await
+			.unwrap()
+			.is_some()
+	);
+}
+
+struct ClientHidingStore {
+	inner: Arc<dyn OAuthServerStore>,
+	hide_client: std::sync::atomic::AtomicBool,
+}
+
+#[async_trait]
+impl OAuthServerStore for ClientHidingStore {
+	async fn insert_client_if_absent(&self, client: ClientRegistration) -> Result<bool, String> {
+		self.inner.insert_client_if_absent(client).await
+	}
+	async fn insert_resource_if_absent(
+		&self,
+		resource: ResourceRegistration,
+	) -> Result<bool, String> {
+		self.inner.insert_resource_if_absent(resource).await
+	}
+	async fn compare_and_swap_resource(
+		&self,
+		expected: &ResourceRegistration,
+		replacement: ResourceRegistration,
+	) -> Result<bool, String> {
+		self.inner
+			.compare_and_swap_resource(expected, replacement)
+			.await
+	}
+	async fn put_client(&self, client: ClientRegistration) -> Result<(), String> {
+		self.inner.put_client(client).await
+	}
+	async fn compare_and_swap_client(
+		&self,
+		expected: &ClientRegistration,
+		replacement: ClientRegistration,
+	) -> Result<bool, String> {
+		self.inner
+			.compare_and_swap_client(expected, replacement)
+			.await
+	}
+	async fn disable_client(&self, client_id: &str) -> Result<Option<u64>, String> {
+		self.inner.disable_client(client_id).await
+	}
+	async fn client(&self, client_id: &str) -> Result<Option<ClientRegistration>, String> {
+		if self.hide_client.load(std::sync::atomic::Ordering::SeqCst) {
+			return Ok(None);
+		}
+		self.inner.client(client_id).await
+	}
+	async fn public_client_for_origin(
+		&self,
+		origin: &str,
+	) -> Result<Option<ClientRegistration>, String> {
+		self.inner.public_client_for_origin(origin).await
+	}
+	async fn put_resource(&self, resource: ResourceRegistration) -> Result<(), String> {
+		self.inner.put_resource(resource).await
+	}
+	async fn resource(&self, resource_id: &str) -> Result<Option<ResourceRegistration>, String> {
+		self.inner.resource(resource_id).await
+	}
+	async fn resource_for_audience(
+		&self,
+		audience: &str,
+	) -> Result<Option<ResourceRegistration>, String> {
+		self.inner.resource_for_audience(audience).await
+	}
+	async fn put_pending(&self, id: &str, pending: PendingRecord) -> Result<(), String> {
+		self.inner.put_pending(id, pending).await
+	}
+	async fn client_revocation_generation(&self, client_id: &str) -> Result<i64, String> {
+		self.inner.client_revocation_generation(client_id).await
+	}
+	async fn put_pending_if_generation(
+		&self,
+		id: &str,
+		pending: PendingRecord,
+		expected_generation: i64,
+	) -> Result<bool, String> {
+		self.inner
+			.put_pending_if_generation(id, pending, expected_generation)
+			.await
+	}
+	async fn pending(&self, id: &str) -> Result<Option<PendingRecord>, String> {
+		self.inner.pending(id).await
+	}
+	async fn complete_pending(&self, request: AuthorizationCommit<'_>) -> Result<bool, String> {
+		self.inner.complete_pending(request).await
+	}
+	async fn take_pending(
+		&self,
+		id: &str,
+		session_digest: &str,
+		oidc: bool,
+		now: i64,
+	) -> Result<Option<PendingRecord>, String> {
+		self.inner.take_pending(id, session_digest, oidc, now).await
+	}
+	async fn put_code(&self, code: StoredCode) -> Result<(), String> {
+		self.inner.put_code(code).await
+	}
+	async fn code(&self, digest: &str) -> Result<Option<StoredCode>, String> {
+		self.inner.code(digest).await
+	}
+	async fn inspect_code_for_exchange(
+		&self,
+		request: CodeInspection<'_>,
+	) -> Result<Option<StoredCode>, String> {
+		self.inner.inspect_code_for_exchange(request).await
+	}
+	async fn redeem_code_and_store_token(
+		&self,
+		request: CodeRedemptionRequest<'_>,
+	) -> Result<CodeRedemption, String> {
+		self.inner.redeem_code_and_store_token(request).await
+	}
+	async fn redeem_code_and_store_tokens(
+		&self,
+		request: CodeRedemptionWithRefresh<'_>,
+	) -> Result<CodeRedemption, String> {
+		self.inner.redeem_code_and_store_tokens(request).await
+	}
+	async fn inspect_refresh_token(
+		&self,
+		digest: &str,
+		client_id: &str,
+		now: i64,
+	) -> Result<RefreshInspection, String> {
+		self.inner.inspect_refresh_token(digest, client_id, now).await
+	}
+	async fn rotate_refresh_token(
+		&self,
+		request: RefreshRotationRequest<'_>,
+	) -> Result<RefreshRotation, String> {
+		self.inner.rotate_refresh_token(request).await
+	}
+	async fn revoke_refresh_family(&self, digest: &str, client_id: &str) -> Result<bool, String> {
+		self.inner.revoke_refresh_family(digest, client_id).await
+	}
+	async fn put_token(&self, token: StoredToken) -> Result<(), String> {
+		self.inner.put_token(token).await
+	}
+	async fn token(&self, digest: &str) -> Result<Option<StoredToken>, String> {
+		self.inner.token(digest).await
+	}
+	async fn revoke_token(&self, digest: &str, client_id: &str) -> Result<(), String> {
+		self.inner.revoke_token(digest, client_id).await
+	}
+	async fn revoke_user(&self, user_id: &str) -> Result<u64, String> {
+		self.inner.revoke_user(user_id).await
+	}
+	async fn retire_user(&self, user_id: &str) -> Result<(), String> {
+		self.inner.retire_user(user_id).await
+	}
+	async fn revoke_client(&self, client_id: &str) -> Result<u64, String> {
+		self.inner.revoke_client(client_id).await
+	}
+}
+
+#[rstest]
+#[tokio::test]
+async fn memory_cimd_grants_fail_closed_after_same_id_registration_and_policy_removal() {
+	let store: Arc<dyn OAuthServerStore> = Arc::new(MemoryOAuthStore::new());
+	cimd_grants_fail_closed_after_same_id_registration_and_policy_removal(store).await;
+}
+
+#[rstest]
+#[tokio::test]
+async fn memory_registered_grants_fail_closed_after_registration_removal_under_cimd() {
+	// Arrange: register HTTPS client ID and issue a registered grant while CIMD is enabled.
+	let wrapped = Arc::new(ClientHidingStore {
+		inner: Arc::new(MemoryOAuthStore::new()),
+		hide_client: std::sync::atomic::AtomicBool::new(false),
+	});
+	let server = mechanism_server(wrapped.clone(), true);
+	server
+		.register_resource("resource-a", AUDIENCE)
+		.await
+		.unwrap();
+	server
+		.register_client(overriding_registration())
+		.await
+		.unwrap();
+	let registered_tokens = authorize_https_client(&server, false).await;
+
+	// Act: remove the explicit registration while CIMD policy remains enabled.
+	wrapped
+		.hide_client
+		.store(true, std::sync::atomic::Ordering::SeqCst);
+
+	// Assert: old registered grant fails closed; newly authorized CIMD grant succeeds.
+	assert!(
+		server
+			.token_info(&registered_tokens.access_token)
+			.await
+			.unwrap()
+			.is_none()
+	);
+	assert_eq!(
+		server
+			.refresh(
+				registered_tokens.refresh_token.as_deref().unwrap(),
+				MECHANISM_CIMD_ID,
+				None,
+				None,
+				None,
+			)
+			.await
+			.unwrap_err(),
+		OAuthError::InvalidGrant
+	);
+	let cimd_tokens = authorize_https_client(&server, true).await;
+	assert!(
+		server
+			.token_info(&cimd_tokens.access_token)
+			.await
+			.unwrap()
+			.is_some()
+	);
+}
+
 #[cfg(feature = "database")]
 mod postgres {
 	use super::*;
@@ -1059,6 +1492,74 @@ mod postgres {
 			Arc::new(database.second.clone()),
 		)
 		.await;
+	}
+
+	#[rstest]
+	#[tokio::test]
+	async fn postgres_cimd_grants_fail_closed_after_same_id_registration_and_policy_removal(
+		#[future] database: Database,
+	) {
+		let database = database.await;
+		cimd_grants_fail_closed_after_same_id_registration_and_policy_removal(Arc::new(
+			database.first.clone(),
+		))
+		.await;
+	}
+
+	#[rstest]
+	#[tokio::test]
+	async fn postgres_registered_grants_fail_closed_after_registration_removal_under_cimd(
+		#[future] database: Database,
+	) {
+		// Arrange: register HTTPS client ID and issue a registered grant while CIMD is enabled.
+		let database = database.await;
+		let server = mechanism_server(Arc::new(database.first.clone()), true);
+		server
+			.register_resource("resource-a", AUDIENCE)
+			.await
+			.unwrap();
+		server
+			.register_client(overriding_registration())
+			.await
+			.unwrap();
+		let registered_tokens = authorize_https_client(&server, false).await;
+
+		// Act: delete the registered client row in PostgreSQL while CIMD remains enabled.
+		sqlx::query("DELETE FROM oauth_server_clients WHERE client_id = $1")
+			.bind(MECHANISM_CIMD_ID)
+			.execute(database.first.pool())
+			.await
+			.unwrap();
+
+		// Assert: old registered grant fails closed; newly authorized CIMD grant succeeds.
+		assert!(
+			server
+				.token_info(&registered_tokens.access_token)
+				.await
+				.unwrap()
+				.is_none()
+		);
+		assert_eq!(
+			server
+				.refresh(
+					registered_tokens.refresh_token.as_deref().unwrap(),
+					MECHANISM_CIMD_ID,
+					None,
+					None,
+					None,
+				)
+				.await
+				.unwrap_err(),
+			OAuthError::InvalidGrant
+		);
+		let cimd_tokens = authorize_https_client(&server, true).await;
+		assert!(
+			server
+				.token_info(&cimd_tokens.access_token)
+				.await
+				.unwrap()
+				.is_some()
+		);
 	}
 
 	#[rstest]

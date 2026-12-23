@@ -1235,6 +1235,7 @@ impl OAuthServer {
 						audience: request.audience.clone(),
 						oidc,
 						client_name: request.client_name.clone(),
+						metadata_document_client: request.metadata_document_client,
 						expires_at: now() + self.config.code_ttl.as_secs() as i64,
 						redeemed: false,
 						replayed: false,
@@ -1322,6 +1323,9 @@ impl OAuthServer {
 			.await
 			.map_err(|_| OAuthError::ServerError)?
 			.ok_or(OAuthError::InvalidGrant)?;
+		if client.metadata_document != record.metadata_document_client {
+			return Err(OAuthError::InvalidGrant);
+		}
 		Ok((client, record))
 	}
 	async fn exchange_code_inner(
@@ -1368,6 +1372,7 @@ impl OAuthServer {
 			code_digest: Some(code_digest.clone()),
 			family_id: family_id.clone(),
 			client_name: record.client_name.clone(),
+			metadata_document_client: record.metadata_document_client,
 		};
 		let redemption = CodeRedemptionRequest {
 			digest: &code_digest,
@@ -1394,6 +1399,7 @@ impl OAuthServer {
 					absolute_expires_at,
 					revoked: false,
 					client_name: record.client_name.clone(),
+					metadata_document_client: record.metadata_document_client,
 				};
 				let refresh_token = StoredRefreshToken {
 					digest: digest(&raw_refresh),
@@ -1458,7 +1464,9 @@ impl OAuthServer {
 			.map_err(|_| OAuthError::ServerError)?
 		{
 			RefreshInspection::Active(_, family)
-				if family.audience == userinfo && family.scopes == ["openid"] =>
+				if family.audience == userinfo
+					&& family.scopes == ["openid"]
+					&& !family.metadata_document_client =>
 			{
 				if !self.refresh_family_has_profile(&family, true).await? {
 					return Err(OAuthError::InvalidGrant);
@@ -1481,7 +1489,10 @@ impl OAuthServer {
 			.code(&family.code_digest)
 			.await
 			.map_err(|_| OAuthError::ServerError)?
-			.is_some_and(|code| code.oidc == expect_oidc))
+			.is_some_and(|code| {
+				code.oidc == expect_oidc
+					&& code.metadata_document_client == family.metadata_document_client
+			}))
 	}
 
 	#[cfg(feature = "oidc-op")]
@@ -1584,6 +1595,9 @@ impl OAuthServer {
 			}
 			RefreshInspection::Invalid => return Err(OAuthError::InvalidGrant),
 		};
+		if client.metadata_document != family.metadata_document_client {
+			return Err(OAuthError::InvalidGrant);
+		}
 		if !self
 			.refresh_family_has_profile(&family, expect_oidc)
 			.await?
@@ -1659,6 +1673,7 @@ impl OAuthServer {
 			code_digest: None,
 			family_id: Some(family.family_id.clone()),
 			client_name: family.client_name.clone(),
+			metadata_document_client: family.metadata_document_client,
 		};
 		match self
 			.store
@@ -1947,6 +1962,7 @@ impl OAuthServer {
 			code_digest: None,
 			family_id: None,
 			client_name: client.client_name.clone(),
+			metadata_document_client: client.metadata_document,
 		};
 		let redeemed = self
 			.store
@@ -2024,6 +2040,7 @@ impl OAuthServer {
 				code_digest,
 				family_id: None,
 				client_name: client.client_name.clone(),
+				metadata_document_client: client.metadata_document,
 			})
 			.await
 			.map_err(|_| OAuthError::ServerError)?;
@@ -2056,7 +2073,9 @@ impl OAuthServer {
 		if !self
 			.known_client(&record.client_id)
 			.await?
-			.is_some_and(|c| c.enabled)
+			.is_some_and(|c| {
+				c.enabled && c.metadata_document == record.metadata_document_client
+			})
 			|| !resource.is_some_and(|r| r.enabled)
 		{
 			return Ok(None);

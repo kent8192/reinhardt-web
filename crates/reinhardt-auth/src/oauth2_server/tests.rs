@@ -655,6 +655,7 @@ async fn postgres_single_use_and_cross_instance_replay() {
 		scopes: vec!["read".into()],
 		audience: "https://api.example".into(),
 		oidc: false,
+		metadata_document_client: false,
 		expires_at: i64::MAX,
 		redeemed: false,
 		replayed: false,
@@ -680,6 +681,7 @@ async fn postgres_single_use_and_cross_instance_replay() {
 			revoked: false,
 			code_digest: Some("code-digest".into()),
 			family_id: None,
+			metadata_document_client: false,
 		},
 	};
 	assert!(matches!(
@@ -765,6 +767,7 @@ async fn postgres_single_use_and_cross_instance_replay() {
 		scopes: vec!["read".into()],
 		audience: "https://api.example".into(),
 		oidc: false,
+		metadata_document_client: false,
 		expires_at: i64::MAX,
 		redeemed: false,
 		replayed: false,
@@ -782,6 +785,7 @@ async fn postgres_single_use_and_cross_instance_replay() {
 		revoked: false,
 		code_digest: Some("atomic-code".into()),
 		family_id: None,
+		metadata_document_client: false,
 	};
 	let redemption = |token_digest: &str| CodeRedemptionRequest {
 		digest: "atomic-code",
@@ -834,6 +838,7 @@ async fn postgres_single_use_and_cross_instance_replay() {
 			revoked: false,
 			code_digest: None,
 			family_id: None,
+			metadata_document_client: false,
 		})
 		.await
 		.unwrap();
@@ -852,6 +857,7 @@ async fn postgres_single_use_and_cross_instance_replay() {
 			revoked: false,
 			code_digest: None,
 			family_id: None,
+			metadata_document_client: false,
 		})
 		.await
 		.unwrap();
@@ -891,6 +897,7 @@ async fn postgres_single_use_and_cross_instance_replay() {
 			scopes: vec![],
 			audience: "https://api.example".into(),
 			oidc: false,
+			metadata_document_client: false,
 			expires_at: 2,
 			redeemed: false,
 			replayed: false,
@@ -910,6 +917,7 @@ async fn postgres_single_use_and_cross_instance_replay() {
 			revoked: false,
 			code_digest: None,
 			family_id: None,
+			metadata_document_client: false,
 		})
 		.await
 		.unwrap();
@@ -924,6 +932,7 @@ async fn postgres_single_use_and_cross_instance_replay() {
 			scopes: vec![],
 			audience: "https://api.example".into(),
 			oidc: false,
+			metadata_document_client: false,
 			expires_at: 2,
 			redeemed: false,
 			replayed: false,
@@ -952,6 +961,7 @@ async fn postgres_single_use_and_cross_instance_replay() {
 					revoked: false,
 					code_digest: Some("retained-code".into()),
 					family_id: None,
+					metadata_document_client: false,
 				}
 			})
 			.await

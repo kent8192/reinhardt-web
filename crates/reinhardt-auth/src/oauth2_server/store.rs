@@ -165,6 +165,9 @@ pub struct StoredCode {
 	/// Client name the user approved, carried into the tokens the code issues.
 	#[serde(default)]
 	pub client_name: Option<String>,
+	/// Whether this code was issued to a metadata-document client.
+	#[serde(default)]
+	pub metadata_document_client: bool,
 	/// UNIX expiry time.
 	pub expires_at: i64,
 	/// Whether a successful redemption has occurred.
@@ -517,6 +520,9 @@ pub struct StoredToken {
 	/// Client name recorded when the grant was approved.
 	#[serde(default)]
 	pub client_name: Option<String>,
+	/// Whether this token was issued to a metadata-document client.
+	#[serde(default)]
+	pub metadata_document_client: bool,
 }
 
 /// One token family: the refresh-token chain started by a single code redemption
@@ -545,6 +551,9 @@ pub struct StoredTokenFamily {
 	/// Client name the user approved when the family started.
 	#[serde(default)]
 	pub client_name: Option<String>,
+	/// Whether this family was issued to a metadata-document client.
+	#[serde(default)]
+	pub metadata_document_client: bool,
 }
 
 /// Persisted refresh token, stored only under a digest.
@@ -1833,6 +1842,7 @@ fn family_matches_code(
 		&& family.user_id == code.user_id
 		&& family.scopes == code.scopes
 		&& family.audience == code.audience
+		&& family.metadata_document_client == code.metadata_document_client
 		&& token.family_id.as_deref() == Some(family.family_id.as_str())
 		&& refresh.family_id == family.family_id
 		&& refresh.parent_digest.is_none()
@@ -1857,6 +1867,7 @@ pub(crate) fn token_matches_code(token: &StoredToken, code: &StoredCode) -> bool
 		&& token.scopes == code.scopes
 		&& token.audience == code.audience
 		&& token.code_digest.as_deref() == Some(code.digest.as_str())
+		&& token.metadata_document_client == code.metadata_document_client
 		&& !token.revoked
 }
 

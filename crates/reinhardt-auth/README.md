@@ -810,10 +810,17 @@ comes from `MetadataDocumentClientPolicy`: audiences, scopes, and refresh-token
 lifetimes, which are independent of `OAuthServerConfig::refresh_tokens`. These
 clients are always public clients using the Authorization Code grant with PKCE;
 they never use Client Credentials, the Device Authorization Grant, or OpenID
-Connect. A registered client with the same `client_id` takes precedence and is
-used without fetching anything. Each refresh rechecks the current policy, so
-narrowing it applies to existing token families, and removing it makes their
-tokens inactive.
+Connect. A registered client with the same `client_id` takes precedence for new
+admissions and is used without fetching anything. Each code, access token, and
+token family records whether it originated from a metadata-document client, so
+adding an explicit registration override never reclassifies prior grants and
+disabling the policy makes all metadata-document tokens inactive and rejects
+their refreshes. Each refresh rechecks the current policy, so narrowing it
+applies to existing token families, and removing it makes their tokens inactive.
+Existing rows written without the issuing-mechanism column default to registered
+(`false`); before upgrading a database that already issued untagged
+metadata-document grants, revoke those clients via `revoke_client` or backfill
+unregistered HTTPS rows before serving traffic.
 
 The server validates the client identifier before fetching it (HTTPS, a path
 other than `/`, no user information, query, or fragment, canonical form, at most

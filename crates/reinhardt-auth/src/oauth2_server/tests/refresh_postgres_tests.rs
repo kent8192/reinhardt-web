@@ -109,6 +109,7 @@ impl Grant {
 	fn stored_code(&self) -> StoredCode {
 		StoredCode {
 			client_name: None,
+			metadata_document_client: false,
 			digest: self.code.into(),
 			client_id: self.client.into(),
 			redirect_uri: REDIRECT.into(),
@@ -126,6 +127,7 @@ impl Grant {
 	fn family(&self) -> StoredTokenFamily {
 		StoredTokenFamily {
 			client_name: None,
+			metadata_document_client: false,
 			family_id: self.family.into(),
 			client_id: self.client.into(),
 			user_id: self.user.into(),
@@ -152,6 +154,7 @@ impl Grant {
 	fn access_token(&self) -> StoredToken {
 		StoredToken {
 			client_name: None,
+			metadata_document_client: false,
 			digest: self.access.into(),
 			client_id: self.client.into(),
 			principal: TokenPrincipal::User(self.user.into()),
