@@ -9170,8 +9170,8 @@
       "path": "crates/reinhardt-commands/src/builtin.rs",
       "symbol": "makemigrations_operation_description",
       "kind": "macro-sql-literal",
-      "line": 2150,
-      "fingerprint": "9c350e7a312355c3e54b52ca3f3056cbe2b73dec010e6ba57792dac13d062dca",
+      "line": 2214,
+      "fingerprint": "bc5bc9a139f22872614da04d2f07d698b521b8a50b25774f775eb02738e75481",
       "conditions": [
         "# [cfg (feature = \"migrations\")]"
       ],
@@ -9195,8 +9195,8 @@
       "path": "crates/reinhardt-commands/src/builtin.rs",
       "symbol": "makemigrations_operation_description",
       "kind": "macro-sql-literal",
-      "line": 2151,
-      "fingerprint": "df10671606652370ae73e6a3077e84edcbffb51b9eb52146db3c9b4ebc7fe872",
+      "line": 2215,
+      "fingerprint": "27f762c9756bf1f68579998354fe2b7f44dde74dacf0c5e9745c186c2ebd69ac",
       "conditions": [
         "# [cfg (feature = \"migrations\")]"
       ],
@@ -9220,8 +9220,8 @@
       "path": "crates/reinhardt-commands/src/builtin.rs",
       "symbol": "makemigrations_operation_description",
       "kind": "macro-sql-literal",
-      "line": 2162,
-      "fingerprint": "40ac5513ca72ad21e6c62a421c2b9b9a4cfb02b711bb25efc5e2c489c9a4c694",
+      "line": 2226,
+      "fingerprint": "bb83e830825be83e192aaa913d66aa267ec63782a21327626b777f5d11b82de9",
       "conditions": [
         "# [cfg (feature = \"migrations\")]"
       ],
@@ -9245,8 +9245,8 @@
       "path": "crates/reinhardt-commands/src/builtin.rs",
       "symbol": "makemigrations_operation_description",
       "kind": "macro-sql-literal",
-      "line": 2177,
-      "fingerprint": "0be7a734b8982ac74af9b35005e1877c8b58a4336c34c8de7ba6cc58afa3c349",
+      "line": 2241,
+      "fingerprint": "e7ae911a60185f90c2c131af9510c9d7c1e88c2692f5a32186022a4d425790a0",
       "conditions": [
         "# [cfg (feature = \"migrations\")]"
       ],
@@ -13208,6 +13208,141 @@
         "review-required"
       ],
       "evidence": []
+    },
+    {
+      "id": "crates/reinhardt-db/src/backends/advisory_lock.rs::current_lock_timeout::execution-wrapper#1",
+      "path": "crates/reinhardt-db/src/backends/advisory_lock.rs",
+      "symbol": "current_lock_timeout",
+      "kind": "execution-wrapper",
+      "line": 269,
+      "fingerprint": "d9bcc06b78ecca726ca7c6f343917fc08d0c1d152dd2fe3d5fa112b1fe734e39",
+      "conditions": [],
+      "test_only": false,
+      "category": "review-required",
+      "ownership": "framework",
+      "status": "typed",
+      "operation": "control",
+      "representation": "typed-query",
+      "feature_reachability": [
+        "reinhardt-db/backends",
+        "PostgreSQL transaction executors; CockroachDB, MySQL and SQLite return Unsupported before rendering or execution"
+      ],
+      "rationale": "Typed current_setting call with a bound setting name reads lock_timeout on the caller's transaction executor so a bounded wait can restore it.",
+      "backends": [
+        "postgres"
+      ],
+      "evidence": [
+        "crates/reinhardt-db/src/backends/advisory_lock.rs: 11 recording-executor unit tests cover unsupported-backend rejection with no SQL sent, exact statement and savepoint order for granted, expired and failed bounded waits, the zero-timeout try path and millisecond rounding.",
+        "crates/reinhardt-db/tests/advisory_locks.rs: 6 live PostgreSQL tests observe pg_locks identity and mode for integer, pair and named keys on dyn and ORM executors, the try-lock conflict matrix, nested savepoint release, and lock_timeout restoration after a timed-out wait."
+      ]
+    },
+    {
+      "id": "crates/reinhardt-db/src/backends/advisory_lock.rs::set_lock_timeout::execution-wrapper#1",
+      "path": "crates/reinhardt-db/src/backends/advisory_lock.rs",
+      "symbol": "set_lock_timeout",
+      "kind": "execution-wrapper",
+      "line": 289,
+      "fingerprint": "2e2e94467a8264d2fb0c9f8a7f3ceae34405f1fa87d6445064e51cac13a66b09",
+      "conditions": [],
+      "test_only": false,
+      "category": "review-required",
+      "ownership": "framework",
+      "status": "typed",
+      "operation": "control",
+      "representation": "typed-query",
+      "feature_reachability": [
+        "reinhardt-db/backends",
+        "PostgreSQL transaction executors; CockroachDB, MySQL and SQLite return Unsupported before rendering or execution"
+      ],
+      "rationale": "Typed transaction-local set_config call with bound name, value and is_local arguments replaces SET LOCAL, which cannot take bind parameters. The value is a formatted millisecond count or the previously read setting, applied inside the bounded-wait savepoint.",
+      "backends": [
+        "postgres"
+      ],
+      "evidence": [
+        "crates/reinhardt-db/src/backends/advisory_lock.rs: 11 recording-executor unit tests cover unsupported-backend rejection with no SQL sent, exact statement and savepoint order for granted, expired and failed bounded waits, the zero-timeout try path and millisecond rounding.",
+        "crates/reinhardt-db/tests/advisory_locks.rs: 6 live PostgreSQL tests observe pg_locks identity and mode for integer, pair and named keys on dyn and ORM executors, the try-lock conflict matrix, nested savepoint release, and lock_timeout restoration after a timed-out wait."
+      ]
+    },
+    {
+      "id": "crates/reinhardt-db/src/backends/advisory_lock.rs::set_lock_timeout::sql-literal#1",
+      "path": "crates/reinhardt-db/src/backends/advisory_lock.rs",
+      "symbol": "set_lock_timeout",
+      "kind": "sql-literal",
+      "line": 282,
+      "fingerprint": "cfa61b0475da890c97be2f40542c6a310911b880d787af292846daef2e2873d2",
+      "conditions": [],
+      "test_only": false,
+      "category": "control",
+      "ownership": "framework",
+      "status": "typed",
+      "operation": "control",
+      "representation": "typed-query",
+      "feature_reachability": [
+        "reinhardt-db/backends",
+        "PostgreSQL transaction executors; CockroachDB, MySQL and SQLite return Unsupported before rendering or execution"
+      ],
+      "rationale": "The literal is the static function identifier of the typed set_config FunctionCall that the same function's typed execution-wrapper entry executes with bound arguments.",
+      "backends": [
+        "postgres"
+      ],
+      "evidence": [
+        "crates/reinhardt-db/src/backends/advisory_lock.rs: 11 recording-executor unit tests cover unsupported-backend rejection with no SQL sent, exact statement and savepoint order for granted, expired and failed bounded waits, the zero-timeout try path and millisecond rounding.",
+        "crates/reinhardt-db/tests/advisory_locks.rs: 6 live PostgreSQL tests observe pg_locks identity and mode for integer, pair and named keys on dyn and ORM executors, the try-lock conflict matrix, nested savepoint release, and lock_timeout restoration after a timed-out wait."
+      ]
+    },
+    {
+      "id": "crates/reinhardt-db/src/backends/advisory_lock.rs::try_lock::execution-wrapper#1",
+      "path": "crates/reinhardt-db/src/backends/advisory_lock.rs",
+      "symbol": "try_lock",
+      "kind": "execution-wrapper",
+      "line": 242,
+      "fingerprint": "4bf5e49e12fcde312e117d8daa48a907f2530d9481fd96cb43181246b98759fa",
+      "conditions": [],
+      "test_only": false,
+      "category": "review-required",
+      "ownership": "framework",
+      "status": "typed",
+      "operation": "control",
+      "representation": "typed-query",
+      "feature_reachability": [
+        "reinhardt-db/backends",
+        "PostgreSQL transaction executors; CockroachDB, MySQL and SQLite return Unsupported before rendering or execution"
+      ],
+      "rationale": "Non-blocking transaction-level advisory lock rendered from the typed Func::pg_try_advisory_xact_lock[_shared] AST with bound key arguments by the checked PostgreSQL builder; the boolean result is decoded from the same executor's row.",
+      "backends": [
+        "postgres"
+      ],
+      "evidence": [
+        "crates/reinhardt-db/src/backends/advisory_lock.rs: 11 recording-executor unit tests cover unsupported-backend rejection with no SQL sent, exact statement and savepoint order for granted, expired and failed bounded waits, the zero-timeout try path and millisecond rounding.",
+        "crates/reinhardt-db/tests/advisory_locks.rs: 6 live PostgreSQL tests observe pg_locks identity and mode for integer, pair and named keys on dyn and ORM executors, the try-lock conflict matrix, nested savepoint release, and lock_timeout restoration after a timed-out wait."
+      ]
+    },
+    {
+      "id": "crates/reinhardt-db/src/backends/advisory_lock.rs::wait_for_lock::execution-wrapper#1",
+      "path": "crates/reinhardt-db/src/backends/advisory_lock.rs",
+      "symbol": "wait_for_lock",
+      "kind": "execution-wrapper",
+      "line": 227,
+      "fingerprint": "f0ad8267adea3f3fcc2a3d17f615698df74adc05cefa69f9c1b5d8c87739e969",
+      "conditions": [],
+      "test_only": false,
+      "category": "review-required",
+      "ownership": "framework",
+      "status": "typed",
+      "operation": "control",
+      "representation": "typed-query",
+      "feature_reachability": [
+        "reinhardt-db/backends",
+        "PostgreSQL transaction executors; CockroachDB, MySQL and SQLite return Unsupported before rendering or execution"
+      ],
+      "rationale": "Blocking transaction-level advisory lock rendered from the typed Func::pg_advisory_xact_lock[_shared] AST with bound key arguments by the checked PostgreSQL builder and executed on the caller's transaction executor after the backend check.",
+      "backends": [
+        "postgres"
+      ],
+      "evidence": [
+        "crates/reinhardt-db/src/backends/advisory_lock.rs: 11 recording-executor unit tests cover unsupported-backend rejection with no SQL sent, exact statement and savepoint order for granted, expired and failed bounded waits, the zero-timeout try path and millisecond rounding.",
+        "crates/reinhardt-db/tests/advisory_locks.rs: 6 live PostgreSQL tests observe pg_locks identity and mode for integer, pair and named keys on dyn and ORM executors, the try-lock conflict matrix, nested savepoint release, and lock_timeout restoration after a timed-out wait."
+      ]
     },
     {
       "id": "crates/reinhardt-db/src/backends/backend.rs::DatabaseBackend::__execute_generated::execution-wrapper#1",
@@ -35177,535 +35312,6 @@
       "ownership": "framework",
       "status": "pending",
       "operation": "schema",
-      "representation": "review-required",
-      "feature_reachability": [
-        "review-required"
-      ],
-      "rationale": "Conservative runtime candidate; caller ownership, inherited feature reachability and SQL representation require slice review.",
-      "backends": [
-        "review-required"
-      ],
-      "evidence": []
-    },
-    {
-      "id": "crates/reinhardt-db/src/migrations/operations/fields.rs::AlterField as MigrationOperation::describe::macro-sql-literal#1",
-      "path": "crates/reinhardt-db/src/migrations/operations/fields.rs",
-      "symbol": "AlterField as MigrationOperation::describe",
-      "kind": "macro-sql-literal",
-      "line": 435,
-      "fingerprint": "9fe3505cca8aa5275b30a89fbb71ff797097f266689f4969f56864273a240ef6",
-      "conditions": [],
-      "test_only": false,
-      "category": "schema",
-      "ownership": "framework",
-      "status": "pending",
-      "operation": "schema",
-      "representation": "review-required",
-      "feature_reachability": [
-        "review-required"
-      ],
-      "rationale": "Conservative runtime candidate; caller ownership, inherited feature reachability and SQL representation require slice review.",
-      "backends": [
-        "review-required"
-      ],
-      "evidence": []
-    },
-    {
-      "id": "crates/reinhardt-db/src/migrations/operations/fields.rs::AlterField as MigrationOperation::migration_name_fragment::macro-sql-literal#1",
-      "path": "crates/reinhardt-db/src/migrations/operations/fields.rs",
-      "symbol": "AlterField as MigrationOperation::migration_name_fragment",
-      "kind": "macro-sql-literal",
-      "line": 428,
-      "fingerprint": "e970f3090cb6b73b691c4e15e67ca51ca3d1c8aa2f9df55117a3c10c3a91c693",
-      "conditions": [],
-      "test_only": false,
-      "category": "schema",
-      "ownership": "framework",
-      "status": "pending",
-      "operation": "schema",
-      "representation": "review-required",
-      "feature_reachability": [
-        "review-required"
-      ],
-      "rationale": "Conservative runtime candidate; caller ownership, inherited feature reachability and SQL representation require slice review.",
-      "backends": [
-        "review-required"
-      ],
-      "evidence": []
-    },
-    {
-      "id": "crates/reinhardt-db/src/migrations/operations/models.rs::CreateModel as MigrationOperation::describe::macro-sql-literal#1",
-      "path": "crates/reinhardt-db/src/migrations/operations/models.rs",
-      "symbol": "CreateModel as MigrationOperation::describe",
-      "kind": "macro-sql-literal",
-      "line": 1065,
-      "fingerprint": "c392b03465cf6d594db93bd8154b5afe62e3bdc5daed189fb38462ecddf86ef2",
-      "conditions": [],
-      "test_only": false,
-      "category": "schema",
-      "ownership": "framework",
-      "status": "pending",
-      "operation": "schema",
-      "representation": "review-required",
-      "feature_reachability": [
-        "review-required"
-      ],
-      "rationale": "Conservative runtime candidate; caller ownership, inherited feature reachability and SQL representation require slice review.",
-      "backends": [
-        "review-required"
-      ],
-      "evidence": []
-    },
-    {
-      "id": "crates/reinhardt-db/src/migrations/operations/models.rs::DeleteModel as MigrationOperation::describe::macro-sql-literal#1",
-      "path": "crates/reinhardt-db/src/migrations/operations/models.rs",
-      "symbol": "DeleteModel as MigrationOperation::describe",
-      "kind": "macro-sql-literal",
-      "line": 1075,
-      "fingerprint": "9cd0c40b424008202e03c5c39e91654c90cae36918a5414db6ac6c2937f0b982",
-      "conditions": [],
-      "test_only": false,
-      "category": "dml",
-      "ownership": "framework",
-      "status": "pending",
-      "operation": "dml",
-      "representation": "review-required",
-      "feature_reachability": [
-        "review-required"
-      ],
-      "rationale": "Conservative runtime candidate; caller ownership, inherited feature reachability and SQL representation require slice review.",
-      "backends": [
-        "review-required"
-      ],
-      "evidence": []
-    },
-    {
-      "id": "crates/reinhardt-db/src/migrations/operations/models.rs::DeleteModel as MigrationOperation::migration_name_fragment::macro-sql-literal#1",
-      "path": "crates/reinhardt-db/src/migrations/operations/models.rs",
-      "symbol": "DeleteModel as MigrationOperation::migration_name_fragment",
-      "kind": "macro-sql-literal",
-      "line": 1071,
-      "fingerprint": "9947abd5f8dfbf2913b075da6c47f1c646ca1cdc1ae23f80060c14ed0553677d",
-      "conditions": [],
-      "test_only": false,
-      "category": "dml",
-      "ownership": "framework",
-      "status": "pending",
-      "operation": "dml",
-      "representation": "review-required",
-      "feature_reachability": [
-        "review-required"
-      ],
-      "rationale": "Conservative runtime candidate; caller ownership, inherited feature reachability and SQL representation require slice review.",
-      "backends": [
-        "review-required"
-      ],
-      "evidence": []
-    },
-    {
-      "id": "crates/reinhardt-db/src/migrations/operations/models.rs::FieldDefinition::to_sql_definition_with_type::macro-sql-literal#1",
-      "path": "crates/reinhardt-db/src/migrations/operations/models.rs",
-      "symbol": "FieldDefinition::to_sql_definition_with_type",
-      "kind": "macro-sql-literal",
-      "line": 403,
-      "fingerprint": "2795c69cfdd6cbe390242661021882ed525cad713d5e84a43d5f07a39cc0af60",
-      "conditions": [],
-      "test_only": false,
-      "category": "schema",
-      "ownership": "framework",
-      "status": "pending",
-      "operation": "schema",
-      "representation": "review-required",
-      "feature_reachability": [
-        "review-required"
-      ],
-      "rationale": "Conservative runtime candidate; caller ownership, inherited feature reachability and SQL representation require slice review.",
-      "backends": [
-        "review-required"
-      ],
-      "evidence": []
-    },
-    {
-      "id": "crates/reinhardt-db/src/migrations/operations/models.rs::MoveModel::database_backwards::macro-sql-literal#1",
-      "path": "crates/reinhardt-db/src/migrations/operations/models.rs",
-      "symbol": "MoveModel::database_backwards",
-      "kind": "macro-sql-literal",
-      "line": 1046,
-      "fingerprint": "4b8b225dd5b050bb716a6c3b36aa2bbbe429e0df61c86f2db040b3f1fd267c1c",
-      "conditions": [],
-      "test_only": false,
-      "category": "schema",
-      "ownership": "framework",
-      "status": "pending",
-      "operation": "schema",
-      "representation": "review-required",
-      "feature_reachability": [
-        "review-required"
-      ],
-      "rationale": "Conservative runtime candidate; caller ownership, inherited feature reachability and SQL representation require slice review.",
-      "backends": [
-        "review-required"
-      ],
-      "evidence": []
-    },
-    {
-      "id": "crates/reinhardt-db/src/migrations/operations/models.rs::MoveModel::database_forwards::macro-sql-literal#1",
-      "path": "crates/reinhardt-db/src/migrations/operations/models.rs",
-      "symbol": "MoveModel::database_forwards",
-      "kind": "macro-sql-literal",
-      "line": 1025,
-      "fingerprint": "1a4715ea44040c21697263e1070bfb22c45119ac04078114af1fa551ecac294d",
-      "conditions": [],
-      "test_only": false,
-      "category": "schema",
-      "ownership": "framework",
-      "status": "pending",
-      "operation": "schema",
-      "representation": "review-required",
-      "feature_reachability": [
-        "review-required"
-      ],
-      "rationale": "Conservative runtime candidate; caller ownership, inherited feature reachability and SQL representation require slice review.",
-      "backends": [
-        "review-required"
-      ],
-      "evidence": []
-    },
-    {
-      "id": "crates/reinhardt-db/src/migrations/operations/models.rs::RenameModel::database_forwards::macro-sql-literal#1",
-      "path": "crates/reinhardt-db/src/migrations/operations/models.rs",
-      "symbol": "RenameModel::database_forwards",
-      "kind": "macro-sql-literal",
-      "line": 846,
-      "fingerprint": "748b8b645b0fb7e01fade8015cc30e7d409c46b7c814d08629164a383d75f097",
-      "conditions": [],
-      "test_only": false,
-      "category": "schema",
-      "ownership": "framework",
-      "status": "pending",
-      "operation": "schema",
-      "representation": "review-required",
-      "feature_reachability": [
-        "review-required"
-      ],
-      "rationale": "Conservative runtime candidate; caller ownership, inherited feature reachability and SQL representation require slice review.",
-      "backends": [
-        "review-required"
-      ],
-      "evidence": []
-    },
-    {
-      "id": "crates/reinhardt-db/src/migrations/operations/postgres.rs::CreateCollation as MigrationOperation::describe::macro-sql-literal#1",
-      "path": "crates/reinhardt-db/src/migrations/operations/postgres.rs",
-      "symbol": "CreateCollation as MigrationOperation::describe",
-      "kind": "macro-sql-literal",
-      "line": 451,
-      "fingerprint": "25cac1c8aa902088e4ed71cfba7947918bd28c29d18ff8ea23b27fa1fb270ebd",
-      "conditions": [],
-      "test_only": false,
-      "category": "schema",
-      "ownership": "framework",
-      "status": "pending",
-      "operation": "schema",
-      "representation": "review-required",
-      "feature_reachability": [
-        "review-required"
-      ],
-      "rationale": "Conservative runtime candidate; caller ownership, inherited feature reachability and SQL representation require slice review.",
-      "backends": [
-        "review-required"
-      ],
-      "evidence": []
-    },
-    {
-      "id": "crates/reinhardt-db/src/migrations/operations/postgres.rs::CreateCollation as MigrationOperation::migration_name_fragment::macro-sql-literal#1",
-      "path": "crates/reinhardt-db/src/migrations/operations/postgres.rs",
-      "symbol": "CreateCollation as MigrationOperation::migration_name_fragment",
-      "kind": "macro-sql-literal",
-      "line": 447,
-      "fingerprint": "5d39da8ccc443d8b03d2ce0e9627bc8cbeb2bc05bd04f5219f62b80778834820",
-      "conditions": [],
-      "test_only": false,
-      "category": "schema",
-      "ownership": "framework",
-      "status": "pending",
-      "operation": "schema",
-      "representation": "review-required",
-      "feature_reachability": [
-        "review-required"
-      ],
-      "rationale": "Conservative runtime candidate; caller ownership, inherited feature reachability and SQL representation require slice review.",
-      "backends": [
-        "review-required"
-      ],
-      "evidence": []
-    },
-    {
-      "id": "crates/reinhardt-db/src/migrations/operations/postgres.rs::CreateCollation::database_backwards::macro-sql-literal#1",
-      "path": "crates/reinhardt-db/src/migrations/operations/postgres.rs",
-      "symbol": "CreateCollation::database_backwards",
-      "kind": "macro-sql-literal",
-      "line": 364,
-      "fingerprint": "0ee1da917e2423216589addfcefe4c2324dfd460b589f281ac7a37248e942415",
-      "conditions": [],
-      "test_only": false,
-      "category": "schema",
-      "ownership": "framework",
-      "status": "pending",
-      "operation": "schema",
-      "representation": "review-required",
-      "feature_reachability": [
-        "review-required"
-      ],
-      "rationale": "Conservative runtime candidate; caller ownership, inherited feature reachability and SQL representation require slice review.",
-      "backends": [
-        "review-required"
-      ],
-      "evidence": []
-    },
-    {
-      "id": "crates/reinhardt-db/src/migrations/operations/postgres.rs::CreateCollation::database_forwards::macro-sql-literal#1",
-      "path": "crates/reinhardt-db/src/migrations/operations/postgres.rs",
-      "symbol": "CreateCollation::database_forwards",
-      "kind": "macro-sql-literal",
-      "line": 349,
-      "fingerprint": "9be3edea992e25beadf490abebc83b81e158950bb4642c0e2d1ddded12ed2b00",
-      "conditions": [],
-      "test_only": false,
-      "category": "schema",
-      "ownership": "framework",
-      "status": "pending",
-      "operation": "schema",
-      "representation": "review-required",
-      "feature_reachability": [
-        "review-required"
-      ],
-      "rationale": "Conservative runtime candidate; caller ownership, inherited feature reachability and SQL representation require slice review.",
-      "backends": [
-        "review-required"
-      ],
-      "evidence": []
-    },
-    {
-      "id": "crates/reinhardt-db/src/migrations/operations/postgres.rs::CreateExtension as MigrationOperation::describe::macro-sql-literal#1",
-      "path": "crates/reinhardt-db/src/migrations/operations/postgres.rs",
-      "symbol": "CreateExtension as MigrationOperation::describe",
-      "kind": "macro-sql-literal",
-      "line": 431,
-      "fingerprint": "9d6f0d401d35cdadec9f0662e44fbe5a726ad25b28d6df9fd8879bf410176a41",
-      "conditions": [],
-      "test_only": false,
-      "category": "schema",
-      "ownership": "framework",
-      "status": "pending",
-      "operation": "schema",
-      "representation": "review-required",
-      "feature_reachability": [
-        "review-required"
-      ],
-      "rationale": "Conservative runtime candidate; caller ownership, inherited feature reachability and SQL representation require slice review.",
-      "backends": [
-        "review-required"
-      ],
-      "evidence": []
-    },
-    {
-      "id": "crates/reinhardt-db/src/migrations/operations/postgres.rs::CreateExtension as MigrationOperation::migration_name_fragment::macro-sql-literal#1",
-      "path": "crates/reinhardt-db/src/migrations/operations/postgres.rs",
-      "symbol": "CreateExtension as MigrationOperation::migration_name_fragment",
-      "kind": "macro-sql-literal",
-      "line": 427,
-      "fingerprint": "bccdfee8cb074b51c0c782df8c120b2dd4e24b4fc5e14f2b69db1656dfe217cc",
-      "conditions": [],
-      "test_only": false,
-      "category": "schema",
-      "ownership": "framework",
-      "status": "pending",
-      "operation": "schema",
-      "representation": "review-required",
-      "feature_reachability": [
-        "review-required"
-      ],
-      "rationale": "Conservative runtime candidate; caller ownership, inherited feature reachability and SQL representation require slice review.",
-      "backends": [
-        "review-required"
-      ],
-      "evidence": []
-    },
-    {
-      "id": "crates/reinhardt-db/src/migrations/operations/postgres.rs::CreateExtension::database_backwards::macro-sql-literal#1",
-      "path": "crates/reinhardt-db/src/migrations/operations/postgres.rs",
-      "symbol": "CreateExtension::database_backwards",
-      "kind": "macro-sql-literal",
-      "line": 188,
-      "fingerprint": "6b25409bf9edd17e7ef7ca323a701735069f2ddf40f0db6a7b1268176335b96c",
-      "conditions": [],
-      "test_only": false,
-      "category": "schema",
-      "ownership": "framework",
-      "status": "pending",
-      "operation": "schema",
-      "representation": "review-required",
-      "feature_reachability": [
-        "review-required"
-      ],
-      "rationale": "Conservative runtime candidate; caller ownership, inherited feature reachability and SQL representation require slice review.",
-      "backends": [
-        "review-required"
-      ],
-      "evidence": []
-    },
-    {
-      "id": "crates/reinhardt-db/src/migrations/operations/postgres.rs::CreateExtension::database_forwards::macro-sql-literal#1",
-      "path": "crates/reinhardt-db/src/migrations/operations/postgres.rs",
-      "symbol": "CreateExtension::database_forwards",
-      "kind": "macro-sql-literal",
-      "line": 144,
-      "fingerprint": "680eabca68943e6e8e5ed6ee7e82af7df10107b62409f6ecd04ef42e8057c1d2",
-      "conditions": [],
-      "test_only": false,
-      "category": "schema",
-      "ownership": "framework",
-      "status": "pending",
-      "operation": "schema",
-      "representation": "review-required",
-      "feature_reachability": [
-        "review-required"
-      ],
-      "rationale": "Conservative runtime candidate; caller ownership, inherited feature reachability and SQL representation require slice review.",
-      "backends": [
-        "review-required"
-      ],
-      "evidence": []
-    },
-    {
-      "id": "crates/reinhardt-db/src/migrations/operations/postgres.rs::CreateExtension::database_forwards::macro-sql-literal#2",
-      "path": "crates/reinhardt-db/src/migrations/operations/postgres.rs",
-      "symbol": "CreateExtension::database_forwards",
-      "kind": "macro-sql-literal",
-      "line": 146,
-      "fingerprint": "f3bffd8f288afd07d0cdb57536a80c4d86a651da9047416d81adb89f5e8e81df",
-      "conditions": [],
-      "test_only": false,
-      "category": "schema",
-      "ownership": "framework",
-      "status": "pending",
-      "operation": "schema",
-      "representation": "review-required",
-      "feature_reachability": [
-        "review-required"
-      ],
-      "rationale": "Runtime candidate introduced by target-branch integration; caller ownership, inherited feature reachability and typed representation remain an explicit slice-review obligation.",
-      "backends": [
-        "review-required"
-      ],
-      "evidence": []
-    },
-    {
-      "id": "crates/reinhardt-db/src/migrations/operations/postgres.rs::DropExtension as MigrationOperation::describe::macro-sql-literal#1",
-      "path": "crates/reinhardt-db/src/migrations/operations/postgres.rs",
-      "symbol": "DropExtension as MigrationOperation::describe",
-      "kind": "macro-sql-literal",
-      "line": 441,
-      "fingerprint": "9639141b55f94c168133f1f68c6d84bf0b793d82a88b847b6560e8316cd8e59c",
-      "conditions": [],
-      "test_only": false,
-      "category": "schema",
-      "ownership": "framework",
-      "status": "pending",
-      "operation": "schema",
-      "representation": "review-required",
-      "feature_reachability": [
-        "review-required"
-      ],
-      "rationale": "Conservative runtime candidate; caller ownership, inherited feature reachability and SQL representation require slice review.",
-      "backends": [
-        "review-required"
-      ],
-      "evidence": []
-    },
-    {
-      "id": "crates/reinhardt-db/src/migrations/operations/postgres.rs::DropExtension as MigrationOperation::migration_name_fragment::macro-sql-literal#1",
-      "path": "crates/reinhardt-db/src/migrations/operations/postgres.rs",
-      "symbol": "DropExtension as MigrationOperation::migration_name_fragment",
-      "kind": "macro-sql-literal",
-      "line": 437,
-      "fingerprint": "fdebd04c4c0359f95b94a3fd537dd7f9d04411893d5512d86dbf8b3384d8d205",
-      "conditions": [],
-      "test_only": false,
-      "category": "schema",
-      "ownership": "framework",
-      "status": "pending",
-      "operation": "schema",
-      "representation": "review-required",
-      "feature_reachability": [
-        "review-required"
-      ],
-      "rationale": "Conservative runtime candidate; caller ownership, inherited feature reachability and SQL representation require slice review.",
-      "backends": [
-        "review-required"
-      ],
-      "evidence": []
-    },
-    {
-      "id": "crates/reinhardt-db/src/migrations/operations/postgres.rs::DropExtension::database_backwards::macro-sql-literal#1",
-      "path": "crates/reinhardt-db/src/migrations/operations/postgres.rs",
-      "symbol": "DropExtension::database_backwards",
-      "kind": "macro-sql-literal",
-      "line": 265,
-      "fingerprint": "14a6a3a32ead1ac72c24f07a44d65815941e68db33f761807daf0a90f7580703",
-      "conditions": [],
-      "test_only": false,
-      "category": "schema",
-      "ownership": "framework",
-      "status": "pending",
-      "operation": "schema",
-      "representation": "review-required",
-      "feature_reachability": [
-        "review-required"
-      ],
-      "rationale": "Conservative runtime candidate; caller ownership, inherited feature reachability and SQL representation require slice review.",
-      "backends": [
-        "review-required"
-      ],
-      "evidence": []
-    },
-    {
-      "id": "crates/reinhardt-db/src/migrations/operations/postgres.rs::DropExtension::database_forwards::macro-sql-literal#1",
-      "path": "crates/reinhardt-db/src/migrations/operations/postgres.rs",
-      "symbol": "DropExtension::database_forwards",
-      "kind": "macro-sql-literal",
-      "line": 260,
-      "fingerprint": "7e98b6a81202510dbeb8e920680edd945a22cf790cc4993c586b3f6fc1b33a4f",
-      "conditions": [],
-      "test_only": false,
-      "category": "schema",
-      "ownership": "framework",
-      "status": "pending",
-      "operation": "schema",
-      "representation": "review-required",
-      "feature_reachability": [
-        "review-required"
-      ],
-      "rationale": "Conservative runtime candidate; caller ownership, inherited feature reachability and SQL representation require slice review.",
-      "backends": [
-        "review-required"
-      ],
-      "evidence": []
-    },
-    {
-      "id": "crates/reinhardt-db/src/migrations/operations/special.rs::DataMigration::to_run_sql::macro-sql-literal#1",
-      "path": "crates/reinhardt-db/src/migrations/operations/special.rs",
-      "symbol": "DataMigration::to_run_sql",
-      "kind": "macro-sql-literal",
-      "line": 605,
-      "fingerprint": "81c7362198bfde4f830bf0b1284762dad3699aaefec79d866e419adcb7a329b2",
-      "conditions": [],
-      "test_only": false,
-      "category": "control",
-      "ownership": "framework",
-      "status": "pending",
-      "operation": "control",
       "representation": "review-required",
       "feature_reachability": [
         "review-required"

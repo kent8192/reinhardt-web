@@ -1578,6 +1578,8 @@ async fn sqlite_advance_virtual_schema(
 			schema.indexes.retain(|index| index.name != *name);
 			schemas.insert(table.clone(), Some(schema));
 		}
+		// RunRust is deprecated but stays handled until its removal in 0.4.0.
+		#[allow(deprecated)]
 		Operation::MoveModel { .. }
 		| Operation::AddConstraint { .. }
 		| Operation::AddConstraintDefinition { .. }
@@ -1651,6 +1653,8 @@ fn sqlite_forward_virtual_effect(operation: &Operation) -> SqliteVirtualEffect {
 		Operation::CreateCompositePrimaryKey { .. } => {
 			SqliteVirtualEffect::Opaque("CreateCompositePrimaryKey")
 		}
+		// RunRust is deprecated but stays handled until its removal in 0.4.0.
+		#[allow(deprecated)]
 		Operation::RestoreConstraintOnRollback { .. }
 		| Operation::RestoreIndexOnRollback { .. }
 		| Operation::RunRust { .. }
@@ -1682,6 +1686,8 @@ fn sqlite_virtual_effect(
 				}
 			}
 			Operation::RestoreIndexOnRollback { .. } => SqliteVirtualEffect::Simulate,
+			// RunRust is deprecated but stays handled until its removal in 0.4.0.
+			#[allow(deprecated)]
 			Operation::CreateTable { .. }
 			| Operation::DropTable { .. }
 			| Operation::AddColumn { .. }
@@ -1811,7 +1817,6 @@ fn irreversible_planning_error(migration: &Migration, operation: &Operation) -> 
 	} else {
 		let operation_name = match operation {
 			Operation::RunSQL { .. } => "RunSQL",
-			Operation::RunRust { .. } => "RunRust",
 			_ => "operation",
 		};
 		MigrationError::IrreversibleError(format!(
@@ -1963,6 +1968,9 @@ async fn plan_migration_sql_with_irreversible_policy(
 	#[cfg(feature = "sqlite")]
 	let mut sqlite_editor = options.sqlite_editor;
 
+	if direction == MigrationDirection::Forward {
+		migration.ensure_executable()?;
+	}
 	if migration.state_only {
 		return Ok(MigrationSqlPlan {
 			atomic: migration.atomic,
@@ -2140,7 +2148,6 @@ async fn plan_migration_sql_with_irreversible_policy(
 					}
 					let operation_name = match operation {
 						Operation::RunSQL { .. } => "RunSQL",
-						Operation::RunRust { .. } => "RunRust",
 						_ => "operation",
 					};
 					statements.push(PlannedStatement::Comment(format!(
@@ -2151,7 +2158,10 @@ async fn plan_migration_sql_with_irreversible_policy(
 					sqlite_recreation_groups.push(None);
 					continue;
 				};
-				if matches!(operation, Operation::RunRust { .. }) {
+				// Detects the deprecated RunRust to render its reverse as comments.
+				#[allow(deprecated)]
+				let unexecuted = matches!(operation, Operation::RunRust { .. });
+				if unexecuted {
 					for comment in reverse {
 						statements.push(PlannedStatement::Comment(
 							comment.trim_start_matches('-').trim_start().to_string(),

@@ -63,6 +63,18 @@ through a typed expression with a signed integer result. Reset, insert, and read
 must share one executor. Checked non-MySQL builders and plan-only MySQL EXPLAIN
 reject this stateful expression. Both native and WASM can build it.
 
+`AdvisoryKey` identifies a PostgreSQL advisory lock. A named key, built from a
+`const AdvisoryNamespace` and a discriminator, renders
+`hashtextextended('<namespace>:<discriminator>', 0)`, the same key hand-written
+SQL uses, and requires PostgreSQL 11 or newer. `from_i64` and `pair` keep locks
+established under fixed numbers. `Func::pg_advisory_xact_lock`,
+`pg_advisory_xact_lock_shared`, `pg_try_advisory_xact_lock`, and
+`pg_try_advisory_xact_lock_shared` render the transaction-level lock functions;
+checked builders for MySQL, SQLite, and CockroachDB reject them. Session-level
+lock functions are intentionally not exposed as expressions, because a session
+lock taken through a connection pool stays on whichever pooled session ran it.
+Both native and WASM can build these expressions.
+
 `ExprTrait::cast_as_text` and `cast_as_signed_integer` use each backend's
 built-in type grammar while retaining bound values and escaped source identifiers.
 

@@ -252,10 +252,11 @@ pub use auto_migration::{
 	AutoMigrationError, AutoMigrationGenerator, AutoMigrationResult, ValidationResult,
 };
 pub use catalog::{AppliedMigration, MigrationCatalog, MigrationSnapshot, SquashRange};
+// Keeps the deprecated RunCode importable until its removal in 0.4.0.
+#[allow(deprecated)]
 pub use operations::{
-	AddField, AlterField, CreateCollation, CreateExtension, CreateModel, DeleteModel,
-	DropExtension, FieldDefinition, MoveModel, RemoveField, RenameField, RenameModel, RunCode,
-	RunSQL, StateOperation, special::DataMigration,
+	AddField, AlterField, CreateExtension, CreateModel, DeleteModel, DropExtension,
+	FieldDefinition, MoveModel, RemoveField, RenameField, RenameModel, RunCode, RunSQL,
 };
 pub use recorder::{DatabaseMigrationRecorder, MigrationRecorder};
 pub use repository::{

@@ -536,9 +536,9 @@ async fn irreversible_rollback_produces_no_partial_sql_or_history_write() {
 	let project = TempDir::new().expect("visibility fixture directory should be created");
 	let repository = FilesystemRepository::new(project.path().join("migrations"));
 	let migration =
-		Migration::new("0001_irreversible", "audit").add_operation(Operation::RunRust {
-			code: "noop".to_string(),
-			reverse_code: None,
+		Migration::new("0001_irreversible", "audit").add_operation(Operation::AlterTableComment {
+			table: "audit_events".to_string(),
+			comment: Some("Audit trail".to_string()),
 		});
 	write_migration(&repository, &migration);
 	let database = project.path().join("visibility.sqlite3");

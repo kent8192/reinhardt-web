@@ -1,41 +1,28 @@
 //! Migration operations
 //!
-//! This module provides various migration operations inspired by Django's migration system.
-//! Operations are organized into three categories:
+//! [`Operation`] is the single executable representation of a schema change.
+//! It updates project state, renders SQL, computes reversals, and round-trips
+//! through migration sources.
 //!
-//! - **Model operations** (`models`): Create, delete, and rename models (tables)
-//! - **Field operations** (`fields`): Add, remove, alter, and rename fields (columns)
-//! - **Special operations** (`special`): Run raw SQL or custom code
+//! The submodules describe changes in other vocabularies and carry data only:
+//!
+//! - **Model descriptions** (`models`): create, delete, rename, and move models (tables)
+//! - **Field descriptions** (`fields`): add, remove, alter, and rename fields (columns)
+//! - **PostgreSQL extensions** (`postgres`): convert into [`Operation::CreateExtension`]
+//!   and [`Operation::DropExtension`]
+//! - **Special operations** (`special`): run raw SQL or custom code
 //!
 //! # Example
 //!
 //! ```rust
-//! use reinhardt_db::migrations::operations::{
-//!     models::{CreateModel, DeleteModel},
-//!     fields::{AddField, RemoveField},
-//!     special::RunSQL,
-//!     FieldDefinition,
-//! };
-//! use reinhardt_db::migrations::{ProjectState, FieldType};
+//! use reinhardt_db::migrations::{Operation, ProjectState};
 //!
 //! let mut state = ProjectState::new();
-//!
-//! // Create a model
-//! let create = CreateModel::new(
-//!     "User",
-//!     vec![
-//!         FieldDefinition::new("id", FieldType::Integer, true, false, Option::<&str>::None),
-//!         FieldDefinition::new("name", FieldType::VarChar(100), false, false, Option::<&str>::None),
-//!     ],
-//! );
-//! create.state_forwards("myapp", &mut state);
-//!
-//! // Add a field
-//! let add = AddField::new("User", FieldDefinition::new("email", FieldType::VarChar(255), false, false, Option::<&str>::None));
-//! add.state_forwards("myapp", &mut state);
-//!
-//! // Run custom SQL
-//! let sql = RunSQL::new("CREATE INDEX idx_email ON myapp_user(email)");
+//! let operation = Operation::RunSQL {
+//!     sql: "CREATE INDEX idx_email ON myapp_user(email)".to_string(),
+//!     reverse_sql: Some("DROP INDEX idx_email".to_string()),
+//! };
+//! operation.state_forwards("myapp", &mut state);
 //! ```
 
 pub mod fields;
@@ -47,8 +34,10 @@ mod to_tokens;
 // Re-export commonly used types for convenience
 pub use fields::{AddField, AlterField, RemoveField, RenameField};
 pub use models::{CreateModel, DeleteModel, FieldDefinition, MoveModel, RenameModel};
-pub use postgres::{CreateCollation, CreateExtension, DropExtension};
-pub use special::{RunCode, RunSQL, StateOperation};
+pub use postgres::{CreateExtension, DropExtension};
+// Keeps the deprecated RunCode importable until its removal in 0.4.0.
+#[allow(deprecated)]
+pub use special::{RunCode, RunSQL};
 
 // Legacy types for backward compatibility
 // These are maintained from the original operations.rs
@@ -1675,6 +1664,14 @@ pub enum Operation {
 		reverse_sql: Option<String>,
 	},
 	/// RunRust variant.
+	///
+	/// Never executes: migration files are parsed, not compiled, so `code` stays
+	/// a string. Applying a migration that contains it fails, and rolling one
+	/// back skips it as an unexecuted operation.
+	#[deprecated(
+		since = "0.4.0-alpha.24",
+		note = "RunRust never executes because migration files are parsed, not compiled; use `RunSQL` instead. It will be removed in 0.4.0."
+	)]
 	RunRust {
 		/// The code.
 		code: String,
@@ -2508,6 +2505,8 @@ impl Operation {
 						}));
 				}
 			}
+			// RunRust is deprecated but stays handled until its removal in 0.4.0.
+			#[allow(deprecated)]
 			Operation::RestoreIndexOnRollback { .. }
 			| Operation::RunRust { .. }
 			| Operation::AlterTableComment { .. }
@@ -3779,6 +3778,8 @@ impl Operation {
 				}
 			},
 			Operation::RunSQL { sql, .. } => sql.to_string(),
+			// RunRust is deprecated but stays handled until its removal in 0.4.0.
+			#[allow(deprecated)]
 			Operation::RunRust { code, .. } => {
 				// For SQL generation, RunRust is a no-op comment
 				format!("-- RunRust: {}", code.lines().next().unwrap_or(""))
@@ -3988,6 +3989,8 @@ impl Operation {
 		dialect: &SqlDialect,
 	) -> super::Result<PlannedOperationOutput> {
 		match self {
+			// RunRust is deprecated but stays handled until its removal in 0.4.0.
+			#[allow(deprecated)]
 			Operation::RunRust { code, .. } => Ok(PlannedOperationOutput::Comment(format!(
 				"RunRust: {}",
 				code.lines().next().unwrap_or("")
@@ -4731,12 +4734,13 @@ impl Operation {
 			Operation::RunSQL { reverse_sql, .. } => {
 				Ok(reverse_sql.as_ref().map(|s| vec![s.to_string()]))
 			}
-			Operation::RunRust { reverse_code, .. } => Ok(reverse_code.as_ref().map(|code| {
-				vec![format!(
-					"-- RunRust (reverse): {}",
-					code.lines().next().unwrap_or("")
-				)]
-			})),
+			// RunRust code never ran, so its reverse is a comment whatever
+			// `reverse_code` holds. The variant is deprecated until its removal in 0.4.0.
+			#[allow(deprecated)]
+			Operation::RunRust { .. } => Ok(Some(vec![
+				"-- RunRust (unexecuted operation): its code never ran, so there is nothing to reverse"
+					.to_string(),
+			])),
 			// Phase 1: Simple reverse operations
 			Operation::RenameTable { old_name, new_name } => Ok(Some(vec![format!(
 				"ALTER TABLE {} RENAME TO {};",
@@ -7125,9 +7129,9 @@ impl Operation {
 				}))
 			}
 			// Operations that are not reversible as Operations
-			Operation::RunSQL { .. } | Operation::RunRust { .. } | Operation::BulkLoad { .. } => {
-				Ok(None)
-			}
+			// RunRust is deprecated but stays handled until its removal in 0.4.0.
+			#[allow(deprecated)]
+			Operation::RunSQL { .. } | Operation::RunRust { .. } | Operation::BulkLoad { .. } => Ok(None),
 			// Other operations - not reversible via to_reverse_operation
 			_ => Ok(None),
 		}
@@ -7467,6 +7471,8 @@ impl Operation {
 				OperationStatement::IndexDrop(self.build_drop_index(name))
 			}
 			Operation::RunSQL { sql, .. } => OperationStatement::RawSql(sql.to_string()),
+			// RunRust is deprecated but stays handled until its removal in 0.4.0.
+			#[allow(deprecated)]
 			Operation::RunRust { code, .. } => {
 				// RunRust operations don't produce SQL
 				OperationStatement::RawSql(format!(
@@ -8172,7 +8178,9 @@ impl MigrationOperation for Operation {
 			Operation::DropNamedIndex { name, .. } => {
 				Some(format!("drop_index_{}", name.to_lowercase()))
 			}
-			Operation::RunSQL { .. } => None,  // Triggers auto-naming
+			Operation::RunSQL { .. } => None, // Triggers auto-naming
+			// RunRust is deprecated but stays handled until its removal in 0.4.0.
+			#[allow(deprecated)]
 			Operation::RunRust { .. } => None, // Triggers auto-naming
 			Operation::AlterTableComment { table, .. } => {
 				Some(format!("alter_comment_{}", table.to_lowercase()))
@@ -8293,6 +8301,8 @@ impl MigrationOperation for Operation {
 				};
 				format!("RunSQL: {}", preview)
 			}
+			// RunRust is deprecated but stays handled until its removal in 0.4.0.
+			#[allow(deprecated)]
 			Operation::RunRust { code, .. } => {
 				let preview = if code.len() > 50 {
 					format!("{}...", &code[..50])

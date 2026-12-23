@@ -8,14 +8,25 @@ use reinhardt_db::backends::{
 	QueryResult, QueryValue, Row, types::TransactionExecutor,
 };
 use reinhardt_db::migrations::{
-	ColumnDefinition, DatabaseMigrationExecutor, FieldType, Migration, MigrationDirection,
-	MigrationError, Operation, PlannedStatement, ProjectState, plan_migration_sql,
+	ColumnDefinition, DatabaseMigrationExecutor, DatabaseMigrationRecorder, FieldType, Migration,
+	MigrationDirection, MigrationError, Operation, PlannedStatement, ProjectState,
+	plan_migration_sql,
 };
+use rstest::rstest;
 
 async fn sqlite_connection() -> DatabaseConnection {
 	DatabaseConnection::connect_sqlite("sqlite::memory:")
 		.await
 		.expect("connect to SQLite")
+}
+
+// Builds the deprecated RunRust variant on purpose, to cover its rejection.
+#[allow(deprecated)]
+fn run_rust(code: &str, reverse_code: Option<&str>) -> Operation {
+	Operation::RunRust {
+		code: code.to_string(),
+		reverse_code: reverse_code.map(str::to_string),
+	}
 }
 
 struct PlanningBackend(DatabaseType);
@@ -221,20 +232,52 @@ async fn backward_plan_reverses_operation_order_and_each_statement_is_separate()
 	);
 }
 
+#[rstest]
+#[case::atomic(false)]
+#[case::state_only(true)]
 #[tokio::test]
-async fn run_rust_is_a_comment_and_non_atomic_metadata_is_preserved() {
+async fn forward_plan_rejects_run_rust(#[case] state_only: bool) {
+	let connection = sqlite_connection().await;
+	let mut migration = Migration::new("0003_seed", "catalog").state_only(state_only);
+	migration
+		.operations
+		.push(run_rust("seed_catalog();", Some("clear_catalog();")));
+
+	let error = plan_migration_sql(
+		&connection,
+		&migration,
+		&ProjectState::new(),
+		MigrationDirection::Forward,
+	)
+	.await
+	.unwrap_err();
+
+	assert_eq!(
+		error.to_string(),
+		"Invalid migration: migration 'catalog.0003_seed' contains RunRust, which never executes \
+		 because migration files are parsed, not compiled; replace it with RunSQL or remove it, or \
+		 mark the migration as applied with `migrate --fake` if its change was applied by other means"
+	);
+}
+
+#[rstest]
+#[case::without_reverse_code(None)]
+#[case::with_reverse_code(Some("clear_catalog();"))]
+#[tokio::test]
+async fn backward_run_rust_is_an_unexecuted_comment_and_non_atomic_metadata_is_preserved(
+	#[case] reverse_code: Option<&str>,
+) {
 	let connection = sqlite_connection().await;
 	let mut migration = Migration::new("0003_seed", "catalog").atomic(false);
-	migration.operations.push(Operation::RunRust {
-		code: "seed_catalog();".to_string(),
-		reverse_code: Some("clear_catalog();".to_string()),
-	});
+	migration
+		.operations
+		.push(run_rust("seed_catalog();", reverse_code));
 
 	let plan = plan_migration_sql(
 		&connection,
 		&migration,
 		&ProjectState::new(),
-		MigrationDirection::Forward,
+		MigrationDirection::Backward,
 	)
 	.await
 	.unwrap();
@@ -243,7 +286,8 @@ async fn run_rust_is_a_comment_and_non_atomic_metadata_is_preserved() {
 	assert_eq!(
 		plan.statements,
 		vec![PlannedStatement::Comment(
-			"RunRust: seed_catalog();".to_string()
+			"RunRust (unexecuted operation): its code never ran, so there is nothing to reverse"
+				.to_string()
 		)]
 	);
 }
@@ -1281,14 +1325,19 @@ async fn sqlite_column_rename_rejects_typed_expression_index_with_columns() {
 async fn executor_consumes_comment_plan_without_dispatching_it_as_sql() {
 	let connection = sqlite_connection().await;
 	let mut migration = Migration::new("0022_rust_only", "catalog");
-	migration.operations.push(Operation::RunRust {
-		code: "panic_if_executed_as_sql();".to_string(),
-		reverse_code: Some("clear();".to_string()),
-	});
+	migration
+		.operations
+		.push(run_rust("seed();", Some("panic_if_executed_as_sql();")));
+	let recorder = DatabaseMigrationRecorder::new(connection.clone());
+	recorder.ensure_schema_table().await.unwrap();
+	recorder
+		.record_applied(&migration.app_label, &migration.name)
+		.await
+		.unwrap();
 	let mut executor = DatabaseMigrationExecutor::new(connection.clone());
 
 	let result = executor
-		.apply_migrations(std::slice::from_ref(&migration))
+		.rollback_migrations(std::slice::from_ref(&migration))
 		.await
 		.unwrap();
 
