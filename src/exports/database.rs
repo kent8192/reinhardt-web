@@ -24,6 +24,8 @@ pub use reinhardt_db::orm::{
 };
 
 // Advisory locks
+#[cfg(any(feature = "db-postgres", feature = "db-cockroachdb"))]
+pub use reinhardt_db::orm::AdvisoryLockGuard;
 pub use reinhardt_db::orm::{AdvisoryKey, AdvisoryLockExt, AdvisoryLockMode, AdvisoryNamespace};
 
 // Database functions

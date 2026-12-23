@@ -1,4 +1,4 @@
-//! Transaction-scoped PostgreSQL advisory locks.
+//! PostgreSQL advisory locks.
 //!
 //! [`AdvisoryLockExt`] adds advisory lock methods to every
 //! [`TransactionExecutor`], including `dyn TransactionExecutor` and the ORM's
@@ -6,6 +6,13 @@
 //! locks. The database releases such a lock when the transaction commits or
 //! rolls back, or when the transaction rolls back to a savepoint taken before
 //! the lock. There is no explicit unlock.
+//!
+//! For exclusion that outlives one transaction, such as a singleton worker,
+//! `DatabaseConnection::session_advisory_lock`
+//! takes a session-level lock held by an `AdvisoryLockGuard`. The guard keeps
+//! its pooled session for as long as it holds the lock and never returns a
+//! session that may still hold it to the pool. It requires the `postgres`
+//! feature.
 //!
 //! Keys are [`AdvisoryKey`] values; see that type for the key forms and how
 //! named keys are derived. Named keys use `hashtextextended`, which requires
@@ -57,11 +64,21 @@ use std::time::Duration;
 
 pub use reinhardt_query::prelude::{AdvisoryKey, AdvisoryNamespace};
 use reinhardt_query::prelude::{
-	Alias, Expr, Func, IntoIden, PostgresQueryBuilder, Query, SimpleExpr, Values,
+	Alias, Expr, Func, IntoIden, PostgresQueryBuilder, Query, SelectStatement, SimpleExpr, Values,
 };
 
 use super::error::{DatabaseError, DatabaseErrorKind, Result};
 use super::types::{DatabaseType, TransactionExecutor};
+
+#[cfg(feature = "postgres")]
+mod session;
+
+#[cfg(feature = "postgres")]
+pub use session::AdvisoryLockGuard;
+#[cfg(all(feature = "postgres", feature = "orm"))]
+pub(crate) use session::PinnedTransaction;
+#[cfg(feature = "postgres")]
+pub(crate) use session::{lock_session, lock_session_timeout, try_lock_session};
 
 /// Column alias for the result of a non-blocking lock attempt.
 const ACQUIRED: &str = "acquired";
@@ -317,20 +334,25 @@ async fn set_lock_timeout<E: TransactionExecutor + ?Sized>(
 	executor: &mut E,
 	value: &str,
 ) -> Result<()> {
-	// `SET LOCAL` cannot take bind parameters; `set_config(..., true)` is its
-	// parameterized, transaction-local equivalent.
-	let call = SimpleExpr::FunctionCall(
+	executor
+		.execute_generated(select(set_lock_timeout_call(value), SETTING)?, None)
+		.await?;
+	Ok(())
+}
+
+/// Sets `lock_timeout` to `value` until the current transaction ends.
+///
+/// `SET LOCAL` cannot take bind parameters; `set_config(..., true)` is its
+/// parameterized, transaction-local equivalent.
+fn set_lock_timeout_call(value: &str) -> SimpleExpr {
+	SimpleExpr::FunctionCall(
 		"set_config".into_iden(),
 		vec![
 			Expr::val(LOCK_TIMEOUT).into(),
 			Expr::val(value).into(),
 			Expr::val(true).into(),
 		],
-	);
-	executor
-		.execute_generated(select(call, SETTING)?, None)
-		.await?;
-	Ok(())
+	)
 }
 
 /// Rolls back to and releases the timeout savepoint after a failed attempt.
@@ -372,11 +394,16 @@ fn lock_timeout_setting(timeout: Duration) -> String {
 }
 
 fn select(expression: SimpleExpr, alias: &str) -> Result<(String, Values)> {
-	let statement = Query::select()
-		.expr_as(expression, Alias::new(alias))
-		.to_owned();
+	build(
+		&Query::select()
+			.expr_as(expression, Alias::new(alias))
+			.to_owned(),
+	)
+}
+
+fn build(statement: &SelectStatement) -> Result<(String, Values)> {
 	PostgresQueryBuilder
-		.build_select_checked(&statement)
+		.build_select_checked(statement)
 		.map_err(|error| DatabaseError::new(DatabaseErrorKind::Query, error.to_string()).into())
 }
 

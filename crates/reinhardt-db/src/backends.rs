@@ -163,6 +163,8 @@ pub use error::{DatabaseError, DatabaseErrorKind, Result};
 pub use schema::{BaseDatabaseSchemaEditor, SchemaEditorError, SchemaEditorResult};
 
 // Re-export query abstraction types
+#[cfg(feature = "postgres")]
+pub use advisory_lock::AdvisoryLockGuard;
 pub use advisory_lock::{AdvisoryKey, AdvisoryLockExt, AdvisoryLockMode, AdvisoryNamespace};
 pub use backend::DatabaseBackend;
 pub use connection::DatabaseConnection;

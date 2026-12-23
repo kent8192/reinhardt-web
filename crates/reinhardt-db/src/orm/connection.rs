@@ -875,6 +875,47 @@ impl DatabaseConnection {
 			.with_commit_rolled_back(commit_rolled_back))
 	}
 
+	/// Takes a PostgreSQL session-level advisory lock, waiting until it is granted.
+	///
+	/// See [`BackendsConnection::session_advisory_lock`] and
+	/// [`AdvisoryLockGuard`](crate::backends::AdvisoryLockGuard) for the guard,
+	/// backend support, and errors.
+	#[cfg(feature = "postgres")]
+	pub async fn session_advisory_lock(
+		&self,
+		key: &crate::backends::AdvisoryKey,
+		mode: crate::backends::AdvisoryLockMode,
+	) -> Result<crate::backends::AdvisoryLockGuard> {
+		self.resolve()?.session_advisory_lock(key, mode).await
+	}
+
+	/// Takes a PostgreSQL session-level advisory lock only if it is free right now.
+	///
+	/// See [`BackendsConnection::try_session_advisory_lock`].
+	#[cfg(feature = "postgres")]
+	pub async fn try_session_advisory_lock(
+		&self,
+		key: &crate::backends::AdvisoryKey,
+		mode: crate::backends::AdvisoryLockMode,
+	) -> Result<Option<crate::backends::AdvisoryLockGuard>> {
+		self.resolve()?.try_session_advisory_lock(key, mode).await
+	}
+
+	/// Waits up to `timeout` for a PostgreSQL session-level advisory lock.
+	///
+	/// See [`BackendsConnection::session_advisory_lock_timeout`].
+	#[cfg(feature = "postgres")]
+	pub async fn session_advisory_lock_timeout(
+		&self,
+		key: &crate::backends::AdvisoryKey,
+		mode: crate::backends::AdvisoryLockMode,
+		timeout: std::time::Duration,
+	) -> Result<Option<crate::backends::AdvisoryLockGuard>> {
+		self.resolve()?
+			.session_advisory_lock_timeout(key, mode, timeout)
+			.await
+	}
+
 	/// Runs a closure inside one dedicated transaction connection.
 	///
 	/// Successful callbacks commit the transaction. Callback errors roll it back,
