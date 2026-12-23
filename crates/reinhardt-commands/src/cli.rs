@@ -4245,13 +4245,25 @@ async fn execute_generateopenapi(
 	// Document the registered routes, as `runserver` serves them.
 	let topology = reinhardt_urls::routers::collect_documented_topology()
 		.map_err(|error| documented_topology_error_message(&error))?;
-	let generator = reinhardt_rest::openapi::SchemaGenerator::new()
-		.title(env::var("OPENAPI_TITLE").unwrap_or_else(|_| "API Documentation".to_string()))
-		.version(env::var("OPENAPI_VERSION").unwrap_or_else(|_| "1.0.0".to_string()))
-		.description(env::var("OPENAPI_DESCRIPTION").unwrap_or_default())
+	let mut generator = reinhardt_rest::openapi::SchemaGenerator::new()
+		.title("API Documentation")
+		.version("1.0.0")
+		.description("Auto-generated API documentation")
 		.with_global_schemas()
-		.document(&topology.document)
-		.add_operations(topology.operations);
+		.document(&topology.document);
+	// The environment overrides the document metadata declared on the root
+	// router, so release tooling can stamp a generated file, such as with the
+	// version being released, without changing code.
+	if let Ok(title) = env::var("OPENAPI_TITLE") {
+		generator = generator.title(title);
+	}
+	if let Ok(version) = env::var("OPENAPI_VERSION") {
+		generator = generator.version(version);
+	}
+	if let Ok(description) = env::var("OPENAPI_DESCRIPTION") {
+		generator = generator.description(description);
+	}
+	let generator = generator.add_operations(topology.operations);
 
 	// Generate content based on format
 	let content = match format.as_str() {
@@ -5827,9 +5839,11 @@ mod tests {
 	}
 
 	#[cfg(feature = "openapi")]
-	mod generateopenapi_security {
+	mod generateopenapi_registered_router {
 		use reinhardt_core::endpoint::{AuthProtection, EndpointDocs, EndpointInfo};
-		use reinhardt_core::openapi_document::{OpenApiDocument, SecurityScheme};
+		use reinhardt_core::openapi_document::{
+			OpenApiDocument, OperationDefaults, SecurityScheme,
+		};
 		use reinhardt_http::{Handler, Request, Response, Result};
 		use reinhardt_urls::routers::{ServerRouter, clear_router, register_router};
 
@@ -5915,6 +5929,219 @@ mod tests {
 				 is not declared; declare it with OpenApiDocument::security_scheme"
 			);
 			assert!(!output.exists());
+		}
+
+		struct ProtectedEmptyDefaultsEndpoint;
+
+		impl EndpointInfo for ProtectedEmptyDefaultsEndpoint {
+			fn path() -> &'static str {
+				"/items/"
+			}
+
+			fn method() -> hyper::Method {
+				hyper::Method::GET
+			}
+
+			fn name() -> &'static str {
+				"protected-items"
+			}
+
+			fn handler_identity() -> &'static str {
+				"app::views::protected_items"
+			}
+
+			fn auth_protection() -> AuthProtection {
+				AuthProtection::Protected
+			}
+		}
+
+		#[async_trait::async_trait]
+		impl Handler for ProtectedEmptyDefaultsEndpoint {
+			async fn handle(&self, _request: Request) -> Result<Response> {
+				Ok(Response::ok())
+			}
+		}
+
+		struct OptionalEmptyDefaultsEndpoint;
+
+		impl EndpointInfo for OptionalEmptyDefaultsEndpoint {
+			fn path() -> &'static str {
+				"/optional/"
+			}
+
+			fn method() -> hyper::Method {
+				hyper::Method::GET
+			}
+
+			fn name() -> &'static str {
+				"optional-items"
+			}
+
+			fn handler_identity() -> &'static str {
+				"app::views::optional_items"
+			}
+
+			fn auth_protection() -> AuthProtection {
+				AuthProtection::Optional
+			}
+		}
+
+		#[async_trait::async_trait]
+		impl Handler for OptionalEmptyDefaultsEndpoint {
+			async fn handle(&self, _request: Request) -> Result<Response> {
+				Ok(Response::ok())
+			}
+		}
+
+		struct PublicHealthEndpoint;
+
+		impl EndpointInfo for PublicHealthEndpoint {
+			fn path() -> &'static str {
+				"/health/"
+			}
+
+			fn method() -> hyper::Method {
+				hyper::Method::GET
+			}
+
+			fn name() -> &'static str {
+				"health"
+			}
+
+			fn handler_identity() -> &'static str {
+				"app::views::health"
+			}
+
+			fn auth_protection() -> AuthProtection {
+				AuthProtection::Public
+			}
+		}
+
+		#[async_trait::async_trait]
+		impl Handler for PublicHealthEndpoint {
+			async fn handle(&self, _request: Request) -> Result<Response> {
+				Ok(Response::ok())
+			}
+		}
+
+		#[tokio::test]
+		#[serial_test::serial(cli_openapi_env)]
+		async fn generateopenapi_fails_on_empty_inner_security_defaults() {
+			for is_protected in [true, false] {
+				let mut inner = ServerRouter::new()
+					.openapi_defaults(OperationDefaults::new().security::<[&str; 0], _>([]));
+				inner = if is_protected {
+					inner.endpoint(|| ProtectedEmptyDefaultsEndpoint)
+				} else {
+					inner.endpoint(|| OptionalEmptyDefaultsEndpoint)
+				};
+				let _router = RegisteredRouter::register(
+					ServerRouter::new()
+						.openapi_document(
+							OpenApiDocument::new()
+								.security_scheme("bearer_auth", SecurityScheme::http_bearer()),
+						)
+						.openapi_defaults(OperationDefaults::new().security(["bearer_auth"]))
+						.endpoint(|| PublicHealthEndpoint)
+						.mount("/inner/", inner),
+				);
+				let temp_dir = tempfile::tempdir().expect("temporary API output directory");
+				let output = temp_dir.path().join("openapi.json");
+
+				let error = super::super::execute_generateopenapi(
+					"json".to_string(),
+					output.clone(),
+					false,
+					0,
+				)
+				.await
+				.err()
+				.expect("generation fails for empty inner security defaults");
+
+				assert!(
+					error
+						.to_string()
+						.contains("security must name at least one scheme"),
+					"unexpected error: {error}"
+				);
+				assert!(!output.exists());
+			}
+		}
+
+		#[tokio::test]
+		#[serial_test::serial(cli_openapi_env)]
+		async fn generateopenapi_keeps_public_endpoints_public_under_outer_bearer_defaults() {
+			// Arrange
+			let _router = RegisteredRouter::register(
+				ServerRouter::new()
+					.openapi_document(
+						OpenApiDocument::new()
+							.security_scheme("bearer_auth", SecurityScheme::http_bearer()),
+					)
+					.openapi_defaults(OperationDefaults::new().security(["bearer_auth"]))
+					.endpoint(|| PublicHealthEndpoint),
+			);
+			let temp_dir = tempfile::tempdir().expect("temporary API output directory");
+			let output = temp_dir.path().join("openapi.json");
+
+			// Act
+			super::super::execute_generateopenapi("json".to_string(), output.clone(), false, 0)
+				.await
+				.expect("generation succeeds");
+
+			// Assert
+			let document: serde_json::Value = serde_json::from_str(
+				&std::fs::read_to_string(&output).expect("read generated document"),
+			)
+			.expect("generated JSON is parseable");
+			assert_eq!(
+				document["paths"]["/health/"]["get"]["security"],
+				serde_json::json!([{}])
+			);
+		}
+
+		#[tokio::test]
+		#[serial_test::serial(cli_openapi_env)]
+		async fn generateopenapi_environment_overrides_declared_metadata() {
+			// Arrange
+			let _title = super::EnvVarGuard::capture("OPENAPI_TITLE");
+			let _version = super::EnvVarGuard::capture("OPENAPI_VERSION");
+			let _description = super::EnvVarGuard::capture("OPENAPI_DESCRIPTION");
+			// SAFETY: tests that mutate process environment are serial-protected.
+			unsafe {
+				std::env::remove_var("OPENAPI_TITLE");
+				std::env::set_var("OPENAPI_VERSION", "2.1.0");
+				std::env::remove_var("OPENAPI_DESCRIPTION");
+			}
+			let _router = RegisteredRouter::register(
+				ServerRouter::new().openapi_document(
+					OpenApiDocument::new()
+						.title("Threads API")
+						.version("0.9.0")
+						.description("Declared description"),
+				),
+			);
+			let temp_dir = tempfile::tempdir().expect("temporary API output directory");
+			let output = temp_dir.path().join("openapi.json");
+
+			// Act
+			super::super::execute_generateopenapi("json".to_string(), output.clone(), false, 0)
+				.await
+				.expect("generation succeeds");
+
+			// Assert
+			let document: serde_json::Value = serde_json::from_str(
+				&std::fs::read_to_string(&output).expect("read generated document"),
+			)
+			.expect("generated JSON is parseable");
+			assert_eq!(
+				document["info"],
+				serde_json::json!({
+					"title": "Threads API",
+					"version": "2.1.0",
+					"description": "Declared description",
+				})
+			);
 		}
 	}
 

@@ -2,7 +2,8 @@
 
 /// Configuration of the OpenAPI document, declared on the root router.
 pub use reinhardt_core::openapi_document::{
-	ApiKeyLocation, OpenApiDocument, SecurityScheme, SecuritySchemeKind,
+	ApiKeyLocation, DefaultResponse, DocumentServer, DocumentTag, OpenApiDocument,
+	OperationDefaults, SecurityScheme, SecuritySchemeKind,
 };
 
 #[cfg(native)]

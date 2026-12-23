@@ -3263,7 +3263,7 @@ fn documented_topology_lists_only_mounted_endpoint_operations() {
 		topology
 			.operations
 			.iter()
-			.map(documented_operation_summary)
+			.map(|operation| documented_operation_summary(&operation.endpoint))
 			.collect::<Vec<_>>(),
 		vec![(
 			"GET".to_string(),
@@ -3276,12 +3276,58 @@ fn documented_topology_lists_only_mounted_endpoint_operations() {
 		)]
 	);
 	assert_eq!(
-		topology.operations[0].auth_protection,
+		topology.operations[0].endpoint.auth_protection,
 		reinhardt_core::endpoint::AuthProtection::Protected
 	);
 	assert_eq!(
-		topology.operations[0].guard_description.as_deref(),
+		topology.operations[0].endpoint.guard_description.as_deref(),
 		Some("role=admin")
+	);
+}
+
+#[rstest]
+fn documented_topology_carries_router_defaults_outermost_first() {
+	// Arrange
+	use reinhardt_core::openapi_document::OperationDefaults;
+	let inner = ServerRouter::new()
+		.openapi_defaults(OperationDefaults::new().tags(["Inner"]))
+		.endpoint(|| ProtectedEndpoint);
+	let middle = ServerRouter::new()
+		.openapi_defaults(OperationDefaults::new().tags(["Middle"]))
+		.mount("/inner/", inner);
+	let plain = ServerRouter::new().endpoint(|| ProtectedEndpoint);
+	let router = ServerRouter::new()
+		.openapi_defaults(OperationDefaults::new().tags(["Root"]))
+		.endpoint(|| ProtectedEndpoint)
+		.mount("/middle/", middle)
+		.mount("/plain/", plain);
+
+	// Act
+	let topology = router.documented_topology().unwrap();
+
+	// Assert
+	let mut operations: Vec<(&str, Vec<&str>)> = topology
+		.operations
+		.iter()
+		.map(|operation| {
+			(
+				operation.endpoint.resolved_path.as_str(),
+				operation
+					.defaults
+					.iter()
+					.flat_map(|level| level.declared_tags().iter().map(String::as_str))
+					.collect(),
+			)
+		})
+		.collect();
+	operations.sort();
+	assert_eq!(
+		operations,
+		vec![
+			("/items", vec!["Root"]),
+			("/middle/inner/items", vec!["Root", "Middle", "Inner"]),
+			("/plain/items", vec!["Root"]),
+		]
 	);
 }
 
@@ -3303,12 +3349,12 @@ fn documented_topology_lists_mounted_viewset_actions() {
 		.iter()
 		.map(|operation| {
 			(
-				operation.method.as_str(),
-				operation.resolved_path.as_str(),
-				operation.name.as_deref(),
-				operation.handler_identity.as_str(),
-				operation.function_name.as_str(),
-				operation.docs.map(|docs| docs.status_code),
+				operation.endpoint.method.as_str(),
+				operation.endpoint.resolved_path.as_str(),
+				operation.endpoint.name.as_deref(),
+				operation.endpoint.handler_identity.as_str(),
+				operation.endpoint.function_name.as_str(),
+				operation.endpoint.docs.map(|docs| docs.status_code),
 			)
 		})
 		.collect();
@@ -3374,10 +3420,13 @@ fn documented_topology_lists_mounted_viewset_actions() {
 		]
 	);
 	assert!(topology.operations.iter().all(|operation| {
-		operation.auth_protection == reinhardt_core::endpoint::AuthProtection::Public
-			&& operation.module_path.ends_with("tests::ContractViewSet")
+		operation.endpoint.auth_protection == reinhardt_core::endpoint::AuthProtection::Public
+			&& operation
+				.endpoint
+				.module_path
+				.ends_with("tests::ContractViewSet")
 	}));
-	let create_docs = topology.operations[1].docs.unwrap();
+	let create_docs = topology.operations[1].endpoint.docs.unwrap();
 	assert_eq!(
 		create_docs.request_body.map(|body| body.content_type),
 		Some("application/json")
@@ -3390,6 +3439,42 @@ fn documented_topology_lists_mounted_viewset_actions() {
 			.collect::<Vec<_>>(),
 		vec!["400"]
 	);
+}
+
+#[cfg(feature = "viewsets")]
+#[rstest]
+fn documented_topology_carries_router_defaults_to_viewset_actions() {
+	// Arrange
+	use reinhardt_core::openapi_document::OperationDefaults;
+	let api = ServerRouter::new()
+		.openapi_defaults(OperationDefaults::new().tags(["Contracts"]))
+		.viewset("contracts", ContractViewSet);
+	let router = ServerRouter::new().mount("/api/", api);
+
+	// Act
+	let topology = router.documented_topology().unwrap();
+
+	// Assert
+	let actions: Vec<&str> = topology
+		.operations
+		.iter()
+		.map(|operation| operation.endpoint.function_name.as_str())
+		.collect();
+	assert_eq!(
+		actions,
+		vec![
+			"list",
+			"create",
+			"retrieve",
+			"update",
+			"partial_update",
+			"destroy",
+			"archive"
+		]
+	);
+	assert!(topology.operations.iter().all(|operation| {
+		operation.defaults.len() == 1 && operation.defaults[0].declared_tags() == ["Contracts"]
+	}));
 }
 
 #[cfg(feature = "viewsets")]
@@ -3409,8 +3494,8 @@ fn documented_topology_orders_viewsets_by_prefix() {
 	let collections: Vec<&str> = topology
 		.operations
 		.iter()
-		.filter(|operation| operation.function_name == "list")
-		.map(|operation| operation.resolved_path.as_str())
+		.filter(|operation| operation.endpoint.function_name == "list")
+		.map(|operation| operation.endpoint.resolved_path.as_str())
 		.collect();
 	assert_eq!(
 		collections,
@@ -3437,7 +3522,7 @@ fn documented_topology_follows_viewset_authentication() {
 	// Assert
 	assert_eq!(topology.operations.len(), 6);
 	assert!(topology.operations.iter().all(|operation| {
-		operation.auth_protection == reinhardt_core::endpoint::AuthProtection::None
+		operation.endpoint.auth_protection == reinhardt_core::endpoint::AuthProtection::None
 	}));
 }
 
@@ -3456,7 +3541,7 @@ fn documented_topology_omits_unmounted_viewsets() {
 		topology
 			.operations
 			.iter()
-			.all(|operation| !operation.handler_identity.starts_with("viewset:"))
+			.all(|operation| !operation.endpoint.handler_identity.starts_with("viewset:"))
 	);
 }
 

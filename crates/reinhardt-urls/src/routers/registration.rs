@@ -727,7 +727,7 @@ mod native_tests {
 			topology
 				.operations
 				.iter()
-				.map(|operation| operation.resolved_path.as_str())
+				.map(|operation| operation.endpoint.resolved_path.as_str())
 				.collect::<Vec<_>>(),
 			vec!["/finalized/"]
 		);

@@ -43,6 +43,7 @@
 //! - **`viewsets`**: Enable viewset testing utilities
 //! - **`admin`**: Enable admin panel testing utilities
 //! - **`messages`**: Enable message framework testing utilities
+//! - **`openapi`**: Enable checks of test responses against a generated OpenAPI document
 //! - **`full`**: Enable all features above
 #![warn(missing_docs)]
 
@@ -65,6 +66,9 @@ pub mod logging;
 pub mod messages;
 /// Mock function and spy utilities for testing.
 pub mod mock;
+/// Checks of test responses against a generated OpenAPI document.
+#[cfg(feature = "openapi")]
+pub mod openapi;
 /// Test resource lifecycle management (setup/teardown).
 pub mod resource;
 /// Response wrapper with assertion methods.
