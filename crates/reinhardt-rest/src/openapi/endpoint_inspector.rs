@@ -24,16 +24,6 @@ use utoipa::openapi::{
 	security::SecurityRequirement,
 };
 
-/// Matches Django-style path parameters such as `{<int:id>}`.
-static DJANGO_PATH_PARAMETER: LazyLock<Regex> = LazyLock::new(|| {
-	Regex::new(r"\{<([^:]+):([^>]+)>\}").expect("path parameter pattern is valid")
-});
-
-/// Matches path placeholders: `{<int:id>}` (converter and name) or `{id}`.
-static PATH_PLACEHOLDER: LazyLock<Regex> = LazyLock::new(|| {
-	Regex::new(r"\{(?:<([^:>]+):([^>]+)>|([^{}<>]+))\}").expect("placeholder pattern is valid")
-});
-
 /// Matches the module path in front of each type in a type name.
 static MODULE_PATH: LazyLock<Regex> =
 	LazyLock::new(|| Regex::new(r"(?:\w+::)+").expect("module path pattern is valid"));
@@ -168,14 +158,50 @@ impl EndpointInspector {
 		})
 	}
 
-	/// Normalize Django-style path to OpenAPI format
+	/// Normalize Django-style and catch-all path templates to OpenAPI format,
+	/// preserving matchit escaped literal braces (`{{` / `}}`).
 	///
 	/// Converts patterns like:
 	/// - `{<uuid:user_id>}` → `{user_id}`
 	/// - `{<int:id>}` → `{id}`
 	/// - `{<str:slug>}` → `{slug}`
+	/// - `{*asset}` → `{asset}`
 	fn normalize_path(&self, path: &str) -> String {
-		DJANGO_PATH_PARAMETER.replace_all(path, "{$2}").into_owned()
+		let mut out = String::with_capacity(path.len());
+		let bytes = path.as_bytes();
+		let mut cursor = 0;
+		while cursor < bytes.len() {
+			if bytes[cursor] == b'{' {
+				if bytes.get(cursor + 1) == Some(&b'{') {
+					out.push_str("{{");
+					cursor += 2;
+					continue;
+				}
+				if let Some(rel_close) = path[cursor + 1..].find('}') {
+					let close = cursor + 1 + rel_close;
+					let inner = &path[cursor + 1..close];
+					if let Some(placeholder) = parse_placeholder_inner(inner)
+						&& placeholder.converter.is_some()
+					{
+						out.push('{');
+						out.push_str(placeholder.name);
+						out.push('}');
+						cursor = close + 1;
+						continue;
+					}
+				}
+			} else if bytes[cursor] == b'}' && bytes.get(cursor + 1) == Some(&b'}') {
+				out.push_str("}}");
+				cursor += 2;
+				continue;
+			}
+			let Some(ch) = path[cursor..].chars().next() else {
+				break;
+			};
+			out.push(ch);
+			cursor += ch.len_utf8();
+		}
+		out
 	}
 
 	/// Create the request body of a `POST`, `PUT`, or `PATCH` endpoint.
@@ -378,27 +404,105 @@ fn add_security(
 /// One placeholder of a mounted path.
 struct Placeholder<'a> {
 	name: &'a str,
-	/// Converter of `{<converter:name>}`, such as `int`.
+	/// Converter of `{<converter:name>}`, such as `int` or `path` (also `Some("path")` for `{*name}`).
 	converter: Option<&'a str>,
 }
 
+fn parse_placeholder_inner(inner: &str) -> Option<Placeholder<'_>> {
+	if inner.is_empty() || inner.contains('{') {
+		return None;
+	}
+	if let Some(angled) = inner.strip_prefix('<').and_then(|s| s.strip_suffix('>')) {
+		let (converter, name) = angled.split_once(':')?;
+		if converter.is_empty()
+			|| name.is_empty()
+			|| converter.contains('>')
+			|| name.contains('>')
+		{
+			return None;
+		}
+		return Some(Placeholder {
+			name,
+			converter: Some(converter),
+		});
+	}
+	if inner.contains('<') || inner.contains('>') {
+		return None;
+	}
+	if let Some(name) = inner.strip_prefix('*') {
+		if name.is_empty() {
+			return None;
+		}
+		return Some(Placeholder {
+			name,
+			converter: Some("path"),
+		});
+	}
+	Some(Placeholder {
+		name: inner,
+		converter: None,
+	})
+}
+
+/// Extract unescaped placeholders from `path`, skipping matchit's escaped
+/// literal braces `{{` and `}}`.
 fn path_placeholders(path: &str) -> Vec<Placeholder<'_>> {
-	PATH_PLACEHOLDER
-		.captures_iter(path)
-		.filter_map(
-			|captures| match (captures.get(1), captures.get(2), captures.get(3)) {
-				(Some(converter), Some(name), _) => Some(Placeholder {
-					name: name.as_str(),
-					converter: Some(converter.as_str()),
-				}),
-				(_, _, Some(name)) => Some(Placeholder {
-					name: name.as_str(),
-					converter: None,
-				}),
-				_ => None,
-			},
-		)
-		.collect()
+	let mut placeholders = Vec::new();
+	let bytes = path.as_bytes();
+	let mut cursor = 0;
+	while cursor < bytes.len() {
+		if bytes[cursor] == b'{' {
+			if bytes.get(cursor + 1) == Some(&b'{') {
+				cursor += 2;
+				continue;
+			}
+			if let Some(rel_close) = path[cursor + 1..].find('}') {
+				let close = cursor + 1 + rel_close;
+				let inner = &path[cursor + 1..close];
+				if let Some(placeholder) = parse_placeholder_inner(inner) {
+					placeholders.push(placeholder);
+					cursor = close + 1;
+					continue;
+				}
+			}
+		} else if bytes[cursor] == b'}' && bytes.get(cursor + 1) == Some(&b'}') {
+			cursor += 2;
+			continue;
+		}
+		cursor += 1;
+	}
+	placeholders
+}
+
+/// Collect object properties and required flags from a `Schema::Object` or
+/// recursively from a `Schema::AllOf` (emitted by `#[derive(Schema)]` for
+/// structs with `#[serde(flatten)]` fields).
+fn collect_object_fields(
+	schema: &Schema,
+	fields: &mut indexmap::IndexMap<String, (RefOr<Schema>, bool)>,
+) {
+	match schema {
+		Schema::Object(object) => {
+			for (name, property) in &object.properties {
+				let is_required = object.required.contains(name);
+				fields
+					.entry(name.clone())
+					.and_modify(|(existing_prop, existing_req)| {
+						*existing_prop = property.clone();
+						*existing_req |= is_required;
+					})
+					.or_insert_with(|| (property.clone(), is_required));
+			}
+		}
+		Schema::AllOf(all_of) => {
+			for item in &all_of.items {
+				if let RefOr::T(inner) = item {
+					collect_object_fields(inner, fields);
+				}
+			}
+		}
+		_ => {}
+	}
 }
 
 /// Schema of a path placeholder that no extractor type describes, derived
@@ -543,23 +647,28 @@ fn build_parameters(path: &str, docs: &EndpointDocs) -> (Vec<Parameter>, Vec<&'s
 				}
 			}
 			ParameterShape::Fields(schema) => {
-				let Some(Schema::Object(object)) = resolve_schema(&schema, &mut missing) else {
+				let Some(resolved) = resolve_schema(&schema, &mut missing) else {
 					continue;
 				};
+				let mut fields = indexmap::IndexMap::new();
+				collect_object_fields(&resolved, &mut fields);
+				if fields.is_empty() {
+					continue;
+				}
 				if declared.location == ParameterLocation::Path {
 					for (index, placeholder) in placeholders.iter().enumerate() {
-						if let Some(property) = object.properties.get(placeholder.name) {
+						if let Some((property, _)) = fields.get(placeholder.name) {
 							path_schemas[index] = Some(property.clone());
 						}
 					}
 					continue;
 				}
-				for (name, property) in &object.properties {
+				for (name, (property, is_required)) in fields {
 					others.push(build_parameter(
-						name,
+						&name,
 						parameter_in(declared.location),
-						object.required.contains(name),
-						property.clone(),
+						is_required,
+						property,
 						None,
 					));
 				}
@@ -569,18 +678,19 @@ fn build_parameters(path: &str, docs: &EndpointDocs) -> (Vec<Parameter>, Vec<&'s
 				schema,
 				required,
 			} => {
+				if !declared.include_in_schema {
+					continue;
+				}
 				let Some(resolved) = resolve_schema(&schema, &mut missing) else {
 					continue;
 				};
-				if declared.include_in_schema {
-					others.push(build_parameter(
-						name,
-						parameter_in(declared.location),
-						required,
-						RefOr::T(resolved),
-						Some(declared),
-					));
-				}
+				others.push(build_parameter(
+					name,
+					parameter_in(declared.location),
+					required,
+					RefOr::T(resolved),
+					Some(declared),
+				));
 			}
 			_ => {}
 		}
@@ -1499,6 +1609,124 @@ mod tests {
 				serde_json::json!([
 					"reinhardt_rest::openapi::endpoint_inspector::tests::parameters::Undocumented",
 					"reinhardt_rest::openapi::endpoint_inspector::tests::parameters::Undocumented",
+				])
+			);
+		}
+
+		#[rstest]
+		fn hidden_named_parameter_does_not_report_missing_schema() {
+			// Arrange
+			static PARAMETERS: [ParameterDocs; 1] = [ParameterDocs::named(
+				ParameterLocation::Header,
+				"X-Internal",
+				crate::__reinhardt_endpoint_schema!(Undocumented),
+			)
+			.with_include_in_schema(false)];
+
+			// Act
+			let operation = operation("/threads/", &PARAMETERS);
+
+			// Assert
+			assert_eq!(operation.get("parameters"), None);
+			assert_eq!(operation["missing"], serde_json::json!([]));
+		}
+
+		#[rstest]
+		fn flattened_allof_fields_become_parameters_for_query_and_path() {
+			use utoipa::openapi::schema::AllOfBuilder;
+
+			struct FlattenedQuery;
+			impl ToSchema for FlattenedQuery {
+				fn schema() -> Schema {
+					Schema::AllOf(
+						AllOfBuilder::new()
+							.item(RefOr::T(Schema::Object(
+								ObjectBuilder::new()
+									.property("sort", ObjectBuilder::new().schema_type(Type::String))
+									.required("sort")
+									.build(),
+							)))
+							.item(RefOr::T(Page::schema()))
+							.build(),
+					)
+				}
+			}
+
+			struct FlattenedPath;
+			impl ToSchema for FlattenedPath {
+				fn schema() -> Schema {
+					Schema::AllOf(
+						AllOfBuilder::new()
+							.item(RefOr::T(Schema::Object(
+								ObjectBuilder::new()
+									.property("org", ObjectBuilder::new().schema_type(Type::Integer))
+									.build(),
+							)))
+							.item(RefOr::T(Schema::Object(
+								ObjectBuilder::new()
+									.property("id", ObjectBuilder::new().schema_type(Type::Boolean))
+									.build(),
+							)))
+							.build(),
+					)
+				}
+			}
+
+			static QUERY_PARAMS: [ParameterDocs; 1] = [ParameterDocs::fields(
+				ParameterLocation::Query,
+				crate::__reinhardt_endpoint_schema!(FlattenedQuery),
+			)];
+			static PATH_PARAMS: [ParameterDocs; 1] = [ParameterDocs::fields(
+				ParameterLocation::Path,
+				crate::__reinhardt_endpoint_schema!(FlattenedPath),
+			)];
+
+			// Act
+			let query_op = operation("/threads/", &QUERY_PARAMS);
+			let path_op = operation(PATH, &PATH_PARAMS);
+
+			// Assert
+			assert_eq!(
+				query_op["parameters"],
+				serde_json::json!([
+					{"name": "sort", "in": "query", "required": true, "schema": {"type": "string"}},
+					{
+						"name": "page",
+						"in": "query",
+						"required": true,
+						"description": "Page number",
+						"schema": {"type": "integer", "description": "Page number"},
+					},
+					{"name": "q", "in": "query", "required": false, "schema": {"type": "string"}},
+				])
+			);
+			assert_eq!(
+				path_op["parameters"][0]["schema"],
+				serde_json::json!({"type": "integer"})
+			);
+			assert_eq!(
+				path_op["parameters"][1]["schema"],
+				serde_json::json!({"type": "boolean"})
+			);
+		}
+
+		#[rstest]
+		fn escaped_braces_are_ignored_in_placeholders_and_normalize_path() {
+			// Arrange
+			static PARAMETERS: [ParameterDocs; 1] =
+				[ParameterDocs::path(crate::__reinhardt_endpoint_schema!(u64))];
+			let raw_path = "/items/{id}/{{literal}}/{{<int:not_a_param>}}/";
+
+			// Act
+			let op = operation(raw_path, &PARAMETERS);
+			let normalized = EndpointInspector::new().normalize_path(raw_path);
+
+			// Assert
+			assert_eq!(normalized, raw_path);
+			assert_eq!(
+				op["parameters"],
+				serde_json::json!([
+					{"name": "id", "in": "path", "required": true, "schema": {"type": "integer"}}
 				])
 			);
 		}
