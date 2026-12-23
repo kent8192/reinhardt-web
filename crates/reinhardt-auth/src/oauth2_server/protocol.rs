@@ -974,6 +974,11 @@ impl OAuthServer {
 		{
 			return Err(OAuthError::InvalidRequest.into());
 		}
+		let revocation_generation = self
+			.store
+			.client_revocation_generation(&request.client_id)
+			.await
+			.map_err(|_| OAuthError::ServerError)?;
 		let (client, document) = self.authorization_client(&request).await?;
 		// The client and redirect URI are valid from here on, so a metadata-document
 		// client's later errors may be redirected like a registered client's.
@@ -1018,10 +1023,18 @@ impl OAuthServer {
 			session_digest: digest(browser_session),
 			expires_at: now() + self.config.pending_ttl.as_secs() as i64,
 		};
-		self.store
-			.put_pending(&pending.id, record)
+		let stored = self
+			.store
+			.put_pending_if_generation(&pending.id, record, revocation_generation)
 			.await
 			.map_err(|_| AuthorizationFailure::from(OAuthError::ServerError))?;
+		if !stored {
+			return Err(if pending.metadata_document_client {
+				MetadataDocumentRejection::NotTrusted.into()
+			} else {
+				OAuthError::InvalidClient.into()
+			});
+		}
 		Ok(pending)
 	}
 	/// Resolve the requesting client and check the redirect URI against it.

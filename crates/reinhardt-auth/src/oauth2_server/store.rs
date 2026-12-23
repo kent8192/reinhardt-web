@@ -596,12 +596,15 @@ pub struct AuthorizedClient {
 
 /// Summarize live grants of one user per client, ordered by `client_id`.
 ///
-/// Callers pass only the user's unrevoked, unexpired families and access tokens, and
-/// the rotated-in refresh tokens (those with a parent) of those families.
+/// Callers pass only the user's unrevoked, unexpired families and access tokens,
+/// the rotated-in refresh tokens (those with a parent) of those families, and
+/// `expired_family_created_at` mapping expired `family_id`s still referenced by
+/// live access tokens to their original family creation timestamps.
 pub(crate) fn summarize_authorized_clients(
 	families: &[StoredTokenFamily],
 	tokens: &[StoredToken],
 	refreshes: &[StoredRefreshToken],
+	expired_family_created_at: &HashMap<String, i64>,
 ) -> Vec<AuthorizedClient> {
 	#[derive(Default)]
 	struct Summary {
@@ -612,16 +615,19 @@ pub(crate) fn summarize_authorized_clients(
 	}
 	impl Summary {
 		fn grant(&mut self, started_at: i64, name: Option<&String>) {
-			self.first = Some(self.first.map_or(started_at, |first| first.min(started_at)));
+			self.started(started_at);
+			self.record_name(started_at, name);
+		}
+		fn record_name(&mut self, named_at: i64, name: Option<&String>) {
 			// Later grants win; equal start times fall back to the name itself so the
 			// result does not depend on iteration order.
 			if let Some(name) = name
 				&& self
 					.named_at
 					.zip(self.name.as_ref())
-					.is_none_or(|current| (started_at, name) > (current.0, current.1))
+					.is_none_or(|current| (named_at, name) > (current.0, current.1))
 			{
-				self.named_at = Some(started_at);
+				self.named_at = Some(named_at);
 				self.name = Some(name.clone());
 			}
 		}
@@ -640,12 +646,24 @@ pub(crate) fn summarize_authorized_clients(
 	}
 	for token in tokens {
 		let summary = summaries.entry(&token.client_id).or_default();
-		// A family token repeats its family's name but carries the time of the refresh
-		// that issued it, so only the family itself names the grant.
-		if token.family_id.is_some() {
-			summary.started(token.issued_at);
-		} else {
-			summary.grant(token.issued_at, token.client_name.as_ref());
+		match token.family_id.as_deref() {
+			// Live family already contributed its original grant time and name.
+			Some(fid) if family_clients.contains_key(fid) => {
+				summary.started(token.issued_at);
+			}
+			// Orphan token of an expired or purged family: preserve `client_name`,
+			// ranking by the family's original `created_at` when still known.
+			Some(fid) => {
+				summary.started(token.issued_at);
+				let named_at = expired_family_created_at
+					.get(fid)
+					.copied()
+					.unwrap_or(token.issued_at);
+				summary.record_name(named_at, token.client_name.as_ref());
+			}
+			None => {
+				summary.grant(token.issued_at, token.client_name.as_ref());
+			}
 		}
 	}
 	for refresh in refreshes.iter().filter(|r| r.parent_digest.is_some()) {
@@ -848,6 +866,23 @@ pub trait OAuthServerStore: Send + Sync {
 	/// atomic step (administrative operation). Returns the newly revoked access-token
 	/// count.
 	async fn revoke_client(&self, client_id: &str) -> Result<u64, String>;
+	/// Current persistent revocation generation for `client_id` (`0` if never revoked).
+	/// Stores without fencing support must keep this default fail-closed error so
+	/// concurrent `revoke_client` cut-offs cannot race with in-flight authorizations.
+	async fn client_revocation_generation(&self, _client_id: &str) -> Result<i64, String> {
+		Err("store does not support client revocation fencing".to_owned())
+	}
+	/// Save a pending authorization only if `pending.request.client_id`'s current
+	/// revocation generation still equals `expected_generation`.
+	/// Stores without fencing support must keep this default fail-closed error.
+	async fn put_pending_if_generation(
+		&self,
+		_id: &str,
+		_pending: PendingRecord,
+		_expected_generation: i64,
+	) -> Result<bool, String> {
+		Err("store does not support client revocation fencing".to_owned())
+	}
 	/// Summarize the user's live grants per client. Stores without support must keep
 	/// this default error, so hosts never show an incomplete list.
 	async fn authorized_clients(
@@ -977,6 +1012,7 @@ struct MemoryState {
 	families: HashMap<String, StoredTokenFamily>,
 	refresh_tokens: HashMap<String, StoredRefreshToken>,
 	device_authorizations: HashMap<String, StoredDeviceAuthorization>,
+	client_revocation_generations: HashMap<String, i64>,
 }
 impl MemoryState {
 	/// Revoke a family and every access token issued from it.
@@ -1159,6 +1195,10 @@ impl OAuthServerStore for MemoryOAuthStore {
 			return Ok(None);
 		};
 		client.enabled = false;
+		*state
+			.client_revocation_generations
+			.entry(id.to_owned())
+			.or_insert(0) += 1;
 		state
 			.pending
 			.retain(|_, pending| pending.request.client_id != id);
@@ -1277,6 +1317,32 @@ impl OAuthServerStore for MemoryOAuthStore {
 			.pending
 			.insert(id.to_owned(), pending);
 		Ok(())
+	}
+	async fn client_revocation_generation(&self, client_id: &str) -> Result<i64, String> {
+		Ok(*self
+			.state
+			.lock()
+			.await
+			.client_revocation_generations
+			.get(client_id)
+			.unwrap_or(&0))
+	}
+	async fn put_pending_if_generation(
+		&self,
+		id: &str,
+		pending: PendingRecord,
+		expected_generation: i64,
+	) -> Result<bool, String> {
+		let mut state = self.state.lock().await;
+		let current = *state
+			.client_revocation_generations
+			.get(&pending.request.client_id)
+			.unwrap_or(&0);
+		if current != expected_generation {
+			return Ok(false);
+		}
+		state.pending.insert(id.to_owned(), pending);
+		Ok(true)
 	}
 	async fn pending(&self, id: &str) -> Result<Option<PendingRecord>, String> {
 		Ok(self.state.lock().await.pending.get(id).cloned())
@@ -1441,6 +1507,10 @@ impl OAuthServerStore for MemoryOAuthStore {
 	}
 	async fn revoke_client(&self, client_id: &str) -> Result<u64, String> {
 		let mut state = self.state.lock().await;
+		*state
+			.client_revocation_generations
+			.entry(client_id.to_owned())
+			.or_insert(0) += 1;
 		state
 			.pending
 			.retain(|_, pending| pending.request.client_id != client_id);
@@ -1468,12 +1538,25 @@ impl OAuthServerStore for MemoryOAuthStore {
 		now: i64,
 	) -> Result<Vec<AuthorizedClient>, String> {
 		let state = self.state.lock().await;
+		let active_families: std::collections::HashSet<&str> = state
+			.refresh_tokens
+			.values()
+			.filter(|r| !r.rotated && r.idle_expires_at > now)
+			.map(|r| r.family_id.as_str())
+			.collect();
 		let families: Vec<StoredTokenFamily> = state
 			.families
 			.values()
-			.filter(|f| f.user_id == user_id && !f.revoked && f.absolute_expires_at > now)
+			.filter(|f| {
+				f.user_id == user_id
+					&& !f.revoked
+					&& f.absolute_expires_at > now
+					&& active_families.contains(f.family_id.as_str())
+			})
 			.cloned()
 			.collect();
+		let live_family_ids: std::collections::HashSet<&str> =
+			families.iter().map(|f| f.family_id.as_str()).collect();
 		let principal = TokenPrincipal::User(user_id.to_owned());
 		let tokens: Vec<StoredToken> = state
 			.tokens
@@ -1481,13 +1564,29 @@ impl OAuthServerStore for MemoryOAuthStore {
 			.filter(|t| t.principal == principal && !t.revoked && t.expires_at > now)
 			.cloned()
 			.collect();
+		let expired_family_created_at: HashMap<String, i64> = tokens
+			.iter()
+			.filter_map(|t| t.family_id.as_deref())
+			.filter(|fid| !live_family_ids.contains(fid))
+			.filter_map(|fid| {
+				state
+					.families
+					.get(fid)
+					.map(|family| (fid.to_owned(), family.created_at))
+			})
+			.collect();
 		let refreshes: Vec<StoredRefreshToken> = state
 			.refresh_tokens
 			.values()
-			.filter(|r| families.iter().any(|f| f.family_id == r.family_id))
+			.filter(|r| live_family_ids.contains(r.family_id.as_str()))
 			.cloned()
 			.collect();
-		Ok(summarize_authorized_clients(&families, &tokens, &refreshes))
+		Ok(summarize_authorized_clients(
+			&families,
+			&tokens,
+			&refreshes,
+			&expired_family_created_at,
+		))
 	}
 	async fn revoke_authorization(&self, user_id: &str, client_id: &str) -> Result<u64, String> {
 		let mut state = self.state.lock().await;

@@ -1492,8 +1492,14 @@ async fn migrations_apply_and_roll_back_every_step() {
 		}
 	};
 	let client_name_applied = family_column("client_name").await;
+	let revocations_applied = exists("oauth_server_client_revocations").await;
+	let rolled_back_fifth = executor
+		.rollback_migrations(&migrations[4..])
+		.await
+		.unwrap();
+	let revocations_after_fifth = exists("oauth_server_client_revocations").await;
 	let rolled_back_fourth = executor
-		.rollback_migrations(&migrations[3..])
+		.rollback_migrations(&migrations[3..4])
 		.await
 		.unwrap();
 	let client_name_after_fourth = family_column("client_name").await;
@@ -1522,7 +1528,7 @@ async fn migrations_apply_and_roll_back_every_step() {
 	let after_first = exists("oauth_server_tokens").await;
 
 	// Assert
-	assert_eq!(migrations.len(), 4);
+	assert_eq!(migrations.len(), 5);
 	assert_eq!(migrations[0].name, "0001_oauth_server");
 	assert!(migrations[0].dependencies.is_empty());
 	assert_eq!(
@@ -1549,10 +1555,21 @@ async fn migrations_apply_and_roll_back_every_step() {
 			"0003_oauth_server_refresh_tokens".to_owned()
 		)]
 	);
-	assert_eq!(applied.applied.len(), 4);
+	assert_eq!(migrations[4].name, "0005_oauth_server_client_revocations");
+	assert_eq!(
+		migrations[4].dependencies,
+		vec![(
+			"oauth_server".to_owned(),
+			"0004_oauth_server_family_client_names".to_owned()
+		)]
+	);
+	assert_eq!(applied.applied.len(), 5);
 	assert!(repeated.applied.is_empty());
 	assert_eq!(all_tables, (true, true, true, true));
 	assert!(client_name_applied);
+	assert!(revocations_applied);
+	assert_eq!(rolled_back_fifth.applied.len(), 1);
+	assert!(!revocations_after_fifth);
 	assert_eq!(rolled_back_fourth.applied.len(), 1);
 	assert!(!client_name_after_fourth);
 	assert_eq!(rolled_back_third.applied.len(), 1);

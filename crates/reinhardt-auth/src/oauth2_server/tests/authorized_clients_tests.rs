@@ -507,6 +507,472 @@ async fn client_revocation_leaves_no_grant_in_flight() {
 	assert_eq!(exchange.unwrap_err(), OAuthError::InvalidGrant);
 }
 
+async fn expired_family_with_live_access_token_preserves_client_name_and_ordering(
+	store: &dyn OAuthServerStore,
+) {
+	// Arrange:
+	// 1. Grant A (client-a): family expired at t=50 (< NOW=100), access token still live (t=10_000).
+	let grant_a = Grant {
+		started_at: 10,
+		name: Some("Fresh Name"),
+		..Grant::new("exp-a", CLIENT, USER)
+	};
+	store.put_code(grant_a.code()).await.unwrap();
+	let outcome = store
+		.redeem_code_and_store_tokens(CodeRedemptionWithRefresh {
+			redemption: grant_a.redemption(true),
+			family: StoredTokenFamily {
+				family_id: grant_a.digest("family"),
+				client_id: CLIENT.into(),
+				user_id: USER.into(),
+				scopes: vec!["read".into()],
+				audience: AUDIENCE.into(),
+				code_digest: grant_a.digest("code"),
+				created_at: 10,
+				absolute_expires_at: 50,
+				revoked: false,
+				client_name: Some("Fresh Name".into()),
+			},
+			refresh_token: StoredRefreshToken {
+				digest: grant_a.digest("refresh"),
+				family_id: grant_a.digest("family"),
+				parent_digest: None,
+				issued_at: 10,
+				idle_expires_at: 50,
+				rotated: false,
+			},
+		})
+		.await
+		.unwrap();
+	assert!(matches!(outcome, CodeRedemption::Valid(_)));
+
+	// 2. Grant B1 (client-b): older family created at t=10 ("Old Name"), rotated at t=50
+	//    leaving a live access token issued at t=50, family expired at t=60 (< NOW=100).
+	//    Grant B2 (client-b): newer live family created at t=40 ("New Name").
+	//    The older family's t=50 access token must NOT overwrite B2's "New Name".
+	let grant_b1 = Grant {
+		started_at: 10,
+		name: Some("Old Name"),
+		expires_at: 60,
+		..Grant::new("exp-b1", OTHER_CLIENT, USER)
+	};
+	grant_b1.start_family(store).await;
+	let rotated = store
+		.rotate_refresh_token(RefreshRotationRequest {
+			presented_digest: &grant_b1.digest("refresh"),
+			client_id: OTHER_CLIENT,
+			now: 50,
+			replacement: StoredRefreshToken {
+				digest: grant_b1.digest("refresh-1"),
+				family_id: grant_b1.digest("family"),
+				parent_digest: Some(grant_b1.digest("refresh")),
+				issued_at: 50,
+				idle_expires_at: 60,
+				rotated: false,
+			},
+			token: StoredToken {
+				digest: grant_b1.digest("access-1"),
+				client_id: OTHER_CLIENT.into(),
+				principal: TokenPrincipal::User(USER.into()),
+				scopes: vec!["read".into()],
+				audience: AUDIENCE.into(),
+				issued_at: 50,
+				expires_at: 10_000,
+				revoked: false,
+				code_digest: Some(grant_b1.digest("code")),
+				family_id: Some(grant_b1.digest("family")),
+				client_name: Some("Old Name".into()),
+			},
+		})
+		.await
+		.unwrap();
+	assert!(matches!(rotated, RefreshRotation::Rotated(_)));
+
+	let grant_b2 = Grant {
+		started_at: 40,
+		name: Some("New Name"),
+		..Grant::new("live-b2", OTHER_CLIENT, USER)
+	};
+	grant_b2.start_family(store).await;
+
+	// Act
+	let listed = store.authorized_clients(USER, NOW).await.unwrap();
+
+	// Assert
+	assert_eq!(
+		listed,
+		vec![
+			AuthorizedClient {
+				client_id: CLIENT.into(),
+				client_name: Some("Fresh Name".into()),
+				first_authorized_at: 10,
+				last_refreshed_at: None,
+			},
+			AuthorizedClient {
+				client_id: OTHER_CLIENT.into(),
+				client_name: Some("New Name".into()),
+				first_authorized_at: 40,
+				last_refreshed_at: None,
+			},
+		]
+	);
+}
+
+async fn idle_expired_family_is_excluded_from_authorized_clients(store: &dyn OAuthServerStore) {
+	// Arrange:
+	// 1. client-a: idle_expires_at=50 <= NOW < absolute_expires_at=10_000, access token expired (50).
+	let idle_dead = Grant {
+		started_at: 10,
+		name: Some("Idle Dead"),
+		expires_at: 50,
+		..Grant::new("idle-dead", CLIENT, USER)
+	};
+	store.put_code(idle_dead.code()).await.unwrap();
+	let outcome = store
+		.redeem_code_and_store_tokens(CodeRedemptionWithRefresh {
+			redemption: idle_dead.redemption(true),
+			family: StoredTokenFamily {
+				family_id: idle_dead.digest("family"),
+				client_id: CLIENT.into(),
+				user_id: USER.into(),
+				scopes: vec!["read".into()],
+				audience: AUDIENCE.into(),
+				code_digest: idle_dead.digest("code"),
+				created_at: 10,
+				absolute_expires_at: 10_000,
+				revoked: false,
+				client_name: Some("Idle Dead".into()),
+			},
+			refresh_token: StoredRefreshToken {
+				digest: idle_dead.digest("refresh"),
+				family_id: idle_dead.digest("family"),
+				parent_digest: None,
+				issued_at: 10,
+				idle_expires_at: 50,
+				rotated: false,
+			},
+		})
+		.await
+		.unwrap();
+	assert!(matches!(outcome, CodeRedemption::Valid(_)));
+
+	// 2. client-b: idle_expires_at=50 <= NOW < absolute_expires_at=10_000, access token still live (10_000).
+	let idle_with_live_token = Grant {
+		started_at: 20,
+		name: Some("Still Live Token"),
+		expires_at: 10_000,
+		..Grant::new("idle-live", OTHER_CLIENT, USER)
+	};
+	store.put_code(idle_with_live_token.code()).await.unwrap();
+	let outcome = store
+		.redeem_code_and_store_tokens(CodeRedemptionWithRefresh {
+			redemption: idle_with_live_token.redemption(true),
+			family: StoredTokenFamily {
+				family_id: idle_with_live_token.digest("family"),
+				client_id: OTHER_CLIENT.into(),
+				user_id: USER.into(),
+				scopes: vec!["read".into()],
+				audience: AUDIENCE.into(),
+				code_digest: idle_with_live_token.digest("code"),
+				created_at: 20,
+				absolute_expires_at: 10_000,
+				revoked: false,
+				client_name: Some("Still Live Token".into()),
+			},
+			refresh_token: StoredRefreshToken {
+				digest: idle_with_live_token.digest("refresh"),
+				family_id: idle_with_live_token.digest("family"),
+				parent_digest: None,
+				issued_at: 20,
+				idle_expires_at: 50,
+				rotated: false,
+			},
+		})
+		.await
+		.unwrap();
+	assert!(matches!(outcome, CodeRedemption::Valid(_)));
+
+	// Act
+	let listed = store.authorized_clients(USER, NOW).await.unwrap();
+
+	// Assert: idle-expired client-a is omitted; client-b stays listed via its live access token.
+	assert_eq!(
+		listed,
+		vec![AuthorizedClient {
+			client_id: OTHER_CLIENT.into(),
+			client_name: Some("Still Live Token".into()),
+			first_authorized_at: 20,
+			last_refreshed_at: None,
+		}]
+	);
+}
+
+#[rstest]
+#[tokio::test]
+async fn memory_expired_family_with_live_access_token_preserves_client_name_and_ordering() {
+	let store = MemoryOAuthStore::new();
+	expired_family_with_live_access_token_preserves_client_name_and_ordering(&store).await;
+}
+
+#[rstest]
+#[tokio::test]
+async fn memory_idle_expired_family_is_excluded_from_authorized_clients() {
+	let store = MemoryOAuthStore::new();
+	idle_expired_family_is_excluded_from_authorized_clients(&store).await;
+}
+
+struct AudiencePauseStore {
+	inner: Arc<dyn OAuthServerStore>,
+	paused: std::sync::atomic::AtomicBool,
+	entered: Arc<tokio::sync::Notify>,
+	proceed: Arc<tokio::sync::Notify>,
+}
+
+#[async_trait]
+impl OAuthServerStore for AudiencePauseStore {
+	async fn insert_client_if_absent(&self, client: ClientRegistration) -> Result<bool, String> {
+		self.inner.insert_client_if_absent(client).await
+	}
+	async fn insert_resource_if_absent(
+		&self,
+		resource: ResourceRegistration,
+	) -> Result<bool, String> {
+		self.inner.insert_resource_if_absent(resource).await
+	}
+	async fn compare_and_swap_resource(
+		&self,
+		expected: &ResourceRegistration,
+		replacement: ResourceRegistration,
+	) -> Result<bool, String> {
+		self.inner
+			.compare_and_swap_resource(expected, replacement)
+			.await
+	}
+	async fn put_client(&self, client: ClientRegistration) -> Result<(), String> {
+		self.inner.put_client(client).await
+	}
+	async fn compare_and_swap_client(
+		&self,
+		expected: &ClientRegistration,
+		replacement: ClientRegistration,
+	) -> Result<bool, String> {
+		self.inner
+			.compare_and_swap_client(expected, replacement)
+			.await
+	}
+	async fn disable_client(&self, client_id: &str) -> Result<Option<u64>, String> {
+		self.inner.disable_client(client_id).await
+	}
+	async fn client(&self, client_id: &str) -> Result<Option<ClientRegistration>, String> {
+		self.inner.client(client_id).await
+	}
+	async fn public_client_for_origin(
+		&self,
+		origin: &str,
+	) -> Result<Option<ClientRegistration>, String> {
+		self.inner.public_client_for_origin(origin).await
+	}
+	async fn put_resource(&self, resource: ResourceRegistration) -> Result<(), String> {
+		self.inner.put_resource(resource).await
+	}
+	async fn resource(&self, resource_id: &str) -> Result<Option<ResourceRegistration>, String> {
+		self.inner.resource(resource_id).await
+	}
+	async fn resource_for_audience(
+		&self,
+		audience: &str,
+	) -> Result<Option<ResourceRegistration>, String> {
+		if !self.paused.swap(true, std::sync::atomic::Ordering::SeqCst) {
+			self.entered.notify_one();
+			self.proceed.notified().await;
+		}
+		self.inner.resource_for_audience(audience).await
+	}
+	async fn put_pending(&self, id: &str, pending: PendingRecord) -> Result<(), String> {
+		self.inner.put_pending(id, pending).await
+	}
+	async fn client_revocation_generation(&self, client_id: &str) -> Result<i64, String> {
+		self.inner.client_revocation_generation(client_id).await
+	}
+	async fn put_pending_if_generation(
+		&self,
+		id: &str,
+		pending: PendingRecord,
+		expected_generation: i64,
+	) -> Result<bool, String> {
+		self.inner
+			.put_pending_if_generation(id, pending, expected_generation)
+			.await
+	}
+	async fn pending(&self, id: &str) -> Result<Option<PendingRecord>, String> {
+		self.inner.pending(id).await
+	}
+	async fn complete_pending(&self, request: AuthorizationCommit<'_>) -> Result<bool, String> {
+		self.inner.complete_pending(request).await
+	}
+	async fn take_pending(
+		&self,
+		id: &str,
+		session_digest: &str,
+		oidc: bool,
+		now: i64,
+	) -> Result<Option<PendingRecord>, String> {
+		self.inner.take_pending(id, session_digest, oidc, now).await
+	}
+	async fn put_code(&self, code: StoredCode) -> Result<(), String> {
+		self.inner.put_code(code).await
+	}
+	async fn code(&self, digest: &str) -> Result<Option<StoredCode>, String> {
+		self.inner.code(digest).await
+	}
+	async fn inspect_code_for_exchange(
+		&self,
+		request: CodeInspection<'_>,
+	) -> Result<Option<StoredCode>, String> {
+		self.inner.inspect_code_for_exchange(request).await
+	}
+	async fn redeem_code_and_store_token(
+		&self,
+		request: CodeRedemptionRequest<'_>,
+	) -> Result<CodeRedemption, String> {
+		self.inner.redeem_code_and_store_token(request).await
+	}
+	async fn put_token(&self, token: StoredToken) -> Result<(), String> {
+		self.inner.put_token(token).await
+	}
+	async fn token(&self, digest: &str) -> Result<Option<StoredToken>, String> {
+		self.inner.token(digest).await
+	}
+	async fn revoke_token(&self, digest: &str, client_id: &str) -> Result<(), String> {
+		self.inner.revoke_token(digest, client_id).await
+	}
+	async fn revoke_user(&self, user_id: &str) -> Result<u64, String> {
+		self.inner.revoke_user(user_id).await
+	}
+	async fn retire_user(&self, user_id: &str) -> Result<(), String> {
+		self.inner.retire_user(user_id).await
+	}
+	async fn revoke_client(&self, client_id: &str) -> Result<u64, String> {
+		self.inner.revoke_client(client_id).await
+	}
+}
+
+async fn in_flight_begin_authorization_is_fenced_against_revoke_client(
+	first_store: Arc<dyn OAuthServerStore>,
+	second_store: Arc<dyn OAuthServerStore>,
+) {
+	use crate::oauth2_server::{
+		ClientMetadataDocument, ClientTrustPolicy, FetchedMetadataDocument,
+		MetadataDocumentClientPolicy, MetadataDocumentRejection, MetadataFetchError,
+		MetadataFetcher,
+	};
+	use std::sync::atomic::{AtomicBool, Ordering};
+
+	const CIMD_ID: &str = "https://cimd.example/oauth/client.json";
+	const CIMD_REDIRECT: &str = "https://cimd.example/callback";
+
+	struct StaticFetcher;
+	#[async_trait]
+	impl MetadataFetcher for StaticFetcher {
+		async fn fetch(&self, _url: &url::Url) -> Result<FetchedMetadataDocument, MetadataFetchError> {
+			let body = serde_json::to_vec(&serde_json::json!({
+				"client_id": CIMD_ID,
+				"client_name": "In-Flight CIMD",
+				"redirect_uris": [CIMD_REDIRECT],
+				"token_endpoint_auth_method": "none",
+				"grant_types": ["authorization_code"],
+				"response_types": ["code"],
+			}))
+			.unwrap();
+			Ok(FetchedMetadataDocument::new(body, None))
+		}
+	}
+
+	struct ToggleTrust(Arc<AtomicBool>);
+	#[async_trait]
+	impl ClientTrustPolicy for ToggleTrust {
+		async fn trusts(&self, _document: &ClientMetadataDocument) -> bool {
+			self.0.load(Ordering::SeqCst)
+		}
+	}
+
+	let trusted = Arc::new(AtomicBool::new(true));
+	let entered = Arc::new(tokio::sync::Notify::new());
+	let proceed = Arc::new(tokio::sync::Notify::new());
+	let paused_store = Arc::new(AudiencePauseStore {
+		inner: first_store,
+		paused: AtomicBool::new(false),
+		entered: entered.clone(),
+		proceed: proceed.clone(),
+	});
+
+	let mut policy = MetadataDocumentClientPolicy::new(Arc::new(StaticFetcher), vec![AUDIENCE.into()]);
+	policy.scopes = vec!["read".into()];
+	policy.default_scopes = vec!["read".into()];
+	policy.trust_policy = Some(Arc::new(ToggleTrust(trusted.clone())));
+	let mut cfg = config();
+	cfg.metadata_document_clients = Some(policy);
+
+	let node_a = Arc::new(
+		OAuthServer::for_development(
+			cfg.clone(),
+			paused_store,
+			Arc::new(SimpleUserRepository),
+			Arc::new(AllowAll),
+		)
+		.unwrap(),
+	);
+	let node_b = OAuthServer::for_development(
+		cfg,
+		second_store,
+		Arc::new(SimpleUserRepository),
+		Arc::new(AllowAll),
+	)
+	.unwrap();
+	node_a
+		.register_resource("resource-a", AUDIENCE)
+		.await
+		.unwrap();
+
+	let cimd_request = || AuthorizationRequest {
+		client_id: CIMD_ID.into(),
+		redirect_uri: CIMD_REDIRECT.into(),
+		..request(CIMD_REDIRECT)
+	};
+
+	// Act 1: start begin_authorization on node A; pause after trust_policy passed.
+	let in_flight = tokio::spawn({
+		let node_a = node_a.clone();
+		let req = cimd_request();
+		async move { node_a.begin_authorization_detailed(req, "session").await }
+	});
+	entered.notified().await;
+
+	// While node A is paused, deny trust and revoke the client on node B.
+	trusted.store(false, Ordering::SeqCst);
+	node_b.revoke_client(CIMD_ID).await.unwrap();
+	proceed.notify_one();
+
+	// Assert 1: node A's in-flight begin_authorization is refused by the generation fence.
+	let failure = in_flight.await.unwrap().unwrap_err();
+	assert_eq!(failure.rejection, Some(MetadataDocumentRejection::NotTrusted));
+
+	// Act 2: re-allow trust; a new authorization captures the incremented generation and succeeds.
+	trusted.store(true, Ordering::SeqCst);
+	let fresh = node_a
+		.begin_authorization_detailed(cimd_request(), "session")
+		.await
+		.unwrap();
+	assert_eq!(fresh.client_id, CIMD_ID);
+}
+
+#[rstest]
+#[tokio::test]
+async fn memory_in_flight_begin_authorization_is_fenced_against_revoke_client() {
+	let store: Arc<dyn OAuthServerStore> = Arc::new(MemoryOAuthStore::new());
+	in_flight_begin_authorization_is_fenced_against_revoke_client(store.clone(), store).await;
+}
+
 #[cfg(feature = "database")]
 mod postgres {
 	use super::*;
@@ -561,6 +1027,38 @@ mod postgres {
 	#[tokio::test]
 	async fn postgres_client_revocation_invalidates_unredeemed_codes(#[future] database: Database) {
 		client_revocation_invalidates_unredeemed_codes(&database.await.first).await;
+	}
+
+	#[rstest]
+	#[tokio::test]
+	async fn postgres_expired_family_with_live_access_token_preserves_client_name_and_ordering(
+		#[future] database: Database,
+	) {
+		expired_family_with_live_access_token_preserves_client_name_and_ordering(
+			&database.await.first,
+		)
+		.await;
+	}
+
+	#[rstest]
+	#[tokio::test]
+	async fn postgres_idle_expired_family_is_excluded_from_authorized_clients(
+		#[future] database: Database,
+	) {
+		idle_expired_family_is_excluded_from_authorized_clients(&database.await.first).await;
+	}
+
+	#[rstest]
+	#[tokio::test]
+	async fn postgres_in_flight_begin_authorization_is_fenced_against_revoke_client(
+		#[future] database: Database,
+	) {
+		let database = database.await;
+		in_flight_begin_authorization_is_fenced_against_revoke_client(
+			Arc::new(database.first.clone()),
+			Arc::new(database.second.clone()),
+		)
+		.await;
 	}
 
 	#[rstest]
