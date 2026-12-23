@@ -848,14 +848,14 @@ impl DatabaseConnection {
 
 	async fn begin_atomic(&self) -> Result<AtomicTransaction> {
 		let owner = self.resolve()?;
-		let executor = owner.begin().await?;
-		Ok(AtomicTransaction::new(executor))
+		let (executor, commit_rolled_back) = owner.begin_tracked().await?;
+		Ok(AtomicTransaction::new(executor).with_commit_rolled_back(commit_rolled_back))
 	}
 
 	async fn begin_atomic_write(&self) -> Result<AtomicTransaction> {
 		let owner = self.resolve()?;
-		let executor = owner.begin_write().await?;
-		Ok(AtomicTransaction::new_write(executor))
+		let (executor, commit_rolled_back) = owner.begin_write_tracked().await?;
+		Ok(AtomicTransaction::new_write(executor).with_commit_rolled_back(commit_rolled_back))
 	}
 
 	async fn begin_atomic_with_isolation(
@@ -863,10 +863,10 @@ impl DatabaseConnection {
 		level: super::transaction::IsolationLevel,
 	) -> Result<AtomicTransaction> {
 		let owner = self.resolve()?;
-		let executor = owner
-			.begin_with_isolation(level.to_backends_level())
+		let (executor, commit_rolled_back) = owner
+			.begin_with_isolation_tracked(level.to_backends_level())
 			.await?;
-		Ok(AtomicTransaction::new(executor))
+		Ok(AtomicTransaction::new(executor).with_commit_rolled_back(commit_rolled_back))
 	}
 
 	/// Runs a closure inside one dedicated transaction connection.

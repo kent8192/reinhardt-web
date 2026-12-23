@@ -8860,7 +8860,7 @@ where
 		conn: &mut E,
 	) -> reinhardt_core::exception::Result<Vec<QueryRow>>
 	where
-		E: OrmExecutor,
+		E: OrmExecutor + ?Sized,
 	{
 		if self.empty_result {
 			return Ok(Vec::new());
@@ -8914,7 +8914,7 @@ where
 	) -> reinhardt_core::exception::Result<QuerySetStream<'a, T>>
 	where
 		T: serde::de::DeserializeOwned + 'a,
-		E: OrmExecutor + 'a,
+		E: OrmExecutor + ?Sized + 'a,
 	{
 		if chunk_size == 0 {
 			return Err(DatabaseError::new(
@@ -9244,7 +9244,7 @@ where
 	pub async fn get_with_db<E>(&self, conn: &mut E) -> reinhardt_core::exception::Result<T>
 	where
 		T: serde::de::DeserializeOwned,
-		E: OrmExecutor,
+		E: OrmExecutor + ?Sized,
 	{
 		if self.empty_result {
 			return Err(reinhardt_core::exception::Error::NotFound(
@@ -9381,7 +9381,7 @@ where
 	/// Execute the count query through a caller-owned ORM executor.
 	pub async fn count_with_db<E>(&self, conn: &mut E) -> reinhardt_core::exception::Result<usize>
 	where
-		E: OrmExecutor,
+		E: OrmExecutor + ?Sized,
 	{
 		if self.empty_result {
 			return Ok(0);
@@ -9539,7 +9539,7 @@ where
 	/// Check whether this queryset has rows through a caller-owned ORM executor.
 	pub async fn exists_with_db<E>(&self, conn: &mut E) -> reinhardt_core::exception::Result<bool>
 	where
-		E: OrmExecutor,
+		E: OrmExecutor + ?Sized,
 	{
 		if self.empty_result {
 			return Ok(false);
@@ -9597,7 +9597,7 @@ where
 	) -> reinhardt_core::exception::Result<T>
 	where
 		T: super::Model + Clone,
-		E: OrmExecutor,
+		E: OrmExecutor + ?Sized,
 	{
 		use super::custom_manager::CustomManager;
 
@@ -9715,7 +9715,7 @@ where
 		values: I,
 	) -> reinhardt_core::exception::Result<u64>
 	where
-		E: OrmExecutor,
+		E: OrmExecutor + ?Sized,
 		I: IntoIterator<Item = A>,
 		A: Into<FieldAssignment>,
 	{
@@ -10096,7 +10096,7 @@ where
 	/// when write-event listeners must see each row.
 	pub async fn delete_with_conn<E>(&self, conn: &mut E) -> reinhardt_core::exception::Result<u64>
 	where
-		E: OrmExecutor,
+		E: OrmExecutor + ?Sized,
 	{
 		if self.empty_result {
 			return Ok(0);
@@ -10222,7 +10222,7 @@ where
 	) -> reinhardt_core::exception::Result<T>
 	where
 		T: super::Model + Clone,
-		E: OrmExecutor,
+		E: OrmExecutor + ?Sized,
 	{
 		if self.empty_result {
 			return Err(Error::NotFound(

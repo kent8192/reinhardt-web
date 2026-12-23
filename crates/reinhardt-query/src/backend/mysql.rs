@@ -191,6 +191,33 @@ impl MySqlQueryBuilder {
 		Ok(self.build_analyze(statement))
 	}
 
+	/// Build a GRANT statement after validating it for MySQL.
+	pub fn build_grant_checked(
+		&self,
+		statement: &crate::dcl::GrantStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		crate::error::validate_grant_for_backend(statement, "MySQL")?;
+		Ok(self.build_grant(statement))
+	}
+
+	/// Build a REVOKE statement after validating it for MySQL.
+	pub fn build_revoke_checked(
+		&self,
+		statement: &crate::dcl::RevokeStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		crate::error::validate_revoke_for_backend(statement, "MySQL")?;
+		Ok(self.build_revoke(statement))
+	}
+
+	/// Build an ALTER DEFAULT PRIVILEGES statement after validating it for MySQL.
+	pub fn build_alter_default_privileges_checked(
+		&self,
+		statement: &crate::dcl::AlterDefaultPrivilegesStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		crate::error::validate_alter_default_privileges_for_backend(statement, "MySQL")?;
+		Ok(self.build_alter_default_privileges(statement))
+	}
+
 	/// Build a SELECT statement after rejecting PostgreSQL-only vector features.
 	pub fn build_select_checked(
 		&self,
@@ -254,6 +281,33 @@ impl MySqlQueryBuilder {
 	) -> Result<(String, Values), crate::QueryBuildError> {
 		crate::error::validate_alter_table_for_backend(stmt, "MySQL")?;
 		Ok(self.build_alter_table(stmt))
+	}
+
+	/// Return [`crate::QueryBuildError::UnsupportedBackendFeature`]: MySQL has no row security policies.
+	pub fn build_create_policy_checked(
+		&self,
+		stmt: &crate::query::CreatePolicyStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		crate::error::validate_create_policy_for_backend(stmt, "MySQL")?;
+		Ok(self.build_create_policy(stmt))
+	}
+
+	/// Return [`crate::QueryBuildError::UnsupportedBackendFeature`]: MySQL has no row security policies.
+	pub fn build_alter_policy_checked(
+		&self,
+		stmt: &crate::query::AlterPolicyStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		crate::error::validate_alter_policy_for_backend(stmt, "MySQL")?;
+		Ok(self.build_alter_policy(stmt))
+	}
+
+	/// Return [`crate::QueryBuildError::UnsupportedBackendFeature`]: MySQL has no row security policies.
+	pub fn build_drop_policy_checked(
+		&self,
+		stmt: &crate::query::DropPolicyStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		crate::error::validate_drop_policy_for_backend(stmt, "MySQL")?;
+		Ok(self.build_drop_policy(stmt))
 	}
 
 	/// Escape an identifier for MySQL
@@ -682,6 +736,9 @@ impl MySqlQueryBuilder {
 			}
 			SimpleExpr::PgExtractEpoch(_) => {
 				panic!("PostgreSQL numeric epoch extraction is not supported by mysql")
+			}
+			SimpleExpr::PgAdvisoryXactLock(_) => {
+				panic!("PostgreSQL advisory locks are not supported by mysql")
 			}
 			SimpleExpr::MySqlLastInsertId(value) => {
 				writer.push("CAST(LAST_INSERT_ID(");
@@ -1907,6 +1964,12 @@ impl QueryBuilder for MySqlQueryBuilder {
 				| AlterTableOperation::DropIdentity { .. } => {
 					panic!("mysql does not support PostgreSQL identity operations");
 				}
+				AlterTableOperation::EnableRowLevelSecurity
+				| AlterTableOperation::DisableRowLevelSecurity
+				| AlterTableOperation::ForceRowLevelSecurity
+				| AlterTableOperation::NoForceRowLevelSecurity => {
+					panic!("MySQL does not support row security");
+				}
 				AlterTableOperation::RenameTable(new_name) => {
 					writer.push("RENAME TO");
 					writer.push_space();
@@ -2258,6 +2321,18 @@ impl QueryBuilder for MySqlQueryBuilder {
 		}
 
 		writer.finish()
+	}
+
+	fn build_create_policy(&self, _stmt: &crate::query::CreatePolicyStatement) -> (String, Values) {
+		panic!("MySQL does not support row security policies");
+	}
+
+	fn build_alter_policy(&self, _stmt: &crate::query::AlterPolicyStatement) -> (String, Values) {
+		panic!("MySQL does not support row security policies");
+	}
+
+	fn build_drop_policy(&self, _stmt: &crate::query::DropPolicyStatement) -> (String, Values) {
+		panic!("MySQL does not support row security policies");
 	}
 
 	fn build_drop_trigger(&self, stmt: &DropTriggerStatement) -> (String, Values) {
@@ -2663,9 +2738,16 @@ impl QueryBuilder for MySqlQueryBuilder {
 		writer.push("GRANT");
 		writer.push_space();
 
-		// Privileges
-		writer.push_list(&stmt.privileges, ", ", |w, privilege| {
-			w.push(privilege.as_sql());
+		// Privileges, each optionally limited to columns
+		writer.push_list(&stmt.privileges, ", ", |w, spec| {
+			w.push(spec.privilege().as_sql());
+			if let Some(columns) = spec.columns() {
+				w.push(" (");
+				w.push_list(columns, ", ", |w, column| {
+					w.push_identifier(&column.to_string(), |s| self.escape_iden(s));
+				});
+				w.push(")");
+			}
 		});
 
 		// ON clause
@@ -2738,9 +2820,16 @@ impl QueryBuilder for MySqlQueryBuilder {
 			writer.push_space();
 		}
 
-		// Privileges
-		writer.push_list(&stmt.privileges, ", ", |w, privilege| {
-			w.push(privilege.as_sql());
+		// Privileges, each optionally limited to columns
+		writer.push_list(&stmt.privileges, ", ", |w, spec| {
+			w.push(spec.privilege().as_sql());
+			if let Some(columns) = spec.columns() {
+				w.push(" (");
+				w.push_list(columns, ", ", |w, column| {
+					w.push_identifier(&column.to_string(), |s| self.escape_iden(s));
+				});
+				w.push(")");
+			}
 		});
 
 		// ON clause
@@ -2789,6 +2878,15 @@ impl QueryBuilder for MySqlQueryBuilder {
 		// Silently ignore cascade flag
 
 		writer.finish()
+	}
+
+	fn build_alter_default_privileges(
+		&self,
+		_stmt: &crate::dcl::AlterDefaultPrivilegesStatement,
+	) -> (String, Values) {
+		panic!(
+			"MySQL does not support ALTER DEFAULT PRIVILEGES; use build_alter_default_privileges_checked to get an error"
+		);
 	}
 
 	fn build_grant_role(&self, stmt: &crate::dcl::GrantRoleStatement) -> (String, Values) {

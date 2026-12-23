@@ -224,6 +224,13 @@ impl AutoMigrationGenerator {
 				Operation::Identity { operation } => Some(Operation::Identity {
 					operation: operation.reverse(),
 				}),
+				Operation::Privilege { operation } => operation
+					.reverse()
+					.ok()
+					.map(|operation| Operation::Privilege { operation }),
+				Operation::RowSecurity { operation } => Some(Operation::RowSecurity {
+					operation: operation.reverse(),
+				}),
 				// Table operations
 				Operation::CreateTable { name, .. } => {
 					Some(Operation::DropTable { name: name.clone() })
@@ -385,6 +392,8 @@ impl AutoMigrationGenerator {
 						reverse_sql: None,
 					})
 				}
+				// RunRust is deprecated but stays handled until its removal in 0.4.0.
+				#[allow(deprecated)]
 				Operation::RunRust { reverse_code, .. } => {
 					reverse_code.as_ref().map(|code| Operation::RunRust {
 						code: code.clone(),

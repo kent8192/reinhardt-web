@@ -566,7 +566,7 @@ pub trait CustomManager: Sized + Send + Sync {
 		conn: &'a mut E,
 	) -> impl Future<Output = reinhardt_core::exception::Result<i64>> + Send + 'a
 	where
-		E: OrmExecutor + 'a,
+		E: OrmExecutor + ?Sized + 'a,
 	{
 		async move { Manager::<Self::Model>::new().count_with_conn(conn).await }
 	}
@@ -642,7 +642,7 @@ pub trait CustomManager: Sized + Send + Sync {
 		update_conflicts: bool,
 	) -> impl Future<Output = reinhardt_core::exception::Result<Vec<Self::Model>>> + Send + 'a
 	where
-		E: OrmExecutor + 'a,
+		E: OrmExecutor + ?Sized + 'a,
 		Self::Model: 'a,
 	{
 		async move {
@@ -705,7 +705,7 @@ pub trait CustomManager: Sized + Send + Sync {
 		batch_size: Option<usize>,
 	) -> impl Future<Output = reinhardt_core::exception::Result<usize>> + Send + 'a
 	where
-		E: OrmExecutor + 'a,
+		E: OrmExecutor + ?Sized + 'a,
 		Self::Model: 'a,
 	{
 		async move {

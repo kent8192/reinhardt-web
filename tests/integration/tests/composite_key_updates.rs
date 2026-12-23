@@ -398,3 +398,81 @@ async fn assert_composite_update(
 		]
 	);
 }
+
+#[rstest]
+#[tokio::test]
+async fn mysql_composite_insert_reloads_exact_row_via_manager_and_session(
+	#[future] mysql_update_fixture: UpdateFixture,
+) {
+	struct InsertedEvents(Arc<Mutex<Vec<(Option<serde_json::Value>, serde_json::Value)>>>);
+
+	#[async_trait]
+	impl WriteEventListener for InsertedEvents {
+		async fn after_insert(
+			&self,
+			context: &mut WriteEventContext<'_>,
+			stored: &serde_json::Value,
+		) -> reinhardt_core::exception::Result<()> {
+			self.0
+				.lock()
+				.unwrap()
+				.push((context.primary_key().cloned(), stored.clone()));
+			Ok(())
+		}
+	}
+
+	// Arrange: seeded rows already contain ("t", "a", "old-a") and ("t", "b", "old-b").
+	let mut fixture = mysql_update_fixture.await;
+	let events = Arc::new(Mutex::new(Vec::new()));
+	fixture
+		.connection
+		.event_registry()
+		.unwrap()
+		.register_write_listener::<Entry>(InsertedEvents(events.clone()));
+
+	let created_entry = Entry::build().tenant("t").entry("c").body("new-c").finish();
+	let session_entry = Entry::build().tenant("t").entry("d").body("new-d").finish();
+	let aliased_entry = AliasedEntry::build()
+		.tenant_key("t")
+		.entry_key("e")
+		.body("new-e")
+		.finish();
+
+	// Act
+	let reloaded_manager = Manager::<Entry>::new()
+		.create_with_conn(&mut fixture.connection, &created_entry)
+		.await
+		.unwrap();
+	let mut session = Session::new(fixture.connection);
+	session.add_new(session_entry.clone()).await.unwrap();
+	session.flush().await.unwrap();
+	let reloaded_aliased = Manager::<AliasedEntry>::new()
+		.create_with_conn(&mut fixture.connection, &aliased_entry)
+		.await
+		.unwrap();
+
+	// Assert
+	assert_eq!(reloaded_manager.tenant, "t");
+	assert_eq!(reloaded_manager.entry, "c");
+	assert_eq!(reloaded_manager.body, "new-c");
+	assert_eq!(reloaded_aliased.tenant_key, "t");
+	assert_eq!(reloaded_aliased.entry_key, "e");
+	assert_eq!(reloaded_aliased.body, "new-e");
+	assert_eq!(
+		*events.lock().unwrap(),
+		vec![
+			(
+				Some(serde_json::json!({"tenant": "t", "entry": "c"})),
+				serde_json::json!({"tenant": "t", "entry": "c", "body": "new-c"}),
+			),
+			(
+				Some(serde_json::json!({"tenant": "t", "entry": "d"})),
+				serde_json::json!({"tenant": "t", "entry": "d", "body": "new-d"}),
+			),
+			(
+				Some(serde_json::json!({"tenant": "t", "entry": "e"})),
+				serde_json::json!({"tenant_key": "t", "entry_key": "e", "body": "new-e"}),
+			),
+		]
+	);
+}

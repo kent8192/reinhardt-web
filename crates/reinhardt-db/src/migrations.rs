@@ -57,7 +57,8 @@
 //! Filesystem discovery loads Rust migration implementations while ignoring
 //! Rust module entry points such as `migrations.rs`.
 //! [`FilesystemSource`] resolves literal relative `include_str!` SQL assets in
-//! forward and reverse `RunSQL` fields. Each load uses one file-identity cache,
+//! forward and reverse `RunSQL` fields and in row security policy expressions
+//! ([`row_security`]). Each load uses one file-identity cache,
 //! confines assets to the selected migration root, and preserves exact text.
 //! Referenced assets do not emit ignored-SQL warnings. Generation and squashing
 //! embed resolved strings; native `SqlAssetContext::upgrade_source` retains includes.
@@ -162,9 +163,11 @@ pub mod model_registry;
 pub mod operation_trait;
 pub mod operations;
 pub mod plan;
+pub mod privileges;
 pub mod recorder;
 pub mod registry;
 pub mod repository;
+pub mod row_security;
 pub mod schema_diff;
 pub mod schema_editor;
 pub mod sequences;
@@ -251,10 +254,11 @@ pub use auto_migration::{
 	AutoMigrationError, AutoMigrationGenerator, AutoMigrationResult, ValidationResult,
 };
 pub use catalog::{AppliedMigration, MigrationCatalog, MigrationSnapshot, SquashRange};
+// Keeps the deprecated RunCode importable until its removal in 0.4.0.
+#[allow(deprecated)]
 pub use operations::{
-	AddField, AlterField, CreateCollation, CreateExtension, CreateModel, DeleteModel,
-	DropExtension, FieldDefinition, MoveModel, RemoveField, RenameField, RenameModel, RunCode,
-	RunSQL, StateOperation, special::DataMigration,
+	AddField, AlterField, CreateExtension, CreateModel, DeleteModel, DropExtension,
+	FieldDefinition, MoveModel, RemoveField, RenameField, RenameModel, RunCode, RunSQL,
 };
 pub use recorder::{DatabaseMigrationRecorder, MigrationRecorder};
 pub use repository::{
@@ -600,6 +604,14 @@ mod tests {
 /// Prelude module.
 pub mod prelude {
 	pub use super::fields::prelude::*;
+	pub use super::privileges::{
+		DefaultPrivilegeTarget, DefaultPrivileges, ObjectPrivileges, PrivilegeEntry,
+		PrivilegeGrantee, PrivilegeKind, PrivilegeOperation, PrivilegeTarget,
+	};
+	pub use super::row_security::{
+		PolicyCommand, PolicyKind, PolicyRole, RowSecurityOperation, RowSecurityPolicy,
+		TableRowSecurity,
+	};
 	pub use super::sequences::{
 		IdentityDefinition, IdentityGeneration, IdentityOperation, QualifiedName, SequenceBound,
 		SequenceDataType, SequenceDefault, SequenceDefinition, SequenceKey, SequenceOperation,
@@ -614,6 +626,14 @@ pub mod prelude {
 	pub use crate::field_domain::{FieldDomain, ModelEnumRepr, ModelEnumValue};
 }
 
+pub use privileges::{
+	DefaultPrivilegeTarget, DefaultPrivileges, ObjectPrivileges, PrivilegeEntry, PrivilegeGrantee,
+	PrivilegeKind, PrivilegeOperation, PrivilegeTarget,
+};
+pub use row_security::{
+	PolicyCommand, PolicyKind, PolicyRole, RowSecurityOperation, RowSecurityPolicy,
+	TableRowSecurity,
+};
 pub use sequences::{
 	IdentityDefinition, IdentityGeneration, IdentityOperation, QualifiedName, SequenceBound,
 	SequenceDataType, SequenceDefault, SequenceDefinition, SequenceKey, SequenceMetadata,

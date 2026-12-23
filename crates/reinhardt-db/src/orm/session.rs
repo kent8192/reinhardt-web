@@ -857,17 +857,17 @@ impl Session {
 	/// database transaction as a preceding [`Self::list_with_connection`].
 	/// See [`Self::flush`] for the order of the writes and how a failure
 	/// leaves them.
-	pub async fn flush_with_connection<E>(&mut self, connection: &mut E) -> Result<(), SessionError>
-	where
-		E: OrmExecutor,
-	{
+	pub async fn flush_with_connection(
+		&mut self,
+		connection: &mut dyn OrmExecutor,
+	) -> Result<(), SessionError> {
 		self.check_closed()?;
 		self.last_generated_ids.clear();
 		if self.pending_writes.is_empty() && self.pending_deletes.is_empty() {
 			return Ok(());
 		}
 
-		let executor: &mut dyn OrmExecutor = connection;
+		let executor = connection;
 		let flush_listeners = executor
 			.event_scope()
 			.map(|scope| scope.registry().clone())

@@ -1990,9 +1990,12 @@ impl<M: Model> Manager<M> {
 			Err(error) => Err(error),
 		};
 		if let Err(error) = after {
-			return CreateWithConnOutcome::FailedBeforeInsert(
-				rollback_after(unit, write.table(), error).await,
-			);
+			let (error, undone) = rollback_reporting(unit, write.table(), error).await;
+			return if undone {
+				CreateWithConnOutcome::FailedBeforeInsert(error)
+			} else {
+				CreateWithConnOutcome::FailedAfterInsert(error)
+			};
 		}
 		match unit.commit().await {
 			Ok(()) => CreateWithConnOutcome::Created(created),
@@ -2042,14 +2045,29 @@ impl<M: Model> Manager<M> {
 		};
 
 		if backend == DatabaseBackend::MySql {
-			let explicit_primary_key = obj
-				.get(M::primary_key_field())
-				.filter(|value| {
-					!matches!(value, DatabaseValue::Null)
-						&& (!matches!(value, DatabaseValue::I32(0) | DatabaseValue::I64(0))
-							|| !M::primary_key_uses_zero_sentinel())
-				})
-				.cloned();
+			let reload_condition = if M::composite_primary_key().is_some() {
+				match Self::primary_key_condition_from_object(&obj).map_err(field_codec_error) {
+					Ok(condition) => Some(condition),
+					Err(error) => {
+						return super::custom_manager::CreateWithConnOutcome::FailedBeforeInsert(
+							error,
+						);
+					}
+				}
+			} else {
+				None
+			};
+			let explicit_primary_key = if reload_condition.is_none() {
+				obj.get(M::primary_key_field())
+					.filter(|value| {
+						!matches!(value, DatabaseValue::Null)
+							&& (!matches!(value, DatabaseValue::I32(0) | DatabaseValue::I64(0))
+								|| !M::primary_key_uses_zero_sentinel())
+					})
+					.cloned()
+			} else {
+				None
+			};
 			let result = match conn.execute_generated((sql, values), context).await {
 				Ok(result) => result,
 				Err(error) => {
@@ -2064,35 +2082,44 @@ impl<M: Model> Manager<M> {
 					return outcome;
 				}
 			};
-			let primary_key = explicit_primary_key
-				.map(database_value_to_query_value)
-				.or_else(|| {
-					result
-						.last_insert_id
-						.and_then(|id| i64::try_from(id).ok())
-						.filter(|id| *id > 0)
-						.map(|id| reinhardt_query::value::Value::BigInt(Some(id)))
-				})
-				.ok_or_else(|| {
-					Error::from(DatabaseError::new(
-						DatabaseErrorKind::Unsupported,
-						"MySQL inserts without an explicit primary key require an auto-increment integer primary key",
-					))
-				});
-			let primary_key = match primary_key {
-				Ok(primary_key) => primary_key,
-				Err(error) => {
-					return super::custom_manager::CreateWithConnOutcome::FailedAfterInsert(error);
+			let reload_condition = match reload_condition {
+				Some(condition) => condition,
+				None => {
+					let primary_key = explicit_primary_key
+						.map(database_value_to_query_value)
+						.or_else(|| {
+							result
+								.last_insert_id
+								.and_then(|id| i64::try_from(id).ok())
+								.filter(|id| *id > 0)
+								.map(|id| reinhardt_query::value::Value::BigInt(Some(id)))
+						})
+						.ok_or_else(|| {
+							Error::from(DatabaseError::new(
+								DatabaseErrorKind::Unsupported,
+								"MySQL inserts without an explicit primary key require an auto-increment integer primary key",
+							))
+						});
+					let primary_key = match primary_key {
+						Ok(primary_key) => primary_key,
+						Err(error) => {
+							return super::custom_manager::CreateWithConnOutcome::FailedAfterInsert(
+								error,
+							);
+						}
+					};
+					let field_metadata = M::field_metadata();
+					let primary_key_column =
+						Self::field_column(&field_metadata, M::primary_key_field());
+					Condition::all().add(Expr::col(Alias::new(primary_key_column)).eq(primary_key))
 				}
 			};
-			let field_metadata = M::field_metadata();
-			let primary_key_column = Self::field_column(&field_metadata, M::primary_key_field());
 			let (select_sql, select_values) = {
 				let mut select = Query::select();
 				select
 					.from(Alias::new(M::table_name()))
 					.column(ColumnRef::Asterisk)
-					.and_where(Expr::col(Alias::new(primary_key_column)).eq(primary_key));
+					.cond_where(reload_condition);
 				let (select_sql, select_values) =
 					match build_select_sql_checked(&select, backend, conn.is_cockroachdb()) {
 						Ok(sql_and_values) => sql_and_values,
@@ -2701,7 +2728,7 @@ impl<M: Model> Manager<M> {
 	/// ```
 	pub async fn count_with_conn<E>(&self, conn: &mut E) -> reinhardt_core::exception::Result<i64>
 	where
-		E: OrmExecutor,
+		E: OrmExecutor + ?Sized,
 	{
 		// Build reinhardt-query SELECT COUNT(*) statement with explicit alias
 		let (sql, values) = {
@@ -2970,7 +2997,7 @@ impl<M: Model> Manager<M> {
 		_update_conflicts: bool,
 	) -> reinhardt_core::exception::Result<Vec<M>>
 	where
-		E: OrmExecutor,
+		E: OrmExecutor + ?Sized,
 	{
 		if models.is_empty() {
 			return Ok(Vec::new());
@@ -3134,7 +3161,7 @@ impl<M: Model> Manager<M> {
 		batch_size: Option<usize>,
 	) -> reinhardt_core::exception::Result<usize>
 	where
-		E: OrmExecutor,
+		E: OrmExecutor + ?Sized,
 	{
 		if models.is_empty() || fields.is_empty() {
 			return Ok(0);

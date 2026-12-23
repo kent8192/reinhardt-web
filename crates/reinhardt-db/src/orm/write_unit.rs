@@ -58,18 +58,32 @@ pub(crate) struct SavepointWriteUnit<'a, H: SavepointHost + ?Sized> {
 	host: &'a mut H,
 	savepoint: String,
 	scope: Option<EventScope>,
+	outcome: Option<AtomicTransactionOutcome>,
 	finished: bool,
 }
 
 impl<'a, H: SavepointHost + ?Sized> SavepointWriteUnit<'a, H> {
 	/// Opens a savepoint on `host` whose writes dispatch to `scope`.
 	pub(crate) async fn begin(host: &'a mut H, scope: Option<EventScope>) -> Result<Self> {
+		let parent_outcome = host.transaction_outcome();
+		Self::begin_with_parent_outcome(host, scope, parent_outcome).await
+	}
+
+	async fn begin_with_parent_outcome(
+		host: &'a mut H,
+		scope: Option<EventScope>,
+		parent_outcome: Option<AtomicTransactionOutcome>,
+	) -> Result<Self> {
 		let savepoint = host.next_write_unit_savepoint()?;
 		host.create_savepoint(&savepoint).await?;
+		let outcome = parent_outcome
+			.as_ref()
+			.map(AtomicTransactionOutcome::pending_with_parent);
 		Ok(Self {
 			host,
 			savepoint,
 			scope,
+			outcome,
 			finished: false,
 		})
 	}
@@ -81,6 +95,9 @@ impl<H: SavepointHost + ?Sized> Drop for SavepointWriteUnit<'_, H> {
 		// transaction must not commit the unfinished work.
 		if !self.finished {
 			self.host.poison();
+			if let Some(outcome) = &self.outcome {
+				outcome.set_unknown();
+			}
 		}
 	}
 }
@@ -91,6 +108,11 @@ impl<H: SavepointHost + ?Sized> WriteUnit for SavepointWriteUnit<'_, H> {
 		let result = self.host.keep_savepoint(&self.savepoint).await;
 		if result.is_ok() {
 			self.finished = true;
+			if let Some(outcome) = &self.outcome {
+				outcome.set_committed();
+			}
+		} else if let Some(outcome) = &self.outcome {
+			outcome.set_unknown();
 		}
 		result
 	}
@@ -99,6 +121,11 @@ impl<H: SavepointHost + ?Sized> WriteUnit for SavepointWriteUnit<'_, H> {
 		let result = self.host.discard_savepoint(&self.savepoint).await;
 		if result.is_ok() {
 			self.finished = true;
+			if let Some(outcome) = &self.outcome {
+				outcome.set_rolled_back();
+			}
+		} else if let Some(outcome) = &self.outcome {
+			outcome.set_unknown();
 		}
 		result
 	}
@@ -112,8 +139,10 @@ impl<H: SavepointHost + ?Sized> OrmExecutor for SavepointWriteUnit<'_, H> {
 
 	async fn begin_write_unit(&mut self) -> Result<Box<dyn WriteUnit + '_>> {
 		let scope = self.scope.as_ref().map(EventScope::nested);
+		let parent_outcome = self.outcome.clone();
 		Ok(Box::new(
-			SavepointWriteUnit::begin(&mut *self.host, scope).await?,
+			SavepointWriteUnit::begin_with_parent_outcome(&mut *self.host, scope, parent_outcome)
+				.await?,
 		))
 	}
 
@@ -199,7 +228,7 @@ impl<H: SavepointHost + ?Sized> OrmExecutor for SavepointWriteUnit<'_, H> {
 	}
 
 	fn transaction_outcome(&self) -> Option<AtomicTransactionOutcome> {
-		self.host.transaction_outcome()
+		self.outcome.clone()
 	}
 
 	async fn execute_generated_with_context(

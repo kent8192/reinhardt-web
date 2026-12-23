@@ -172,6 +172,8 @@ fn pg_operator(value: PgBinOper) {
     }
 }
 
+// RunRust stays listed until its removal in 0.4.0.
+#[allow(deprecated)]
 fn operation(value: Operation) {
     match value {
         Operation::CreateTable { .. }

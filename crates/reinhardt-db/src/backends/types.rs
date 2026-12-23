@@ -982,6 +982,13 @@ pub trait TransactionExecutor: Send + Sync {
 	/// Commit the transaction
 	async fn commit(self: Box<Self>) -> super::error::Result<()>;
 
+	/// Shared poison flag for operations that open an internal savepoint and
+	/// cannot leave the transaction in a known state if cancelled mid-flight.
+	#[doc(hidden)]
+	fn __cancellation_poison(&self) -> Option<std::sync::Arc<std::sync::atomic::AtomicBool>> {
+		None
+	}
+
 	/// Rollback the transaction
 	async fn rollback(self: Box<Self>) -> super::error::Result<()>;
 

@@ -1,6 +1,9 @@
 //! Database connection management
 
-use std::sync::Arc;
+use std::sync::{
+	Arc,
+	atomic::{AtomicBool, Ordering},
+};
 
 use super::{
 	backend::DatabaseBackend,
@@ -122,6 +125,10 @@ struct FlavoredTransactionExecutor {
 	/// False for transactions the ORM opens internally around a single write;
 	/// those still expose the hooks but do not report their lifecycle.
 	reports_lifecycle: bool,
+	/// Optional flag set when `commit()` rolls back cleanly after a
+	/// `before_commit` veto, allowing `AtomicTransaction` to publish
+	/// `ROLLED_BACK` instead of `UNKNOWN`.
+	commit_rolled_back: Option<Arc<AtomicBool>>,
 }
 
 impl FlavoredTransactionExecutor {
@@ -285,7 +292,12 @@ impl TransactionExecutor for FlavoredTransactionExecutor {
 		let transaction_id = this.transaction_id;
 		if let Err(error) = hooks.before_commit(transaction_id, &mut this).await {
 			match this.inner.rollback().await {
-				Ok(()) => hooks.after_rollback(transaction_id).await,
+				Ok(()) => {
+					if let Some(rolled_back) = &this.commit_rolled_back {
+						rolled_back.store(true, Ordering::Release);
+					}
+					hooks.after_rollback(transaction_id).await;
+				}
 				Err(rollback_error) => tracing::error!(
 					%transaction_id,
 					before_commit_error = %error,
@@ -298,6 +310,10 @@ impl TransactionExecutor for FlavoredTransactionExecutor {
 		this.inner.commit().await?;
 		hooks.after_commit(transaction_id).await;
 		Ok(())
+	}
+
+	fn __cancellation_poison(&self) -> Option<std::sync::Arc<std::sync::atomic::AtomicBool>> {
+		self.inner.__cancellation_poison()
 	}
 
 	async fn rollback(self: Box<Self>) -> Result<()> {
@@ -1202,7 +1218,21 @@ impl DatabaseConnection {
 	/// ```
 	pub async fn begin(&self) -> Result<Box<dyn super::types::TransactionExecutor>> {
 		let inner = self.backend.begin().await?;
-		self.open_transaction(inner, true).await
+		self.open_transaction(inner, true, None).await
+	}
+
+	/// Begins a transaction and returns a flag that turns `true` if `commit()`
+	/// rolls back cleanly after a `before_commit` veto.
+	#[cfg(feature = "orm")]
+	pub(crate) async fn begin_tracked(
+		&self,
+	) -> Result<(Box<dyn super::types::TransactionExecutor>, Arc<AtomicBool>)> {
+		let inner = self.backend.begin().await?;
+		let commit_rolled_back = Arc::new(AtomicBool::new(false));
+		let executor = self
+			.open_transaction(inner, true, Some(commit_rolled_back.clone()))
+			.await?;
+		Ok((executor, commit_rolled_back))
 	}
 
 	/// Begins a write-intent transaction that exposes this connection's event
@@ -1215,13 +1245,27 @@ impl DatabaseConnection {
 		&self,
 	) -> Result<Box<dyn super::types::TransactionExecutor>> {
 		let inner = self.backend.begin_write().await?;
-		self.open_transaction(inner, false).await
+		self.open_transaction(inner, false, None).await
 	}
 
 	/// Begins a transaction that acquires write intent before reading.
 	pub async fn begin_write(&self) -> Result<Box<dyn super::types::TransactionExecutor>> {
 		let inner = self.backend.begin_write().await?;
-		self.open_transaction(inner, true).await
+		self.open_transaction(inner, true, None).await
+	}
+
+	/// Begins a write-intent transaction and returns a flag that turns `true`
+	/// if `commit()` rolls back cleanly after a `before_commit` veto.
+	#[cfg(feature = "orm")]
+	pub(crate) async fn begin_write_tracked(
+		&self,
+	) -> Result<(Box<dyn super::types::TransactionExecutor>, Arc<AtomicBool>)> {
+		let inner = self.backend.begin_write().await?;
+		let commit_rolled_back = Arc::new(AtomicBool::new(false));
+		let executor = self
+			.open_transaction(inner, true, Some(commit_rolled_back.clone()))
+			.await?;
+		Ok((executor, commit_rolled_back))
 	}
 
 	/// Begin a transaction with a specific isolation level
@@ -1246,7 +1290,22 @@ impl DatabaseConnection {
 		level: super::types::IsolationLevel,
 	) -> Result<Box<dyn super::types::TransactionExecutor>> {
 		let inner = self.backend.begin_with_isolation(level).await?;
-		self.open_transaction(inner, true).await
+		self.open_transaction(inner, true, None).await
+	}
+
+	/// Begins a transaction at `level` and returns a flag that turns `true` if
+	/// `commit()` rolls back cleanly after a `before_commit` veto.
+	#[cfg(feature = "orm")]
+	pub(crate) async fn begin_with_isolation_tracked(
+		&self,
+		level: super::types::IsolationLevel,
+	) -> Result<(Box<dyn super::types::TransactionExecutor>, Arc<AtomicBool>)> {
+		let inner = self.backend.begin_with_isolation(level).await?;
+		let commit_rolled_back = Arc::new(AtomicBool::new(false));
+		let executor = self
+			.open_transaction(inner, true, Some(commit_rolled_back.clone()))
+			.await?;
+		Ok((executor, commit_rolled_back))
 	}
 
 	/// Wraps a freshly begun backend transaction and reports its start.
@@ -1257,6 +1316,7 @@ impl DatabaseConnection {
 		&self,
 		inner: Box<dyn TransactionExecutor>,
 		reports_lifecycle: bool,
+		commit_rolled_back: Option<Arc<AtomicBool>>,
 	) -> Result<Box<dyn super::types::TransactionExecutor>> {
 		let mut executor = FlavoredTransactionExecutor {
 			inner,
@@ -1265,6 +1325,7 @@ impl DatabaseConnection {
 			event_hooks: self.event_hooks.get().cloned(),
 			transaction_id: uuid::Uuid::now_v7(),
 			reports_lifecycle,
+			commit_rolled_back,
 		};
 		if let Some(hooks) = executor.lifecycle_hooks() {
 			let transaction_id = executor.transaction_id;

@@ -78,7 +78,7 @@ where
 	/// `before_add`.
 	pub async fn add_with_db<E, TPK>(&self, conn: &mut E, target_pk: TPK) -> Result<()>
 	where
-		E: OrmExecutor,
+		E: OrmExecutor + ?Sized,
 		TPK: IntoValue,
 	{
 		let target = target_pk.into_value();
@@ -116,7 +116,7 @@ where
 	/// Removes a target primary key through the caller-owned executor.
 	pub async fn remove_with_db<E, TPK>(&self, conn: &mut E, target_pk: TPK) -> Result<()>
 	where
-		E: OrmExecutor,
+		E: OrmExecutor + ?Sized,
 		TPK: IntoValue,
 	{
 		let target = target_pk.into_value();
@@ -150,7 +150,7 @@ where
 	/// Returns whether a target primary key is related through the supplied executor.
 	pub async fn contains_with_db<E, TPK>(&self, conn: &mut E, target_pk: TPK) -> Result<bool>
 	where
-		E: OrmExecutor,
+		E: OrmExecutor + ?Sized,
 		TPK: IntoValue,
 	{
 		let mut statement = Query::select();
@@ -181,7 +181,7 @@ where
 		target_pk_field: &str,
 	) -> Result<Vec<QueryRow>>
 	where
-		E: OrmExecutor,
+		E: OrmExecutor + ?Sized,
 	{
 		let mut statement = Query::select();
 		statement
@@ -215,7 +215,7 @@ where
 	/// Removes every relationship for the source instance through the supplied executor.
 	pub async fn clear_with_db<E>(&self, conn: &mut E) -> Result<()>
 	where
-		E: OrmExecutor,
+		E: OrmExecutor + ?Sized,
 	{
 		let mut statement = Query::delete();
 		statement
@@ -250,7 +250,7 @@ where
 		duplicate: DuplicateLink,
 	) -> Result<()>
 	where
-		E: OrmExecutor,
+		E: OrmExecutor + ?Sized,
 	{
 		let keys = || {
 			Ok::<_, Error>((
@@ -272,7 +272,7 @@ where
 	/// Counts relationships for the source instance through the supplied executor.
 	pub async fn count_with_db<E>(&self, conn: &mut E) -> Result<usize>
 	where
-		E: OrmExecutor,
+		E: OrmExecutor + ?Sized,
 	{
 		let mut statement = Query::select();
 		statement

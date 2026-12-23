@@ -211,7 +211,7 @@ where
 		target: &T,
 	) -> reinhardt_core::exception::Result<()>
 	where
-		E: OrmExecutor,
+		E: OrmExecutor + ?Sized,
 	{
 		let target_id = target.primary_key().ok_or_else(|| {
 			reinhardt_core::exception::Error::from(reinhardt_core::exception::DatabaseError::new(
@@ -267,7 +267,7 @@ where
 		target: &T,
 	) -> reinhardt_core::exception::Result<()>
 	where
-		E: OrmExecutor,
+		E: OrmExecutor + ?Sized,
 	{
 		let target_id = target.primary_key().ok_or_else(|| {
 			reinhardt_core::exception::Error::from(reinhardt_core::exception::DatabaseError::new(
@@ -302,7 +302,7 @@ where
 		target: &T,
 	) -> reinhardt_core::exception::Result<bool>
 	where
-		E: OrmExecutor,
+		E: OrmExecutor + ?Sized,
 	{
 		let target_id = target.primary_key().ok_or_else(|| {
 			reinhardt_core::exception::Error::from(reinhardt_core::exception::DatabaseError::new(
@@ -390,7 +390,7 @@ where
 	/// ```
 	pub async fn count_with_conn<E>(&self, conn: &mut E) -> reinhardt_core::exception::Result<usize>
 	where
-		E: OrmExecutor,
+		E: OrmExecutor + ?Sized,
 	{
 		let (sql, values) = {
 			let mut query = Query::select();
@@ -452,7 +452,7 @@ where
 	/// ```
 	pub async fn all_with_conn<E>(&self, conn: &mut E) -> reinhardt_core::exception::Result<Vec<T>>
 	where
-		E: OrmExecutor,
+		E: OrmExecutor + ?Sized,
 	{
 		let (sql, values) = {
 			let mut query = Query::select();
@@ -562,7 +562,7 @@ where
 	/// ```
 	pub async fn clear_with_conn<E>(&self, conn: &mut E) -> reinhardt_core::exception::Result<()>
 	where
-		E: OrmExecutor,
+		E: OrmExecutor + ?Sized,
 	{
 		let (sql, values) = {
 			let query = Query::delete()
@@ -588,7 +588,7 @@ where
 		statement: (String, Values),
 	) -> reinhardt_core::exception::Result<()>
 	where
-		E: OrmExecutor,
+		E: OrmExecutor + ?Sized,
 	{
 		let keys = || {
 			Ok((
@@ -635,7 +635,7 @@ where
 		targets: &[T],
 	) -> reinhardt_core::exception::Result<()>
 	where
-		E: OrmExecutor,
+		E: OrmExecutor + ?Sized,
 	{
 		self.clear_with_conn(conn).await?;
 		for target in targets {
@@ -700,7 +700,7 @@ where
 		conn: &mut E,
 	) -> reinhardt_core::exception::Result<Vec<S>>
 	where
-		E: OrmExecutor,
+		E: OrmExecutor + ?Sized,
 	{
 		let target_id = target.primary_key().ok_or_else(|| {
 			reinhardt_core::exception::Error::from(reinhardt_core::exception::DatabaseError::new(

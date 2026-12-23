@@ -168,22 +168,22 @@ impl AtomicTransactionOutcome {
 		}))
 	}
 
-	fn pending_with_parent(parent: &Self) -> Self {
+	pub(crate) fn pending_with_parent(parent: &Self) -> Self {
 		Self(Arc::new(AtomicTransactionOutcomeInner {
 			state: AtomicU8::new(Self::PENDING),
 			parent: Some(parent.0.clone()),
 		}))
 	}
 
-	fn set_committed(&self) {
+	pub(crate) fn set_committed(&self) {
 		self.0.state.store(Self::COMMITTED, Ordering::Release);
 	}
 
-	fn set_rolled_back(&self) {
+	pub(crate) fn set_rolled_back(&self) {
 		self.0.state.store(Self::ROLLED_BACK, Ordering::Release);
 	}
 
-	fn set_unknown(&self) {
+	pub(crate) fn set_unknown(&self) {
 		self.0.state.store(Self::UNKNOWN, Ordering::Release);
 	}
 
@@ -655,6 +655,7 @@ pub struct AtomicTransaction {
 	outcome: AtomicTransactionOutcome,
 	savepoint_outcomes: Vec<AtomicTransactionOutcome>,
 	poisoned: Arc<AtomicBool>,
+	commit_rolled_back: Option<Arc<AtomicBool>>,
 	/// How many write units enclose this transaction's writes. Zero for a
 	/// transaction the application opened.
 	event_depth: usize,
@@ -673,8 +674,14 @@ impl AtomicTransaction {
 			outcome: AtomicTransactionOutcome::pending(),
 			savepoint_outcomes: Vec::new(),
 			poisoned: Arc::new(AtomicBool::new(false)),
+			commit_rolled_back: None,
 			event_depth: 0,
 		}
+	}
+
+	pub(crate) fn with_commit_rolled_back(mut self, commit_rolled_back: Arc<AtomicBool>) -> Self {
+		self.commit_rolled_back = Some(commit_rolled_back);
+		self
 	}
 
 	pub(crate) fn new_write(executor: Box<dyn TransactionExecutor>) -> Self {
@@ -813,7 +820,15 @@ impl AtomicTransaction {
 					return self.rollback_cancelled_scope().await;
 				}
 				if let Err(error) = self.commit().await {
-					self.outcome.set_unknown();
+					if self
+						.commit_rolled_back
+						.as_ref()
+						.is_some_and(|rolled_back| rolled_back.load(Ordering::Acquire))
+					{
+						self.outcome.set_rolled_back();
+					} else {
+						self.outcome.set_unknown();
+					}
 					return Err(E::from(error));
 				}
 				self.outcome.set_committed();
@@ -1523,8 +1538,19 @@ impl TransactionExecutor for AtomicTransaction {
 			.await
 	}
 
+	fn __cancellation_poison(&self) -> Option<Arc<AtomicBool>> {
+		Some(self.poisoned.clone())
+	}
+
 	async fn commit(self: Box<Self>) -> reinhardt_core::exception::Result<()> {
 		let mut transaction = *self;
+		if transaction.poisoned.load(Ordering::Acquire) {
+			return Err(DatabaseError::new(
+				DatabaseErrorKind::Transaction,
+				"Transaction was poisoned by a cancelled savepoint operation and must be rolled back",
+			)
+			.into());
+		}
 		transaction
 			.executor
 			.take()

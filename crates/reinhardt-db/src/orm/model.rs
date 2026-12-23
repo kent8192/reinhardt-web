@@ -795,7 +795,7 @@ pub trait Model: Serialize + for<'de> Deserialize<'de> + Send + Sync + Clone {
 	) -> impl std::future::Future<Output = reinhardt_core::exception::Result<()>> + Send + 'a
 	where
 		Self: Sized,
-		E: super::connection::OrmExecutor + 'a,
+		E: super::connection::OrmExecutor + ?Sized + 'a,
 	{
 		async move {
 			use super::custom_manager::CustomManager;
@@ -946,7 +946,7 @@ pub trait Model: Serialize + for<'de> Deserialize<'de> + Send + Sync + Clone {
 	) -> impl std::future::Future<Output = reinhardt_core::exception::Result<()>> + Send + 'a
 	where
 		Self: Sized,
-		E: super::connection::OrmExecutor + 'a,
+		E: super::connection::OrmExecutor + ?Sized + 'a,
 	{
 		async move {
 			use super::custom_manager::CustomManager;

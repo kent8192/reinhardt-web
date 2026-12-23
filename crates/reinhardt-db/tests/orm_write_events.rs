@@ -1692,3 +1692,168 @@ async fn association_manager_link_changes_send_relation_events(#[future] databas
 		]
 	);
 }
+
+#[rstest]
+#[tokio::test]
+async fn before_commit_veto_marks_atomic_outcome_rolled_back(#[future] database: Database) {
+	use reinhardt_db::orm::transaction::AtomicTransactionOutcome;
+
+	// Arrange
+	let database = database.await;
+	let _log = transaction_recorder(&database.connection, true);
+	let connection = database.connection;
+	let captured: Arc<Mutex<Option<AtomicTransactionOutcome>>> = Arc::new(Mutex::new(None));
+	let captured_in_tx = captured.clone();
+
+	// Act
+	let result: Result<()> = connection
+		.atomic(async |transaction| {
+			*captured_in_tx.lock().unwrap() = Some(transaction.outcome());
+			note("vetoed").save_with_conn(transaction).await?;
+			Ok(())
+		})
+		.await;
+
+	// Assert
+	assert_eq!(
+		result.unwrap_err().database_kind(),
+		Some(DatabaseErrorKind::Vetoed)
+	);
+	let outcome = captured.lock().unwrap().clone().unwrap();
+	assert!(outcome.is_rolled_back());
+	assert!(!outcome.is_committed());
+	assert!(!outcome.is_pending_or_unknown());
+}
+
+#[rstest]
+#[tokio::test]
+async fn rolled_back_savepoint_write_unit_outcome_stays_rolled_back_after_outer_commit(
+	#[future] database: Database,
+) {
+	use reinhardt_db::orm::transaction::AtomicTransactionOutcome;
+
+	struct CaptureOutcome(Arc<Mutex<Option<AtomicTransactionOutcome>>>);
+
+	#[async_trait]
+	impl WriteEventListener for CaptureOutcome {
+		async fn after_insert(
+			&self,
+			context: &mut WriteEventContext<'_>,
+			_stored: &JsonValue,
+		) -> Result<()> {
+			*self.0.lock().unwrap() = context.executor().transaction_outcome();
+			Ok(())
+		}
+	}
+
+	struct FailAfterInsert;
+
+	#[async_trait]
+	impl WriteEventListener for FailAfterInsert {
+		async fn after_insert(
+			&self,
+			_context: &mut WriteEventContext<'_>,
+			_stored: &JsonValue,
+		) -> Result<()> {
+			Err(Error::Internal("force savepoint rollback".into()))
+		}
+	}
+
+	// Arrange
+	let database = database.await;
+	let captured: Arc<Mutex<Option<AtomicTransactionOutcome>>> = Arc::new(Mutex::new(None));
+	let registry = database.connection.event_registry().unwrap();
+	registry.register_write_listener::<Note>(CaptureOutcome(captured.clone()));
+	registry.register_write_listener::<Note>(FailAfterInsert);
+	let connection = database.connection;
+
+	// Act: swallow the savepoint write-unit error and commit the enclosing transaction.
+	connection
+		.atomic(async |transaction| {
+			let _ = Manager::<Note>::new()
+				.create_with_conn(transaction, &note("rolled-back-savepoint"))
+				.await;
+			Ok::<_, Error>(())
+		})
+		.await
+		.unwrap();
+
+	// Assert
+	let outcome = captured.lock().unwrap().clone().unwrap();
+	assert!(outcome.is_rolled_back());
+	assert!(!outcome.is_committed());
+	assert_eq!(count(&connection, "notes").await, 0);
+}
+
+#[rstest]
+#[tokio::test]
+async fn listener_can_call_orm_apis_with_borrowed_dyn_executor(#[future] database: Database) {
+	use reinhardt_db::orm::Session;
+
+	struct DynExecutorListener {
+		connection: DatabaseConnection,
+	}
+
+	#[async_trait]
+	impl WriteEventListener for DynExecutorListener {
+		async fn after_insert(
+			&self,
+			context: &mut WriteEventContext<'_>,
+			_stored: &JsonValue,
+		) -> Result<()> {
+			let mut audit = AuditEntry {
+				id: None,
+				message: "via-save".to_owned(),
+			};
+			audit.save_with_conn(context.executor()).await?;
+			assert!(
+				AuditEntry::objects()
+					.all()
+					.exists_with_db(context.executor())
+					.await?
+			);
+			assert_eq!(
+				AuditEntry::objects()
+					.all()
+					.count_with_db(context.executor())
+					.await?,
+				1
+			);
+			audit.delete_with_conn(context.executor()).await?;
+
+			let tags = ManyToManyAccessor::<Note, Tag>::new(&tagged_note(), "tags");
+			tags.add_with_conn(context.executor(), &tag(1)).await?;
+
+			let mut session = Session::new(self.connection);
+			session
+				.add_new(AuditEntry {
+					id: None,
+					message: "via-session".to_owned(),
+				})
+				.await
+				.map_err(|error| Error::Internal(error.to_string()))?;
+			session
+				.flush_with_connection(context.executor())
+				.await
+				.map_err(|error| Error::Internal(error.to_string()))?;
+			Ok(())
+		}
+	}
+
+	// Arrange
+	let database = database.await;
+	let connection = database.connection;
+	connection
+		.event_registry()
+		.unwrap()
+		.register_write_listener::<Note>(DynExecutorListener { connection });
+	let mut conn = connection;
+
+	// Act
+	note("trigger").save_with_conn(&mut conn).await.unwrap();
+
+	// Assert
+	assert_eq!(count(&connection, "notes").await, 1);
+	assert_eq!(count(&connection, "audit_entries").await, 1);
+	assert_eq!(count(&connection, "note_tags").await, 1);
+}

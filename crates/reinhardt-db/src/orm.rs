@@ -267,6 +267,9 @@ pub use vector::{MAX_DENSE_VECTOR_DIMENSIONS, Vector, VectorError};
 pub use paste;
 
 // Core exports - always available
+pub use crate::backends::advisory_lock::{
+	AdvisoryKey, AdvisoryLockExt, AdvisoryLockMode, AdvisoryNamespace,
+};
 pub use aggregation::{AggregateDateTime, AggregateResult, AggregateValue};
 pub use connection::{
 	DatabaseBackend, DatabaseConnection, DatabaseConnectionLease, OrmExecutor, QueryResult,

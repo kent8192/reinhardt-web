@@ -142,21 +142,48 @@ where
 	}
 }
 
-/// Sends `before_insert` with the values an upsert INSERT writes, keyed by
-/// field name.
-async fn dispatch_before_insert<M: Model>(
-	write: &ListenedWrite,
-	plan: &UpsertPlan<M>,
-	executor: &mut dyn OrmExecutor,
-) -> Result<()> {
-	let primary_key_field = M::composite_primary_key()
-		.is_none()
-		.then(M::primary_key_field);
-	let mut values = serde_json::Map::new();
-	let mut primary_key = None;
-	for assignment in &plan.create {
-		if primary_key_field == Some(assignment.logical_name) {
-			primary_key = Some(
+/// Extracts the primary key value carried by a `before_insert` upsert event.
+///
+/// Composite keys are encoded as a JSON object keyed by physical column name
+/// when every composite key field is assigned a non-null value. Single keys
+/// omit `NULL` and unset zero sentinels.
+fn upsert_before_insert_primary_key<M: Model>(plan: &UpsertPlan<M>) -> Result<Option<JsonValue>> {
+	if let Some(composite) = M::composite_primary_key() {
+		let field_metadata = M::field_metadata();
+		let mut key_fields: Vec<String> = field_metadata
+			.iter()
+			.filter(|field| field.primary_key)
+			.map(|field| field.name.clone())
+			.collect();
+		if key_fields.len() != composite.fields().len() {
+			key_fields = composite
+				.fields()
+				.iter()
+				.map(|name| {
+					field_metadata
+						.iter()
+						.find(|field| field.name == *name || field.db_column_name() == name)
+						.map_or_else(|| name.clone(), |field| field.name.clone())
+				})
+				.collect();
+		}
+		if key_fields.is_empty() {
+			return Ok(None);
+		}
+		let mut key_map = serde_json::Map::new();
+		for logical_field in &key_fields {
+			let Some(assignment) = plan
+				.create
+				.iter()
+				.find(|assignment| assignment.logical_name == logical_field.as_str())
+			else {
+				return Ok(None);
+			};
+			if matches!(assignment.value, DatabaseValue::Null) {
+				return Ok(None);
+			}
+			key_map.insert(
+				assignment.column_name.to_owned(),
 				assignment
 					.value
 					.clone()
@@ -164,6 +191,41 @@ async fn dispatch_before_insert<M: Model>(
 					.map_err(field_codec_error)?,
 			);
 		}
+		return Ok(Some(JsonValue::Object(key_map)));
+	}
+
+	let primary_key_field = M::primary_key_field();
+	let Some(assignment) = plan
+		.create
+		.iter()
+		.find(|assignment| assignment.logical_name == primary_key_field)
+	else {
+		return Ok(None);
+	};
+	if matches!(assignment.value, DatabaseValue::Null)
+		|| (M::primary_key_uses_zero_sentinel()
+			&& matches!(assignment.value, DatabaseValue::I32(0) | DatabaseValue::I64(0)))
+	{
+		return Ok(None);
+	}
+	assignment
+		.value
+		.clone()
+		.into_json_value()
+		.map(Some)
+		.map_err(field_codec_error)
+}
+
+/// Sends `before_insert` with the values an upsert INSERT writes, keyed by
+/// field name.
+async fn dispatch_before_insert<M: Model>(
+	write: &ListenedWrite,
+	plan: &UpsertPlan<M>,
+	executor: &mut dyn OrmExecutor,
+) -> Result<()> {
+	let primary_key = upsert_before_insert_primary_key(plan)?;
+	let mut values = serde_json::Map::new();
+	for assignment in &plan.create {
 		let value = M::decode_database_field(assignment.logical_name, assignment.value.clone())
 			.map_err(field_codec_error)?;
 		values.insert(assignment.logical_name.to_owned(), value);
@@ -2335,6 +2397,80 @@ mod tests {
 					.to_owned(),
 				params: vec![QueryValue::String("rust".to_owned())],
 			}
+		);
+	}
+
+	#[rstest]
+	fn upsert_before_insert_primary_key_handles_composite_keys_and_unset_single_keys() {
+		use crate::orm::upsert::plan::{UniqueProof, UniqueProofSource, UpsertPlan};
+		use std::marker::PhantomData;
+
+		let empty_proof = UniqueProof {
+			logical_fields: vec!["slug".to_owned()],
+			column_names: vec!["slug".to_owned()],
+			source: UniqueProofSource::UniqueField,
+		};
+
+		// Composite primary key with db_column aliases maps physical column names.
+		let composite_plan = UpsertPlan::<CompositeArticle> {
+			lookup: Vec::new(),
+			create: vec![
+				TypedAssignment {
+					logical_name: "tenant_id",
+					column_name: "tenant_key",
+					value: DatabaseValue::I64(7),
+					marker: PhantomData,
+				},
+				TypedAssignment {
+					logical_name: "article_id",
+					column_name: "article_key",
+					value: DatabaseValue::I64(42),
+					marker: PhantomData,
+				},
+			],
+			update: Vec::new(),
+			proof: empty_proof.clone(),
+			mode: UpsertMode::GetOrCreate,
+		};
+		assert_eq!(
+			super::upsert_before_insert_primary_key(&composite_plan).unwrap(),
+			Some(serde_json::json!({"tenant_key": 7, "article_key": 42}))
+		);
+
+		// Incomplete composite primary key reports None.
+		let partial_composite_plan = UpsertPlan::<CompositeArticle> {
+			lookup: Vec::new(),
+			create: vec![TypedAssignment {
+				logical_name: "tenant_id",
+				column_name: "tenant_key",
+				value: DatabaseValue::I64(7),
+				marker: PhantomData,
+			}],
+			update: Vec::new(),
+			proof: empty_proof.clone(),
+			mode: UpsertMode::GetOrCreate,
+		};
+		assert_eq!(
+			super::upsert_before_insert_primary_key(&partial_composite_plan).unwrap(),
+			None
+		);
+
+		// Single primary key with NULL reports None rather than Some(JsonValue::Null).
+		let null_pk_plan = UpsertPlan::<Article> {
+			lookup: Vec::new(),
+			create: vec![TypedAssignment {
+				logical_name: "id",
+				column_name: "id",
+				value: DatabaseValue::Null,
+				marker: PhantomData,
+			}],
+			update: Vec::new(),
+			proof: empty_proof,
+			mode: UpsertMode::GetOrCreate,
+		};
+		assert_eq!(
+			super::upsert_before_insert_primary_key(&null_pk_plan).unwrap(),
+			None
 		);
 	}
 }

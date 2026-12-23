@@ -187,6 +187,12 @@ pub enum SimpleExpr {
 	/// floating-point function or changing timestamp semantics.
 	PgExtractEpoch(Box<SimpleExpr>),
 
+	/// A PostgreSQL transaction-level advisory lock call (P2 native/WASM parity).
+	///
+	/// Checked builders reject other backends, including CockroachDB, which does
+	/// not implement advisory locks.
+	PgAdvisoryXactLock(super::advisory_lock::PgAdvisoryXactLock),
+
 	/// A typed backend-specific temporal truncation expression.
 	TemporalTrunc {
 		/// Source date or datetime expression.
