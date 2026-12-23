@@ -55,6 +55,12 @@ impl TrustedProxies {
 #[derive(Clone)]
 struct ResolvedPathParams(PathParams);
 
+/// Shared slot recording the mounted route template matched by a router during
+/// in-process dispatch (consumed by testkit contract assertions).
+#[doc(hidden)]
+#[derive(Clone, Debug)]
+pub struct MatchedRouteSlot(pub std::sync::Arc<std::sync::Mutex<Option<String>>>);
+
 /// HTTP Request representation
 pub struct Request {
 	/// The HTTP method (GET, POST, PUT, etc.).
@@ -865,6 +871,14 @@ impl Request {
 			return trusted.is_trusted(&addr.ip());
 		}
 		false
+	}
+
+	/// Record the matched route template into any attached [`MatchedRouteSlot`].
+	#[doc(hidden)]
+	pub fn record_matched_route_slot(&self, template: &str) {
+		if let Some(slot) = self.extensions.get::<MatchedRouteSlot>() {
+			*slot.0.lock().unwrap_or_else(|e| e.into_inner()) = Some(template.to_owned());
+		}
 	}
 
 	/// Set trusted proxy configuration for this request.

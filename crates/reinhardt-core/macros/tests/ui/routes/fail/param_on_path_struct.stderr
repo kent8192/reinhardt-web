@@ -1,0 +1,5 @@
+error: #[param] cannot describe `PathStruct<T>`, which reads several parameters; document each field with `#[derive(Schema)]` field attributes on its type instead
+ --> tests/ui/routes/fail/param_on_path_struct.rs:6:18
+  |
+6 | async fn handler(#[param(description = "Ids")] PathStruct(ids): PathStruct<Ids>) -> String {
+  |                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

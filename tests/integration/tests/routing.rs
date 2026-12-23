@@ -21,3 +21,6 @@ mod viewset_register_to_integration;
 
 #[path = "routing/viewset_router_integration.rs"]
 mod viewset_router_integration;
+
+#[path = "routing/viewset_action_dispatch_integration.rs"]
+mod viewset_action_dispatch_integration;

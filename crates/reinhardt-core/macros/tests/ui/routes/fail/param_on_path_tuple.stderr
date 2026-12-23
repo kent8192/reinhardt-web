@@ -1,0 +1,5 @@
+error: #[param] cannot describe `Path<(..)>`, which reads several path parameters; read them with `PathStruct<T>` and document each field with `#[derive(Schema)]` field attributes instead
+ --> tests/ui/routes/fail/param_on_path_tuple.rs:6:18
+  |
+6 | async fn handler(#[param(description = "Ids")] Path((org, id)): Path<(u64, u64)>) -> String {
+  |                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

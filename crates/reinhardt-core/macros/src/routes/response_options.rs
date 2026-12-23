@@ -292,7 +292,9 @@ fn parse_headers(input: ParseStream<'_>) -> Result<Vec<(String, Option<String>)>
 }
 
 /// Parse `examples(("name", <json>), ...)`.
-fn parse_examples(input: ParseStream<'_>) -> Result<Vec<(String, TokenStream)>> {
+pub(in crate::routes) fn parse_examples(
+	input: ParseStream<'_>,
+) -> Result<Vec<(String, TokenStream)>> {
 	let mut examples: Vec<(String, TokenStream)> = Vec::new();
 	while !input.is_empty() {
 		if !input.peek(syn::token::Paren) {
@@ -332,7 +334,10 @@ fn parse_examples(input: ParseStream<'_>) -> Result<Vec<(String, TokenStream)>> 
 }
 
 /// Collect `serde_json::json!` input up to the next comma outside any group.
-fn json_tokens(input: ParseStream<'_>, key_span: Span) -> Result<TokenStream> {
+pub(in crate::routes) fn json_tokens(
+	input: ParseStream<'_>,
+	key_span: Span,
+) -> Result<TokenStream> {
 	let mut value = TokenStream::new();
 	while !input.is_empty() && !input.peek(Token![,]) {
 		value.extend(std::iter::once(input.parse::<TokenTree>()?));

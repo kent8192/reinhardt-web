@@ -1,0 +1,5 @@
+error: #[param] cannot describe `HeaderStruct<T>`, which reads several parameters; document each field with `#[derive(Schema)]` field attributes on its type instead
+ --> tests/ui/routes/fail/param_on_header_struct.rs:7:2
+  |
+7 |     #[param(description = "Headers")] HeaderStruct(headers): HeaderStruct<Headers>,
+  |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
