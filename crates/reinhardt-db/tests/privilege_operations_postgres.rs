@@ -376,3 +376,94 @@ async fn default_privileges_apply_roll_back_and_refuse_existing_defaults() {
 		"{error}"
 	);
 }
+
+#[rstest]
+#[tokio::test]
+async fn table_grant_fails_when_owner_column_privilege_already_exists() {
+	// Arrange
+	let fixture = postgres().await;
+	execute(
+		&fixture.pool,
+		"GRANT SELECT (label) ON agents TO app_server",
+	)
+	.await;
+	let grant = migration(
+		"0001_privileges",
+		PrivilegeOperation::Grant {
+			definition: select_for(PrivilegeGrantee::role("app_server")),
+		},
+	);
+	let mut executor = DatabaseMigrationExecutor::new(fixture.connection.clone());
+
+	// Act
+	let error = executor
+		.apply_migrations(&[grant])
+		.await
+		.expect_err("rolling back the table grant would also remove the column privilege")
+		.to_string();
+
+	// Assert
+	assert!(
+		error.contains(
+			r#"role "app_server" holds column SELECT privileges on table "agents", which rolling back the table grant would also remove"#
+		),
+		"{error}"
+	);
+	assert!(!table_privilege(&fixture.pool, "app_server", "SELECT").await);
+	assert!(column_privilege(&fixture.pool, "app_server", "label", "SELECT").await);
+}
+
+#[rstest]
+#[tokio::test]
+async fn member_of_owner_with_direct_grant_option_uses_owner_as_grantor() {
+	// Arrange: non-superuser `migrator` inherits `app_owner` and also holds
+	// SELECT WITH GRANT OPTION directly on `agents`.
+	let fixture = postgres().await;
+	let host = fixture._container.get_host().await.expect("container host");
+	let port = fixture
+		._container
+		.get_host_port_ipv4(5432)
+		.await
+		.expect("PostgreSQL port");
+	for sql in [
+		"CREATE ROLE app_owner",
+		"CREATE ROLE migrator LOGIN PASSWORD 'migrator'",
+		"GRANT app_owner TO migrator",
+		"ALTER TABLE agents OWNER TO app_owner",
+		"GRANT SELECT ON agents TO migrator WITH GRANT OPTION",
+		"GRANT USAGE, CREATE ON SCHEMA public TO migrator",
+	] {
+		execute(&fixture.pool, sql).await;
+	}
+	let migrator_url = format!("postgres://migrator:migrator@{host}:{port}/postgres");
+	let migrator_conn = DatabaseConnection::connect_postgres_with_pool_size(&migrator_url, Some(1))
+		.await
+		.expect("connect as migrator");
+	let grant = migration(
+		"0001_privileges",
+		PrivilegeOperation::Grant {
+			definition: select_for(PrivilegeGrantee::role("app_server")),
+		},
+	);
+	let mut executor = DatabaseMigrationExecutor::new(migrator_conn);
+
+	// Act: apply and immediately roll back as `migrator`.
+	executor
+		.apply_migrations(std::slice::from_ref(&grant))
+		.await
+		.unwrap();
+	let granted_by_owner: bool = sqlx::query_scalar(
+		"SELECT EXISTS (SELECT 1 FROM pg_class c, aclexplode(c.relacl) a \
+		 JOIN pg_roles g ON g.oid = a.grantor JOIN pg_roles r ON r.oid = a.grantee \
+		 WHERE c.relname = 'agents' AND g.rolname = 'app_owner' AND r.rolname = 'app_server' AND a.privilege_type = 'SELECT')",
+	)
+	.fetch_one(&fixture.pool)
+	.await
+	.unwrap();
+	executor.rollback_migrations(&[grant]).await.unwrap();
+	let still_held = table_privilege(&fixture.pool, "app_server", "SELECT").await;
+
+	// Assert
+	assert!(granted_by_owner);
+	assert!(!still_held);
+}

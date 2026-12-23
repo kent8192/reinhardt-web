@@ -381,7 +381,19 @@ impl GrantStatement {
 			&self.privileges,
 			self.object_type,
 			self.objects.len(),
-		)
+		)?;
+
+		super::privilege_spec::validate_objects_and_grantees(
+			&self.objects,
+			&self.grantees,
+			self.granted_by.as_ref(),
+		)?;
+
+		if self.with_grant_option && self.grantees.contains(&Grantee::Public) {
+			return Err("Grant options can only be granted to roles, not PUBLIC".to_string());
+		}
+
+		Ok(())
 	}
 }
 

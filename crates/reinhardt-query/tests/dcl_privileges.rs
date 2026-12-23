@@ -235,6 +235,139 @@ fn mysql_rejects_revoke_cascade() {
 }
 
 #[rstest]
+fn mysql_rejects_revoke_grant_option_for() {
+	// Arrange
+	let stmt = Query::revoke()
+		.privilege(Privilege::Select)
+		.from_table("agents")
+		.from("app_server")
+		.grant_option_for(true);
+
+	// Act
+	let result = MySqlQueryBuilder::new().build_revoke_checked(&stmt);
+
+	// Assert
+	assert_eq!(
+		result,
+		Err(unsupported("REVOKE GRANT OPTION FOR", "MySQL"))
+	);
+}
+
+#[rstest]
+fn mysql_rejects_unsupported_object_types() {
+	// Arrange
+	let grant_seq = Query::grant()
+		.privilege(Privilege::Usage)
+		.on_sequence("agent_ids")
+		.to("app_server");
+	let revoke_seq = Query::revoke()
+		.privilege(Privilege::Usage)
+		.from_sequence("agent_ids")
+		.from("app_server");
+	let grant_db = Query::grant()
+		.privilege(Privilege::Create)
+		.on_database("app_db")
+		.to("app_server");
+
+	// Act & Assert
+	assert_eq!(
+		MySqlQueryBuilder::new().build_grant_checked(&grant_seq),
+		Err(unsupported("GRANT and REVOKE on this object type", "MySQL"))
+	);
+	assert_eq!(
+		MySqlQueryBuilder::new().build_revoke_checked(&revoke_seq),
+		Err(unsupported("GRANT and REVOKE on this object type", "MySQL"))
+	);
+	assert_eq!(
+		MySqlQueryBuilder::new().build_grant_checked(&grant_db),
+		Err(unsupported("GRANT and REVOKE on this object type", "MySQL"))
+	);
+}
+
+#[rstest]
+fn mysql_rejects_postgres_only_privileges_and_routine_all() {
+	// Arrange
+	let truncate = Query::grant()
+		.privilege(Privilege::Truncate)
+		.on_table("agents")
+		.to("app_server");
+	let maintain = Query::revoke()
+		.privilege(Privilege::Maintain)
+		.from_table("agents")
+		.from("app_server");
+	let routine_all = Query::grant()
+		.privilege(Privilege::All)
+		.on_function("calc_score")
+		.to("app_server");
+
+	// Act & Assert
+	assert_eq!(
+		MySqlQueryBuilder::new().build_grant_checked(&truncate),
+		Err(unsupported("PostgreSQL-only privileges", "MySQL"))
+	);
+	assert_eq!(
+		MySqlQueryBuilder::new().build_revoke_checked(&maintain),
+		Err(unsupported("PostgreSQL-only privileges", "MySQL"))
+	);
+	assert_eq!(
+		MySqlQueryBuilder::new().build_grant_checked(&routine_all),
+		Err(unsupported("PostgreSQL-only privileges", "MySQL"))
+	);
+}
+
+#[rstest]
+fn checked_builders_reject_public_grant_option_blank_names_and_granted_by_public() {
+	// Arrange
+	let public_grant_opt = Query::grant()
+		.privilege(Privilege::Select)
+		.on_table("agents")
+		.grantee(Grantee::Public)
+		.with_grant_option(true);
+	let public_default_grant_opt = Query::alter_default_privileges()
+		.for_role("app_owner")
+		.grant([Privilege::Select])
+		.on(DefaultPrivilegeObject::Tables)
+		.grantee(Grantee::Public)
+		.with_grant_option(true);
+	let blank_object = Query::grant()
+		.privilege(Privilege::Select)
+		.on_table(" ")
+		.to("app_server");
+	let blank_grantee = Query::revoke()
+		.privilege(Privilege::Select)
+		.from_table("agents")
+		.from(" ");
+	let granted_by_public = Query::grant()
+		.privilege(Privilege::Select)
+		.on_table("agents")
+		.to("app_server")
+		.granted_by(Grantee::Public);
+
+	// Act & Assert
+	let pg = PostgresQueryBuilder::new();
+	assert!(matches!(
+		pg.build_grant_checked(&public_grant_opt),
+		Err(QueryBuildError::InvalidPrivilegeStatement { .. })
+	));
+	assert!(matches!(
+		pg.build_alter_default_privileges_checked(&public_default_grant_opt),
+		Err(QueryBuildError::InvalidPrivilegeStatement { .. })
+	));
+	assert!(matches!(
+		pg.build_grant_checked(&blank_object),
+		Err(QueryBuildError::InvalidPrivilegeStatement { .. })
+	));
+	assert!(matches!(
+		pg.build_revoke_checked(&blank_grantee),
+		Err(QueryBuildError::InvalidPrivilegeStatement { .. })
+	));
+	assert!(matches!(
+		pg.build_grant_checked(&granted_by_public),
+		Err(QueryBuildError::InvalidPrivilegeStatement { .. })
+	));
+}
+
+#[rstest]
 fn mysql_rejects_public_grantee() {
 	// Arrange
 	let stmt = Query::grant()

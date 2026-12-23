@@ -380,7 +380,9 @@ impl RevokeStatement {
 			&self.privileges,
 			self.object_type,
 			self.objects.len(),
-		)
+		)?;
+
+		super::privilege_spec::validate_objects_and_grantees(&self.objects, &self.grantees, None)
 	}
 }
 

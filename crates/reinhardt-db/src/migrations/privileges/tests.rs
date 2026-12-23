@@ -68,8 +68,9 @@ BEGIN
 	reinhardt_grantee := (SELECT oid FROM pg_roles WHERE rolname = 'app_server');
 	IF reinhardt_grantee IS NULL THEN RAISE EXCEPTION USING MESSAGE = 'role "app_server" does not exist'; END IF;
 	IF EXISTS (SELECT 1 FROM aclexplode(reinhardt_acl) a WHERE a.grantor = reinhardt_owner AND a.grantee = reinhardt_grantee AND a.privilege_type = 'SELECT') THEN RAISE EXCEPTION USING MESSAGE = 'role "app_server" already holds SELECT on table "agents"'; END IF;
+	IF EXISTS (SELECT 1 FROM pg_attribute t, aclexplode(t.attacl) a WHERE t.attrelid = reinhardt_target AND t.attnum > 0 AND NOT t.attisdropped AND a.grantor = reinhardt_owner AND a.grantee = reinhardt_grantee AND a.privilege_type = 'SELECT') THEN RAISE EXCEPTION USING MESSAGE = 'role "app_server" holds column SELECT privileges on table "agents", which rolling back the table grant would also remove'; END IF;
 	IF EXISTS (SELECT 1 FROM aclexplode((SELECT t.attacl FROM pg_attribute t WHERE t.attrelid = reinhardt_target AND t.attname = 'label' AND t.attnum > 0 AND NOT t.attisdropped)) a WHERE a.grantor = reinhardt_owner AND a.grantee = reinhardt_grantee AND a.privilege_type = 'UPDATE') THEN RAISE EXCEPTION USING MESSAGE = 'role "app_server" already holds UPDATE on column "label" of table "agents"'; END IF;
-	GRANT SELECT, UPDATE ("label") ON TABLE "agents" TO "app_server";
+	EXECUTE 'GRANT SELECT, UPDATE ("label") ON TABLE "agents" TO "app_server"' || ' GRANTED BY ' || quote_ident((SELECT rolname FROM pg_roles WHERE oid = reinhardt_owner));
 END
 $reinhardt_privileges$;"#
 	);
@@ -102,7 +103,7 @@ fn table_revoke_also_rejects_column_privileges_it_would_remove() {
 			APP_SERVER_EXISTS,
 			"IF NOT EXISTS (SELECT 1 FROM aclexplode(reinhardt_acl) a WHERE a.grantor = reinhardt_owner AND a.grantee = reinhardt_grantee AND a.privilege_type = 'SELECT' AND a.is_grantable) THEN RAISE EXCEPTION USING MESSAGE = 'role \"app_server\" does not hold SELECT on table \"agents\" with grant option'; END IF;",
 			"IF EXISTS (SELECT 1 FROM pg_attribute t, aclexplode(t.attacl) a WHERE t.attrelid = reinhardt_target AND t.attnum > 0 AND NOT t.attisdropped AND a.grantor = reinhardt_owner AND a.grantee = reinhardt_grantee AND a.privilege_type = 'SELECT') THEN RAISE EXCEPTION USING MESSAGE = 'role \"app_server\" holds column SELECT privileges on table \"agents\", which revoking the table privilege would also remove'; END IF;",
-			"REVOKE SELECT ON TABLE \"agents\" FROM \"app_server\";",
+			"EXECUTE 'REVOKE SELECT ON TABLE \"agents\" FROM \"app_server\"' || ' GRANTED BY ' || quote_ident((SELECT rolname FROM pg_roles WHERE oid = reinhardt_owner));",
 		])
 	);
 }
@@ -133,7 +134,7 @@ fn option_only_grant_requires_the_privilege_without_its_option() {
 			APP_SERVER,
 			APP_SERVER_EXISTS,
 			"IF NOT EXISTS (SELECT 1 FROM aclexplode(reinhardt_acl) a WHERE a.grantor = reinhardt_owner AND a.grantee = reinhardt_grantee AND a.privilege_type = 'USAGE' AND NOT a.is_grantable) THEN RAISE EXCEPTION USING MESSAGE = 'role \"app_server\" does not hold USAGE on sequence \"agent_ids\" without grant option'; END IF;",
-			"GRANT USAGE ON SEQUENCE \"agent_ids\" TO \"app_server\" WITH GRANT OPTION;",
+			"EXECUTE 'GRANT USAGE ON SEQUENCE \"agent_ids\" TO \"app_server\" WITH GRANT OPTION' || ' GRANTED BY ' || quote_ident((SELECT rolname FROM pg_roles WHERE oid = reinhardt_owner));",
 		])
 	);
 }
@@ -165,7 +166,7 @@ fn option_only_revoke_renders_grant_option_for() {
 			APP_SERVER,
 			APP_SERVER_EXISTS,
 			"IF NOT EXISTS (SELECT 1 FROM aclexplode(reinhardt_acl) a WHERE a.grantor = reinhardt_owner AND a.grantee = reinhardt_grantee AND a.privilege_type = 'USAGE' AND a.is_grantable) THEN RAISE EXCEPTION USING MESSAGE = 'role \"app_server\" does not hold USAGE on schema \"reporting\" with grant option'; END IF;",
-			"REVOKE GRANT OPTION FOR USAGE ON SCHEMA \"reporting\" FROM \"app_server\";",
+			"EXECUTE 'REVOKE GRANT OPTION FOR USAGE ON SCHEMA \"reporting\" FROM \"app_server\"' || ' GRANTED BY ' || quote_ident((SELECT rolname FROM pg_roles WHERE oid = reinhardt_owner));",
 		])
 	);
 }
@@ -193,7 +194,8 @@ fn public_grantee_uses_role_oid_zero() {
 			AGENTS_OWNER,
 			"reinhardt_grantee := 0;",
 			"IF EXISTS (SELECT 1 FROM aclexplode(reinhardt_acl) a WHERE a.grantor = reinhardt_owner AND a.grantee = reinhardt_grantee AND a.privilege_type = 'SELECT') THEN RAISE EXCEPTION USING MESSAGE = 'PUBLIC already holds SELECT on table \"agents\"'; END IF;",
-			"GRANT SELECT ON TABLE \"agents\" TO PUBLIC;",
+			"IF EXISTS (SELECT 1 FROM pg_attribute t, aclexplode(t.attacl) a WHERE t.attrelid = reinhardt_target AND t.attnum > 0 AND NOT t.attisdropped AND a.grantor = reinhardt_owner AND a.grantee = reinhardt_grantee AND a.privilege_type = 'SELECT') THEN RAISE EXCEPTION USING MESSAGE = 'PUBLIC holds column SELECT privileges on table \"agents\", which rolling back the table grant would also remove'; END IF;",
+			"EXECUTE 'GRANT SELECT ON TABLE \"agents\" TO PUBLIC' || ' GRANTED BY ' || quote_ident((SELECT rolname FROM pg_roles WHERE oid = reinhardt_owner));",
 		])
 	);
 }

@@ -51,9 +51,10 @@
 //! | `true` | `false` | not held | held with grant option |
 //! | `true` | `true` | held without grant option | held with grant option |
 //!
-//! A table-level revoke also requires that the grantee holds no column
-//! privilege of the same kind from the owner, because PostgreSQL removes those
-//! with the table privilege and the reverse grant could not restore them.
+//! Both table-level grants and table-level revokes also require that the
+//! grantee holds no owner-granted column privilege of the same kind, because
+//! PostgreSQL removes column privileges together with the table privilege on
+//! revoke and rollback could not restore them.
 //!
 //! # Reverse
 //!
@@ -642,14 +643,24 @@ impl PrivilegeOperation {
 		match self {
 			Self::Grant { definition } => {
 				block.object_checks(definition, Change::Grant);
-				block.statement(grant_sql(definition));
+				// Explicitly bind GRANTED BY to the resolved object owner so a
+				// non-superuser member who also holds WITH GRANT OPTION directly
+				// still records the owner as grantor.
+				block.line(format!(
+					"EXECUTE {} || ' GRANTED BY ' || quote_ident((SELECT rolname FROM pg_roles WHERE oid = reinhardt_owner));",
+					quote_literal(&grant_sql(definition))
+				));
 			}
 			Self::Revoke {
 				definition,
 				cascade,
 			} => {
 				block.object_checks(definition, Change::Revoke);
-				block.statement(revoke_sql(definition, *cascade));
+				let suffix = if *cascade { " || ' CASCADE'" } else { "" };
+				block.line(format!(
+					"EXECUTE {} || ' GRANTED BY ' || quote_ident((SELECT rolname FROM pg_roles WHERE oid = reinhardt_owner)){suffix};",
+					quote_literal(&revoke_sql(definition, false))
+				));
 			}
 			Self::GrantDefault { definition } => {
 				block.default_checks(definition, Change::Grant);
@@ -961,16 +972,24 @@ impl CheckBlock {
 							&subject,
 							grantee,
 						);
-						if change == Change::Revoke
-							&& matches!(target, PrivilegeTarget::Table { .. })
+						if matches!(target, PrivilegeTarget::Table { .. })
+							&& entry.privilege.allows_columns()
 						{
+							let reason = match change {
+								Change::Grant => {
+									"which rolling back the table grant would also remove"
+								}
+								Change::Revoke => {
+									"which revoking the table privilege would also remove"
+								}
+							};
 							self.fail_if(
 								&format!(
 									"EXISTS (SELECT 1 FROM pg_attribute t, aclexplode(t.attacl) a WHERE t.attrelid = reinhardt_target AND t.attnum > 0 AND NOT t.attisdropped AND a.grantor = reinhardt_owner AND a.grantee = reinhardt_grantee AND a.privilege_type = {})",
 									quote_literal(entry.privilege.acl_name())
 								),
 								&format!(
-									"{} holds column {} privileges on {subject}, which revoking the table privilege would also remove",
+									"{} holds column {} privileges on {subject}, {reason}",
 									grantee.describe(),
 									entry.privilege.acl_name()
 								),

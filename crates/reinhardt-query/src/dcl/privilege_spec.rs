@@ -1,6 +1,6 @@
 //! A privilege as listed in a GRANT or REVOKE statement
 
-use super::{ObjectType, Privilege};
+use super::{Grantee, ObjectType, Privilege};
 use crate::types::{DynIden, IntoIden};
 
 /// A privilege in a GRANT or REVOKE list, optionally limited to columns
@@ -122,6 +122,44 @@ pub(crate) fn validate_privilege_list(
 	}
 	if object_count > 1 && privileges.iter().any(PrivilegeSpec::is_column_privilege) {
 		return Err("A statement with column privileges must target exactly one table".to_string());
+	}
+	Ok(())
+}
+
+/// Validate object names, grantees, and an optional `GRANTED BY` grantor.
+pub(crate) fn validate_objects_and_grantees(
+	objects: &[DynIden],
+	grantees: &[Grantee],
+	granted_by: Option<&Grantee>,
+) -> Result<(), String> {
+	for object in objects {
+		super::validate_name(&object.to_string(), "Object name")?;
+	}
+	for grantee in grantees {
+		match grantee {
+			Grantee::Role(name) => super::validate_name(name, "Grantee name")?,
+			Grantee::User(user, host) => {
+				super::validate_name(user, "Grantee username")?;
+				super::validate_name(host, "Grantee hostname")?;
+			}
+			Grantee::Public
+			| Grantee::CurrentRole
+			| Grantee::CurrentUser
+			| Grantee::SessionUser => {}
+		}
+	}
+	if let Some(grantor) = granted_by {
+		match grantor {
+			Grantee::Public => {
+				return Err("GRANTED BY cannot be PUBLIC".to_string());
+			}
+			Grantee::Role(name) => super::validate_name(name, "Grantor name")?,
+			Grantee::User(user, host) => {
+				super::validate_name(user, "Grantor username")?;
+				super::validate_name(host, "Grantor hostname")?;
+			}
+			Grantee::CurrentRole | Grantee::CurrentUser | Grantee::SessionUser => {}
+		}
 	}
 	Ok(())
 }

@@ -333,6 +333,15 @@ impl AlterDefaultPrivilegesStatement {
 				| Grantee::SessionUser => {}
 			}
 		}
+		if matches!(
+			self.action,
+			DefaultPrivilegeAction::Grant {
+				with_grant_option: true
+			}
+		) && self.grantees.contains(&Grantee::Public)
+		{
+			return Err("Grant options can only be granted to roles, not PUBLIC".to_string());
+		}
 		Ok(())
 	}
 }
