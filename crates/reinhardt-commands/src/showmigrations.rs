@@ -346,6 +346,13 @@ impl BaseCommand for ShowMigrationsCommand {
 			.await
 			.map_err(crate::squashmigrations::migration_error_to_command_error)
 			.map_err(|error| with_command_context(error, &command_context))?;
+		// Earlier releases recorded RunRust migrations as applied without running them.
+		for migration in &snapshot.ordered {
+			let key = MigrationKey::new(&migration.app_label, &migration.name);
+			if migration.contains_run_rust() && snapshot.applied.contains_key(&key) {
+				ctx.warning(&crate::builtin::unexecuted_run_rust_warning(migration));
+			}
+		}
 		let mode = if ctx.has_option("plan") {
 			ShowMigrationsMode::Plan
 		} else {

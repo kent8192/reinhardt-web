@@ -46,10 +46,10 @@ pub trait MigrationOperation {
 	/// # Django Compatibility
 	///
 	/// This follows Django's naming rules:
-	/// - `CreateModel { name: "User" }` → `Some("user")`
-	/// - `AddField { model: "User", field: "email" }` → `Some("user_email")`
-	/// - `RemoveField { model: "User", field: "age" }` → `Some("remove_user_age")`
-	/// - `RunSQL { ... }` → `None` (triggers auto-naming)
+	/// - `CreateTable { name: "User", .. }` → `Some("user")`
+	/// - `AddColumn { table: "User", column: email, .. }` → `Some("user_email")`
+	/// - `DropColumn { table: "User", column: "age", .. }` → `Some("remove_user_age")`
+	/// - `RunSQL { .. }` → `None` (triggers auto-naming)
 	///
 	/// # Naming Conventions
 	///

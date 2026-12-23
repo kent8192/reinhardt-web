@@ -93,7 +93,7 @@ This crate provides the following modules:
     Generated migration files preserve every historical field type, including
     nested arrays, enum/set values, and relationship metadata.
   - Schema versioning and dependency management
-  - Migration operations (CreateModel, AddField, AlterField, etc.)
+  - Migration operations (`Operation::CreateTable`, `AddColumn`, `AlterColumn`, etc.)
   - `Operation::CreateIndex` gives expression and partial indexes a deterministic
     hash suffix (the first 64 bits of SHA-256), derived from the table, ordered
     expressions (or columns), and exact `WHERE` predicate. These hashed names fit
@@ -1013,7 +1013,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut migration = generated.pop().ok_or("Document migration was not generated")?;
     migration.operations.insert(
         0,
-        CreateExtension::new("vector").into_operation()?,
+        CreateExtension::new("vector").into_operation(),
     );
     assert!(matches!(
         migration.operations.first(),
@@ -1789,27 +1789,36 @@ field type. The generic SQL spelling and the MySQL/SQLite rendering remain
 `BINARY`.
 
 ```rust
-use reinhardt_db::migrations::{Migration, CreateModel, AddField};
+use reinhardt_db::migrations::{
+    ColumnDefinition, DatabaseMigrationExecutor, FieldType, Migration, Operation,
+};
 
 // Create a new migration
-let migration = Migration::new("0001_initial")
-    .add_operation(CreateModel {
-        name: "User",
-        fields: vec![
-            ("id", "AutoField"),
-            ("username", "CharField(max_length=50)"),
-            ("email", "EmailField"),
+let migration = Migration::new("0001_initial", "accounts")
+    .add_operation(Operation::CreateTable {
+        name: "users".to_string(),
+        columns: vec![
+            ColumnDefinition::new("id", FieldType::BigInteger)
+                .with_primary_key(true)
+                .with_auto_increment(true),
+            ColumnDefinition::new("username", FieldType::VarChar(50)).with_not_null(true),
+            ColumnDefinition::new("email", FieldType::VarChar(254)).with_not_null(true),
         ],
+        constraints: vec![],
+        without_rowid: None,
+        interleave_in_parent: None,
+        partition: None,
     });
 
 // Apply migration
-migration.apply(db).await?;
+let mut executor = DatabaseMigrationExecutor::new(connection);
+executor.apply_migrations(&[migration]).await?;
 ```
 
 ### PostgreSQL Extension Reversal
 
 Use `Operation::CreateExtension { if_not_exists: false, .. }` or
-`CreateExtension::new("hstore").with_if_not_exists(false).into_operation()?` for
+`CreateExtension::new("hstore").with_if_not_exists(false).into_operation()` for
 an extension owned by a migration. Automatic reversal emits the typed
 `Operation::DropExtension` without `CASCADE`, after reversing later operations.
 Dependent objects therefore block removal rather than being deleted implicitly.
@@ -1819,8 +1828,7 @@ Both operations round-trip through generated Rust migration files and JSON.
 automatic reversal returns `MigrationError::IrreversibleError` before any
 rollback statements run; the extension and applied-migration record remain.
 For a shared extension, provision it separately from reversible application
-migrations. The low-level `CreateExtension::database_backwards` helper returns
-no statements for conditional creation.
+migrations.
 
 Explicit `DropExtension { name, if_exists, cascade }` is forward-only because it
 does not capture the original schema and version. The exported `DropExtension`
@@ -2356,11 +2364,19 @@ MySQL pools.
 
 #### Core Migration System
 
-- **Migration Operations**: Comprehensive set of operations for schema changes
-  - Model operations: `CreateModel`, `DeleteModel`, `RenameModel`
-  - Field operations: `AddField`, `RemoveField`, `AlterField`, `RenameField`
-  - Special operations: `RunSQL`, `RunCode` (Rust equivalent of Django's RunPython)
-  - PostgreSQL-specific: `CreateExtension`, `DropExtension`, `CreateCollation`
+- **Migration Operations**: `Operation` is the single executable representation
+  of a schema change: it updates project state, renders SQL, computes
+  reversals, and round-trips through migration sources
+  - Table and column operations: `CreateTable`, `DropTable`, `RenameTable`,
+    `AddColumn`, `DropColumn`, `AlterColumn`, `RenameColumn`, and more
+  - Special operations: `RunSQL`. There is no `RunPython` equivalent: migration
+    files are parsed, not compiled, so the deprecated `Operation::RunRust` and
+    `RunCode` never run and are removed in 0.4.0
+  - PostgreSQL extensions: `CreateExtension` and `DropExtension` convert into
+    `Operation::CreateExtension` and `Operation::DropExtension`
+  - `CreateModel`, `AddField`, and the other Django-vocabulary types under
+    `operations::models` and `operations::fields` carry data only; they do not
+    apply state changes or render SQL
 
 - **State Management**: Track schema state across migrations
   - `ProjectState`: Maintains complete database schema state
