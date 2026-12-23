@@ -4,7 +4,7 @@
 //! back from the document served by `OpenApiRouter`.
 
 use reinhardt::{OpenApiDocument, OpenApiRouter, SecurityScheme};
-use reinhardt_http::{Handler, Request, Response};
+use reinhardt_http::{Handler, Request};
 use reinhardt_rest::openapi::SchemaError;
 use reinhardt_urls::routers::ServerRouter;
 use rstest::rstest;
@@ -12,9 +12,10 @@ use serde_json::json;
 
 mod apps {
 	pub(super) mod notes {
+		use hyper::Method;
 		use reinhardt_http::{Request, Response, Result};
 		use reinhardt_views::viewsets::{
-			Action, AuthenticationMiddleware, ViewSet, ViewSetMiddleware,
+			Action, ActionMetadata, AuthenticationMiddleware, ViewSet, ViewSetMiddleware,
 		};
 		use std::sync::Arc;
 
@@ -31,6 +32,14 @@ mod apps {
 
 			async fn dispatch(&self, _request: Request, _action: Action) -> Result<Response> {
 				Ok(Response::ok())
+			}
+
+			fn get_extra_actions(&self) -> Vec<ActionMetadata> {
+				vec![
+					ActionMetadata::new("publish")
+						.with_detail(true)
+						.with_methods(vec![Method::POST]),
+				]
 			}
 
 			fn requires_login(&self) -> bool {
@@ -105,6 +114,20 @@ async fn mounted_viewset_actions_are_documented_at_their_mounted_paths() {
 			"api:notes-destroy",
 			"Notes Destroy",
 			"204",
+		),
+		(
+			"/api/notes/{id}/",
+			"patch",
+			"api:notes-partial_update",
+			"Notes Partial Update",
+			"200",
+		),
+		(
+			"/api/notes/{id}/publish/",
+			"post",
+			"api:notes-publish",
+			"Notes Publish",
+			"200",
 		),
 	];
 	for (path, method, operation_id, summary, success) in operations {

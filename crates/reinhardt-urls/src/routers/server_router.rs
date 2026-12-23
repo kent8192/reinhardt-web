@@ -66,6 +66,8 @@ mod introspection;
 mod registration;
 mod router_impls;
 mod types;
+#[cfg(feature = "viewsets")]
+mod viewset_routes;
 
 #[cfg(test)]
 mod tests;

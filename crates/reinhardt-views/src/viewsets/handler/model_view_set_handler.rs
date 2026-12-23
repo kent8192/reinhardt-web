@@ -1323,7 +1323,10 @@ where
 	}
 
 	/// Check permissions for the request
-	async fn check_permissions(&self, request: &Request) -> std::result::Result<(), ViewError> {
+	pub(crate) async fn check_permissions(
+		&self,
+		request: &Request,
+	) -> std::result::Result<(), ViewError> {
 		// Extract authentication information from request extensions
 		// The session middleware stores authenticated user_id in extensions
 		//

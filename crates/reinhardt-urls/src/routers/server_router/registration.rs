@@ -106,6 +106,9 @@ impl ServerRouter {
 	/// marker that the route resolver machinery recovers at expansion time
 	/// to discover `#[action]`-decorated methods on the impl block `M`.
 	///
+	/// The router serves these actions through the ViewSet's middleware and
+	/// permissions, next to the built-in ones.
+	///
 	/// `M` is purely a name-bearing token. Users write
 	/// `PhantomData::<MyViewSetImpl>` as the third argument. The bound is
 	/// `M: 'static` so the marker's `std::any::type_name` is reachable for

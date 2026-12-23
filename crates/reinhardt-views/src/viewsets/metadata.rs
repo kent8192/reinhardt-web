@@ -1,9 +1,12 @@
+use super::middleware::ActionLookupField;
 use async_trait::async_trait;
 use hyper::Method;
+use reinhardt_core::exception::Error;
 use reinhardt_http::{Request, Response, Result};
 use std::fmt;
 use std::future::Future;
 use std::pin::Pin;
+use std::str::FromStr;
 use std::sync::Arc;
 
 /// Type alias for async handler function
@@ -42,6 +45,41 @@ impl ActionHandler for FunctionActionHandler {
 	async fn handle(&self, request: Request) -> Result<Response> {
 		(self.handler)(request).await
 	}
+}
+
+/// Parse a path parameter for a `#[viewset]`-generated action handler.
+#[doc(hidden)]
+pub fn __action_path_param<T: FromStr>(request: &Request, name: &str) -> Result<T> {
+	let value = request
+		.path_params
+		.get(name)
+		.ok_or_else(|| Error::Http(format!("Missing path parameter: {name}")))?;
+	value
+		.parse()
+		.map_err(|_| Error::Http(format!("Invalid path parameter: {name}")))
+}
+
+/// Parse the ViewSet lookup value for a `#[viewset]`-generated action handler.
+///
+/// The lookup field is only known at runtime, so the router passes it along
+/// with the request.
+#[doc(hidden)]
+pub fn __action_lookup_param<T: FromStr>(request: &Request) -> Result<T> {
+	let field = request
+		.extensions
+		.get::<ActionLookupField>()
+		.ok_or_else(|| {
+			Error::Internal("detail action was not dispatched by a ViewSet router".to_string())
+		})?;
+	__action_path_param(request, &field.0)
+}
+
+/// Convert the error of an action method for a `#[viewset]`-generated handler.
+#[doc(hidden)]
+pub fn __action_result<E: Into<Error>>(
+	result: std::result::Result<Response, E>,
+) -> Result<Response> {
+	result.map_err(Into::into)
 }
 
 /// Action metadata
