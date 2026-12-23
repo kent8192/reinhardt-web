@@ -266,6 +266,10 @@ impl ServerRouter {
 			if let Some(requestless_handler) = route_handler.requestless_sync_handler.as_ref()
 				&& self.di_context.is_none()
 			{
+				req.record_route(&prefixed_route_template(
+					&self.prefix,
+					Cow::Borrowed(&route_handler.template),
+				));
 				return Some(requestless_handler.handle_requestless_sync());
 			}
 
@@ -308,6 +312,7 @@ impl ServerRouter {
 		}
 
 		if let Some(requestless_handler) = route_match.requestless_sync_handler {
+			req.record_route(&route_match.route_template);
 			return Some(requestless_handler.handle_requestless_sync());
 		}
 

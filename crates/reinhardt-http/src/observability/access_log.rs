@@ -24,7 +24,8 @@ const GRPC_SERVER_ERROR_CODES: [i32; 6] = [2, 4, 12, 13, 14, 15];
 /// [`ACCESS_LOG_TARGET`] inside the request span.
 ///
 /// An HTTP request's event carries `http.request.method`, `url.path`,
-/// `network.protocol.version` and `http.response.status_code`, and is
+/// `http.route` (when a router matched a route), `network.protocol.version`
+/// and `http.response.status_code`, and is
 /// logged at `error` for a 5xx response and at `info` otherwise. A gRPC
 /// call's event carries `rpc.system`, `rpc.service`, `rpc.method` and
 /// `rpc.grpc.status_code`, and is logged at `error` for the codes that
@@ -45,6 +46,7 @@ pub struct AccessLog {
 	protocol: Protocol,
 	method: Method,
 	path: Arc<str>,
+	route: Option<Arc<std::sync::Mutex<Option<Arc<str>>>>>,
 	request_id: RequestId,
 	trace_id: Option<Arc<str>>,
 	started: Instant,
@@ -62,10 +64,15 @@ enum Protocol {
 }
 
 impl AccessLog {
+	#[allow(
+		clippy::too_many_arguments,
+		reason = "Internal constructor called only from EnteredRequest::access_log with distinct entry fields."
+	)]
 	pub(super) fn new(
 		span: Span,
 		method: Method,
 		path: Arc<str>,
+		route: Arc<std::sync::Mutex<Option<Arc<str>>>>,
 		version: Version,
 		request_id: RequestId,
 		trace_id: Option<Arc<str>>,
@@ -76,6 +83,7 @@ impl AccessLog {
 			span,
 			method,
 			path,
+			Some(route),
 			request_id,
 			trace_id,
 			started,
@@ -94,17 +102,23 @@ impl AccessLog {
 			span,
 			Method::POST,
 			path,
+			None,
 			request_id,
 			trace_id,
 			started,
 		)
 	}
 
+	#[allow(
+		clippy::too_many_arguments,
+		reason = "Internal constructor shared by new and new_grpc with distinct protocol fields."
+	)]
 	fn with_protocol(
 		protocol: Protocol,
 		span: Span,
 		method: Method,
 		path: Arc<str>,
+		route: Option<Arc<std::sync::Mutex<Option<Arc<str>>>>>,
 		request_id: RequestId,
 		trace_id: Option<Arc<str>>,
 		started: Instant,
@@ -114,6 +128,7 @@ impl AccessLog {
 			protocol,
 			method,
 			path,
+			route,
 			request_id,
 			trace_id,
 			started,
@@ -190,6 +205,10 @@ impl AccessLog {
 
 	fn emit_http(&self, version: Version, duration_ms: f64, aborted: bool) {
 		let status = self.status.map(|status| status.as_u16());
+		let route = self
+			.route
+			.as_ref()
+			.and_then(|slot| slot.lock().unwrap_or_else(|e| e.into_inner()).clone());
 		macro_rules! access_event {
 			($level:expr) => {
 				tracing::event!(
@@ -197,6 +216,7 @@ impl AccessLog {
 					$level,
 					http.request.method = %self.method,
 					url.path = &*self.path,
+					http.route = route.as_deref(),
 					network.protocol.version = protocol_version(version),
 					http.response.status_code = status,
 					request_id = %self.request_id,

@@ -868,14 +868,19 @@ impl Request {
 			.map(|request_span| request_span.0)
 	}
 
-	/// Record the route template the request matched on the request span.
+	/// Record the route template the request matched for the request span and
+	/// access log event.
 	///
 	/// Sets `http.route` to `template` and `otel.name` to
 	/// `"{method} {template}"`, for example `GET /users/{id}`. Routers call
-	/// this on a match; the template keeps span names and metrics
-	/// low-cardinality where the concrete path would not. Does nothing
-	/// without a [request span](Self::request_span).
+	/// this on a match; the template keeps span names, access logs, and metrics
+	/// low-cardinality where the concrete path would not. Preserves `http.route`
+	/// for the access log event even when the [request span](Self::request_span)
+	/// is filtered out.
 	pub fn record_route(&self, template: &str) {
+		if let Some(matched) = self.extensions.get::<crate::observability::MatchedRoute>() {
+			*matched.0.lock().unwrap_or_else(|e| e.into_inner()) = Some(Arc::from(template));
+		}
 		let Some(span) = self.request_span() else {
 			return;
 		};

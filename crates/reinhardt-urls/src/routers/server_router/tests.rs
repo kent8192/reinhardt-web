@@ -3372,3 +3372,65 @@ async fn unmatched_request_leaves_route_unrecorded() {
 	assert_eq!(fields.get("http.route"), None);
 	assert_eq!(fields.get("otel.name").map(String::as_str), Some("GET"));
 }
+
+struct RequestlessOkHandler;
+
+impl reinhardt_http::RequestlessSyncHandler for RequestlessOkHandler {
+	fn handle_requestless_sync(&self) -> Result<Response> {
+		Ok(Response::ok().with_static_body(b"ok"))
+	}
+}
+
+#[rstest]
+#[case::exact_fast_path(
+	ServerRouter::new().handler_requestless_sync("/health", RequestlessOkHandler),
+	"/health",
+	"/health"
+)]
+#[case::mounted_resolved_path(
+	ServerRouter::new().mount(
+		"/api/",
+		ServerRouter::new().handler_requestless_sync("/health", RequestlessOkHandler),
+	),
+	"/api/health",
+	"/api/health"
+)]
+fn try_dispatch_sync_records_route_for_requestless_sync_handlers(
+	#[case] router: ServerRouter,
+	#[case] path: &str,
+	#[case] expected: &str,
+) {
+	use tracing_subscriber::layer::SubscriberExt;
+
+	// Arrange
+	let fields = RequestSpanFields::default();
+	let subscriber = tracing_subscriber::registry().with(fields.clone());
+	let _guard = tracing::subscriber::set_default(subscriber);
+	let entered = reinhardt_http::RequestEntry::default().enter_http(
+		&Method::GET,
+		path,
+		&mut hyper::HeaderMap::new(),
+		None,
+	);
+	let request = Request::builder()
+		.method(Method::GET)
+		.uri(path)
+		.build()
+		.unwrap();
+	entered.attach(&request);
+
+	// Act
+	let response = {
+		let _entered = entered.span().enter();
+		router.try_dispatch_sync(request)
+	};
+
+	// Assert
+	assert!(response.is_some_and(|result| result.is_ok()));
+	let recorded = fields.0.lock().unwrap().clone();
+	assert_eq!(recorded.get("http.route").map(String::as_str), Some(expected));
+	assert_eq!(
+		recorded.get("otel.name").map(String::as_str),
+		Some(format!("GET {expected}").as_str())
+	);
+}

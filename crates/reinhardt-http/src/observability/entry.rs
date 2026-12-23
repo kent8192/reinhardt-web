@@ -263,6 +263,7 @@ impl RequestEntry {
 			request_id,
 			trace_context,
 			span,
+			route: Arc::new(std::sync::Mutex::new(None)),
 			header: self.request_id_policy.header().clone(),
 			trusted_upstreams: self.trusted_upstreams.clone(),
 			method: method.clone(),
@@ -320,6 +321,11 @@ fn http_request_span(method: &Method, path: &str, request_id: &RequestId) -> Spa
 #[derive(Debug, Clone)]
 pub(crate) struct RequestSpan(pub(crate) Span);
 
+/// Shared slot holding the matched route template so `AccessLog::emit` carries
+/// `http.route` even when the request span is disabled.
+#[derive(Debug, Clone)]
+pub(crate) struct MatchedRoute(pub(crate) Arc<std::sync::Mutex<Option<Arc<str>>>>);
+
 /// Create the request span for a gRPC call.
 fn grpc_request_span(path: &str, request_id: &RequestId) -> Span {
 	let (service, method) = grpc_service_method(path);
@@ -353,6 +359,7 @@ pub struct EnteredRequest {
 	request_id: RequestId,
 	trace_context: Option<TraceContext>,
 	span: Span,
+	route: Arc<std::sync::Mutex<Option<Arc<str>>>>,
 	header: hyper::header::HeaderName,
 	trusted_upstreams: TrustedUpstreams,
 	method: Method,
@@ -385,6 +392,9 @@ impl EnteredRequest {
 	pub fn attach(&self, request: &crate::Request) {
 		request.extensions.insert(self.request_id.clone());
 		request.extensions.insert(RequestSpan(self.span.clone()));
+		request
+			.extensions
+			.insert(MatchedRoute(Arc::clone(&self.route)));
 		if let Some(context) = &self.trace_context {
 			request.extensions.insert(context.clone());
 		}
@@ -427,6 +437,7 @@ impl EnteredRequest {
 			self.span.clone(),
 			self.method.clone(),
 			Arc::clone(&self.path),
+			Arc::clone(&self.route),
 			version,
 			self.request_id.clone(),
 			self.trace_context
