@@ -30,6 +30,39 @@ pub(crate) fn join_prefix_path(prefix: &str, path: &str) -> String {
 	}
 }
 
+/// Path of a ViewSet's custom action below the ViewSet's `base_path`.
+///
+/// `#[action]` requires `url_path` to start with `/`, while the `name`
+/// fallback has no slashes, so the segment is trimmed before it is joined.
+#[cfg(feature = "viewsets")]
+pub(crate) fn viewset_action_path(
+	base_path: &str,
+	lookup_field: &str,
+	action: &reinhardt_views::viewsets::ActionMetadata,
+) -> String {
+	let base_path = base_path.trim_end_matches('/');
+	let segment = action
+		.url_path
+		.as_deref()
+		.unwrap_or(&action.name)
+		.trim_matches('/');
+	if action.detail {
+		format!("{base_path}/{{{lookup_field}}}/{segment}/")
+	} else {
+		format!("{base_path}/{segment}/")
+	}
+}
+
+/// Route name of a ViewSet's custom action, without namespaces.
+#[cfg(feature = "viewsets")]
+pub(crate) fn viewset_action_name(
+	basename: &str,
+	action: &reinhardt_views::viewsets::ActionMetadata,
+) -> String {
+	let name = action.url_name.as_deref().unwrap_or(&action.name);
+	format!("{basename}-{name}")
+}
+
 #[cfg(test)]
 mod tests {
 	use super::*;

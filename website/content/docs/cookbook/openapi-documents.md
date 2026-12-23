@@ -296,8 +296,8 @@ narrows the applicable schemes:
 
 ## ViewSet Operations
 
-A ViewSet mounted with `viewset(prefix, viewset)` documents the built-in
-actions it routes, at their mounted paths:
+A ViewSet mounted with `viewset(prefix, viewset)` documents the actions it
+routes, at their mounted paths:
 
 | Action | Operation | Success | Other responses |
 |---|---|---|---|
@@ -305,13 +305,45 @@ actions it routes, at their mounted paths:
 | `create` | `POST {prefix}/` with a JSON body | `201` | `400` |
 | `retrieve` | `GET {prefix}/{lookup}/` | `200` | `404` |
 | `update` | `PUT {prefix}/{lookup}/` with a JSON body | `200` | `400`, `404` |
+| `partial_update` | `PATCH {prefix}/{lookup}/` with a JSON body | `200` | `400`, `404` |
 | `destroy` | `DELETE {prefix}/{lookup}/` | `204` | `404` |
+| custom, `detail = false` | `{prefix}/{url_path}/`, for each declared method | `200` | none |
+| custom, `detail = true` | `{prefix}/{lookup}/{url_path}/`, for each declared method | `200` | none |
 
 Each operation is named `<basename>-<action>`, such as `users-create`, with the
-mounted namespaces in front. The summary and `operationId` are inferred from
+mounted namespaces in front. A custom action uses its `url_name`, and adds the
+HTTP method when it accepts several, as in `users-publish-post`. The summary and `operationId` are inferred from
 that name, and the tag from the app module of the ViewSet or its model. The
 operations follow the ViewSet's authentication in their `security`. Request
 and response bodies have no schema.
+
+Custom actions are `#[action]` functions in a `#[viewset]` impl block, mounted
+with `viewset_with_actions`:
+
+```rust
+pub struct UserActions;
+
+#[viewset(basename = "users")]
+impl UserActions {
+    #[action(methods = "POST", detail = true, url_path = "/badges/{badge}")]
+    pub async fn award(id: i64, badge: String, request: Request) -> ViewResult<Response> {
+        Ok(Response::ok())
+    }
+}
+
+let router = ServerRouter::new().viewset_with_actions(
+    "/users",
+    ModelViewSet::<User, JsonSerializer<User>>::new("users"),
+    PhantomData::<UserActions>,
+);
+```
+
+The block type only names the actions, so the functions take no `self`. A
+`Request` or `&Request` parameter receives the request, a parameter named like
+a `url_path` placeholder receives that value, and with `detail = true` the one
+other parameter receives the lookup value. A value that does not parse is
+answered with `400`. With `use_inject = true`, `#[inject]` parameters are
+resolved too. The ViewSet's middleware and permissions run before the function.
 
 ## Router Defaults
 

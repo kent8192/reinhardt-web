@@ -1,10 +1,12 @@
+#[cfg(feature = "viewsets")]
+use super::path_utils::{viewset_action_name, viewset_action_path};
 use super::{PathMatcher, PathPattern, Route};
 use async_trait::async_trait;
 use reinhardt_http::{Handler, Request, Response, Result};
 #[cfg(feature = "viewsets")]
 use reinhardt_views::viewsets::ViewSet;
 #[cfg(feature = "viewsets")]
-use reinhardt_views::viewsets::middleware::process_viewset_request;
+use reinhardt_views::viewsets::middleware::{dispatch_custom_action, process_viewset_request};
 #[cfg(feature = "viewsets")]
 use std::collections::HashMap;
 #[cfg(feature = "viewsets")]
@@ -193,39 +195,12 @@ impl DefaultRouter {
 		// Register custom actions from ViewSet
 		let extra_actions = viewset.get_extra_actions();
 		for action in extra_actions {
-			// `#[action]` enforces that `url_path` starts with `/`
-			// (see `crates/reinhardt-core/macros/src/action.rs`). When this
-			// value flows into the `format!("/{}/.../{}/")` template below,
-			// a stored `/children` would yield `.../{id}//children/` (double
-			// slash). Strip the leading `/` so the segment join is uniform
-			// regardless of whether the value came from
-			// `#[action(url_path = "/...")]` or the `action.name` fallback
-			// (which has no slash).
-			let action_url_path = action
-				.url_path
-				.as_deref()
-				.unwrap_or(action.name.as_str())
-				.trim_start_matches('/')
-				.to_string();
-
-			let action_path = if action.detail {
-				// Detail action: /prefix/{lookup_field}/action_name/
-				format!(
-					"/{}/{{{}}}/{}/",
-					prefix.trim_matches('/'),
-					lookup_field,
-					action_url_path
-				)
-			} else {
-				// List action: /prefix/action_name/
-				format!("/{}/{}/", prefix.trim_matches('/'), action_url_path)
-			};
-
-			let action_url_name = if let Some(ref url_name) = action.url_name {
-				format!("{}-{}", basename, url_name)
-			} else {
-				format!("{}-{}", basename, action.name)
-			};
+			let action_path = viewset_action_path(
+				&format!("/{}", prefix.trim_matches('/')),
+				lookup_field,
+				&action,
+			);
+			let action_url_name = viewset_action_name(basename, &action);
 
 			let action_handler =
 				ActionHandlerWrapper::new(viewset.clone(), action.handler.clone(), action.methods);
@@ -278,11 +253,7 @@ impl DefaultRouter {
 		let extra_actions = viewset.get_extra_actions();
 
 		for action in extra_actions {
-			let action_url_name = if let Some(ref url_name) = action.url_name {
-				format!("{}-{}", basename, url_name)
-			} else {
-				format!("{}-{}", basename, action.name)
-			};
+			let action_url_name = viewset_action_name(basename, &action);
 
 			// For detail actions, we need to provide a lookup_field parameter
 			let mut params = HashMap::new();
@@ -669,8 +640,8 @@ impl<V> ActionHandlerWrapper<V> {
 #[cfg(feature = "viewsets")]
 impl<V: ViewSet + 'static> Handler for ActionHandlerWrapper<V> {
 	async fn handle(&self, request: Request) -> Result<Response> {
-		process_viewset_request(self.viewset.as_ref(), request, |request| async {
-			if !self.methods.contains(&request.method) {
+		if !self.methods.contains(&request.method) {
+			return process_viewset_request(self.viewset.as_ref(), request, |_| async {
 				let mut response = Response::new(hyper::StatusCode::METHOD_NOT_ALLOWED);
 				let allow = self
 					.methods
@@ -684,11 +655,11 @@ impl<V: ViewSet + 'static> Handler for ActionHandlerWrapper<V> {
 						.parse()
 						.expect("HTTP methods form a valid Allow header"),
 				);
-				return Ok(response);
-			}
-			self.handler.handle(request).await
-		})
-		.await
+				Ok(response)
+			})
+			.await;
+		}
+		dispatch_custom_action(self.viewset.as_ref(), self.handler.as_ref(), request).await
 	}
 }
 

@@ -5,13 +5,15 @@
 
 use super::ServerRouter;
 #[cfg(feature = "viewsets")]
-use super::handlers::ViewSetHandler;
+use super::handlers::{ViewSetActionHandler, ViewSetHandler};
 use super::types::{CompiledRoutes, RouteHandler};
+#[cfg(feature = "viewsets")]
+use super::viewset_routes::{ViewSetRouteTarget, viewset_routes};
 use crate::routers::pattern::PathPattern;
 use hyper::Method;
 use matchit::Router as MatchitRouter;
 #[cfg(feature = "viewsets")]
-use reinhardt_views::viewsets::Action;
+use reinhardt_http::Handler;
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -243,114 +245,37 @@ impl ServerRouter {
 
 	#[cfg(feature = "viewsets")]
 	fn compile_viewset_routes(&self, compiled: &mut CompiledRoutes) {
-		// ViewSet base_path must NOT include self.prefix because resolve() strips
+		// ViewSet paths must NOT include self.prefix because resolve() strips
 		// the prefix from incoming request paths before matching against matchit.
-		for (prefix, viewset) in &self.viewsets {
-			let base_path = format!("/{}", prefix.trim_start_matches('/'));
-
-			let collection_path = format!("{}/", base_path.trim_end_matches('/'));
-
-			let list_handler = RouteHandler {
-				path_type_params: Vec::new(),
-				handler: Arc::new(ViewSetHandler {
-					viewset: viewset.clone(),
-					action: Action::list(),
-				}),
-				sync_handler: None,
-				requestless_sync_handler: None,
-				middleware: Vec::new(),
-				param_names: extract_path_param_names(&collection_path),
-			};
-			if let Err(e) =
-				insert_compiled_route(compiled, &Method::GET, &collection_path, list_handler)
-			{
-				compiled.errors.push(format!(
-					"Failed to compile ViewSet list route '{}': {}",
-					collection_path, e
-				));
-			}
-
-			let create_handler = RouteHandler {
-				path_type_params: Vec::new(),
-				handler: Arc::new(ViewSetHandler {
-					viewset: viewset.clone(),
-					action: Action::create(),
-				}),
-				sync_handler: None,
-				requestless_sync_handler: None,
-				middleware: Vec::new(),
-				param_names: extract_path_param_names(&collection_path),
-			};
-			if let Err(e) =
-				insert_compiled_route(compiled, &Method::POST, &collection_path, create_handler)
-			{
-				compiled.errors.push(format!(
-					"Failed to compile ViewSet create route '{}': {}",
-					collection_path, e
-				));
-			}
-
-			let lookup_field = viewset.get_lookup_field();
-			let detail_path = format!("{}/{{{}}}/", base_path.trim_end_matches('/'), lookup_field);
-
-			let retrieve_handler = RouteHandler {
-				path_type_params: Vec::new(),
-				handler: Arc::new(ViewSetHandler {
-					viewset: viewset.clone(),
-					action: Action::retrieve(),
-				}),
-				sync_handler: None,
-				requestless_sync_handler: None,
-				middleware: Vec::new(),
-				param_names: extract_path_param_names(&detail_path),
-			};
-			if let Err(e) =
-				insert_compiled_route(compiled, &Method::GET, &detail_path, retrieve_handler)
-			{
-				compiled.errors.push(format!(
-					"Failed to compile ViewSet retrieve route '{}': {}",
-					detail_path, e
-				));
-			}
-
-			let update_handler = RouteHandler {
-				path_type_params: Vec::new(),
-				handler: Arc::new(ViewSetHandler {
-					viewset: viewset.clone(),
-					action: Action::update(),
-				}),
-				sync_handler: None,
-				requestless_sync_handler: None,
-				middleware: Vec::new(),
-				param_names: extract_path_param_names(&detail_path),
-			};
-			if let Err(e) =
-				insert_compiled_route(compiled, &Method::PUT, &detail_path, update_handler)
-			{
-				compiled.errors.push(format!(
-					"Failed to compile ViewSet update route '{}': {}",
-					detail_path, e
-				));
-			}
-
-			let destroy_handler = RouteHandler {
-				path_type_params: Vec::new(),
-				handler: Arc::new(ViewSetHandler {
-					viewset: viewset.clone(),
-					action: Action::destroy(),
-				}),
-				sync_handler: None,
-				requestless_sync_handler: None,
-				middleware: Vec::new(),
-				param_names: extract_path_param_names(&detail_path),
-			};
-			if let Err(e) =
-				insert_compiled_route(compiled, &Method::DELETE, &detail_path, destroy_handler)
-			{
-				compiled.errors.push(format!(
-					"Failed to compile ViewSet destroy route '{}': {}",
-					detail_path, e
-				));
+		for (prefix, mounted) in &self.viewsets {
+			for route in viewset_routes("", prefix, mounted) {
+				let (path, path_type_params) =
+					PathPattern::normalize_matchit_pattern_with_path_params(&route.path);
+				let handler: Arc<dyn Handler> = match route.target {
+					ViewSetRouteTarget::Builtin(action) => Arc::new(ViewSetHandler {
+						viewset: mounted.viewset.clone(),
+						action,
+					}),
+					ViewSetRouteTarget::Custom(handler) => Arc::new(ViewSetActionHandler {
+						viewset: mounted.viewset.clone(),
+						handler,
+					}),
+				};
+				let route_handler = RouteHandler {
+					path_type_params,
+					handler,
+					sync_handler: None,
+					requestless_sync_handler: None,
+					middleware: Vec::new(),
+					param_names: extract_path_param_names(&path),
+				};
+				if let Err(e) = insert_compiled_route(compiled, &route.method, &path, route_handler)
+				{
+					compiled.errors.push(format!(
+						"Failed to compile ViewSet {} route '{}' ({}): {}",
+						route.action, route.path, route.method, e
+					));
+				}
 			}
 		}
 	}

@@ -183,6 +183,10 @@ pub fn api_view(args: TokenStream, input: TokenStream) -> TokenStream {
 }
 
 /// Decorator for ViewSet custom actions
+///
+/// `methods` and `detail` are required; `url_path` and `url_name` default to
+/// the function's name. Inside a `#[viewset(basename = "...")]` impl block, the
+/// action is also registered and served; see [`macro@viewset`].
 #[proc_macro_attribute]
 pub fn action(args: TokenStream, input: TokenStream) -> TokenStream {
 	let input = parse_macro_input!(input as ItemFn);
@@ -724,6 +728,30 @@ pub fn routes(args: TokenStream, input: TokenStream) -> TokenStream {
 ///     ModelViewSet::new("snippet")
 /// }
 /// // Generates: __url_resolver_snippet_list, __url_resolver_snippet_detail
+/// ```
+///
+/// # Custom actions
+///
+/// On an impl block, `basename` is required and each `#[action]` function is
+/// registered for `ServerRouter::viewset_with_actions`. The block's type only
+/// names the actions and is never instantiated, so the functions cannot take
+/// `self`. Their parameters are filled from the request:
+///
+/// - `Request` or `&Request` receives the request.
+/// - A parameter named like a `url_path` placeholder receives that value.
+/// - With `detail = true`, the one other parameter receives the lookup value.
+/// - `#[inject]` parameters are resolved when `use_inject = true`.
+///
+/// A path value that does not parse is answered with `400`.
+///
+/// ```rust,ignore
+/// #[viewset(basename = "snippet")]
+/// impl SnippetActions {
+///     #[action(methods = "POST", detail = true)]
+///     async fn highlight(id: i64, request: Request) -> ViewResult<Response> {
+///         Ok(Response::ok())
+///     }
+/// }
 /// ```
 ///
 #[doc = include_str!("upstream_workaround_note.md")]

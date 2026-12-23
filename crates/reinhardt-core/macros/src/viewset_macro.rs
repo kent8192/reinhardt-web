@@ -1,6 +1,11 @@
+use crate::injectable_common::{
+	detect_inject_params, generate_di_context_extraction, generate_injection_calls, is_inject_attr,
+	strip_inject_attrs,
+};
 use proc_macro2::{Span, TokenStream};
 use quote::quote;
 use syn::ItemFn;
+use syn::ext::IdentExt;
 #[cfg(test)]
 use syn::parse2;
 
@@ -422,20 +427,22 @@ fn parse_impl_basename_arg(args: TokenStream) -> syn::Result<String> {
 ///
 /// Phase 5.1 (Issue #4507): also emits `inventory::submit!` blocks that
 /// register each action's runtime metadata under the marker type's
-/// `std::any::type_name`. `viewset_with_actions::<V, M>(...)` then bridges
-/// these marker-keyed entries into the concrete `type_name::<V>()` slot so
-/// `ViewSet::get_extra_actions` (and the dispatcher's route registration
-/// in `DefaultRouter::register_viewset`) finds them. This eliminates the
+/// `std::any::type_name`. `viewset_with_actions::<V, M>(...)` then attaches
+/// these marker-keyed entries to the ViewSet it mounts. This eliminates the
 /// previous requirement for users to manually call `register_action(...)`
 /// at startup to make `#[action]`-decorated methods discoverable.
 ///
+/// Each registration carries a handler that calls the method, so routers serve
+/// the actions; see [`emit_action_handler`] for the supported parameters.
+///
 /// Refs Issue #4507.
-fn viewset_impl_impl(args: TokenStream, item_impl: syn::ItemImpl) -> syn::Result<TokenStream> {
+fn viewset_impl_impl(args: TokenStream, mut item_impl: syn::ItemImpl) -> syn::Result<TokenStream> {
 	let basename = parse_impl_basename_arg(args)?;
 	let (action_metas, url_names) = collect_actions(&item_impl, &basename)?;
 	let type_snake = type_name_to_snake(&item_impl.self_ty)?;
 	let manifest = emit_impl_action_manifest(&type_snake, &basename, &url_names);
 	let runtime_registrations = emit_runtime_action_registrations(&item_impl)?;
+	strip_action_inject_attrs(&mut item_impl);
 
 	Ok(quote! {
 		#item_impl
@@ -456,20 +463,11 @@ fn viewset_impl_impl(args: TokenStream, item_impl: syn::ItemImpl) -> syn::Result
 /// initializer cannot use it yet (rust-lang/rust#63084 — `const_type_name`
 /// is still unstable as of Rust 1.96).
 ///
-/// The handler is intentionally left as the `ActionMetadata::new`-default
-/// no-op: the user's method has a free-form signature (e.g.
-/// `async fn highlight(_id: String) -> ViewResult<Response>`) that does not
-/// match `FunctionActionHandler`'s required
-/// `fn(Request) -> Pin<Box<dyn Future<Output = Result<Response>>>>` shape,
-/// so we can't automatically wire it. URL reversal — the primary consumer
-/// of these entries via `urls.server().<app>().<action>(...)` — only needs
-/// the route name and path metadata, which `ActionMetadata::new` carries
-/// faithfully. Future work on Issue #4507 may extend `#[action]` to emit a
-/// signature-adapted wrapper that the macro can plug in here.
+/// The handler adapts the method's signature; see [`emit_action_handler`].
 ///
 /// Registration is keyed on the marker type (e.g. `SnippetViewSet`). The
-/// `viewset_with_actions::<V, M>` runtime helper bridges these
-/// marker-keyed entries into the concrete `type_name::<V>()` slot.
+/// `viewset_with_actions::<V, M>` runtime helper attaches these marker-keyed
+/// entries to the ViewSet it mounts.
 ///
 /// Refs Issue #4507.
 fn emit_runtime_action_registrations(
@@ -508,8 +506,7 @@ fn emit_runtime_action_registrations(
 		// Build the `ActionMetadata::new(...).with_...` chain as runtime tokens.
 		// `with_url_path` is only emitted when the attribute supplied a non-empty
 		// `url_path`; `ActionMetadata::get_url_path` already defaults to
-		// `name.replace('_', "-")` when absent. The handler is left as the
-		// constructor default (see fn-doc above).
+		// `name.replace('_', "-")` when absent.
 		let url_name_lit = syn::LitStr::new(&parsed.url_name, Span::call_site());
 		let detail = parsed.detail;
 		let with_url_path = if parsed.url_path.is_empty() {
@@ -541,14 +538,19 @@ fn emit_runtime_action_registrations(
 			})
 			.collect();
 
+		let handler = emit_action_handler(marker_ty, method, &parsed)?;
+		let cfg_attrs = method.attrs.iter().filter(|a| a.path().is_ident("cfg"));
+
 		registrations.push(quote! {
+			#(#cfg_attrs)*
 			#views_crate::viewsets::register_action(
 				::std::any::type_name::<#marker_ty>(),
 				#views_crate::viewsets::ActionMetadata::new(#url_name_lit)
 					.with_detail(#detail)
 					.with_url_name(#url_name_lit)
 					.with_methods(vec![#(#method_lits),*])
-					#with_url_path,
+					#with_url_path
+					.with_handler(#handler),
 			);
 		});
 	}
@@ -565,6 +567,171 @@ fn emit_runtime_action_registrations(
 			#(#registrations)*
 		}
 	})
+}
+
+/// Emit the `ActionHandler` that calls an `#[action]` method.
+///
+/// The method is an associated function of the marker type, which is never
+/// instantiated, so a receiver is rejected. Its parameters are filled from the
+/// request:
+///
+/// - `Request` or `&Request` receives the request.
+/// - A parameter named like a `url_path` placeholder receives that path
+///   parameter. A leading `_` is ignored, as in `_id`.
+/// - With `detail = true`, the one other parameter receives the lookup value.
+/// - `#[inject]` parameters are resolved when `use_inject = true`.
+///
+/// Path values are parsed with `FromStr`; a value that does not parse is
+/// answered with `400`. The method returns `Result<Response, E>` where `E`
+/// converts into the framework error.
+fn emit_action_handler(
+	marker_ty: &syn::Type,
+	method: &syn::ImplItemFn,
+	action: &crate::action::ActionMeta,
+) -> syn::Result<TokenStream> {
+	let views_crate = crate::crate_paths::get_reinhardt_views_crate();
+	let request = syn::Ident::new("__reinhardt_request", Span::mixed_site());
+	let placeholders = extract_url_params(&action.url_path);
+	let inject_params = detect_inject_params(&method.sig.inputs);
+	if let Some(param) = inject_params.first()
+		&& !action.use_inject
+	{
+		return Err(syn::Error::new_spanned(
+			&param.ty,
+			"#[inject] attribute requires use_inject = true option",
+		));
+	}
+
+	let mut injected = inject_params.iter().map(|param| &param.resolved_ident);
+	let mut bindings = Vec::new();
+	let mut call_args = Vec::new();
+	let mut takes_request = false;
+	let mut takes_lookup = false;
+	for (index, input) in method.sig.inputs.iter().enumerate() {
+		let param = match input {
+			syn::FnArg::Receiver(receiver) => {
+				return Err(syn::Error::new_spanned(
+					receiver,
+					"#[action] methods in a #[viewset] impl block cannot take `self`: \
+					 the type only names the actions and is never instantiated. \
+					 Take `request: Request`, the lookup value, or `url_path` parameters instead",
+				));
+			}
+			syn::FnArg::Typed(param) => param,
+		};
+		if param.attrs.iter().any(is_inject_attr) {
+			let resolved = injected.next();
+			call_args.push(quote! { #resolved });
+			continue;
+		}
+		if let Some(by_reference) = request_param_kind(&param.ty) {
+			if std::mem::replace(&mut takes_request, true) {
+				return Err(syn::Error::new_spanned(
+					param,
+					"#[action] methods can take the request only once",
+				));
+			}
+			call_args.push(if by_reference {
+				quote! { &#request }
+			} else {
+				quote! { #request }
+			});
+			continue;
+		}
+
+		let name = match &*param.pat {
+			syn::Pat::Ident(pat) => pat.ident.unraw().to_string(),
+			_ => String::new(),
+		};
+		let placeholder = placeholders
+			.iter()
+			.find(|placeholder| **placeholder == name)
+			.or_else(|| {
+				placeholders
+					.iter()
+					.find(|placeholder| *placeholder == name.trim_start_matches('_'))
+			});
+		let value = if let Some(placeholder) = placeholder {
+			quote! { #views_crate::viewsets::__action_path_param(&#request, #placeholder)? }
+		} else if action.detail && !name.is_empty() && !takes_lookup {
+			takes_lookup = true;
+			quote! { #views_crate::viewsets::__action_lookup_param(&#request)? }
+		} else {
+			return Err(syn::Error::new_spanned(
+				param,
+				"cannot fill this #[action] parameter: expected `Request`, a parameter named \
+				 like a `url_path` placeholder, one lookup value when `detail = true`, \
+				 or an `#[inject]` parameter",
+			));
+		};
+		let ty = &param.ty;
+		let binding = syn::Ident::new(&format!("__reinhardt_arg_{index}"), Span::mixed_site());
+		bindings.push(quote! { let #binding: #ty = #value; });
+		call_args.push(quote! { #binding });
+	}
+
+	let method_ident = &method.sig.ident;
+	let await_call = method.sig.asyncness.map(|_| quote! { .await });
+	let call = quote! {
+		#views_crate::viewsets::__action_result(
+			<#marker_ty>::#method_ident(#(#call_args),*) #await_call
+		)
+	};
+	let body = if inject_params.is_empty() {
+		call
+	} else {
+		let di_crate = crate::crate_paths::get_reinhardt_di_crate();
+		let di_extraction = generate_di_context_extraction(&request);
+		let injection_calls = generate_injection_calls(&inject_params);
+		quote! {
+			#di_extraction
+			#di_crate::resolve_context::RESOLVE_CTX.scope(__resolve_ctx, async {
+				#(#injection_calls)*
+				#call
+			}).await
+		}
+	};
+	Ok(quote! {
+		#views_crate::viewsets::FunctionActionHandler::new(|#request| {
+			::std::boxed::Box::pin(async move {
+				#(#bindings)*
+				#body
+			})
+		})
+	})
+}
+
+/// Whether a parameter type is `Request` (`Some(false)`) or `&Request`
+/// (`Some(true)`).
+fn request_param_kind(ty: &syn::Type) -> Option<bool> {
+	match ty {
+		syn::Type::Path(path) => path
+			.path
+			.segments
+			.last()
+			.is_some_and(|segment| segment.ident == "Request")
+			.then_some(false),
+		syn::Type::Reference(reference) if reference.mutability.is_none() => {
+			request_param_kind(&reference.elem)
+				.filter(|by_reference| !by_reference)
+				.map(|_| true)
+		}
+		_ => None,
+	}
+}
+
+/// Remove `#[inject]` from the parameters of `#[action]` methods.
+///
+/// The generated handler resolves these parameters, so the method itself is
+/// called with plain arguments.
+fn strip_action_inject_attrs(item_impl: &mut syn::ItemImpl) {
+	for item in &mut item_impl.items {
+		if let syn::ImplItem::Fn(method) = item
+			&& method.attrs.iter().any(|a| a.path().is_ident("action"))
+		{
+			method.sig.inputs = strip_inject_attrs(&method.sig.inputs).into_iter().collect();
+		}
+	}
 }
 
 /// Convert the last segment of a type path to snake_case.
@@ -893,7 +1060,7 @@ mod tests {
 		let input = quote! {
 			impl SnippetViewSet {
 				#[action(methods = "POST", detail = true, url_name = "highlight")]
-				async fn highlight(&self) -> () {}
+				async fn highlight() -> ViewResult<Response> { Ok(Response::ok()) }
 			}
 		};
 
@@ -911,7 +1078,7 @@ mod tests {
 		let input = quote! {
 			impl SnippetViewSet {
 				#[action(methods = "POST", detail = true, url_name = "highlight")]
-				async fn highlight(&self) -> () {}
+				async fn highlight() -> ViewResult<Response> { Ok(Response::ok()) }
 			}
 		};
 
@@ -948,9 +1115,9 @@ mod tests {
 		let item_impl: syn::ItemImpl = syn::parse_quote! {
 			impl SnippetViewSet {
 				#[action(methods = "POST", detail = true, url_name = "highlight")]
-				async fn highlight(&self) -> () {}
+				async fn highlight() -> ViewResult<Response> { Ok(Response::ok()) }
 				#[action(methods = "GET", detail = false, url_name = "export")]
-				async fn export(&self) -> () {}
+				async fn export() -> ViewResult<Response> { Ok(Response::ok()) }
 			}
 		};
 
@@ -974,7 +1141,7 @@ mod tests {
 		let item_impl: syn::ItemImpl = syn::parse_quote! {
 			impl SnippetViewSet {
 				#[action(methods = "POST", detail = true, url_name = "highlight")]
-				async fn highlight(&self) -> () {}
+				async fn highlight() -> ViewResult<Response> { Ok(Response::ok()) }
 				async fn helper(&self) -> () {}
 			}
 		};
@@ -994,9 +1161,9 @@ mod tests {
 		let input = quote! {
 			impl SnippetViewSet {
 				#[action(methods = "POST", detail = true, url_name = "highlight")]
-				async fn highlight(&self) -> () {}
+				async fn highlight() -> ViewResult<Response> { Ok(Response::ok()) }
 				#[action(methods = "GET", detail = false, url_name = "export")]
-				async fn export(&self) -> () {}
+				async fn export() -> ViewResult<Response> { Ok(Response::ok()) }
 			}
 		};
 
@@ -1016,7 +1183,7 @@ mod tests {
 		let input = quote! {
 			impl SnippetViewSet {
 				#[action(methods = "GET", detail = false, url_name = "export")]
-				async fn export(&self) -> () {}
+				async fn export() -> ViewResult<Response> { Ok(Response::ok()) }
 			}
 		};
 
@@ -1047,7 +1214,7 @@ mod tests {
 					url_name = "child",
 					url_path = "/children/{child_id}"
 				)]
-				async fn child(&self) -> () {}
+				async fn child() -> ViewResult<Response> { Ok(Response::ok()) }
 			}
 		};
 
@@ -1176,7 +1343,7 @@ mod tests {
 		let input = quote! {
 			impl SnippetViewSet {
 				#[action(methods = "POST", detail = true, url_name = "highlight_code")]
-				async fn highlight(&self) -> () {}
+				async fn highlight() -> ViewResult<Response> { Ok(Response::ok()) }
 			}
 		};
 
@@ -1188,5 +1355,99 @@ mod tests {
 			out_s.contains("__url_resolver_meta_action_snippet_highlight_code"),
 			"manifest body must reference the url_name-derived meta name; got: {out_s}"
 		);
+	}
+
+	/// Expand a `detail = true` action whose `url_path` has a `child_id`.
+	fn expand_action(method: TokenStream) -> syn::Result<String> {
+		viewset_macro_impl(
+			quote! { basename = "snippet" },
+			quote! {
+				impl SnippetViewSet {
+					#[action(methods = "GET", detail = true, url_path = "/children/{<int:child_id>}")]
+					#method
+				}
+			},
+		)
+		.map(|tokens| tokens.to_string())
+	}
+
+	#[test]
+	fn impl_action_handler_fills_parameters_from_the_request() {
+		// Arrange
+		let method = quote! {
+			async fn child(_pk: String, _child_id: i64, request: Request) -> ViewResult<Response> {
+				Ok(Response::ok())
+			}
+		};
+
+		// Act
+		let out = expand_action(method).unwrap();
+
+		// Assert
+		assert!(
+			out.contains("viewsets :: __action_lookup_param (& __reinhardt_request) ?"),
+			"{out}"
+		);
+		assert!(
+			out.contains(
+				"viewsets :: __action_path_param (& __reinhardt_request , \"child_id\") ?"
+			),
+			"{out}"
+		);
+		assert!(
+			out.contains(
+				"< SnippetViewSet > :: child (__reinhardt_arg_0 , __reinhardt_arg_1 , __reinhardt_request) . await"
+			),
+			"{out}"
+		);
+	}
+
+	#[test]
+	fn impl_action_handler_calls_sync_methods_without_await() {
+		// Act
+		let out = expand_action(quote! {
+			fn child(request: &Request) -> ViewResult<Response> { Ok(Response::ok()) }
+		})
+		.unwrap();
+
+		// Assert
+		assert!(
+			out.contains("(< SnippetViewSet > :: child (& __reinhardt_request))"),
+			"{out}"
+		);
+	}
+
+	#[test]
+	fn impl_action_rejects_parameters_it_cannot_fill() {
+		// Arrange
+		let cases = [
+			(
+				quote! { async fn child(&self) -> ViewResult<Response> { Ok(Response::ok()) } },
+				"cannot take `self`",
+			),
+			(
+				quote! { async fn child(id: i64, other: i64) -> ViewResult<Response> { Ok(Response::ok()) } },
+				"cannot fill this #[action] parameter",
+			),
+			(
+				quote! { async fn child(a: Request, b: &Request) -> ViewResult<Response> { Ok(Response::ok()) } },
+				"can take the request only once",
+			),
+			(
+				quote! { async fn child(#[inject] db: Database) -> ViewResult<Response> { Ok(Response::ok()) } },
+				"requires use_inject = true",
+			),
+		];
+
+		for (method, expected) in cases {
+			// Act
+			let error = expand_action(method).unwrap_err().to_string();
+
+			// Assert
+			assert!(
+				error.contains(expected),
+				"expected {expected:?}, got: {error}"
+			);
+		}
 	}
 }

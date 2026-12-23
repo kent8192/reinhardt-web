@@ -9,7 +9,7 @@ use std::future::Future;
 use std::sync::Arc;
 use tracing;
 
-use super::ViewSet;
+use super::{ActionHandler, ViewSet};
 
 /// Run a ViewSet's middleware around a request handler.
 pub async fn process_viewset_request<V, F, Fut>(
@@ -39,6 +39,33 @@ where
 		(None, None) => Ok(response),
 		_ => unreachable!("middleware and response request snapshot must be paired"),
 	}
+}
+
+/// Lookup field of the ViewSet whose custom action is being served.
+#[derive(Clone)]
+pub(super) struct ActionLookupField(pub(super) String);
+
+/// Serve a ViewSet's custom action.
+///
+/// Runs the ViewSet's middleware and
+/// [`check_action_permissions`](ViewSet::check_action_permissions) before the
+/// action's handler.
+pub async fn dispatch_custom_action<V>(
+	viewset: &V,
+	handler: &dyn ActionHandler,
+	request: Request,
+) -> Result<Response>
+where
+	V: ViewSet + ?Sized,
+{
+	process_viewset_request(viewset, request, |request| async move {
+		viewset.check_action_permissions(&request).await?;
+		request
+			.extensions
+			.insert(ActionLookupField(viewset.get_lookup_field().to_string()));
+		handler.handle(request).await
+	})
+	.await
 }
 
 /// Middleware trait for ViewSet processing

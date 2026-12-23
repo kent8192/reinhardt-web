@@ -65045,15 +65045,13 @@
       "evidence": []
     },
     {
-      "id": "crates/reinhardt-urls/src/routers/server_router/introspection.rs::viewset_docs::for_action::sql-literal#1",
-      "path": "crates/reinhardt-urls/src/routers/server_router/introspection.rs",
-      "symbol": "viewset_docs::for_action",
+      "id": "crates/reinhardt-urls/src/routers/server_router/viewset_routes.rs::viewset_routes::sql-literal#1",
+      "path": "crates/reinhardt-urls/src/routers/server_router/viewset_routes.rs",
+      "symbol": "viewset_routes",
       "kind": "sql-literal",
-      "line": 151,
-      "fingerprint": "fc15e99cae35fb36451013657a132112ee4bbe4cb1d1d61f4bec123e7830a359",
-      "conditions": [
-        "# [cfg (feature = \"viewsets\")]"
-      ],
+      "line": 96,
+      "fingerprint": "74f11133c1574607fbbf35020edb2ebefa605e5451501984ef54c980093ad036",
+      "conditions": [],
       "test_only": false,
       "category": "schema",
       "ownership": "framework",
@@ -65070,70 +65068,18 @@
       "evidence": []
     },
     {
-      "id": "crates/reinhardt-urls/src/routers/server_router/introspection.rs::viewset_docs::for_action::sql-literal#2",
-      "path": "crates/reinhardt-urls/src/routers/server_router/introspection.rs",
-      "symbol": "viewset_docs::for_action",
+      "id": "crates/reinhardt-urls/src/routers/server_router/viewset_routes.rs::viewset_routes::sql-literal#2",
+      "path": "crates/reinhardt-urls/src/routers/server_router/viewset_routes.rs",
+      "symbol": "viewset_routes",
       "kind": "sql-literal",
-      "line": 153,
-      "fingerprint": "e971e677f45586631958b4ccdf91701c47f4a385cacafffd23d2444507a15699",
-      "conditions": [
-        "# [cfg (feature = \"viewsets\")]"
-      ],
+      "line": 98,
+      "fingerprint": "6b92ab9bc12cf1ae1b6c5dc54a2fceea8fbee2b528b5b104c3437aa99821e557",
+      "conditions": [],
       "test_only": false,
       "category": "dml",
       "ownership": "framework",
       "status": "pending",
       "operation": "dml",
-      "representation": "review-required",
-      "feature_reachability": [
-        "review-required"
-      ],
-      "rationale": "Conservative runtime candidate; caller ownership, inherited feature reachability and SQL representation require slice review.",
-      "backends": [
-        "review-required"
-      ],
-      "evidence": []
-    },
-    {
-      "id": "crates/reinhardt-urls/src/routers/server_router/introspection.rs::viewset_routes::sql-literal#1",
-      "path": "crates/reinhardt-urls/src/routers/server_router/introspection.rs",
-      "symbol": "viewset_routes",
-      "kind": "sql-literal",
-      "line": 83,
-      "fingerprint": "f37dd35a59e79b1202e909af795042e1aac4d2e9eb8f994663264d1500bf5c46",
-      "conditions": [
-        "# [cfg (feature = \"viewsets\")]"
-      ],
-      "test_only": false,
-      "category": "schema",
-      "ownership": "framework",
-      "status": "pending",
-      "operation": "schema",
-      "representation": "review-required",
-      "feature_reachability": [
-        "review-required"
-      ],
-      "rationale": "Conservative runtime candidate; caller ownership, inherited feature reachability and SQL representation require slice review.",
-      "backends": [
-        "review-required"
-      ],
-      "evidence": []
-    },
-    {
-      "id": "crates/reinhardt-urls/src/routers/server_router/introspection.rs::viewset_routes::sql-literal#2",
-      "path": "crates/reinhardt-urls/src/routers/server_router/introspection.rs",
-      "symbol": "viewset_routes",
-      "kind": "sql-literal",
-      "line": 85,
-      "fingerprint": "83d6fc91bf4ef67883995e2e1091a07e12d3ed2d8342ea6f44afce62997d6c12",
-      "conditions": [
-        "# [cfg (feature = \"viewsets\")]"
-      ],
-      "test_only": false,
-      "category": "dml",
-      "ownership": "framework",
-      "status": "pending",
-      "operation": "schema",
       "representation": "review-required",
       "feature_reachability": [
         "review-required"
@@ -65817,7 +65763,7 @@
       "symbol": "ViewSet::supports_contract_action",
       "kind": "macro-sql-literal",
       "line": 85,
-      "fingerprint": "12e575e9df23531dc80fddfdd2e15a9451934ba11d9f9def1d9e7583bbd84860",
+      "fingerprint": "1f12650c1acdd6c9085737b6fd035ac6ef2c266d968039bb30995a5f6f373d4b",
       "conditions": [],
       "test_only": false,
       "category": "schema",
@@ -65840,7 +65786,7 @@
       "symbol": "ViewSet::supports_contract_action",
       "kind": "macro-sql-literal",
       "line": 85,
-      "fingerprint": "92669be5e6a366efaaebc5d68de440c098e1382c3d34a9c4be4a39e9bab48a36",
+      "fingerprint": "30e862acf734e943a9feb15b5362c8ded07305701e8b1df959e278ce6306302c",
       "conditions": [],
       "test_only": false,
       "category": "dml",

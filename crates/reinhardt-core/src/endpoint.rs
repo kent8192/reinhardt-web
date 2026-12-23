@@ -87,7 +87,7 @@ pub struct ResolvedEndpoint {
 	/// Handler function name, or a stable route fallback for erased handlers.
 	pub function_name: String,
 	/// Operation documentation of an HTTP method macro handler, or the
-	/// conventional documentation of a built-in ViewSet action.
+	/// conventional documentation of a ViewSet action.
 	///
 	/// `None` for routes registered from raw handlers, closures, and views,
 	/// which are served but not documented.

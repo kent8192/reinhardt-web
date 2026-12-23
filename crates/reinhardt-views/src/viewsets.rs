@@ -298,6 +298,8 @@ pub use cached::{CacheConfig, CachedResponse, CachedViewSet, CachedViewSetTrait}
 pub use filtering_support::{FilterConfig, FilterableViewSet, InMemoryFilter, OrderingConfig};
 pub use handler::{ModelViewSetHandler, QuerySetProvider, ViewError, ViewSetHandler};
 pub use injectable::InjectableViewSet;
+#[doc(hidden)]
+pub use metadata::{__action_lookup_param, __action_path_param, __action_result};
 pub use metadata::{ActionHandler, ActionMetadata, ActionRegistryEntry, FunctionActionHandler};
 pub use middleware::{
 	AuthenticationMiddleware, CompositeMiddleware, PermissionMiddleware, ViewSetMiddleware,
