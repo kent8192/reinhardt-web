@@ -223,6 +223,10 @@ impl<T: Send + Sync> ViewSet for GenericViewSet<T> {
 		&self.basename
 	}
 
+	fn supports_contract_action(&self, _action: &str) -> bool {
+		false
+	}
+
 	async fn dispatch(&self, _request: Request, action: Action) -> Result<Response> {
 		// `GenericViewSet` carries no built-in CRUD logic on purpose. Users who
 		// reach this point typically need one of the concrete ViewSets that *do*

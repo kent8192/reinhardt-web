@@ -30,10 +30,23 @@ pub(crate) fn join_prefix_path(prefix: &str, path: &str) -> String {
 	}
 }
 
+/// Returns whether `segment` ends with a matchit catch-all placeholder
+/// (`{*name}` or `{<path:name>}`), which `matchit` forbids following with `/`.
+#[cfg(feature = "viewsets")]
+fn ends_with_catch_all(segment: &str) -> bool {
+	let normalized = crate::routers::pattern::PathPattern::normalize_matchit_pattern(segment);
+	normalized
+		.rsplit('/')
+		.next()
+		.is_some_and(|part| part.starts_with("{*") && part.ends_with('}'))
+}
+
 /// Path of a ViewSet's custom action below the ViewSet's `base_path`.
 ///
 /// `#[action]` requires `url_path` to start with `/`, while the `name`
 /// fallback has no slashes, so the segment is trimmed before it is joined.
+/// Segments ending with a catch-all placeholder omit the trailing `/` because
+/// `matchit` requires catch-all parameters at the end of a route pattern.
 #[cfg(feature = "viewsets")]
 pub(crate) fn viewset_action_path(
 	base_path: &str,
@@ -46,10 +59,22 @@ pub(crate) fn viewset_action_path(
 		.as_deref()
 		.unwrap_or(&action.name)
 		.trim_matches('/');
-	if action.detail {
-		format!("{base_path}/{{{lookup_field}}}/{segment}/")
+	if segment.is_empty() {
+		return if action.detail {
+			format!("{base_path}/{{{lookup_field}}}/")
+		} else {
+			format!("{base_path}/")
+		};
+	}
+	let suffix = if ends_with_catch_all(segment) {
+		""
 	} else {
-		format!("{base_path}/{segment}/")
+		"/"
+	};
+	if action.detail {
+		format!("{base_path}/{{{lookup_field}}}/{segment}{suffix}")
+	} else {
+		format!("{base_path}/{segment}{suffix}")
 	}
 }
 
@@ -221,5 +246,25 @@ mod tests {
 	#[rstest]
 	fn single_char_segments() {
 		assert_eq!(join_prefix_path("/a/", "/b"), "/a/b");
+	}
+
+	#[cfg(feature = "viewsets")]
+	#[rstest]
+	#[case::collection_catchall(false, Some("/files/{<path:asset>}"), "/articles/files/{<path:asset>}")]
+	#[case::collection_catchall_with_slash(false, Some("/files/{<path:asset>}/"), "/articles/files/{<path:asset>}")]
+	#[case::detail_catchall(true, Some("/files/{*asset}"), "/articles/{id}/files/{*asset}")]
+	#[case::regular_action(false, Some("/recent/"), "/articles/recent/")]
+	#[case::root_segment_collection(false, Some("/"), "/articles/")]
+	#[case::root_segment_detail(true, Some("/"), "/articles/{id}/")]
+	fn viewset_action_path_handles_catchall_and_empty_segments(
+		#[case] detail: bool,
+		#[case] url_path: Option<&str>,
+		#[case] expected: &str,
+	) {
+		let mut action = reinhardt_views::viewsets::ActionMetadata::new("files").with_detail(detail);
+		if let Some(path) = url_path {
+			action = action.with_url_path(path);
+		}
+		assert_eq!(viewset_action_path("/articles", "id", &action), expected);
 	}
 }

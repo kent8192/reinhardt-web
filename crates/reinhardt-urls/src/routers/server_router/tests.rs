@@ -3929,3 +3929,31 @@ fn route_listing_includes_viewset_patch_and_custom_actions() {
 		]
 	);
 }
+
+#[cfg(feature = "viewsets")]
+#[rstest]
+#[tokio::test]
+async fn viewset_catchall_custom_action_compiles_and_serves() {
+	// Arrange
+	let actions = vec![echo_action("files").with_url_path("/files/{<path:asset>}")];
+	let router = ServerRouter::new().viewset("/articles", ActionViewSet::new(actions));
+
+	// Act
+	router
+		.validate_routes()
+		.expect("catch-all custom action compiles cleanly");
+	let response = send(&router, Method::GET, "/articles/files/a/b.txt").await;
+	let topology = router.documented_topology().unwrap();
+
+	// Assert
+	assert_eq!(
+		response,
+		(hyper::StatusCode::OK, "files(asset=a/b.txt)".to_string())
+	);
+	assert!(
+		topology
+			.operations
+			.iter()
+			.any(|op| op.resolved_path == "/articles/files/{<path:asset>}")
+	);
+}

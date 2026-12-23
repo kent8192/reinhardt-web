@@ -3,12 +3,22 @@
 //! ViewSets are mounted on a `ServerRouter`, and their operations are read
 //! back from the document served by `OpenApiRouter`.
 
+use hyper::Method;
 use reinhardt::{OpenApiDocument, OpenApiRouter, SecurityScheme};
-use reinhardt_http::{Handler, Request};
+use reinhardt_http::{Handler, Request, Response};
+use reinhardt_macros::model;
 use reinhardt_rest::openapi::SchemaError;
+use reinhardt_rest::serializers::JsonSerializer;
 use reinhardt_urls::routers::ServerRouter;
+use reinhardt_views::viewsets::{
+	ActionMetadata, FunctionActionHandler, GenericViewSet, ModelViewSet, ReadOnlyModelViewSet,
+	register_action,
+};
 use rstest::rstest;
+use serde::{Deserialize, Serialize};
 use serde_json::json;
+use std::marker::PhantomData;
+use std::sync::Once;
 
 mod apps {
 	pub(super) mod notes {
@@ -241,4 +251,167 @@ fn viewset_operation_ids_take_part_in_the_collision_check() {
 		"{:?}",
 		error.map(|error| error.to_string())
 	);
+}
+
+#[allow(
+	dead_code,
+	reason = "fields exist only to satisfy #[model] schema wiring in contract tests"
+)]
+#[model(app_label = "openapi_viewset_test", table_name = "openapi_contract_items")]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct ContractItem {
+	#[field(primary_key = true)]
+	id: i64,
+	#[field(max_length = 255)]
+	title: String,
+}
+
+struct CustomOnlyGenericActions;
+
+fn register_custom_only_generic_action() {
+	static REGISTER: Once = Once::new();
+	REGISTER.call_once(|| {
+		register_action(
+			std::any::type_name::<CustomOnlyGenericActions>(),
+			ActionMetadata::new("ping")
+				.with_methods(vec![Method::GET])
+				.with_handler(FunctionActionHandler::new(|_req| {
+					Box::pin(async { Ok(Response::ok().with_body("pong")) })
+				})),
+		);
+	});
+}
+
+#[rstest]
+#[tokio::test]
+async fn generic_viewset_documents_only_custom_actions_and_omits_crud() {
+	// Arrange
+	register_custom_only_generic_action();
+	let build_router = || {
+		ServerRouter::new().viewset_with_actions(
+			"widgets",
+			GenericViewSet::new("widgets", ()),
+			PhantomData::<CustomOnlyGenericActions>,
+		)
+	};
+	let router = build_router();
+
+	// Act: custom action succeeds while absent CRUD dispatch returns NotFound.
+	let custom_resp = router
+		.handle(
+			Request::builder()
+				.method(Method::GET)
+				.uri("/widgets/ping/")
+				.build()
+				.unwrap(),
+		)
+		.await
+		.expect("custom action succeeds");
+	let crud_result = router
+		.handle(
+			Request::builder()
+				.method(Method::GET)
+				.uri("/widgets/")
+				.build()
+				.unwrap(),
+		)
+		.await;
+	let document = served_document(build_router()).await;
+
+	// Assert
+	assert_eq!(custom_resp.status, hyper::StatusCode::OK);
+	assert_eq!(custom_resp.body.as_ref(), b"pong");
+	assert!(crud_result.is_err());
+	let paths = document["paths"].as_object().expect("paths object");
+	assert!(paths.contains_key("/widgets/ping/"));
+	assert!(!paths.contains_key("/widgets/"));
+	assert!(!paths.contains_key("/widgets/{id}/"));
+}
+
+#[rstest]
+#[tokio::test]
+async fn model_and_readonly_viewsets_retain_their_crud_contracts() {
+	// Arrange
+	let model_vs: ModelViewSet<ContractItem, JsonSerializer<ContractItem>> =
+		ModelViewSet::new("items");
+	let readonly_vs: ReadOnlyModelViewSet<ContractItem, JsonSerializer<ContractItem>> =
+		ReadOnlyModelViewSet::new("readonly-items");
+	let router = ServerRouter::new()
+		.viewset("items", model_vs)
+		.viewset("readonly-items", readonly_vs);
+
+	// Act
+	let document = served_document(router).await;
+
+	// Assert: ModelViewSet keeps full CRUD; ReadOnlyModelViewSet keeps list + retrieve only.
+	let paths = &document["paths"];
+	assert!(paths["/items/"].get("get").is_some());
+	assert!(paths["/items/"].get("post").is_some());
+	assert!(paths["/items/{id}/"].get("get").is_some());
+	assert!(paths["/items/{id}/"].get("put").is_some());
+	assert!(paths["/items/{id}/"].get("patch").is_some());
+	assert!(paths["/items/{id}/"].get("delete").is_some());
+
+	assert!(paths["/readonly-items/"].get("get").is_some());
+	assert!(paths["/readonly-items/"].get("post").is_none());
+	assert!(paths["/readonly-items/{id}/"].get("get").is_some());
+	assert!(paths["/readonly-items/{id}/"].get("put").is_none());
+	assert!(paths["/readonly-items/{id}/"].get("patch").is_none());
+	assert!(paths["/readonly-items/{id}/"].get("delete").is_none());
+}
+
+struct CatchAllAssetActions;
+
+fn register_catchall_asset_action() {
+	static REGISTER: Once = Once::new();
+	REGISTER.call_once(|| {
+		register_action(
+			std::any::type_name::<CatchAllAssetActions>(),
+			ActionMetadata::new("files")
+				.with_url_path("/files/{<path:asset>}")
+				.with_methods(vec![Method::GET])
+				.with_handler(FunctionActionHandler::new(|req| {
+					Box::pin(async move {
+						let asset = req.path_params.get("asset").unwrap_or_default().to_owned();
+						Ok(Response::ok().with_body(asset))
+					})
+				})),
+		);
+	});
+}
+
+#[rstest]
+#[tokio::test]
+async fn viewset_catchall_custom_action_compiles_serves_and_documents() {
+	// Arrange
+	register_catchall_asset_action();
+	let build_router = || {
+		ServerRouter::new().viewset_with_actions(
+			"articles",
+			GenericViewSet::new("articles", ()),
+			PhantomData::<CatchAllAssetActions>,
+		)
+	};
+	let router = build_router();
+
+	// Act
+	router
+		.validate_routes()
+		.expect("catch-all ViewSet action compiles cleanly");
+	let served = router
+		.handle(
+			Request::builder()
+				.method(Method::GET)
+				.uri("/articles/files/a/b.txt")
+				.build()
+				.unwrap(),
+		)
+		.await
+		.expect("catch-all action responds");
+	let document = served_document(build_router()).await;
+
+	// Assert
+	assert_eq!(served.status, hyper::StatusCode::OK);
+	assert_eq!(served.body.as_ref(), b"a/b.txt");
+	assert!(document["paths"]["/articles/files/{asset}"].get("get").is_some());
 }
