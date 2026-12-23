@@ -632,6 +632,12 @@ impl MySqlTransactionExecutor {
 
 #[async_trait]
 impl TransactionExecutor for MySqlTransactionExecutor {
+	fn event_hooks(
+		&self,
+	) -> Option<std::sync::Arc<dyn crate::backends::events::ConnectionEventHooks>> {
+		None
+	}
+
 	fn fetch_stream_generated<'a>(
 		&'a mut self,
 		built: (String, reinhardt_query::Values),
@@ -1018,6 +1024,12 @@ impl Drop for MySqlRawTransactionExecutor {
 
 #[async_trait]
 impl TransactionExecutor for MySqlRawTransactionExecutor {
+	fn event_hooks(
+		&self,
+	) -> Option<std::sync::Arc<dyn crate::backends::events::ConnectionEventHooks>> {
+		None
+	}
+
 	fn fetch_stream_generated<'a>(
 		&'a mut self,
 		built: (String, reinhardt_query::Values),

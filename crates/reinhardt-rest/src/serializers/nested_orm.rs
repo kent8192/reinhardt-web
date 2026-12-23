@@ -204,6 +204,13 @@ where
 ///
 /// Handles creation and updates of many-to-many relationships
 /// through junction tables.
+///
+/// # Relation change events
+///
+/// Each call writes all of its links with one statement against the junction
+/// table, so it is a set write and sends no relation change events. Use
+/// `reinhardt_db::orm::ManyToManyAccessor` when relation change listeners must
+/// see each added or removed link.
 #[derive(Debug, Clone)]
 pub struct ManyToManyManager<T, R>
 where
@@ -602,6 +609,12 @@ mod tests {
 
 	#[async_trait]
 	impl TransactionExecutor for RecordingTransactionExecutor {
+		fn event_hooks(
+			&self,
+		) -> Option<std::sync::Arc<dyn reinhardt_db::backends::events::ConnectionEventHooks>> {
+			None
+		}
+
 		fn backend(&self) -> DatabaseType {
 			DatabaseType::Postgres
 		}

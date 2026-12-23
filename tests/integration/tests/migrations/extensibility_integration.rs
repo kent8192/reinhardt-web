@@ -10,8 +10,7 @@
 //! **Test Coverage:**
 //! - RunSQL custom operations
 //! - RunCode execution
-//! - DataMigration batching
-//! - StateOperation integration
+//! - Batched data transformation between schema migrations
 //! - Reversible custom operations
 //!
 //! **Fixtures Used:**
@@ -254,7 +253,7 @@ async fn test_custom_operation_integration(
 /// transform large datasets using batching strategies to avoid memory
 /// pressure and lock contention
 ///
-/// **Integration Point**: DataMigration → Batch processing → Data transformation
+/// **Integration Point**: AddColumn migration → Batched SQL updates → Data transformation
 ///
 /// **Expected Behavior**: Data transformed correctly in batches, progress
 /// trackable, memory usage stable, transaction handling correct

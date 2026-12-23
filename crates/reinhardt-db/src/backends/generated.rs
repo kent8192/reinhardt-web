@@ -391,6 +391,12 @@ mod compatibility_tests {
 
 	#[async_trait::async_trait]
 	impl TransactionExecutor for CustomTransaction {
+		fn event_hooks(
+			&self,
+		) -> Option<std::sync::Arc<dyn crate::backends::events::ConnectionEventHooks>> {
+			None
+		}
+
 		async fn execute(&mut self, sql: &str, params: Vec<QueryValue>) -> Result<QueryResult> {
 			self.0.execute(sql, params).await
 		}

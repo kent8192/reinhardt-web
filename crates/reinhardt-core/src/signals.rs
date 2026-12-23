@@ -2,16 +2,14 @@
 //!
 //! Event-driven signal system for Reinhardt framework, inspired by Django signals.
 //!
+//! Signals carry notifications that an application defines and sends itself.
+//! The ORM does not send signals; observe model writes, many-to-many link
+//! changes, flushes and transactions with the ORM write events in
+//! `reinhardt_db::orm::events` instead.
+//!
 //! ## Signal Types
 //!
-//! ### Model Signals
-//! - **pre_save**: Before saving a model instance
-//! - **post_save**: After saving a model instance
-//! - **pre_delete**: Before deleting a model instance
-//! - **post_delete**: After deleting a model instance
-//! - **pre_init**: At the beginning of a model's initialization
-//! - **post_init**: At the end of a model's initialization
-//! - **m2m_changed**: When many-to-many relationships change
+//! ### Model Class Signals
 //! - **class_prepared**: When a model class is prepared
 //!
 //! ### Migration Signals
@@ -29,29 +27,31 @@
 //! ## Example
 //!
 //! ```rust,no_run
-//! use reinhardt_core::signals::post_save;
+//! use reinhardt_core::signals::{Signal, SignalName, get_signal};
 //!
 //! # #[tokio::main]
 //! # async fn main() -> Result<(), reinhardt_core::signals::SignalError> {
 //! # #[derive(Clone)]
 //! # struct User;
 //! # let user = User;
+//! fn user_registered() -> Signal<User> {
+//!     get_signal::<User>(SignalName::custom("user_registered"))
+//! }
+//!
 //! // Connect a receiver
-//! post_save::<User>().connect(|_instance| async move {
-//!     println!("User saved");
+//! user_registered().connect(|_user| async move {
+//!     println!("User registered");
 //!     Ok(())
 //! });
 //!
-//! // Send signal
-//! post_save::<User>().send(user).await?;
+//! // Send the signal where the application registers a user
+//! user_registered().send(user).await?;
 //! # Ok(())
 //! # }
 //! ```
 //!
 //! ## Implemented Integration Features
 //!
-//! - **ORM Integration**: Automatic signal dispatch from ORM operations
-//! - **Transaction Support**: Signals tied to database transaction lifecycle
 //! - **Distributed Signals**: Cross-service signal dispatch via message brokers
 //! - **WebSocket Signals**: Real-time signal propagation to clients
 //! - **GraphQL Subscriptions**: Signal-based GraphQL subscription support
@@ -60,7 +60,6 @@
 pub mod batching;
 mod context;
 mod core;
-mod db_events;
 pub mod debugger;
 pub mod dispatch;
 pub mod dlq;
@@ -70,7 +69,6 @@ pub mod history;
 pub mod injectable_signal;
 mod lifecycle_events;
 mod middleware;
-mod model_signals;
 pub mod persistence;
 pub mod profiler;
 pub mod receiver_context;
@@ -85,8 +83,6 @@ pub mod visualization;
 // Integration modules
 pub mod distributed;
 pub mod graphql_integration;
-pub mod orm_integration;
-pub mod transaction;
 pub mod websocket_integration;
 
 // Re-export core types
@@ -100,18 +96,9 @@ pub use receiver_registry::{ReceiverRegistryEntry, auto_connect_receivers};
 pub use registry::{get_signal, get_signal_with_string};
 pub use signal::Signal;
 
-// Re-export model signals
-pub use model_signals::{post_delete, post_save, pre_delete, pre_save};
-
-// Re-export db events
-pub use db_events::{
-	DbEvent, after_delete, after_insert, after_update, before_delete, before_insert, before_update,
-};
-
 // Re-export lifecycle events
 pub use lifecycle_events::{
-	ClassPreparedEvent, M2MAction, M2MChangeEvent, MigrationEvent, PostInitEvent, PreInitEvent,
-	class_prepared, m2m_changed, post_init, post_migrate, pre_init, pre_migrate,
+	ClassPreparedEvent, MigrationEvent, class_prepared, post_migrate, pre_migrate,
 };
 
 // Re-export request events
@@ -128,15 +115,18 @@ pub use dispatch::{SyncReceiverFn, SyncSignal};
 /// # Example
 ///
 /// ```rust,no_run
-/// use reinhardt_core::{connect_receiver, signals::{post_save, SignalError}};
+/// use reinhardt_core::{connect_receiver, signals::{SignalError, SignalName, get_signal}};
 /// use std::sync::Arc;
 ///
 /// # #[derive(Clone)]
 /// # struct User;
-/// connect_receiver!(post_save::<User>(), on_user_saved);
+/// connect_receiver!(
+///     get_signal::<User>(SignalName::custom("user_registered")),
+///     on_user_registered
+/// );
 ///
-/// async fn on_user_saved(_instance: Arc<User>) -> Result<(), SignalError> {
-///     println!("User saved");
+/// async fn on_user_registered(_user: Arc<User>) -> Result<(), SignalError> {
+///     println!("User registered");
 ///     Ok(())
 /// }
 /// ```
@@ -247,45 +237,6 @@ mod tests {
 		signal.send(model).await.unwrap();
 
 		assert_eq!(counter.load(Ordering::SeqCst), 3);
-	}
-
-	#[tokio::test]
-	async fn test_signals_pre_post_save() {
-		let pre_counter = Arc::new(AtomicUsize::new(0));
-		let post_counter = Arc::new(AtomicUsize::new(0));
-
-		// Connect to pre_save
-		let pre_clone = Arc::clone(&pre_counter);
-		pre_save::<TestModel>().connect(move |_instance| {
-			let counter = Arc::clone(&pre_clone);
-			async move {
-				counter.fetch_add(1, Ordering::SeqCst);
-				Ok(())
-			}
-		});
-
-		// Connect to post_save
-		let post_clone = Arc::clone(&post_counter);
-		post_save::<TestModel>().connect(move |_instance| {
-			let counter = Arc::clone(&post_clone);
-			async move {
-				counter.fetch_add(1, Ordering::SeqCst);
-				Ok(())
-			}
-		});
-
-		let model = TestModel {
-			id: 1,
-			name: "Test".to_string(),
-		};
-
-		// Simulate save operation
-		pre_save::<TestModel>().send(model.clone()).await.unwrap();
-		// ... actual save would happen here ...
-		post_save::<TestModel>().send(model).await.unwrap();
-
-		assert_eq!(pre_counter.load(Ordering::SeqCst), 1);
-		assert_eq!(post_counter.load(Ordering::SeqCst), 1);
 	}
 
 	#[tokio::test]
@@ -449,20 +400,11 @@ mod tests {
 		assert!(SignalName::custom_validated("MySignal").is_err());
 
 		// Invalid: reserved name
-		assert!(SignalName::custom_validated("pre_save").is_err());
+		assert!(SignalName::custom_validated("request_started").is_err());
 	}
 
 	#[tokio::test]
 	async fn test_all_signal_types_accessible() {
-		// Model signals
-		let _ = pre_save::<TestModel>();
-		let _ = post_save::<TestModel>();
-		let _ = pre_delete::<TestModel>();
-		let _ = post_delete::<TestModel>();
-		let _ = pre_init::<TestModel>();
-		let _ = post_init::<TestModel>();
-		let _ = m2m_changed::<TestModel, TestModel>();
-
 		// Migration signals
 		let _ = pre_migrate();
 		let _ = post_migrate();
@@ -477,13 +419,5 @@ mod tests {
 
 		// Management signals
 		let _ = setting_changed();
-
-		// DB events
-		let _ = before_insert();
-		let _ = after_insert();
-		let _ = before_update();
-		let _ = after_update();
-		let _ = before_delete();
-		let _ = after_delete();
 	}
 }

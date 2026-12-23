@@ -125,6 +125,12 @@ impl BackendsDatabaseBackend for RecordingPostgresBackend {
 
 #[async_trait]
 impl TransactionExecutor for RecordingPostgresTransaction {
+	fn event_hooks(
+		&self,
+	) -> Option<std::sync::Arc<dyn reinhardt_db::backends::events::ConnectionEventHooks>> {
+		None
+	}
+
 	fn backend(&self) -> DatabaseType {
 		DatabaseType::Postgres
 	}

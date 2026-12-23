@@ -184,6 +184,8 @@ pub mod validators;
 pub mod vector;
 /// Window module.
 pub mod window;
+/// Write units around single-instance writes that have listeners.
+pub mod write_unit;
 
 // New advanced features
 pub mod absolute_url_overrides;
@@ -218,7 +220,7 @@ pub mod async_query;
 pub mod database_routing;
 pub mod declarative;
 pub mod engine;
-/// Events module.
+/// ORM event listeners: write, relation change, transaction, and flush events.
 pub mod events;
 pub mod execution;
 pub mod fk_accessor;
@@ -265,6 +267,9 @@ pub use vector::{MAX_DENSE_VECTOR_DIMENSIONS, Vector, VectorError};
 pub use paste;
 
 // Core exports - always available
+pub use crate::backends::advisory_lock::{
+	AdvisoryKey, AdvisoryLockExt, AdvisoryLockMode, AdvisoryNamespace,
+};
 pub use aggregation::{AggregateDateTime, AggregateResult, AggregateValue};
 pub use connection::{
 	DatabaseBackend, DatabaseConnection, DatabaseConnectionLease, OrmExecutor, QueryResult,
@@ -312,6 +317,7 @@ pub use window::{
 	DenseRank, FirstValue, Frame, FrameBoundary, FrameType, Lag, LastValue, Lead, NTile, NthValue,
 	Rank, RowNumber, Window, WindowFunction,
 };
+pub use write_unit::WriteUnit;
 
 // Two-phase commit adapters (feature-gated)
 #[cfg(feature = "postgres")]
@@ -346,9 +352,9 @@ pub use legacy_file_fields::{LegacyFileField, LegacyFileFieldError, LegacyImageF
 
 pub use database_routing::DatabaseRouter;
 pub use events::{
-	ActiveRegistryGuard, AttributeEvents, EventListener, EventRegistry, EventResult,
-	InstanceEvents, MapperEvents, SessionEvents, get_active_registry, set_active_registry,
-	with_event_registry,
+	EventScope, FlushEventContext, FlushEventListener, FlushId, MAX_CASCADE_DEPTH,
+	OrmEventRegistry, RelationChangeContext, RelationChangeListener, TransactionEventContext,
+	TransactionEventListener, TransactionId, WriteEventContext, WriteEventListener, WriteId,
 };
 pub use execution::{ExecutionResult, InsertExecution, QueryExecution, SelectExecution};
 pub use field_codec::*;

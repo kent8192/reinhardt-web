@@ -339,7 +339,7 @@
 //!     let mut migration = generated.pop().ok_or("Document migration was not generated")?;
 //!     migration.operations.insert(
 //!         0,
-//!         CreateExtension::new("vector").into_operation()?,
+//!         CreateExtension::new("vector").into_operation(),
 //!     );
 //!     assert!(matches!(
 //!         migration.operations.first(),

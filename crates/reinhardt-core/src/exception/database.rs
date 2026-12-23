@@ -26,10 +26,6 @@ pub enum DatabaseErrorKind {
 	ColumnNotFound,
 	/// A database transaction failed.
 	Transaction,
-	/// Database work reached the connection pool while an atomic transaction on
-	/// the same database was open in the calling task, and the transaction
-	/// escape policy refused it.
-	TransactionEscape,
 	/// Database configuration was invalid or incomplete.
 	Configuration,
 	/// Database serialization or deserialization failed.
@@ -38,6 +34,14 @@ pub enum DatabaseErrorKind {
 	Unsupported,
 	/// A database query failed for a reason not covered by a more specific kind.
 	Query,
+	/// An ORM event listener refused the write, link change, or commit that was
+	/// about to happen. The refused operation did not take place; the
+	/// listener's error is retained as the source.
+	Vetoed,
+	/// Database work reached the connection pool while an atomic transaction on
+	/// the same database was open in the calling task, and the transaction
+	/// escape policy refused it.
+	TransactionEscape,
 }
 
 /// Structured database failure retained by the framework error boundary.

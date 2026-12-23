@@ -3,7 +3,7 @@
 //! Every test changes the process-wide transaction escape policy, so they run
 //! serially and restore the previous policy through [`PolicyGuard`].
 
-#![cfg(all(feature = "postgres", feature = "sqlite"))]
+#![cfg(all(feature = "orm", feature = "postgres", feature = "sqlite"))]
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -625,4 +625,164 @@ async fn update_of_a_row_the_transaction_locked_is_refused_instead_of_waiting(
 			.expect("value should be an integer"),
 		1
 	);
+}
+
+async fn saturated_sqlite_fixture() -> (
+	sqlx::SqlitePool,
+	BackendsConnection,
+	DatabaseConnection,
+	DatabaseConnectionLease,
+	TempDir,
+) {
+	use std::str::FromStr;
+
+	let directory = tempfile::Builder::new()
+		.prefix("reinhardt-transaction-escape-pending-")
+		.tempdir_in("/tmp")
+		.expect("SQLite temporary directory should be created under /tmp");
+	let url = sqlite_database(&directory, "pending.sqlite");
+	let options = sqlx::sqlite::SqliteConnectOptions::from_str(&url)
+		.expect("SQLite connect options should parse")
+		.create_if_missing(true);
+	let pool = sqlx::sqlite::SqlitePoolOptions::new()
+		.max_connections(2)
+		.connect_with(options)
+		.await
+		.expect("SQLite pool should open");
+	let raw = BackendsConnection::from_sqlite_pool(pool.clone());
+	raw.execute(CREATE_ENTRIES, vec![])
+		.await
+		.expect("schema should be created");
+	raw.execute(INSERT_EXISTING, vec![])
+		.await
+		.expect("seed row should be written");
+	let lease =
+		DatabaseConnectionLease::register(raw.clone()).expect("SQLite database should register");
+	let orm = lease.handle();
+	(pool, raw, orm, lease, directory)
+}
+
+#[rstest]
+#[tokio::test]
+#[serial(transaction_escape_policy)]
+async fn pending_stream_polled_before_scope_is_refused_when_resumed_inside_scope() {
+	use futures::Stream;
+	use std::task::{Context, Poll, Waker};
+
+	// Arrange
+	let (pool, raw, orm, _lease, _directory) = saturated_sqlite_fixture().await;
+	let _policy = PolicyGuard::set(TransactionEscapePolicy::Error);
+	let hold_1 = pool.acquire().await.expect("first slot should be acquired");
+	let hold_2 = pool.acquire().await.expect("second slot should be acquired");
+	let mut rows = raw
+		.fetch_stream(SELECT_LABELS.to_owned(), vec![], 16)
+		.expect("creating the stream takes no pooled connection");
+	let mut cx = Context::from_waker(Waker::noop());
+	assert!(matches!(rows.as_mut().poll_next(&mut cx), Poll::Pending));
+	drop((hold_1, hold_2));
+
+	// Act
+	let (first_item, after_error) = orm
+		.atomic(async |_transaction| Ok::<_, Error>((rows.next().await, rows.next().await)))
+		.await
+		.expect("the transaction should commit");
+
+	// Assert
+	assert_eq!(
+		first_item
+			.expect("resumed stream should yield an error item")
+			.expect_err("resumed stream inside scope must be refused")
+			.database_kind(),
+		Some(DatabaseErrorKind::TransactionEscape)
+	);
+	assert!(after_error.is_none());
+}
+
+#[rstest]
+#[tokio::test(flavor = "current_thread")]
+#[serial(transaction_escape_policy)]
+async fn pending_stream_resumed_inside_scope_under_warn_emits_one_event() {
+	use futures::Stream;
+	use std::task::{Context, Poll, Waker};
+
+	// Arrange
+	let (pool, raw, orm, _lease, _directory) = saturated_sqlite_fixture().await;
+	let _policy = PolicyGuard::set(TransactionEscapePolicy::Warn);
+	let events = EscapeEvents::default();
+	let _subscriber = tracing::subscriber::set_default(Registry::default().with(events.clone()));
+	let hold_1 = pool.acquire().await.expect("first slot should be acquired");
+	let hold_2 = pool.acquire().await.expect("second slot should be acquired");
+	let mut rows = raw
+		.fetch_stream(SELECT_LABELS.to_owned(), vec![], 16)
+		.expect("creating the stream takes no pooled connection");
+	let mut cx = Context::from_waker(Waker::noop());
+	assert!(matches!(rows.as_mut().poll_next(&mut cx), Poll::Pending));
+	drop((hold_1, hold_2));
+
+	// Act
+	let label = orm
+		.atomic(async |_transaction| {
+			let row = rows
+				.next()
+				.await
+				.expect("stream should yield the seeded row")
+				.expect("warn policy allows the query to run");
+			Ok::<_, Error>(row.get::<String>("label").expect("label should be text"))
+		})
+		.await
+		.expect("the transaction should commit");
+
+	// Assert
+	assert_eq!(label, "existing");
+	assert_eq!(
+		events.0.lock().unwrap().clone(),
+		vec![EscapeEvent {
+			operation: "fetch".to_owned(),
+			policy: "warn".to_owned(),
+		}]
+	);
+}
+
+#[rstest]
+#[tokio::test]
+#[serial(transaction_escape_policy)]
+async fn write_event_listener_escape_is_refused(#[future] sqlite_fixture: SqliteFixture) {
+	use async_trait::async_trait;
+	use reinhardt_db::orm::events::{WriteEventContext, WriteEventListener};
+	use serde_json::Value as JsonValue;
+
+	struct EscapingListener(DatabaseConnection);
+
+	#[async_trait]
+	impl WriteEventListener for EscapingListener {
+		async fn after_insert(
+			&self,
+			_context: &mut WriteEventContext<'_>,
+			_stored: &JsonValue,
+		) -> reinhardt_core::exception::Result<()> {
+			self.0.execute(INSERT_ESCAPED, vec![]).await?;
+			Ok(())
+		}
+	}
+
+	// Arrange
+	let fixture = sqlite_fixture.await;
+	let _policy = PolicyGuard::set(TransactionEscapePolicy::Error);
+	let db = fixture.connection;
+	db.event_registry()
+		.expect("registered connection should have an event registry")
+		.register_write_listener::<EscapeEntry>(EscapingListener(db));
+
+	// Act
+	let error = Manager::<EscapeEntry>::new()
+		.create(&entry("trigger"))
+		.await
+		.expect_err("escaping from a write-event listener must be refused");
+
+	// Assert
+	assert_eq!(
+		error.database_kind(),
+		Some(DatabaseErrorKind::TransactionEscape)
+	);
+	assert!(labels(&db).await.is_empty());
 }

@@ -160,6 +160,12 @@ impl StreamingExecutor {
 
 #[async_trait::async_trait]
 impl TransactionExecutor for StreamingExecutor {
+	fn event_hooks(
+		&self,
+	) -> Option<std::sync::Arc<dyn reinhardt_db::backends::events::ConnectionEventHooks>> {
+		None
+	}
+
 	fn backend(&self) -> DatabaseType {
 		DatabaseType::Sqlite
 	}
@@ -226,6 +232,12 @@ struct UnsupportedExecutor;
 
 #[async_trait::async_trait]
 impl TransactionExecutor for UnsupportedExecutor {
+	fn event_hooks(
+		&self,
+	) -> Option<std::sync::Arc<dyn reinhardt_db::backends::events::ConnectionEventHooks>> {
+		None
+	}
+
 	fn backend(&self) -> DatabaseType {
 		DatabaseType::Sqlite
 	}

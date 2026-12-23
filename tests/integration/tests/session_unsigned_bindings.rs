@@ -6,23 +6,20 @@
 //! component tests; the public filter API cannot exercise that representation.
 
 use reinhardt_db::orm::{
-	Filter, FilterOperator, FilterValue, Manager, Model,
+	DatabaseConnection, Filter, FilterOperator, FilterValue, Manager, Model,
+	connection::{BackendsConnection, DatabaseConnectionLease},
 	fields::{BigIntegerField, Field},
 	inspection::FieldInfo,
 	model::FieldSelector,
 	query::QuerySet,
-	query_types::DbBackend,
 	session::Session,
 };
 use reinhardt_query::{
 	ColumnDef, Iden, IntoIden, Query, QueryStatementBuilder, SqliteQueryBuilder,
 };
-use reinhardt_test::fixtures::{loader::temp_dir, testcontainers::create_test_any_pool};
+use reinhardt_test::fixtures::loader::temp_dir;
 use rstest::*;
 use serde::{Deserialize, Serialize};
-use serial_test::serial;
-use sqlx::AnyPool;
-use std::sync::Arc;
 use tempfile::TempDir;
 
 #[derive(Debug, Iden)]
@@ -74,19 +71,24 @@ impl Model for UnsignedRecord {
 	}
 }
 
+/// Fields drop in order: the connection closes before its database directory.
 struct SessionFixture {
-	pool: Arc<AnyPool>,
+	connection: DatabaseConnection,
+	_lease: DatabaseConnectionLease,
 	_directory: TempDir,
 }
 
 #[fixture]
-async fn session_pool(temp_dir: TempDir) -> SessionFixture {
-	sqlx::any::install_default_drivers();
+async fn session_database(temp_dir: TempDir) -> SessionFixture {
 	let database_url = format!(
-		"sqlite://{}?mode=rwc",
+		"sqlite://{}",
 		temp_dir.path().join("session.sqlite").display()
 	);
-	let pool = Arc::new(create_test_any_pool(&database_url).await.unwrap());
+	let owner = BackendsConnection::connect_sqlite(&database_url)
+		.await
+		.unwrap();
+	let lease = DatabaseConnectionLease::register(owner).unwrap();
+	let connection = lease.handle();
 	let schema = Query::create_table()
 		.table(SessionUnsignedRecord::Table.into_iden())
 		.col(
@@ -95,9 +97,10 @@ async fn session_pool(temp_dir: TempDir) -> SessionFixture {
 				.primary_key(true),
 		)
 		.to_string(SqliteQueryBuilder);
-	sqlx::query(&schema).execute(pool.as_ref()).await.unwrap();
+	connection.execute(&schema, Vec::new()).await.unwrap();
 	SessionFixture {
-		pool,
+		connection,
+		_lease: lease,
 		_directory: temp_dir,
 	}
 }
@@ -107,23 +110,25 @@ async fn session_pool(temp_dir: TempDir) -> SessionFixture {
 #[case::ordinary(42, 42)]
 #[case::above_i32_max((i32::MAX as u64) + 1, i64::from(i32::MAX) + 1)]
 #[case::at_i64_max(i64::MAX as u64, i64::MAX)]
-#[serial(sqlx_drivers)]
 #[tokio::test]
 async fn session_list_preserves_supported_unsigned_filters(
-	#[future] session_pool: SessionFixture,
+	#[future] session_database: SessionFixture,
 	#[case] value: u64,
 	#[case] expected: i64,
 ) {
 	// Arrange: seed the independent signed oracle through reinhardt-query.
-	let fixture = session_pool.await;
-	let pool = &fixture.pool;
+	let fixture = session_database.await;
 	let insert = Query::insert()
 		.into_table(SessionUnsignedRecord::Table.into_iden())
 		.columns([SessionUnsignedRecord::Id])
 		.values_panic([expected])
 		.to_string(SqliteQueryBuilder);
-	sqlx::query(&insert).execute(pool.as_ref()).await.unwrap();
-	let session = Session::new(pool.clone(), DbBackend::Sqlite).await.unwrap();
+	fixture
+		.connection
+		.execute(&insert, Vec::new())
+		.await
+		.unwrap();
+	let session = Session::new(fixture.connection);
 	let queryset = QuerySet::<UnsignedRecord>::new().filter(Filter::new(
 		"id",
 		FilterOperator::Eq,

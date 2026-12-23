@@ -185,6 +185,7 @@ async fn database_only_migration_does_not_change_reconstructed_project_state() {
 }
 
 #[tokio::test]
+#[allow(deprecated)] // Exercises the deprecated RunRust variant on purpose.
 async fn rendered_sql_uses_effective_atomic_ddl_and_consistent_terminators() {
 	let connection = DatabaseConnection::connect_sqlite("sqlite::memory:")
 		.await
@@ -204,22 +205,24 @@ async fn rendered_sql_uses_effective_atomic_ddl_and_consistent_terminators() {
 		&connection,
 		&migration,
 		&ProjectState::new(),
-		MigrationDirection::Forward,
+		MigrationDirection::Backward,
 	)
 	.await
 	.unwrap();
 
+	let comment =
+		"-- RunRust (unexecuted operation): its code never ran, so there is nothing to reverse";
 	assert_eq!(
 		plan.render(SqlDialect::Postgres),
-		"BEGIN;\nCREATE TABLE books (id INTEGER);\n-- RunRust: seed_books();\nCOMMIT;\n"
+		format!("BEGIN;\n{comment}\nDROP TABLE books;\nCOMMIT;\n")
 	);
 	assert_eq!(
 		plan.render(SqlDialect::Mysql),
-		"CREATE TABLE books (id INTEGER);\n-- RunRust: seed_books();\n"
+		format!("{comment}\nDROP TABLE books;\n")
 	);
 	assert_eq!(
 		plan.render(SqlDialect::Sqlite),
-		"BEGIN;\nCREATE TABLE books (id INTEGER);\n-- RunRust: seed_books();\nCOMMIT;\n"
+		format!("BEGIN;\n{comment}\nDROP TABLE books;\nCOMMIT;\n")
 	);
 }
 

@@ -195,13 +195,8 @@ mod tests {
 	use async_trait::async_trait;
 	use reinhardt_db::backends::error::Result as BackendResult;
 	use reinhardt_db::backends::types::{DatabaseType, QueryResult, QueryValue, Row};
-	use reinhardt_db::orm::events::{
-		EventRegistry, EventResult, MapperEvents, set_active_registry,
-	};
 	use reinhardt_db::orm::{FieldSelector, Manager, Model};
 	use serde::{Deserialize, Serialize};
-	use serde_json::Value as JsonValue;
-	use serial_test::serial;
 
 	use super::*;
 	use crate::server_fn::{
@@ -230,6 +225,12 @@ mod tests {
 
 	#[async_trait]
 	impl TransactionExecutor for RecordingExecutor {
+		fn event_hooks(
+			&self,
+		) -> Option<std::sync::Arc<dyn reinhardt_db::backends::events::ConnectionEventHooks>> {
+			None
+		}
+
 		fn backend(&self) -> DatabaseType {
 			DatabaseType::Postgres
 		}
@@ -359,41 +360,9 @@ mod tests {
 		}
 	}
 
-	struct RecordingMapperEvents {
-		operations: Arc<Mutex<Vec<&'static str>>>,
-	}
-
-	#[async_trait]
-	impl MapperEvents for RecordingMapperEvents {
-		async fn before_update(&self, _instance_id: &str, _values: &JsonValue) -> EventResult {
-			self.operations
-				.lock()
-				.expect("operations mutex should not be poisoned")
-				.push("before_update");
-			EventResult::Continue
-		}
-
-		async fn after_update(&self, _instance_id: &str) -> EventResult {
-			self.operations
-				.lock()
-				.expect("operations mutex should not be poisoned")
-				.push("after_update");
-			EventResult::Continue
-		}
-	}
-
 	#[tokio::test(flavor = "current_thread")]
-	#[serial(model_server_fnset_context_events)]
-	async fn context_parts_share_one_executor_for_queries_persistence_and_events() {
+	async fn context_parts_share_one_executor_for_queries_and_persistence() {
 		let operations = Arc::new(Mutex::new(Vec::new()));
-		let registry = Arc::new(EventRegistry::new());
-		registry.register_mapper_listener(
-			Widget::table_name().to_owned(),
-			Arc::new(RecordingMapperEvents {
-				operations: operations.clone(),
-			}),
-		);
-		let _registry_guard = set_active_registry(registry);
 		let mut executor = RecordingExecutor {
 			operations: operations.clone(),
 		};
@@ -428,7 +397,7 @@ mod tests {
 				.lock()
 				.expect("operations mutex should not be poisoned")
 				.as_slice(),
-			["count", "before_update", "save", "after_update"]
+			["count", "save"]
 		);
 	}
 }

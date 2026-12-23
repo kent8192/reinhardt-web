@@ -14,7 +14,7 @@
 //! that runs through the application. With a pool of N connections, N tasks that
 //! each escape can also starve the pool.
 //!
-//! Every [`DatabaseConnection`](super::DatabaseConnection) operation that takes a
+//! Every [`DatabaseConnection`](crate::backends::DatabaseConnection) operation that takes a
 //! connection from the pool (`execute*`, `fetch_*`, `fetch_stream*`, `begin*`, and
 //! the query builders it creates) checks whether the calling task is inside an
 //! atomic scope on the same database. A row stream takes its connection when it
@@ -37,15 +37,20 @@
 //!   as a `backends::DatabaseConnection` registered in DI that was connected on
 //!   its own instead of cloned from the connection the ORM uses.
 //! - Transactions opened without a closure, such as
-//!   [`DatabaseConnection::begin`](super::DatabaseConnection::begin), which cannot
+//!   [`DatabaseConnection::begin`](crate::backends::DatabaseConnection::begin), which cannot
 //!   scope task-local state over the caller's code.
 
 use std::future::Future;
+use std::pin::Pin;
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Arc, Weak};
+use std::task::{Context, Poll};
+
+use futures::Stream;
 
 use super::backend::DatabaseBackend;
 use super::error::{DatabaseError, DatabaseErrorKind, Result};
+use super::types::{Row, RowStream};
 
 /// The tracing target of transaction escape events.
 ///
@@ -128,9 +133,13 @@ pub fn transaction_escape_policy() -> TransactionEscapePolicy {
 #[derive(Clone)]
 pub(crate) struct AtomicScopeDatabase(Weak<dyn DatabaseBackend>);
 
+impl std::fmt::Debug for AtomicScopeDatabase {
+	fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		formatter.debug_tuple("AtomicScopeDatabase").finish()
+	}
+}
+
 impl AtomicScopeDatabase {
-	// Only the ORM opens atomic scopes; unit tests open them directly.
-	#[cfg(any(feature = "orm", test))]
 	pub(crate) fn of(backend: &Arc<dyn DatabaseBackend>) -> Self {
 		Self(Arc::downgrade(backend))
 	}
@@ -158,7 +167,6 @@ tokio::task_local! {
 ///
 /// Scopes nest: work inside an inner scope is still checked against the
 /// databases of the outer scopes.
-#[cfg(any(feature = "orm", test))]
 pub(crate) async fn within_atomic_scope<F: Future>(
 	database: Option<AtomicScopeDatabase>,
 	future: F,
@@ -201,7 +209,7 @@ pub async fn independent<F: Future>(future: F) -> F::Output {
 /// Returns whether the current task is inside an atomic scope.
 ///
 /// It is `false` inside [`independent`] and inside transactions opened without
-/// a closure, such as [`DatabaseConnection::begin`](super::DatabaseConnection::begin).
+/// a closure, such as [`DatabaseConnection::begin`](crate::backends::DatabaseConnection::begin).
 /// Use it to apply the same rule to other work that must not wait while a
 /// transaction is open, such as calls to external services.
 ///
@@ -246,6 +254,60 @@ pub(crate) fn check(backend: &Arc<dyn DatabaseBackend>, operation: EscapeOperati
 		return Ok(());
 	}
 	report(transaction_escape_policy(), backend.as_ref(), operation)
+}
+
+/// Defers the transaction escape check for `rows` until the stream yields its
+/// first `Poll::Ready`, retaining the check across `Poll::Pending` polls (such
+/// as waiting for a saturated pool slot).
+pub(crate) fn check_stream_on_poll<'a>(
+	backend: &'a Arc<dyn DatabaseBackend>,
+	rows: RowStream<'a>,
+) -> RowStream<'a> {
+	Box::pin(TransactionEscapeStream {
+		backend,
+		inner: Some(rows),
+		started: false,
+		reported_escape: false,
+	})
+}
+
+struct TransactionEscapeStream<'a> {
+	backend: &'a Arc<dyn DatabaseBackend>,
+	inner: Option<RowStream<'a>>,
+	started: bool,
+	reported_escape: bool,
+}
+
+impl Stream for TransactionEscapeStream<'_> {
+	type Item = Result<Row>;
+
+	fn poll_next(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+		let this = self.get_mut();
+		let Some(inner) = this.inner.as_mut() else {
+			return Poll::Ready(None);
+		};
+		if !this.started && !this.reported_escape && is_escape(this.backend) {
+			let policy = transaction_escape_policy();
+			if let Err(error) = report(policy, this.backend.as_ref(), EscapeOperation::Fetch) {
+				// Drop the inner stream immediately so any pending pool checkout is cancelled.
+				this.inner = None;
+				return Poll::Ready(Some(Err(error)));
+			}
+			if policy == TransactionEscapePolicy::Warn {
+				this.reported_escape = true;
+			}
+		}
+		match inner.as_mut().poll_next(cx) {
+			Poll::Pending => Poll::Pending,
+			Poll::Ready(item) => {
+				this.started = true;
+				if item.is_none() {
+					this.inner = None;
+				}
+				Poll::Ready(item)
+			}
+		}
+	}
 }
 
 /// Returns whether work on `backend` would escape an enclosing atomic scope.
@@ -298,8 +360,7 @@ fn report(
 
 const ESCAPE_MESSAGE: &str = "Database work reached the connection pool while an atomic \
 	transaction on the same database is open; run it through the transaction executor, or \
-	wrap deliberate out-of-transaction work in `independent(..)`. Write-event listeners \
-	cannot join the transaction until kent8192/reinhardt-web#6956";
+	wrap deliberate out-of-transaction work in `independent(..)`";
 
 /// Names a database by backend, host, and database name, without credentials.
 fn database_label(backend: &dyn DatabaseBackend) -> String {

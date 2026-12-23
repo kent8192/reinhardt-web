@@ -85,12 +85,9 @@ async fn create_model_schema(owner: BackendsConnection) {
 	let mut migration = migrations
 		.pop()
 		.expect("the pgvector model should produce one migration");
-	migration.operations.insert(
-		0,
-		CreateExtension::new("vector")
-			.into_operation()
-			.expect("the extension should convert into a migration operation"),
-	);
+	migration
+		.operations
+		.insert(0, CreateExtension::new("vector").into_operation());
 	assert!(matches!(
 		migration.operations.first(),
 		Some(reinhardt_db::migrations::Operation::CreateExtension { name, .. })

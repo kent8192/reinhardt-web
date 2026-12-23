@@ -93,6 +93,20 @@ impl RecordingExecutor {
 
 #[async_trait]
 impl OrmExecutor for RecordingExecutor {
+	fn event_scope(&self) -> Option<reinhardt_db::orm::EventScope> {
+		None
+	}
+
+	async fn begin_write_unit(
+		&mut self,
+	) -> reinhardt_core::exception::Result<Box<dyn reinhardt_db::orm::WriteUnit + '_>> {
+		Err(reinhardt_core::exception::DatabaseError::new(
+			reinhardt_core::exception::DatabaseErrorKind::Unsupported,
+			"test executor does not open write units",
+		)
+		.into())
+	}
+
 	fn backend(&self) -> reinhardt_db::orm::DatabaseBackend {
 		self.backend
 	}
@@ -122,6 +136,12 @@ impl OrmExecutor for RecordingExecutor {
 
 #[async_trait]
 impl TransactionExecutor for RecordingExecutor {
+	fn event_hooks(
+		&self,
+	) -> Option<std::sync::Arc<dyn reinhardt_db::backends::events::ConnectionEventHooks>> {
+		None
+	}
+
 	fn backend(&self) -> DatabaseType {
 		match self.backend {
 			reinhardt_db::orm::DatabaseBackend::Postgres => DatabaseType::Postgres,

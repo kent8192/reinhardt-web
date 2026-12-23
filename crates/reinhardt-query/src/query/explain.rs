@@ -406,6 +406,10 @@ fn expression_has_window_feature(
 			expression_has_window_feature(left, predicate)
 				|| expression_has_window_feature(right, predicate)
 		}
+		SimpleExpr::PgAdvisoryXactLock(lock) => lock
+			.arguments()
+			.iter()
+			.any(|expression| expression_has_window_feature(expression, predicate)),
 		SimpleExpr::FunctionCall(_, expressions)
 		| SimpleExpr::Tuple(expressions)
 		| SimpleExpr::CustomWithExpr(_, expressions) => expressions
@@ -543,6 +547,10 @@ fn expression_matches(expression: &SimpleExpr, predicate: &impl Fn(&SimpleExpr) 
 		| SimpleExpr::Regex { expr: left, pattern: right, .. } => {
 				expression_matches(left, predicate) || expression_matches(right, predicate)
 			}
+			SimpleExpr::PgAdvisoryXactLock(lock) => lock
+				.arguments()
+				.iter()
+				.any(|expression| expression_matches(expression, predicate)),
 			SimpleExpr::FunctionCall(_, expressions)
 			| SimpleExpr::Tuple(expressions)
 			| SimpleExpr::CustomWithExpr(_, expressions) => expressions
@@ -618,6 +626,10 @@ fn expression_has_select(
 		} => {
 			expression_has_select(left, predicate) || expression_has_select(right, predicate)
 		}
+		SimpleExpr::PgAdvisoryXactLock(lock) => lock
+			.arguments()
+			.iter()
+			.any(|expression| expression_has_select(expression, predicate)),
 		SimpleExpr::FunctionCall(_, expressions)
 		| SimpleExpr::Tuple(expressions)
 		| SimpleExpr::CustomWithExpr(_, expressions) => expressions
@@ -703,6 +715,8 @@ fn unsafe_expr(expression: &SimpleExpr) -> bool {
 	match expression {
 		SimpleExpr::MySqlLastInsertId(_) => true,
 		SimpleExpr::SubQuery(_, _) | SimpleExpr::Custom(_) => true,
+		// Evaluating an advisory lock call takes the lock.
+		SimpleExpr::PgAdvisoryXactLock(_) => true,
 		SimpleExpr::FunctionCall(function, expressions) => {
 			!is_safe_aggregate_function(&function.to_string())
 				|| expressions.iter().any(unsafe_expr)
@@ -949,6 +963,11 @@ fn quote_mysql_like_template_expr(expression: &mut SimpleExpr) {
 		} => {
 			quote_mysql_like_template_expr(left);
 			quote_mysql_like_template_expr(right);
+		}
+		SimpleExpr::PgAdvisoryXactLock(lock) => {
+			for expression in lock.arguments_mut() {
+				quote_mysql_like_template_expr(expression);
+			}
 		}
 		SimpleExpr::FunctionCall(_, expressions) | SimpleExpr::Tuple(expressions) => {
 			for expression in expressions {
