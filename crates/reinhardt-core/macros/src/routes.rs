@@ -2418,6 +2418,7 @@ mod route_option_tests {
 	#[case::duplicate_entry_key(quote! { "/t", responses((status = 404, description = "a", description = "b")) }, "duplicate responses entry key `description`")]
 	#[case::example_and_examples(quote! { "/t", responses((status = 404, description = "a", example = 1, examples(("b", 2)))) }, "either `example` or `examples`")]
 	#[case::duplicate_header(quote! { "/t", responses((status = 404, description = "a", headers(("X-A"), ("x-a")))) }, "duplicate header \"x-a\"")]
+	#[case::empty_headers(quote! { "/t", responses((status = 404, description = "a", headers())) }, "headers must declare at least one header")]
 	#[case::entry_not_parenthesized(quote! { "/t", responses(status = 404) }, "each responses entry is a parenthesized list")]
 	#[case::empty_responses(quote! { "/t", responses() }, "responses must declare at least one entry")]
 	#[case::response_without_type(quote! { "/t", response }, "route option `response` requires a type")]
@@ -2432,6 +2433,19 @@ mod route_option_tests {
 			error.to_string().contains(expected),
 			"`{error}` does not contain `{expected}`"
 		);
+	}
+
+	#[rstest]
+	fn header_entry_allows_trailing_comma_without_description() {
+		// Act
+		let options = parse_options(quote! {
+			"/t",
+			responses((status = 200, headers(("ETag",))))
+		})
+		.expect("trailing comma on header entry parses");
+
+		// Assert
+		assert_eq!(options.responses[0].headers, vec![("ETag".to_string(), None)]);
 	}
 
 	#[rstest]

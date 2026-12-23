@@ -70,6 +70,18 @@ async fn message_delete() -> ViewResult<Response> {
 	Ok(Response::ok())
 }
 
+#[get(
+	"/export/",
+	name = "message-export",
+	responses(
+		(status = 200, content_type = "text/plain"),
+		(status = 409, description = "Conflict", content_type = "application/problem+json"),
+	)
+)]
+async fn message_export() -> ViewResult<Response> {
+	Ok(Response::ok())
+}
+
 async fn served_document(router: ServerRouter) -> serde_json::Value {
 	let wrapped = OpenApiRouter::wrap(router).expect("document generation succeeds");
 	let request = Request::builder()
@@ -224,4 +236,29 @@ async fn declared_status_code_does_not_change_the_served_response() {
 
 	// Assert
 	assert_eq!(response.status, hyper::StatusCode::OK);
+}
+
+#[rstest]
+#[tokio::test]
+async fn content_type_only_responses_emit_content_without_body_or_examples() {
+	// Arrange
+	let router = ServerRouter::new().endpoint(message_export);
+
+	// Act
+	let document = served_document(router).await;
+
+	// Assert
+	assert_eq!(
+		document["paths"]["/export/"]["get"]["responses"],
+		json!({
+			"200": {
+				"description": "Successful response",
+				"content": { "text/plain": {} }
+			},
+			"409": {
+				"description": "Conflict",
+				"content": { "application/problem+json": {} }
+			}
+		})
+	);
 }

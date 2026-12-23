@@ -125,7 +125,9 @@ impl EndpointInspector {
 		if let Some(request_body) = request_body {
 			builder = builder.request_body(Some(request_body));
 		}
-		for (status, response) in build_responses_with_defaults(docs, defaults) {
+		for (status, response) in
+			build_responses_with_defaults(docs, defaults, &mut missing_schemas)
+		{
 			builder = builder.response(status, response);
 		}
 		builder = add_security(builder, endpoint, docs, defaults, security_schemes)?;
@@ -733,6 +735,7 @@ fn build_parameters(path: &str, docs: &EndpointDocs) -> (Vec<Parameter>, Vec<&'s
 fn build_responses_with_defaults(
 	docs: &EndpointDocs,
 	defaults: &[Arc<OperationDefaults>],
+	missing: &mut Vec<&'static str>,
 ) -> Vec<(String, Response)> {
 	let mut inherited: indexmap::IndexMap<&str, &str> = indexmap::IndexMap::new();
 	for response in defaults.iter().flat_map(|level| level.declared_responses()) {
@@ -771,12 +774,17 @@ fn build_responses_with_defaults(
 		}
 	}
 
-	let mut responses = vec![(success_status.clone(), build_response(&success))];
+	let mut responses = vec![(success_status.clone(), build_response(&success, missing))];
 	responses.extend(
 		docs.responses
 			.iter()
 			.filter(|response| response.status != success_status)
-			.map(|response| (response.status.to_string(), build_response(response))),
+			.map(|response| {
+				(
+					response.status.to_string(),
+					build_response(response, missing),
+				)
+			}),
 	);
 	for (status, description) in inherited {
 		if !responses.iter().any(|(declared, _)| declared == status) {
@@ -790,18 +798,13 @@ fn build_responses_with_defaults(
 }
 
 /// Builds one OpenAPI response from its declaration.
-fn build_response(declared: &ResponseDocs) -> Response {
+fn build_response(declared: &ResponseDocs, missing: &mut Vec<&'static str>) -> Response {
 	let mut response = ResponseBuilder::new().description(declared.description.unwrap_or_default());
-	if declared.body.is_some() || declared.examples.is_some() {
+	if declared.body.is_some() || declared.examples.is_some() || declared.content_type.is_some() {
 		let mut content = ContentBuilder::new();
 		if let Some(body) = declared.body {
-			let schema = body
-				.schema()
-				.and_then(|schema| schema.downcast::<Schema>().ok())
-				.map_or_else(
-					|| placeholder_schema("Body", body.type_name()),
-					|schema| *schema,
-				);
+			let schema = resolve_schema(&body, missing)
+				.unwrap_or_else(|| placeholder_schema("Body", body.type_name()));
 			content = content.schema(Some(schema));
 		}
 		if let Some(examples) = declared.examples {
@@ -1728,6 +1731,61 @@ mod tests {
 				serde_json::json!([
 					{"name": "id", "in": "path", "required": true, "schema": {"type": "integer"}}
 				])
+			);
+		}
+
+		#[rstest]
+		fn content_type_only_responses_emit_empty_media_type_object() {
+			// Arrange
+			static RESPONSES: [ResponseDocs; 2] = [
+				ResponseDocs::new("200").with_content_type("text/plain"),
+				ResponseDocs::new("409")
+					.with_description("Conflict")
+					.with_content_type("application/problem+json"),
+			];
+			static DOCS: EndpointDocs = EndpointDocs::EMPTY.with_responses(&RESPONSES);
+			let endpoint = endpoint("GET", Some("export"), "export", &DOCS);
+
+			// Act
+			let inspected = EndpointInspector::new()
+				.inspect(&endpoint, &[], "export", &[])
+				.unwrap();
+			let op = json(&inspected.operation);
+
+			// Assert
+			assert_eq!(
+				op["responses"]["200"]["content"],
+				serde_json::json!({ "text/plain": {} })
+			);
+			assert_eq!(
+				op["responses"]["409"]["content"],
+				serde_json::json!({ "application/problem+json": {} })
+			);
+		}
+
+		#[rstest]
+		fn unavailable_response_body_schemas_are_recorded_in_missing_schemas() {
+			// Arrange
+			static EXTRA: [ResponseDocs; 1] = [ResponseDocs::new("409")
+				.with_description("Conflict")
+				.with_body(TypeSchema::unavailable::<Undocumented>())];
+			static DOCS: EndpointDocs = EndpointDocs::EMPTY
+				.with_response(TypeSchema::unavailable::<Undocumented>())
+				.with_responses(&EXTRA);
+			let endpoint = endpoint("GET", Some("items"), "items", &DOCS);
+
+			// Act
+			let inspected = EndpointInspector::new()
+				.inspect(&endpoint, &[], "items", &[])
+				.unwrap();
+
+			// Assert
+			assert_eq!(
+				inspected.missing_schemas,
+				vec![
+					"reinhardt_rest::openapi::endpoint_inspector::tests::parameters::Undocumented",
+					"reinhardt_rest::openapi::endpoint_inspector::tests::parameters::Undocumented",
+				]
 			);
 		}
 	}

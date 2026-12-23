@@ -258,20 +258,22 @@ fn parse_headers(input: ParseStream<'_>) -> Result<Vec<(String, Option<String>)>
 		let mut description = None;
 		if !header.is_empty() {
 			header.parse::<Token![,]>()?;
-			let key: Ident = header.parse()?;
-			if key != "description" {
-				return Err(Error::new(
-					key.span(),
-					format!("unknown header key `{key}`, expected `description`"),
-				));
-			}
-			header.parse::<Token![=]>()?;
-			description = Some(non_empty_string(&header, "header description")?);
 			if !header.is_empty() {
-				header.parse::<Token![,]>()?;
-			}
-			if !header.is_empty() {
-				return Err(header.error("unexpected input after the header description"));
+				let key: Ident = header.parse()?;
+				if key != "description" {
+					return Err(Error::new(
+						key.span(),
+						format!("unknown header key `{key}`, expected `description`"),
+					));
+				}
+				header.parse::<Token![=]>()?;
+				description = Some(non_empty_string(&header, "header description")?);
+				if !header.is_empty() {
+					header.parse::<Token![,]>()?;
+				}
+				if !header.is_empty() {
+					return Err(header.error("unexpected input after the header description"));
+				}
 			}
 		}
 		if headers
@@ -287,6 +289,9 @@ fn parse_headers(input: ParseStream<'_>) -> Result<Vec<(String, Option<String>)>
 		if !input.is_empty() {
 			input.parse::<Token![,]>()?;
 		}
+	}
+	if headers.is_empty() {
+		return Err(input.error("headers must declare at least one header"));
 	}
 	Ok(headers)
 }
