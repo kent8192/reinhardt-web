@@ -985,6 +985,8 @@ impl APIClient {
 				&mut parts.headers,
 				self.remote_addr.map(|addr| addr.ip()),
 			);
+			// Dropped as aborted if the handler or the body stream fails.
+			let mut access_log = entered.access_log(parts.version);
 			let body_bytes = body
 				.collect()
 				.await
@@ -1015,6 +1017,7 @@ impl APIClient {
 				.await
 				.unwrap_or_else(HttpResponse::from);
 			entered.finish_response(fw_response.status, &mut fw_response.headers);
+			access_log.set_status(fw_response.status);
 
 			let mut builder = http::Response::builder().status(fw_response.status);
 			for (key, value) in fw_response.headers.iter() {
@@ -1023,15 +1026,20 @@ impl APIClient {
 			let body = if let Some(mut stream) = fw_response.take_stream_body() {
 				use futures::StreamExt;
 				let mut body = bytes::BytesMut::new();
-				while let Some(chunk) = stream.next().await {
+				while let Some(chunk) = stream
+					.next()
+					.instrument(entered.span().clone())
+					.await
+				{
 					let chunk =
 						chunk.map_err(|error| ClientError::RequestFailed(error.to_string()))?;
+					access_log.record_bytes(chunk.len() as u64);
 					body.extend_from_slice(&chunk);
 				}
 				body.freeze()
 			} else if let Some(source) = fw_response.file_body().cloned() {
 				// The test client buffers its result, but file I/O must stay off the executor.
-				tokio::task::spawn_blocking(move || {
+				let body = tokio::task::spawn_blocking(move || {
 					let mut body = bytes::BytesMut::new();
 					let mut position = 0;
 					while position < source.len() {
@@ -1043,10 +1051,14 @@ impl APIClient {
 				})
 				.await
 				.map_err(|error| ClientError::RequestFailed(error.to_string()))?
-				.map_err(|error| ClientError::RequestFailed(error.to_string()))?
+				.map_err(|error| ClientError::RequestFailed(error.to_string()))?;
+				access_log.record_bytes(body.len() as u64);
+				body
 			} else {
+				access_log.record_bytes(fw_response.body.len() as u64);
 				fw_response.body
 			};
+			access_log.finish(false);
 			builder
 				.body(Full::new(body))
 				.expect("Failed to build http::Response")
@@ -2382,6 +2394,53 @@ mod tests {
 		// Assert
 		assert_eq!(response.header("x-request-id"), Some("edge-1"));
 		assert_eq!(response.text(), "edge-1");
+	}
+
+	/// Counts access log events and remembers their aborted flags.
+	#[derive(Clone, Default)]
+	struct AccessEvents(Arc<std::sync::Mutex<Vec<String>>>);
+
+	impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for AccessEvents {
+		fn on_event(
+			&self,
+			event: &tracing::Event<'_>,
+			_ctx: tracing_subscriber::layer::Context<'_, S>,
+		) {
+			struct Aborted(Option<bool>);
+			impl tracing::field::Visit for Aborted {
+				fn record_bool(&mut self, field: &tracing::field::Field, value: bool) {
+					if field.name() == "aborted" {
+						self.0 = Some(value);
+					}
+				}
+				fn record_debug(&mut self, _: &tracing::field::Field, _: &dyn std::fmt::Debug) {}
+			}
+			if event.metadata().target() == reinhardt_http::ACCESS_LOG_TARGET {
+				let mut aborted = Aborted(None);
+				event.record(&mut aborted);
+				self.0
+					.lock()
+					.unwrap()
+					.push(format!("aborted={:?}", aborted.0));
+			}
+		}
+	}
+
+	#[rstest]
+	#[tokio::test]
+	async fn in_process_dispatch_emits_one_access_log_event() {
+		// Arrange
+		use tracing_subscriber::layer::SubscriberExt;
+		let events = AccessEvents::default();
+		let _guard =
+			tracing::subscriber::set_default(tracing_subscriber::registry().with(events.clone()));
+		let client = APIClient::from_handler(RequestIdEchoHandler);
+
+		// Act
+		client.get("/").await.unwrap();
+
+		// Assert
+		assert_eq!(*events.0.lock().unwrap(), ["aborted=Some(false)"]);
 	}
 
 	/// Handler that always returns an error.

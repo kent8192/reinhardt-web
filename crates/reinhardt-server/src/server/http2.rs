@@ -8,7 +8,8 @@ use hyper::service::service_fn;
 use hyper_util::rt::TokioIo;
 use reinhardt_http::Handler;
 use reinhardt_http::{
-	EnteredRequest, Request, RequestEntry, RequestIdPolicy, Response, TrustedUpstreams,
+	EnteredRequest, Request, RequestEntry, RequestIdPolicy, RequestSpanHook, Response,
+	TrustedUpstreams,
 };
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -18,6 +19,7 @@ use tokio::time::timeout;
 use crate::shutdown::ShutdownCoordinator;
 
 use super::accept::{AcceptErrorHandler, Acceptor, RetryAcceptErrors};
+use super::access_logged_body::AccessLoggedBody;
 
 use super::body::{RequestBodyPlan, collect_request_body, request_body_plan_collecting_unsized};
 use super::{PreBodyAdmitted, RequestAdmission, RequestHead};
@@ -83,6 +85,15 @@ impl Http2Server {
 	pub fn with_request_id_policy(mut self, policy: RequestIdPolicy) -> Self {
 		self.request_entry =
 			Arc::new(RequestEntry::clone(&self.request_entry).with_request_id_policy(policy));
+		self
+	}
+
+	/// Run `hook` on every request span before the span is first entered.
+	///
+	/// See [`HttpServer::with_request_span_hook`](crate::server::HttpServer::with_request_span_hook).
+	pub fn with_request_span_hook(mut self, hook: RequestSpanHook) -> Self {
+		self.request_entry =
+			Arc::new(RequestEntry::clone(&self.request_entry).with_span_hook(hook));
 		self
 	}
 
@@ -360,7 +371,7 @@ async fn observe_and_handle_request(
 	request_entry: Arc<RequestEntry>,
 	remote_addr: SocketAddr,
 	max_body_size: u64,
-) -> Result<hyper::Response<ServerResponseBody>, BoxError> {
+) -> Result<hyper::Response<AccessLoggedBody>, BoxError> {
 	super::http::observe_request(req, remote_addr, &request_entry, |req, entered| {
 		handle_request(
 			req,

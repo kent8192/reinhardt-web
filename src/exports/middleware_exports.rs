@@ -27,9 +27,6 @@ pub use reinhardt_middleware::{PersistentRemoteUserMiddleware, RemoteUserMiddlew
 #[cfg(any(feature = "standard", feature = "middleware"))]
 pub use reinhardt_middleware::{LoginRequiredConfig, LoginRequiredMiddleware};
 
-#[cfg(any(feature = "standard", feature = "middleware"))]
-pub use reinhardt_middleware::LoggingMiddleware;
-
 #[cfg(feature = "middleware-cors")]
 pub use reinhardt_middleware::CorsMiddleware;
 

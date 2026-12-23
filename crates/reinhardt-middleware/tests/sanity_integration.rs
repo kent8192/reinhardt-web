@@ -131,21 +131,6 @@ async fn sanity_metrics_default_config() {
 	assert_eq!(response.status.as_u16(), 200);
 }
 
-/// Tests that TracingConfig::default creates valid config.
-#[tokio::test]
-async fn sanity_tracing_default_config() {
-	use reinhardt_middleware::tracing::{TracingConfig, TracingMiddleware};
-
-	let config = TracingConfig::default();
-	let middleware = Arc::new(TracingMiddleware::new(config));
-	let handler = Arc::new(ConfigurableTestHandler::always_success());
-
-	let request = create_test_request("GET", "/");
-	let response = middleware.process(request, handler).await.unwrap();
-
-	assert_eq!(response.status.as_u16(), 200);
-}
-
 // =============================================================================
 // Session API Sanity (Feature-gated)
 // =============================================================================
@@ -507,22 +492,4 @@ async fn sanity_csrf_safe_methods() {
 			method
 		);
 	}
-}
-
-// =============================================================================
-// Logging Middleware Sanity
-// =============================================================================
-
-/// Tests LoggingMiddleware with default config.
-#[tokio::test]
-async fn sanity_logging_middleware() {
-	use reinhardt_middleware::logging::LoggingMiddleware;
-
-	let middleware = Arc::new(LoggingMiddleware::new());
-	let handler = Arc::new(ConfigurableTestHandler::always_success());
-
-	let request = create_test_request("GET", "/");
-	let response = middleware.process(request, handler).await.unwrap();
-
-	assert_eq!(response.status.as_u16(), 200);
 }

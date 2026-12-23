@@ -13,6 +13,7 @@ use reinhardt_di::InjectionContext;
 use reinhardt_http::{Handler, PathParams, RequestlessSyncHandler, SyncHandler};
 use reinhardt_middleware::Middleware;
 use serde::{Deserialize, Serialize};
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -29,17 +30,17 @@ use std::sync::Arc;
 /// use reinhardt_urls::routers::server_router::MiddlewareInfo;
 ///
 /// let info = MiddlewareInfo {
-///     name: "LoggingMiddleware".to_string(),
-///     type_name: "reinhardt_middleware::LoggingMiddleware".to_string(),
+///     name: "CommonMiddleware".to_string(),
+///     type_name: "reinhardt_middleware::CommonMiddleware".to_string(),
 /// };
-/// assert_eq!(info.name, "LoggingMiddleware");
+/// assert_eq!(info.name, "CommonMiddleware");
 /// ```
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct MiddlewareInfo {
 	/// Short name of the middleware (last segment of the type path)
 	pub name: String,
 
-	/// Full type path (e.g., `"reinhardt_middleware::logging::LoggingMiddleware"`)
+	/// Full type path (e.g., `"reinhardt_middleware::common::CommonMiddleware"`)
 	pub type_name: String,
 }
 
@@ -248,6 +249,22 @@ pub(crate) fn join_path(prefix: &str, suffix: &str) -> String {
 	result
 }
 
+/// Join a router prefix and a route template relative to it.
+///
+/// Router prefixes ending in `/` consume the template's leading `/`, the
+/// same way request paths are stripped during resolution.
+pub(crate) fn prefixed_route_template<'a>(prefix: &str, template: Cow<'a, str>) -> Cow<'a, str> {
+	if prefix.is_empty() {
+		return template;
+	}
+	let rest = if prefix.ends_with('/') {
+		template.trim_start_matches('/')
+	} else {
+		&template
+	};
+	Cow::Owned(format!("{prefix}{rest}"))
+}
+
 /// Handler information stored in matchit router
 #[derive(Clone)]
 pub(crate) struct RouteHandler {
@@ -268,6 +285,10 @@ pub(crate) struct RouteHandler {
 
 	/// Path parameter names in URL pattern declaration order.
 	pub(crate) param_names: Arc<[String]>,
+
+	/// The route pattern relative to the owning router's prefix, in matchit
+	/// form (`/users/{id}`).
+	pub(crate) template: Arc<str>,
 }
 
 impl RouteHandler {
@@ -301,9 +322,20 @@ pub(crate) struct RouteMatch<'a> {
 
 	/// DI context
 	pub di_context: Option<Arc<InjectionContext>>,
+
+	/// The matched route pattern including every router prefix on the
+	/// resolution path (`/api/users/{id}`).
+	pub route_template: Cow<'a, str>,
 }
 
 impl RouteMatch<'_> {
+	/// Prefix the route template with the prefix of a router the match was
+	/// resolved through.
+	pub(crate) fn prepend_prefix(&mut self, prefix: &str) {
+		let template = std::mem::take(&mut self.route_template);
+		self.route_template = prefixed_route_template(prefix, template);
+	}
+
 	/// Look up a path parameter by name.
 	///
 	/// `params` is stored in declaration order (see issue #4013) so this helper

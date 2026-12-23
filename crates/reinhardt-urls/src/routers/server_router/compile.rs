@@ -159,6 +159,7 @@ impl ServerRouter {
 				middleware: func_route.middleware.clone(),
 				param_names: extract_path_param_names(&route_path),
 				path_type_params,
+				template: Arc::from(route_path.as_str()),
 			};
 
 			// Match normalized converters while retaining the immutable route table.
@@ -179,6 +180,11 @@ impl ServerRouter {
 
 		// Compile view routes (views receive every method and enforce their own policy)
 		for view_route in &self.views {
+			// Strip prefix from route path (same reason as endpoint routes above)
+			let route_path_owned = Self::strip_prefix_normalized(&self.prefix, &view_route.path)
+				.unwrap_or_else(|| Cow::Borrowed(&view_route.path));
+			let route_path: &str = &route_path_owned;
+
 			let route_handler = RouteHandler {
 				path_type_params: Vec::new(),
 				handler: view_route.handler.clone(),
@@ -186,12 +192,8 @@ impl ServerRouter {
 				requestless_sync_handler: view_route.requestless_sync_handler.clone(),
 				middleware: view_route.middleware.clone(),
 				param_names: extract_path_param_names(&view_route.path),
+				template: Arc::from(route_path),
 			};
-
-			// Strip prefix from route path (same reason as endpoint routes above)
-			let route_path_owned = Self::strip_prefix_normalized(&self.prefix, &view_route.path)
-				.unwrap_or_else(|| Cow::Borrowed(&view_route.path));
-			let route_path: &str = &route_path_owned;
 
 			for e in insert_method_agnostic_route(
 				&mut compiled,
@@ -208,6 +210,11 @@ impl ServerRouter {
 
 		// Compile raw routes (handlers receive every method and enforce their own policy)
 		for route in &self.routes {
+			// Strip prefix from route path (same reason as endpoint routes above)
+			let route_path_owned = Self::strip_prefix_normalized(&self.prefix, &route.path)
+				.unwrap_or_else(|| Cow::Borrowed(&route.path));
+			let route_path: &str = &route_path_owned;
+
 			let route_handler = RouteHandler {
 				path_type_params: Vec::new(),
 				handler: route.handler_arc(),
@@ -215,12 +222,8 @@ impl ServerRouter {
 				requestless_sync_handler: route.requestless_sync_handler_arc(),
 				middleware: route.middleware.clone(),
 				param_names: extract_path_param_names(&route.path),
+				template: Arc::from(route_path),
 			};
-
-			// Strip prefix from route path (same reason as endpoint routes above)
-			let route_path_owned = Self::strip_prefix_normalized(&self.prefix, &route.path)
-				.unwrap_or_else(|| Cow::Borrowed(&route.path));
-			let route_path: &str = &route_path_owned;
 
 			for e in insert_method_agnostic_route(
 				&mut compiled,
@@ -260,6 +263,7 @@ impl ServerRouter {
 				requestless_sync_handler: None,
 				middleware: Vec::new(),
 				param_names: extract_path_param_names(&collection_path),
+				template: Arc::from(collection_path.as_str()),
 			};
 			if let Err(e) =
 				insert_compiled_route(compiled, &Method::GET, &collection_path, list_handler)
@@ -280,6 +284,7 @@ impl ServerRouter {
 				requestless_sync_handler: None,
 				middleware: Vec::new(),
 				param_names: extract_path_param_names(&collection_path),
+				template: Arc::from(collection_path.as_str()),
 			};
 			if let Err(e) =
 				insert_compiled_route(compiled, &Method::POST, &collection_path, create_handler)
@@ -303,6 +308,7 @@ impl ServerRouter {
 				requestless_sync_handler: None,
 				middleware: Vec::new(),
 				param_names: extract_path_param_names(&detail_path),
+				template: Arc::from(detail_path.as_str()),
 			};
 			if let Err(e) =
 				insert_compiled_route(compiled, &Method::GET, &detail_path, retrieve_handler)
@@ -323,6 +329,7 @@ impl ServerRouter {
 				requestless_sync_handler: None,
 				middleware: Vec::new(),
 				param_names: extract_path_param_names(&detail_path),
+				template: Arc::from(detail_path.as_str()),
 			};
 			if let Err(e) =
 				insert_compiled_route(compiled, &Method::PUT, &detail_path, update_handler)
@@ -343,6 +350,7 @@ impl ServerRouter {
 				requestless_sync_handler: None,
 				middleware: Vec::new(),
 				param_names: extract_path_param_names(&detail_path),
+				template: Arc::from(detail_path.as_str()),
 			};
 			if let Err(e) =
 				insert_compiled_route(compiled, &Method::DELETE, &detail_path, destroy_handler)

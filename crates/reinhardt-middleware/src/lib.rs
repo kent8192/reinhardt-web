@@ -42,12 +42,14 @@
 //!
 //! ### Observability
 //!
-//! - **[`LoggingMiddleware`]**: Request/response logging with configurable formats
-//! - **[`TracingMiddleware`]**: Distributed tracing with trace/span ID propagation
 //! - **[`MetricsMiddleware`]**: Performance metrics collection
 //!
 //! The HTTP servers assign every request its request id before middleware
-//! runs; read it with `Request::request_id`.
+//! runs; read it with `Request::request_id`. They also emit one access log
+//! event per request (target `reinhardt::access`), so no logging middleware
+//! is needed. Every request runs in an `http.request` span that carries the
+//! W3C trace id sent by a trusted upstream, so no tracing middleware is
+//! needed either.
 //!
 //! ### Rate Limiting & Resilience
 //!
@@ -73,17 +75,17 @@
 //! ## Quick Start
 //!
 //! ```rust,ignore
-//! use reinhardt_middleware::{LoggingMiddleware, CsrfMiddleware};
+//! use reinhardt_middleware::{CsrfMiddleware, SecurityMiddleware};
 //! use reinhardt_middleware::MiddlewareChain;
 //! use std::sync::Arc;
 //!
 //! // Create individual middleware instances
-//! let logging = Arc::new(LoggingMiddleware::new());
+//! let security = Arc::new(SecurityMiddleware::new());
 //! let csrf = Arc::new(CsrfMiddleware::default());
 //!
 //! // Build middleware chain (wraps around your handler)
 //! let chain = MiddlewareChain::new(handler)
-//!     .with_middleware(logging)
+//!     .with_middleware(security)
 //!     .with_middleware(csrf);
 //! ```
 //!
@@ -103,12 +105,10 @@
 //! - [`csp`]: Content Security Policy header generation
 //! - [`csrf`]: CSRF token validation and protection
 //! - [`etag`]: ETag generation and conditional request handling
-//! - [`logging`]: Structured request/response logging
 //! - [`metrics`]: Performance metrics collection and export
 //! - `rate_limit`: API rate limiting (requires `rate-limit` feature)
 //! - [`session`]: Session management with pluggable storage backends
 //! - [`timeout`]: Request timeout enforcement
-//! - [`tracing`]: Distributed tracing with trace/span ID propagation
 //! - [`xframe`]: X-Frame-Options clickjacking protection
 //!
 //! ## Feature Flags
@@ -129,16 +129,14 @@
 //!
 //! Middleware execution order matters. A typical recommended order:
 //!
-//! 1. `LoggingMiddleware` - Log all requests
-//! 2. `TracingMiddleware` - Start tracing span
-//! 3. `SecurityMiddleware` - Apply security headers
-//! 4. `CorsMiddleware` - Handle CORS preflight
-//! 5. `SessionMiddleware` - Load and manage session data
-//! 6. A session-store-compatible account validator, or `JwtAuthMiddleware` - Validate the current account or JWT claims and populate authentication state. Add a current-account validator after JWT authentication when account changes must take effect before token expiry.
-//! 7. `LoginRequiredMiddleware` - Enforce login (optional)
-//! 8. `CsrfMiddleware` - Validate CSRF token
-//! 9. `RateLimitMiddleware` - Apply rate limits
-//! 10. Application handlers
+//! 1. `SecurityMiddleware` - Apply security headers
+//! 2. `CorsMiddleware` - Handle CORS preflight
+//! 3. `SessionMiddleware` - Load and manage session data
+//! 4. A session-store-compatible account validator, or `JwtAuthMiddleware` - Validate the current account or JWT claims and populate authentication state. Add a current-account validator after JWT authentication when account changes must take effect before token expiry.
+//! 5. `LoginRequiredMiddleware` - Enforce login (optional)
+//! 6. `CsrfMiddleware` - Validate CSRF token
+//! 7. `RateLimitMiddleware` - Apply rate limits
+//! 8. Application handlers
 
 #![warn(missing_docs)]
 pub mod allowed_hosts;
@@ -174,8 +172,6 @@ pub mod https_redirect;
 /// JWT Bearer token authentication middleware (requires `auth-jwt` feature).
 pub mod jwt_auth;
 pub mod locale;
-/// Structured request/response logging with configurable formats.
-pub mod logging;
 /// Login required middleware that redirects unauthenticated users to a login page.
 pub mod login_required;
 pub mod messages;
@@ -195,7 +191,6 @@ pub mod security_middleware;
 pub mod session;
 pub mod site;
 pub mod timeout;
-pub mod tracing;
 pub mod xframe;
 pub mod xss;
 
@@ -238,7 +233,6 @@ pub use https_redirect::{HttpsRedirectConfig, HttpsRedirectMiddleware};
 #[cfg(feature = "auth-jwt")]
 pub use jwt_auth::JwtAuthMiddleware;
 pub use locale::{LocaleConfig, LocaleMiddleware};
-pub use logging::{LoggingConfig, LoggingMiddleware};
 pub use login_required::{
 	DEFAULT_LOGIN_URL, DEFAULT_REDIRECT_FIELD_NAME, LoginRequiredConfig, LoginRequiredMiddleware,
 };
@@ -259,10 +253,6 @@ pub use session::AsyncSessionStateStore;
 pub use session::{SessionConfig, SessionData, SessionMiddleware, SessionStore};
 pub use site::{SITE_ID_HEADER, Site, SiteConfig, SiteMiddleware, SiteRegistry};
 pub use timeout::{TimeoutConfig, TimeoutMiddleware};
-pub use tracing::{
-	PARENT_SPAN_ID_HEADER, SPAN_ID_HEADER, Span, SpanStatus, TRACE_ID_HEADER, TraceStore,
-	TracingConfig, TracingMiddleware,
-};
 pub use xframe::{XFrameOptions, XFrameOptionsMiddleware};
 pub use xss::{XssConfig, XssError, XssProtector};
 
@@ -379,23 +369,5 @@ mod tests {
 		let response = middleware.process(request, handler).await.unwrap();
 
 		assert!(response.headers.contains_key("Access-Control-Allow-Origin"));
-	}
-
-	#[tokio::test]
-	async fn test_logging_middleware() {
-		let middleware = LoggingMiddleware::new();
-		let handler = Arc::new(TestHandler);
-		let request = Request::builder()
-			.method(Method::GET)
-			.uri("/test")
-			.version(Version::HTTP_11)
-			.headers(HeaderMap::new())
-			.body(Bytes::new())
-			.build()
-			.unwrap();
-
-		let response = middleware.process(request, handler).await.unwrap();
-
-		assert_eq!(response.status, StatusCode::OK);
 	}
 }

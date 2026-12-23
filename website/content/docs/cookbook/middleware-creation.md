@@ -212,27 +212,26 @@ impl Middleware for RateLimiter {
 
 ### Recommended Order
 
-Middleware execution order matters. The server assigns the request id before
-any middleware runs, so middleware can read it with `request.request_id()`.
-A typical recommended order:
+Middleware execution order matters. The server assigns the request id and
+opens the request tracing span before any middleware runs, so middleware can
+read the id with `request.request_id()`, and it logs every request itself
+(see [Request logging](#request-logging) and
+[Distributed tracing](#distributed-tracing)). A typical recommended order:
 
-1. `LoggingMiddleware` - Log all requests
-2. `TracingMiddleware` - Start tracing span
-3. `SecurityMiddleware` - Apply security headers
-4. `CorsMiddleware` - Handle CORS preflight
-5. `SessionMiddleware` - Load session
-6. `AuthenticationMiddleware` - Authenticate user
-7. `CsrfMiddleware` - Validate CSRF token
-8. `RateLimitMiddleware` - Apply rate limits
-10. Application handlers
+1. `SecurityMiddleware` - Apply security headers
+2. `CorsMiddleware` - Handle CORS preflight
+3. `SessionMiddleware` - Load session
+4. `AuthenticationMiddleware` - Authenticate user
+5. `CsrfMiddleware` - Validate CSRF token
+6. `RateLimitMiddleware` - Apply rate limits
+7. Application handlers
 
 ```rust
 use reinhardt::ServerRouter;
-use reinhardt::{LoggingMiddleware, CorsMiddleware, SessionMiddleware};
+use reinhardt::{CorsMiddleware, SessionMiddleware};
 use reinhardt_middleware::{SecurityMiddleware, CsrfMiddleware, RateLimitMiddleware};
 
 let router = ServerRouter::new()
-    .with_middleware(LoggingMiddleware::new())
     .with_middleware(SecurityMiddleware::new())
     .with_middleware(CorsMiddleware::permissive())
     .with_middleware(SessionMiddleware::new(store))
@@ -277,9 +276,65 @@ Reinhardt includes 30+ built-in middleware components.
 
 | Middleware | Description |
 |------------|-------------|
-| `LoggingMiddleware` | Request/response logging |
-| `TracingMiddleware` | Distributed tracing |
 | `MetricsMiddleware` | Performance metrics collection |
+
+### Request logging
+
+The HTTP servers log every request themselves, including responses produced
+before middleware runs (admission rejections, body limits and timeouts). Each
+finished or aborted response emits one `tracing` event with target
+`reinhardt::access`; turning an error into a response emits one event with
+target `reinhardt::error` (`error` for 5xx, `debug` for 4xx).
+
+`runserver` prints access log events in the Django development server format
+and other events at `warn`. Set `RUST_LOG` to change the filter, for example
+`RUST_LOG=warn,reinhardt::request=info,reinhardt::access=info,reinhardt::error=debug`. Applications that
+install their own subscriber can add `reinhardt::server::AccessLogRenderer` to
+keep the development format.
+
+`runserver`'s gRPC listener does the same for every call through
+`reinhardt::grpc::RequestObservabilityLayer`: the same request id and trusted
+upstreams, an `rpc.request` span, and one access log event with `rpc.service`,
+`rpc.method` and `rpc.grpc.status_code` when the response stream ends. The
+event is logged at `error` for `UNKNOWN`, `DEADLINE_EXCEEDED`, `UNIMPLEMENTED`,
+`INTERNAL`, `UNAVAILABLE` and `DATA_LOSS`, and at `info` otherwise. To get the
+same behaviour on your own tonic server, add the layer as its outermost layer.
+
+### Distributed tracing
+
+Every request runs inside an `http.request` span. When a trusted upstream
+(listed in `[core.security] trusted_upstreams`) sends W3C `traceparent` and
+`tracestate` headers, the server records the trace id as `trace_id` on the span
+and on the access log event, and stores a `TraceContext` in the request
+extensions. Trace context from any other peer is ignored.
+
+When the router matches a route, it records the declared route template on the
+span as `http.route` and names the span after it, for example
+`GET /api/users/{id}/`. Group spans and metrics by the template rather than the
+concrete path, which creates one series per id. Requests that match no route
+leave `http.route` empty, and the span name stays the method alone.
+
+Reinhardt does not depend on OpenTelemetry. To export spans with a remote
+parent, register a request span hook; it runs before the span is first
+entered, which `tracing-opentelemetry` requires:
+
+```rust
+use reinhardt::server::RequestSpanHook;
+use tracing_opentelemetry::OpenTelemetrySpanExt;
+
+let server = HttpServer::new(router).with_request_span_hook(RequestSpanHook::new(
+    |span, trace_context| {
+        if let Some(context) = trace_context {
+            // Build an OpenTelemetry context from `context.trace_id()`,
+            // `context.parent_id()` and `context.trace_flags()`.
+            let _ = span.set_parent(remote_otel_context(context));
+        }
+    },
+));
+```
+
+Under `runserver`, return the same hook from `RunserverHook::request_span_hook`.
+Outbound `traceparent` injection stays with your OpenTelemetry propagator.
 
 ### Rate Limiting
 

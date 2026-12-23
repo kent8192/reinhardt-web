@@ -3879,28 +3879,82 @@ fn resolve_trusted_upstreams(
 	reinhardt_server::TrustedUpstreams::parse(entries).map_err(|error| invalid(error.to_string()))
 }
 
+/// Default `tracing` filter of `runserver`: request spans and access log events
+/// at `info`, error detail events at `debug`, and everything else at `warn`.
+#[cfg(feature = "server")]
+const DEFAULT_RUNSERVER_LOG_FILTER: &str =
+	"warn,reinhardt::request=info,reinhardt::access=info,reinhardt::error=debug";
+
+/// Install the development `tracing` subscriber unless one is already set.
+///
+/// Access log events are printed by [`reinhardt_server::AccessLogRenderer`]
+/// in the Django development server format; every other event goes through
+/// the standard formatter on stderr. `RUST_LOG` replaces the default filter.
+#[cfg(feature = "server")]
+fn install_runserver_subscriber() {
+	use tracing_subscriber::Layer;
+	use tracing_subscriber::layer::SubscriberExt;
+	use tracing_subscriber::util::SubscriberInitExt;
+
+	let filter = tracing_subscriber::EnvFilter::try_from_default_env()
+		.unwrap_or_else(|_| tracing_subscriber::EnvFilter::new(DEFAULT_RUNSERVER_LOG_FILTER));
+	let events = tracing_subscriber::fmt::layer()
+		.with_writer(std::io::stderr)
+		.with_filter(tracing_subscriber::filter::filter_fn(|metadata| {
+			metadata.target() != reinhardt_http::ACCESS_LOG_TARGET
+		}));
+	// An application that installed its own subscriber keeps it.
+	let _ = tracing_subscriber::registry()
+		.with(filter)
+		.with(reinhardt_server::AccessLogRenderer::new())
+		.with(events)
+		.try_init();
+}
+
 /// Collect the request id policy from the runserver hooks.
 ///
-/// At most one hook may supply a policy: discovery order is not stable across
-/// builds, so a conflict aborts startup and names every supplying hook.
 /// Returns the policy together with the type name of the supplying hook.
 #[cfg(feature = "server")]
 fn resolve_request_id_policy(
 	hooks: &[crate::runserver_hooks::CollectedRunserverHook],
 ) -> CommandResult<Option<(&'static str, reinhardt_server::RequestIdPolicy)>> {
+	resolve_single_hook_value(hooks, "a request id policy", |hook| {
+		hook.request_id_policy()
+	})
+}
+
+/// Collect the request span hook from the runserver hooks.
+///
+/// Returns the span hook together with the type name of the supplying hook.
+#[cfg(feature = "server")]
+fn resolve_request_span_hook(
+	hooks: &[crate::runserver_hooks::CollectedRunserverHook],
+) -> CommandResult<Option<(&'static str, reinhardt_server::RequestSpanHook)>> {
+	resolve_single_hook_value(hooks, "a request span hook", |hook| {
+		hook.request_span_hook()
+	})
+}
+
+/// Collect a value that at most one runserver hook may supply.
+///
+/// Discovery order is not stable across builds, so a conflict aborts startup
+/// and names every supplying hook. `what` names the value in that error.
+#[cfg(feature = "server")]
+fn resolve_single_hook_value<T>(
+	hooks: &[crate::runserver_hooks::CollectedRunserverHook],
+	what: &str,
+	supply: impl Fn(&dyn crate::RunserverHook) -> Option<T>,
+) -> CommandResult<Option<(&'static str, T)>> {
 	let mut supplied: Vec<_> = hooks
 		.iter()
 		.filter_map(|collected| {
-			collected
-				.hook
-				.request_id_policy()
-				.map(|policy| (collected.type_name, policy))
+			supply(collected.hook.as_ref()).map(|value| (collected.type_name, value))
 		})
 		.collect();
 	if supplied.len() > 1 {
 		let hook_names: Vec<&str> = supplied.iter().map(|(type_name, _)| *type_name).collect();
 		return Err(crate::CommandError::ExecutionError(format!(
-			"Runserver hooks {} each supply a request id policy; at most one hook may supply one",
+			"Runserver hooks {} each supply {what}; at most one hook may supply one",
 			hook_names.join(", ")
 		)));
 	}
@@ -4805,6 +4859,7 @@ impl RunServerCommand {
 
 		use std::time::Duration;
 
+		install_runserver_subscriber();
 		let launch_plan = Self::prepare_native_launch_plan(ctx).await?;
 		let base_router = launch_plan.router.clone();
 
@@ -4930,17 +4985,17 @@ impl RunServerCommand {
 		#[cfg(not(feature = "websockets"))]
 		let websocket_paths: Vec<String> = Vec::new();
 
-		// Create HTTP server with DI context and logging middleware. WebSocket
-		// consumers share this listener and the same DI context.
+		// Create HTTP server with DI context. The server itself emits the
+		// access log. WebSocket consumers share this listener and the same DI
+		// context.
 		#[cfg(feature = "websockets")]
 		let router = NativeProtocolHandler {
 			base: router,
 			websocket: launch_plan.websocket,
 			shutdown: coordinator.clone(),
 		};
-		let mut server = HttpServer::new(router)
-			.with_di_context(std::sync::Arc::clone(&di_context))
-			.with_middleware(reinhardt_middleware::LoggingMiddleware::new());
+		let mut server =
+			HttpServer::new(router).with_di_context(std::sync::Arc::clone(&di_context));
 		if let Some((hook_name, admission)) = request_admission {
 			ctx.verbose(&format!(
 				"Using the request admission policy supplied by {hook_name}"
@@ -4952,6 +5007,12 @@ impl RunServerCommand {
 				"Using the request id policy supplied by {hook_name}"
 			));
 			server = server.with_request_id_policy(policy);
+		}
+		if let Some((hook_name, span_hook)) = resolve_request_span_hook(&hooks)? {
+			ctx.verbose(&format!(
+				"Using the request span hook supplied by {hook_name}"
+			));
+			server = server.with_request_span_hook(span_hook);
 		}
 		let observability_settings =
 			reinhardt_utils::staticfiles::PathResolver::find_project_root()
@@ -5367,8 +5428,13 @@ impl RunServerCommand {
 			let grpc_coordinator = coordinator.clone();
 			let mut grpc_shutdown = grpc_coordinator.subscribe();
 			let grpc_di_context = std::sync::Arc::clone(&di_context);
+			// gRPC calls get the same request ids, trace context and access
+			// log as HTTP requests, judged against the same trusted upstreams.
+			let grpc_observability =
+				reinhardt_grpc::RequestObservabilityLayer::new(server.request_entry().clone());
 			let grpc_future = async move {
 				tonic::transport::Server::builder()
+					.layer(grpc_observability)
 					.layer(tonic::service::InterceptorLayer::new(
 						move |mut request: tonic::Request<()>| {
 							request
@@ -8119,6 +8185,59 @@ mod tests {
 
 		// Assert
 		assert!(policy.is_none());
+	}
+
+	/// Runserver hook that supplies a no-op request span hook.
+	#[cfg(feature = "server")]
+	struct SpanHookHook;
+
+	#[cfg(feature = "server")]
+	#[async_trait::async_trait]
+	impl crate::RunserverHook for SpanHookHook {
+		fn request_span_hook(&self) -> Option<reinhardt_server::RequestSpanHook> {
+			Some(reinhardt_server::RequestSpanHook::new(|_, _| {}))
+		}
+	}
+
+	#[cfg(feature = "server")]
+	#[rstest::rstest]
+	fn resolve_request_span_hook_returns_the_single_supplied_hook() {
+		// Arrange
+		let hooks = [
+			collected_hook(NoAdmissionHook, "NoAdmissionHook"),
+			collected_hook(SpanHookHook, "SpanHookHook"),
+		];
+
+		// Act
+		let resolved = resolve_request_span_hook(&hooks).unwrap();
+
+		// Assert
+		assert_eq!(
+			resolved.map(|(hook_name, _)| hook_name),
+			Some("SpanHookHook")
+		);
+	}
+
+	#[cfg(feature = "server")]
+	#[rstest::rstest]
+	fn resolve_request_span_hook_rejects_conflicting_hooks() {
+		// Arrange
+		let hooks = [
+			collected_hook(SpanHookHook, "FirstSpanHook"),
+			collected_hook(SpanHookHook, "SecondSpanHook"),
+		];
+
+		// Act
+		let error = resolve_request_span_hook(&hooks).unwrap_err();
+
+		// Assert
+		assert_eq!(
+			error.to_string(),
+			crate::CommandError::ExecutionError(
+				"Runserver hooks FirstSpanHook, SecondSpanHook each supply a request span hook; at most one hook may supply one".to_string()
+			)
+			.to_string()
+		);
 	}
 
 	#[cfg(feature = "server")]
@@ -11146,6 +11265,147 @@ port = 5432
 			assert!(
 				out.contains("REINHARDT_IS_AUTORELOAD_CHILD="),
 				"full mode must emit REINHARDT_IS_AUTORELOAD_CHILD value: {out}"
+			);
+		}
+	}
+
+	#[cfg(feature = "server")]
+	#[tokio::test]
+	async fn default_runserver_log_filter_enables_request_span_and_omits_error_canaries() {
+		use std::io::Write;
+		use std::sync::{Arc, Mutex};
+		use tracing_subscriber::Layer;
+		use tracing_subscriber::layer::SubscriberExt;
+		use tracing_subscriber::util::SubscriberInitExt;
+
+		#[derive(Clone, Default)]
+		struct BufferWriter(Arc<Mutex<Vec<u8>>>);
+
+		impl Write for BufferWriter {
+			fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+				self.0.lock().unwrap().extend_from_slice(buf);
+				Ok(buf.len())
+			}
+			fn flush(&mut self) -> std::io::Result<()> {
+				Ok(())
+			}
+		}
+
+		struct CanaryRoutes;
+
+		#[async_trait::async_trait]
+		impl reinhardt_http::Handler for CanaryRoutes {
+			async fn handle(
+				&self,
+				request: reinhardt_http::Request,
+			) -> reinhardt_http::Result<reinhardt_http::Response> {
+				let query = request.uri.query().unwrap_or_default().to_owned();
+				let header = request
+					.headers
+					.get("x-secret")
+					.and_then(|value| value.to_str().ok())
+					.unwrap_or_default()
+					.to_owned();
+				let body = String::from_utf8_lossy(request.body().as_ref()).into_owned();
+				let detail = format!("query={query} header={header} body={body}");
+				match request.path() {
+					"/validate" => Err(reinhardt_http::Error::Validation(detail)),
+					_ => Err(reinhardt_http::Error::Internal(detail)),
+				}
+			}
+		}
+
+		// Arrange: build the exact runserver default filter with in-memory capture layers.
+		let detail_buf = BufferWriter::default();
+		let detail_writer = detail_buf.clone();
+		let access_buf = BufferWriter::default();
+		let access_writer = access_buf.clone();
+		let filter = tracing_subscriber::EnvFilter::new(DEFAULT_RUNSERVER_LOG_FILTER);
+		let detail_layer = tracing_subscriber::fmt::layer()
+			.with_ansi(false)
+			.with_writer(move || detail_writer.clone())
+			.with_filter(tracing_subscriber::filter::filter_fn(|metadata| {
+				metadata.target() != reinhardt_http::ACCESS_LOG_TARGET
+			}));
+		let access_layer = tracing_subscriber::fmt::layer()
+			.with_ansi(false)
+			.with_writer(move || access_writer.clone())
+			.with_filter(tracing_subscriber::filter::filter_fn(|metadata| {
+				metadata.target() == reinhardt_http::ACCESS_LOG_TARGET
+			}));
+		let _guard = tracing_subscriber::registry()
+			.with(filter)
+			.with(detail_layer)
+			.with(access_layer)
+			.set_default();
+
+		let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+		let address = listener.local_addr().unwrap();
+		let coordinator =
+			reinhardt_server::ShutdownCoordinator::new(std::time::Duration::from_secs(1));
+		let serving = coordinator.clone();
+		let server_task = tokio::spawn(async move {
+			reinhardt_server::HttpServer::new(CanaryRoutes)
+				.listen_on_with_shutdown(listener, serving)
+				.await
+				.unwrap();
+		});
+
+		// Act: send distinct query, header, and body canaries to 4xx and 5xx routes.
+		let client = reqwest::Client::new();
+		for (path, expected_status) in [("/validate", 400u16), ("/boom", 500u16)] {
+			let response = client
+				.post(format!("http://{address}{path}?token=QUERY_CANARY_987"))
+				.header("x-secret", "HEADER_CANARY_654")
+				.body("BODY_CANARY_321")
+				.send()
+				.await
+				.unwrap();
+			assert_eq!(response.status().as_u16(), expected_status);
+			let _ = response.bytes().await;
+		}
+		for _ in 0..50 {
+			let captured_access = String::from_utf8(access_buf.0.lock().unwrap().clone()).unwrap();
+			if captured_access.contains("/validate") && captured_access.contains("/boom") {
+				break;
+			}
+			tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+		}
+		coordinator.shutdown();
+		let _ = server_task.await;
+
+		// Assert: parent `http.request` span is enabled under the default filter,
+		// both 4xx and 5xx detail + access events carry status and safe kind, and
+		// no raw request canary ever appears in either log stream.
+		let detail_logs = String::from_utf8(detail_buf.0.lock().unwrap().clone()).unwrap();
+		let access_logs = String::from_utf8(access_buf.0.lock().unwrap().clone()).unwrap();
+		assert!(
+			detail_logs.contains("http.request"),
+			"detail events lost parent http.request span: {detail_logs}"
+		);
+		assert!(
+			detail_logs.contains("http.response.status_code=400")
+				&& detail_logs.contains("error.type=Validation"),
+			"missing 4xx Validation detail: {detail_logs}"
+		);
+		assert!(
+			detail_logs.contains("http.response.status_code=500")
+				&& detail_logs.contains("error.type=Internal"),
+			"missing 5xx Internal detail: {detail_logs}"
+		);
+		assert!(
+			access_logs.contains("http.response.status_code=400")
+				&& access_logs.contains("http.response.status_code=500"),
+			"missing access log statuses: {access_logs}"
+		);
+		for canary in ["QUERY_CANARY_987", "HEADER_CANARY_654", "BODY_CANARY_321"] {
+			assert!(
+				!detail_logs.contains(canary),
+				"error detail log leaked {canary}: {detail_logs}"
+			);
+			assert!(
+				!access_logs.contains(canary),
+				"access log leaked {canary}: {access_logs}"
 			);
 		}
 	}
