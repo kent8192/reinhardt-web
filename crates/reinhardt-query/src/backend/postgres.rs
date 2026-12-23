@@ -1166,6 +1166,14 @@ impl PostgresQueryBuilder {
 				self.write_simple_expr(writer, expression);
 				writer.push(")");
 			}
+			SimpleExpr::PgAdvisoryXactLock(lock) => {
+				writer.push(lock.function_name());
+				writer.push("(");
+				writer.push_list(lock.arguments(), ", ", |w, arg| {
+					self.write_simple_expr(w, arg);
+				});
+				writer.push(")");
+			}
 			SimpleExpr::TemporalTrunc {
 				expr,
 				kind,
@@ -1682,6 +1690,14 @@ impl PostgresQueryBuilder {
 			SimpleExpr::PgExtractEpoch(expression) => {
 				writer.push("EXTRACT(EPOCH FROM ");
 				self.write_simple_expr_unquoted(writer, expression);
+				writer.push(")");
+			}
+			SimpleExpr::PgAdvisoryXactLock(lock) => {
+				writer.push(lock.function_name());
+				writer.push("(");
+				writer.push_list(lock.arguments(), ", ", |w, arg| {
+					self.write_simple_expr_unquoted(w, arg);
+				});
 				writer.push(")");
 			}
 			SimpleExpr::TemporalTrunc {

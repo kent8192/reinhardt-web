@@ -683,6 +683,9 @@ impl MySqlQueryBuilder {
 			SimpleExpr::PgExtractEpoch(_) => {
 				panic!("PostgreSQL numeric epoch extraction is not supported by mysql")
 			}
+			SimpleExpr::PgAdvisoryXactLock(_) => {
+				panic!("PostgreSQL advisory locks are not supported by mysql")
+			}
 			SimpleExpr::MySqlLastInsertId(value) => {
 				writer.push("CAST(LAST_INSERT_ID(");
 				if let Some(value) = value {
