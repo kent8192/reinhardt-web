@@ -147,6 +147,8 @@ pub mod dialect;
 /// Database-specific driver implementations (PostgreSQL, MySQL, SQLite, CockroachDB).
 pub mod drivers;
 pub mod error;
+/// Connection-scoped transaction lifecycle hooks.
+pub mod events;
 pub(crate) mod generated;
 pub mod optimization;
 pub mod query_builder;
@@ -163,6 +165,7 @@ pub use schema::{BaseDatabaseSchemaEditor, SchemaEditorError, SchemaEditorResult
 pub use advisory_lock::{AdvisoryKey, AdvisoryLockExt, AdvisoryLockMode, AdvisoryNamespace};
 pub use backend::DatabaseBackend;
 pub use connection::DatabaseConnection;
+pub use events::{ConnectionEventHooks, TransactionId};
 pub use query_builder::{AnalyzeBuilder, InsertBuilder, SelectBuilder, UpdateBuilder};
 pub use types::{
 	DatabaseType, IsolationLevel, QueryResult, QueryValue, Row, Savepoint, TransactionExecutor,

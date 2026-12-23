@@ -9,7 +9,7 @@
 //! # #[cfg(feature = "core")]
 //! use reinhardt::core::exception::Error;
 //! # #[cfg(feature = "core")]
-//! use reinhardt::core::signals::{Signal, pre_save};
+//! use reinhardt::core::signals::{Signal, SignalName};
 //! ```
 
 #[cfg(feature = "core")]

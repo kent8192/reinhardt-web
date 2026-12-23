@@ -46,22 +46,19 @@
 //! `with_queryset_provider` has no built-in tenant identity: applications define an
 //! extension type and middleware resolves asynchronous identity data before
 //! dispatch. The provider itself is synchronous and fallible, requires
-//! `with_pool`, and scopes list, retrieve, update, and destroy. Create is
+//! `with_connection`, and scopes list, retrieve, update, and destroy. Create is
 //! excluded, so serializers, permissions, or database constraints must assign
 //! ownership. Scoped-out objects and malformed detail lookup values are 404.
 //! Static `Vec` querysets are separate from database scoping.
 //!
 //! ```rust,no_run
 //! # #![allow(unexpected_cfgs)]
-//! use std::sync::Arc;
-//!
 //! use reinhardt_core::macros::model;
-//! use reinhardt_db::orm::{Filter, FilterOperator, FilterValue, QuerySet};
+//! use reinhardt_db::orm::{DatabaseConnection, Filter, FilterOperator, FilterValue, QuerySet};
 //! use reinhardt_http::Request;
 //! use reinhardt_rest::serializers::JsonSerializer;
 //! use reinhardt_views::viewsets::{ModelViewSet, QuerySetProvider, ViewError};
 //! use serde::{Deserialize, Serialize};
-//! use sqlx::AnyPool;
 //!
 //! #[model(app_label = "docs", table_name = "items")]
 //! #[derive(Clone, Serialize, Deserialize)]
@@ -102,10 +99,10 @@
 //!     }
 //! }
 //!
-//! fn item_viewset(pool: Arc<AnyPool>) -> ModelViewSet<Item, ItemSerializer> {
+//! fn item_viewset(connection: DatabaseConnection) -> ModelViewSet<Item, ItemSerializer> {
 //!     ModelViewSet::new("items")
 //!         .with_queryset_provider(OrganizationScope)
-//!         .with_pool(pool)
+//!         .with_connection(connection)
 //! }
 //! ```
 //!

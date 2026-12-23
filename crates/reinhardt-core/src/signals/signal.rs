@@ -53,7 +53,7 @@ impl<T: Send + Sync + 'static> Signal<T> {
 	/// use reinhardt_core::signals::{Signal, SignalName};
 	///
 	/// // Use built-in signal names
-	/// let signal = Signal::<String>::new(SignalName::PRE_SAVE);
+	/// let signal = Signal::<String>::new(SignalName::REQUEST_STARTED);
 	///
 	/// // Use custom signal names
 	/// let custom = Signal::<String>::new(SignalName::custom("my_signal"));

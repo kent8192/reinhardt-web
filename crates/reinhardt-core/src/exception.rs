@@ -431,7 +431,8 @@ impl Error {
 					| DatabaseErrorKind::Configuration
 					| DatabaseErrorKind::Serialization
 					| DatabaseErrorKind::Unsupported
-					| DatabaseErrorKind::Query => 500,
+					| DatabaseErrorKind::Query
+					| DatabaseErrorKind::Vetoed => 500,
 				}
 			}
 			Error::Serialization(_) => 400,
