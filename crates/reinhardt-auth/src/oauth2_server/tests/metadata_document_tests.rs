@@ -522,6 +522,70 @@ async fn refused_documents_are_not_cached() {
 
 #[rstest]
 #[tokio::test]
+async fn untrusted_document_is_not_cached_and_updated_document_succeeds_immediately() {
+	struct TrustApprovedName;
+	#[async_trait]
+	impl ClientTrustPolicy for TrustApprovedName {
+		async fn trusts(&self, document: &ClientMetadataDocument) -> bool {
+			document.client_name == "Approved Client"
+		}
+	}
+
+	// Arrange: v1 carries a long cache lifetime but is rejected by trust policy.
+	let fetcher = FakeFetcher::serving(
+		document(serde_json::json!({"client_name": "Untrusted Client"})),
+		Some(Duration::from_secs(60)),
+	);
+	let mut policy = policy(fetcher.clone());
+	policy.trust_policy = Some(Arc::new(TrustApprovedName));
+	let harness = harness_with(
+		Some(policy),
+		Arc::new(AllowAll),
+		Arc::new(MemoryOAuthStore::new()),
+	)
+	.await;
+
+	let first = harness
+		.server
+		.begin_authorization_detailed(cimd_request(LOOPBACK), "session")
+		.await
+		.unwrap_err();
+	assert_eq!(first.rejection, Some(MetadataDocumentRejection::NotTrusted));
+	assert_eq!(fetcher.calls(), 1);
+
+	// Act: publisher updates the document to a trusted name; retry must refetch.
+	fetcher.respond(Ok(FetchedMetadataDocument::new(
+		document(serde_json::json!({"client_name": "Approved Client"})),
+		Some(Duration::from_secs(60)),
+	)));
+	let second = harness
+		.server
+		.begin_authorization_detailed(cimd_request(LOOPBACK), "session")
+		.await;
+
+	// Assert
+	assert!(second.is_ok());
+	assert_eq!(fetcher.calls(), 2);
+}
+
+#[rstest]
+fn null_client_secret_member_is_rejected() {
+	let body = serde_json::to_vec(&serde_json::json!({
+		"client_id": CLIENT_ID,
+		"client_name": "Example MCP Client",
+		"redirect_uris": [LOOPBACK],
+		"token_endpoint_auth_method": "none",
+		"client_secret": serde_json::Value::Null,
+	}))
+	.unwrap();
+	assert_eq!(
+		parse_document(CLIENT_ID, &body).unwrap_err(),
+		MetadataDocumentRejection::ClientSecretPresent
+	);
+}
+
+#[rstest]
+#[tokio::test]
 async fn registered_client_with_the_same_identifier_takes_precedence() {
 	// Arrange
 	let fetcher = FakeFetcher::serving(document(serde_json::json!({})), None);

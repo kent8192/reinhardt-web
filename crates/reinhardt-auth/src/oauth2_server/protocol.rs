@@ -1092,8 +1092,8 @@ impl OAuthServer {
 		client_id: &str,
 	) -> Result<ClientMetadataDocument, MetadataDocumentRejection> {
 		let url = client_id_url(client_id)?;
-		let document = match self.documents.get(client_id) {
-			Some(document) => document,
+		let (document, freshly_fetched) = match self.documents.get(client_id) {
+			Some(document) => (document, None),
 			None => {
 				let host = url.host_str().unwrap_or_default();
 				if !self
@@ -1108,14 +1108,19 @@ impl OAuthServer {
 				let lifetime = fetched
 					.freshness
 					.map_or(Duration::ZERO, |fresh| fresh.min(policy.max_cache_lifetime));
-				self.documents.put(&document, lifetime);
-				document
+				(document, Some(lifetime))
 			}
 		};
 		if let Some(trust) = &policy.trust_policy
 			&& !trust.trusts(&document).await
 		{
+			if freshly_fetched.is_none() {
+				self.documents.remove(client_id);
+			}
 			return Err(MetadataDocumentRejection::NotTrusted);
+		}
+		if let Some(lifetime) = freshly_fetched {
+			self.documents.put(&document, lifetime);
 		}
 		Ok(document)
 	}

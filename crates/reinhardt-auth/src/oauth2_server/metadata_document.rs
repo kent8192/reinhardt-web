@@ -335,13 +335,18 @@ pub(crate) fn client_id_url(client_id: &str) -> Result<Url, MetadataDocumentReje
 	Ok(url)
 }
 
+fn member_present<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<bool, D::Error> {
+	serde::de::IgnoredAny::deserialize(deserializer).map(|_| true)
+}
+
 #[derive(Deserialize)]
 struct RawDocument {
 	client_id: Option<String>,
 	client_name: Option<String>,
 	redirect_uris: Option<Vec<String>>,
 	token_endpoint_auth_method: Option<String>,
-	client_secret: Option<serde_json::Value>,
+	#[serde(default, deserialize_with = "member_present")]
+	client_secret: bool,
 	grant_types: Option<Vec<String>>,
 	response_types: Option<Vec<String>>,
 }
@@ -364,7 +369,7 @@ pub(crate) fn parse_document(
 	if raw.token_endpoint_auth_method.as_deref() != Some("none") {
 		return Err(R::UnsupportedAuthentication);
 	}
-	if raw.client_secret.is_some() {
+	if raw.client_secret {
 		return Err(R::ClientSecretPresent);
 	}
 	let redirect_uris = raw
@@ -414,15 +419,19 @@ impl DocumentCache {
 			return;
 		}
 		let now = Instant::now();
+		let Some(expires) = now.checked_add(lifetime) else {
+			return;
+		};
 		let mut entries = self.entries.lock().unwrap_or_else(|e| e.into_inner());
 		if entries.len() >= CACHE_CAPACITY {
 			entries.retain(|_, (_, expires)| *expires > now);
 		}
 		if entries.len() < CACHE_CAPACITY || entries.contains_key(&document.client_id) {
-			entries.insert(
-				document.client_id.clone(),
-				(document.clone(), now + lifetime),
-			);
+			entries.insert(document.client_id.clone(), (document.clone(), expires));
 		}
+	}
+	pub(crate) fn remove(&self, client_id: &str) {
+		let mut entries = self.entries.lock().unwrap_or_else(|e| e.into_inner());
+		entries.remove(client_id);
 	}
 }
