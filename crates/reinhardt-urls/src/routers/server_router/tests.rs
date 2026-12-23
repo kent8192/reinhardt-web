@@ -3455,7 +3455,23 @@ fn documented_topology_carries_router_defaults_to_viewset_actions() {
 	let topology = router.documented_topology().unwrap();
 
 	// Assert
-	assert_eq!(topology.operations.len(), 5);
+	let actions: Vec<&str> = topology
+		.operations
+		.iter()
+		.map(|operation| operation.endpoint.function_name.as_str())
+		.collect();
+	assert_eq!(
+		actions,
+		vec![
+			"list",
+			"create",
+			"retrieve",
+			"update",
+			"partial_update",
+			"destroy",
+			"archive"
+		]
+	);
 	assert!(topology.operations.iter().all(|operation| {
 		operation.defaults.len() == 1 && operation.defaults[0].declared_tags() == ["Contracts"]
 	}));
