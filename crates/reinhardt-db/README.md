@@ -1840,6 +1840,44 @@ also supply `if_not_exists` (true preserves the previous creation behavior).
 Existing JSON without that field defaults to true. To retain automatic cleanup,
 choose false only for extensions whose creation belongs to the migration.
 
+### PostgreSQL Privileges
+
+`Operation::Privilege` grants and revokes privileges on tables, columns,
+sequences, and schemas, and changes default privileges for objects that named
+roles create later:
+
+```rust,ignore
+use reinhardt_db::migrations::prelude::*;
+
+let migration = Migration::new("0002_grants", "agents").add_operation(Operation::Privilege {
+    operation: PrivilegeOperation::Grant {
+        definition: ObjectPrivileges::new(
+            PrivilegeTarget::table("agents"),
+            vec![
+                PrivilegeEntry::new(PrivilegeKind::Select),
+                PrivilegeEntry::new(PrivilegeKind::Update).with_columns(vec!["label"]),
+            ],
+            vec![PrivilegeGrantee::role("app_server")],
+        ),
+    },
+});
+```
+
+Each operation runs in a `DO` block that first checks the grantee's direct
+privileges, so a rollback never revokes a privilege that existed before the
+migration. A grant fails when the grantee already holds a listed privilege
+directly; a revoke fails unless the grantee holds every listed privilege with
+the recorded grant option. Privileges held through `PUBLIC` or role membership
+do not count. The migration must run as the object's owner, a member of the
+owner role, or a superuser.
+
+`Grant` and `Revoke` reverse into each other, as do `GrantDefault` and
+`RevokeDefault`; `Revoke { cascade: true, .. }` is irreversible. The operations
+are PostgreSQL-only, have no `ProjectState` effect, and do not accept
+`ALL PRIVILEGES`. Rolling back a dropped table or column does not restore its
+privileges. See the `migrations::privileges` module documentation for the full
+rules.
+
 ### Connection Pooling
 
 ```rust

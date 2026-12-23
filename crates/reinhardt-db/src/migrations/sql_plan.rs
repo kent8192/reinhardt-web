@@ -1189,6 +1189,12 @@ async fn sqlite_advance_virtual_schema(
 				backend: "sqlite",
 			});
 		}
+		Operation::Privilege { .. } => {
+			return Err(MigrationError::UnsupportedBackendFeature {
+				feature: "PostgreSQL privilege operations",
+				backend: "sqlite",
+			});
+		}
 		Operation::CreateTable {
 			name,
 			columns,
@@ -1615,7 +1621,7 @@ enum SqliteVirtualEffect {
 #[cfg(feature = "sqlite")]
 fn sqlite_forward_virtual_effect(operation: &Operation) -> SqliteVirtualEffect {
 	match operation {
-		Operation::Sequence { .. } | Operation::Identity { .. } => {
+		Operation::Sequence { .. } | Operation::Identity { .. } | Operation::Privilege { .. } => {
 			SqliteVirtualEffect::Opaque("PostgreSQL-only operation")
 		}
 		Operation::CreateTable { .. }
@@ -1669,9 +1675,9 @@ fn sqlite_virtual_effect(
 	match direction {
 		MigrationDirection::Forward => sqlite_forward_virtual_effect(operation),
 		MigrationDirection::Backward => match operation {
-			Operation::Sequence { .. } | Operation::Identity { .. } => {
-				SqliteVirtualEffect::Opaque("PostgreSQL-only operation")
-			}
+			Operation::Sequence { .. }
+			| Operation::Identity { .. }
+			| Operation::Privilege { .. } => SqliteVirtualEffect::Opaque("PostgreSQL-only operation"),
 			Operation::RunSQL { reverse_sql, .. } => {
 				if reverse_sql.is_some() {
 					SqliteVirtualEffect::Opaque("RunSQL")
@@ -1900,7 +1906,9 @@ pub(crate) async fn plan_migration_sql_for_execution(
 			strict_irreversible: migration.operations.iter().any(|operation| {
 				matches!(
 					operation,
-					Operation::Sequence { .. } | Operation::Identity { .. }
+					Operation::Sequence { .. }
+						| Operation::Identity { .. }
+						| Operation::Privilege { .. }
 				) || match operation {
 					Operation::DropColumn {
 						old_definition: Some(column),

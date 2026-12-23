@@ -73,6 +73,33 @@ impl CockroachDBQueryBuilder {
 		Ok(self.build_analyze(statement))
 	}
 
+	/// Build a GRANT statement after validating it for CockroachDB.
+	pub fn build_grant_checked(
+		&self,
+		statement: &crate::dcl::GrantStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		crate::error::validate_grant_for_backend(statement, "CockroachDB")?;
+		Ok(self.build_grant(statement))
+	}
+
+	/// Build a REVOKE statement after validating it for CockroachDB.
+	pub fn build_revoke_checked(
+		&self,
+		statement: &crate::dcl::RevokeStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		crate::error::validate_revoke_for_backend(statement, "CockroachDB")?;
+		Ok(self.build_revoke(statement))
+	}
+
+	/// Build an ALTER DEFAULT PRIVILEGES statement after validating it for CockroachDB.
+	pub fn build_alter_default_privileges_checked(
+		&self,
+		statement: &crate::dcl::AlterDefaultPrivilegesStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		crate::error::validate_alter_default_privileges_for_backend(statement, "CockroachDB")?;
+		Ok(self.build_alter_default_privileges(statement))
+	}
+
 	/// Build a SELECT statement through the checked query-building API.
 	pub fn build_select_checked(
 		&self,
@@ -441,6 +468,13 @@ impl QueryBuilder for CockroachDBQueryBuilder {
 
 	fn build_revoke(&self, stmt: &RevokeStatement) -> (String, Values) {
 		self.postgres.build_revoke(stmt)
+	}
+
+	fn build_alter_default_privileges(
+		&self,
+		stmt: &crate::dcl::AlterDefaultPrivilegesStatement,
+	) -> (String, Values) {
+		self.postgres.build_alter_default_privileges(stmt)
 	}
 
 	fn build_grant_role(&self, stmt: &GrantRoleStatement) -> (String, Values) {

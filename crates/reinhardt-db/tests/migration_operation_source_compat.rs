@@ -106,6 +106,10 @@ fn rendered_data_bearing_source_compiles_with_its_own_imports() {
 		SequenceDataType, SequenceDefault, SequenceDefinition, SequenceKey, SequenceOperation,
 		SequenceOptions, SequenceOwner,
 	};
+	use reinhardt_db::migrations::{
+		DefaultPrivilegeTarget, DefaultPrivileges, ObjectPrivileges, PrivilegeEntry,
+		PrivilegeGrantee, PrivilegeKind, PrivilegeOperation, PrivilegeTarget,
+	};
 	use std::{fs, process::Command};
 	use tempfile::TempDir;
 
@@ -202,6 +206,34 @@ fn rendered_data_bearing_source_compiles_with_its_own_imports() {
 				Some(IdentityDefinition::new(IdentityGeneration::Always)),
 				Some(IdentityDefinition::new(IdentityGeneration::ByDefault)),
 			),
+		},
+		Operation::Privilege {
+			operation: PrivilegeOperation::Revoke {
+				definition: ObjectPrivileges::new(
+					PrivilegeTarget::table("accounts"),
+					vec![
+						PrivilegeEntry::new(PrivilegeKind::Select),
+						PrivilegeEntry::new(PrivilegeKind::Update).with_columns(vec!["number"]),
+					],
+					vec![
+						PrivilegeGrantee::role("app_server"),
+						PrivilegeGrantee::Public,
+					],
+				),
+				cascade: false,
+			},
+		},
+		Operation::Privilege {
+			operation: PrivilegeOperation::GrantDefault {
+				definition: DefaultPrivileges::new(
+					vec!["app_owner"],
+					DefaultPrivilegeTarget::Tables,
+					vec![PrivilegeKind::Select],
+					vec![PrivilegeGrantee::role("app_reader")],
+				)
+				.with_schemas(vec!["public"])
+				.with_grant_option(true),
+			},
 		},
 	];
 	let source = FilesystemRepository::new("/unused")
@@ -413,8 +445,9 @@ async fn migration_renderer_compatibility_matrix_covers_every_operation_variant(
 	use reinhardt_db::migrations::{
 		BulkLoadFormat, BulkLoadOptions, BulkLoadSource, ColumnDefinition, Constraint, FieldType,
 		FilesystemRepository, IdentityDefinition, IdentityGeneration, IdentityOperation, Migration,
-		MigrationError, MigrationRenderOptions, MigrationSource, Operation, QualifiedName,
-		SequenceDefinition, SequenceKey, SequenceOperation,
+		MigrationError, MigrationRenderOptions, MigrationSource, ObjectPrivileges, Operation,
+		PrivilegeEntry, PrivilegeGrantee, PrivilegeKind, PrivilegeOperation, PrivilegeTarget,
+		QualifiedName, SequenceDefinition, SequenceKey, SequenceOperation,
 	};
 	use std::collections::HashMap;
 	use tempfile::TempDir;
@@ -668,9 +701,18 @@ async fn migration_renderer_compatibility_matrix_covers_every_operation_variant(
 				Some(IdentityDefinition::new(IdentityGeneration::Always)),
 			),
 		},
+		Operation::Privilege {
+			operation: PrivilegeOperation::Grant {
+				definition: ObjectPrivileges::new(
+					PrivilegeTarget::table("accounts"),
+					vec![PrivilegeEntry::new(PrivilegeKind::Select)],
+					vec![PrivilegeGrantee::role("app_server")],
+				),
+			},
+		},
 	]);
 	let expected_variants = operations.len();
-	assert_eq!(expected_variants, 36);
+	assert_eq!(expected_variants, 37);
 	for (index, operation) in operations.into_iter().enumerate() {
 		let (kind, supported) = match &operation {
 			Operation::CreateTable { .. } => ("CreateTable", true),
@@ -709,6 +751,7 @@ async fn migration_renderer_compatibility_matrix_covers_every_operation_variant(
 			Operation::CreateCompositePrimaryKey { .. } => ("CreateCompositePrimaryKey", true),
 			Operation::Sequence { .. } => ("Sequence", true),
 			Operation::Identity { .. } => ("Identity", true),
+			Operation::Privilege { .. } => ("Privilege", true),
 			// `Operation` is non-exhaustive outside reinhardt-db. A new variant
 			// must be added to the matrix above instead of being skipped here.
 			other => panic!("operation variant missing from the source matrix: {other:?}"),

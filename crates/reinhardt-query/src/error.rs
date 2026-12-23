@@ -48,6 +48,12 @@ pub enum QueryBuildError {
 		/// The invalid target or action combination.
 		reason: &'static str,
 	},
+	/// A GRANT, REVOKE, or ALTER DEFAULT PRIVILEGES statement is invalid.
+	#[error("invalid privilege statement: {reason}")]
+	InvalidPrivilegeStatement {
+		/// Why the statement was rejected.
+		reason: String,
+	},
 }
 
 /// A pgvector feature found through structural query inspection.
@@ -1810,6 +1816,148 @@ fn collect_window_pgvector_features(window: &WindowStatement, features: &mut Pgv
 			collect_simple_expr_pgvector_features(expr, features);
 		}
 	}
+}
+
+fn invalid_privilege_statement(reason: String) -> QueryBuildError {
+	QueryBuildError::InvalidPrivilegeStatement { reason }
+}
+
+/// Shared backend checks for GRANT and REVOKE.
+fn validate_privilege_backend(
+	privileges: &[crate::dcl::PrivilegeSpec],
+	object_type: crate::dcl::ObjectType,
+	object_count: usize,
+	grantees: &[crate::dcl::Grantee],
+	backend: &'static str,
+) -> Result<(), QueryBuildError> {
+	use crate::dcl::{Grantee, ObjectType, Privilege};
+
+	match backend {
+		"SQLite" => Err(unsupported("GRANT and REVOKE", backend)),
+		"MySQL" => {
+			if !matches!(
+				object_type,
+				ObjectType::Table | ObjectType::Function | ObjectType::Procedure
+			) {
+				return Err(unsupported("GRANT and REVOKE on this object type", backend));
+			}
+			if object_count > 1 {
+				return Err(unsupported("GRANT and REVOKE on several objects", backend));
+			}
+			if grantees.iter().any(|grantee| {
+				matches!(
+					grantee,
+					Grantee::Public | Grantee::CurrentRole | Grantee::SessionUser
+				)
+			}) {
+				return Err(unsupported(
+					"PUBLIC, CURRENT_ROLE, and SESSION_USER grantees",
+					backend,
+				));
+			}
+			let mysql_privilege_supported = |spec: &crate::dcl::PrivilegeSpec| match (
+				object_type,
+				spec.privilege(),
+			) {
+				(
+					ObjectType::Table,
+					Privilege::Select
+					| Privilege::Insert
+					| Privilege::Update
+					| Privilege::Delete
+					| Privilege::References
+					| Privilege::Trigger
+					| Privilege::All,
+				) => true,
+				(ObjectType::Function | ObjectType::Procedure, Privilege::Execute) => true,
+				_ => false,
+			};
+			if !privileges.iter().all(mysql_privilege_supported) {
+				return Err(unsupported("PostgreSQL-only privileges", backend));
+			}
+			Ok(())
+		}
+		_ => {
+			if grantees
+				.iter()
+				.any(|grantee| matches!(grantee, Grantee::User(_, _)))
+			{
+				return Err(unsupported("user@host grantees", backend));
+			}
+			if backend == "CockroachDB"
+				&& privileges
+					.iter()
+					.any(crate::dcl::PrivilegeSpec::is_column_privilege)
+			{
+				return Err(unsupported("column privileges", backend));
+			}
+			Ok(())
+		}
+	}
+}
+
+/// Validate a GRANT statement and the backend's support for it.
+pub(crate) fn validate_grant_for_backend(
+	statement: &crate::dcl::GrantStatement,
+	backend: &'static str,
+) -> Result<(), QueryBuildError> {
+	statement.validate().map_err(invalid_privilege_statement)?;
+	validate_privilege_backend(
+		&statement.privileges,
+		statement.object_type,
+		statement.objects.len(),
+		&statement.grantees,
+		backend,
+	)?;
+	if backend == "MySQL" && statement.granted_by.is_some() {
+		return Err(unsupported("GRANTED BY", backend));
+	}
+	if let Some(crate::dcl::Grantee::User(_, _)) = &statement.granted_by
+		&& backend != "MySQL"
+	{
+		return Err(unsupported("user@host grantors", backend));
+	}
+	Ok(())
+}
+
+/// Validate a REVOKE statement and the backend's support for it.
+pub(crate) fn validate_revoke_for_backend(
+	statement: &crate::dcl::RevokeStatement,
+	backend: &'static str,
+) -> Result<(), QueryBuildError> {
+	statement.validate().map_err(invalid_privilege_statement)?;
+	validate_privilege_backend(
+		&statement.privileges,
+		statement.object_type,
+		statement.objects.len(),
+		&statement.grantees,
+		backend,
+	)?;
+	if backend == "MySQL" && statement.cascade {
+		return Err(unsupported("REVOKE CASCADE", backend));
+	}
+	if backend == "MySQL" && statement.grant_option_for {
+		return Err(unsupported("REVOKE GRANT OPTION FOR", backend));
+	}
+	Ok(())
+}
+
+/// Validate an ALTER DEFAULT PRIVILEGES statement and the backend's support for it.
+pub(crate) fn validate_alter_default_privileges_for_backend(
+	statement: &crate::dcl::AlterDefaultPrivilegesStatement,
+	backend: &'static str,
+) -> Result<(), QueryBuildError> {
+	match backend {
+		"PostgreSQL" | "CockroachDB" => {}
+		_ => return Err(unsupported("ALTER DEFAULT PRIVILEGES", backend)),
+	}
+	statement.validate().map_err(invalid_privilege_statement)?;
+	if backend == "CockroachDB"
+		&& statement.object == Some(crate::dcl::DefaultPrivilegeObject::Functions)
+	{
+		return Err(unsupported("default privileges ON FUNCTIONS", backend));
+	}
+	Ok(())
 }
 
 #[cfg(all(test, feature = "pgvector"))]

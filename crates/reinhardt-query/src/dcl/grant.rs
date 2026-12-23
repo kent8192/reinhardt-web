@@ -1,6 +1,6 @@
 //! GRANT statement builder
 
-use super::{Grantee, ObjectType, Privilege};
+use super::{Grantee, ObjectType, Privilege, PrivilegeSpec};
 use crate::types::{DynIden, IntoIden};
 
 /// GRANT statement builder
@@ -21,8 +21,8 @@ use crate::types::{DynIden, IntoIden};
 /// ```
 #[derive(Debug, Clone)]
 pub struct GrantStatement {
-	/// List of privileges to grant
-	pub privileges: Vec<Privilege>,
+	/// List of privileges to grant, each optionally limited to columns
+	pub privileges: Vec<PrivilegeSpec>,
 	/// Type of object (TABLE, DATABASE, etc.)
 	pub object_type: ObjectType,
 	/// List of object names
@@ -68,7 +68,35 @@ impl GrantStatement {
 	///     .privilege(Privilege::Insert);
 	/// ```
 	pub fn privilege(mut self, privilege: Privilege) -> Self {
-		self.privileges.push(privilege);
+		self.privileges.push(PrivilegeSpec::table(privilege));
+		self
+	}
+
+	/// Add a column privilege limited to `columns`
+	///
+	/// Only `SELECT`, `INSERT`, `UPDATE` and `REFERENCES` can be limited to
+	/// columns, and the statement must target exactly one table.
+	///
+	/// # Examples
+	///
+	/// ```
+	/// use reinhardt_query::dcl::{GrantStatement, Privilege};
+	///
+	/// let stmt = GrantStatement::new()
+	///     .privilege(Privilege::Select)
+	///     .privilege_on_columns(Privilege::Update, ["label", "heartbeat_at"])
+	///     .on_table("runs")
+	///     .to("app_server");
+	///
+	/// assert!(stmt.validate().is_ok());
+	/// ```
+	pub fn privilege_on_columns<I, C>(mut self, privilege: Privilege, columns: I) -> Self
+	where
+		I: IntoIterator<Item = C>,
+		C: IntoIden,
+	{
+		self.privileges
+			.push(PrivilegeSpec::on_columns(privilege, columns));
 		self
 	}
 
@@ -82,8 +110,12 @@ impl GrantStatement {
 	/// let stmt = GrantStatement::new()
 	///     .privileges(vec![Privilege::Select, Privilege::Insert, Privilege::Update]);
 	/// ```
-	pub fn privileges(mut self, privileges: Vec<Privilege>) -> Self {
-		self.privileges = privileges;
+	pub fn privileges<I, P>(mut self, privileges: I) -> Self
+	where
+		I: IntoIterator<Item = P>,
+		P: Into<PrivilegeSpec>,
+	{
+		self.privileges = privileges.into_iter().map(Into::into).collect();
 		self
 	}
 
@@ -313,6 +345,8 @@ impl GrantStatement {
 	/// 2. At least one object must be specified
 	/// 3. At least one grantee must be specified
 	/// 4. Privilege must be valid for the object type
+	/// 5. Column privileges use SELECT, INSERT, UPDATE or REFERENCES, list at
+	///    least one column, and target exactly one table
 	///
 	/// # Examples
 	///
@@ -342,14 +376,21 @@ impl GrantStatement {
 			return Err("At least one grantee must be specified".to_string());
 		}
 
-		// Check privilege-object combinations
-		for privilege in &self.privileges {
-			if !privilege.is_valid_for_object(self.object_type) {
-				return Err(format!(
-					"Privilege {:?} is not valid for object type {:?}",
-					privilege, self.object_type
-				));
-			}
+		// Check privilege-object combinations and column lists
+		super::privilege_spec::validate_privilege_list(
+			&self.privileges,
+			self.object_type,
+			self.objects.len(),
+		)?;
+
+		super::privilege_spec::validate_objects_and_grantees(
+			&self.objects,
+			&self.grantees,
+			self.granted_by.as_ref(),
+		)?;
+
+		if self.with_grant_option && self.grantees.contains(&Grantee::Public) {
+			return Err("Grant options can only be granted to roles, not PUBLIC".to_string());
 		}
 
 		Ok(())

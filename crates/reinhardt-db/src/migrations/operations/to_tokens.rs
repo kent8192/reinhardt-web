@@ -416,6 +416,9 @@ impl ToTokens for Operation {
 			Operation::Identity { operation } => {
 				tokens.extend(quote! { Operation::Identity { operation: #operation } })
 			}
+			Operation::Privilege { operation } => {
+				tokens.extend(quote! { Operation::Privilege { operation: #operation } })
+			}
 			Operation::CreateTable {
 				name,
 				columns,

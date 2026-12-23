@@ -169,6 +169,33 @@ impl SqliteQueryBuilder {
 		Ok(self.build_analyze(statement))
 	}
 
+	/// Build a GRANT statement after validating it for SQLite.
+	pub fn build_grant_checked(
+		&self,
+		statement: &crate::dcl::GrantStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		crate::error::validate_grant_for_backend(statement, "SQLite")?;
+		Ok(self.build_grant(statement))
+	}
+
+	/// Build a REVOKE statement after validating it for SQLite.
+	pub fn build_revoke_checked(
+		&self,
+		statement: &crate::dcl::RevokeStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		crate::error::validate_revoke_for_backend(statement, "SQLite")?;
+		Ok(self.build_revoke(statement))
+	}
+
+	/// Build an ALTER DEFAULT PRIVILEGES statement after validating it for SQLite.
+	pub fn build_alter_default_privileges_checked(
+		&self,
+		statement: &crate::dcl::AlterDefaultPrivilegesStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		crate::error::validate_alter_default_privileges_for_backend(statement, "SQLite")?;
+		Ok(self.build_alter_default_privileges(statement))
+	}
+
 	/// Build a SELECT statement after rejecting PostgreSQL-only vector features.
 	pub fn build_select_checked(
 		&self,
@@ -2345,6 +2372,15 @@ impl QueryBuilder for SqliteQueryBuilder {
 	fn build_revoke(&self, _stmt: &crate::dcl::RevokeStatement) -> (String, Values) {
 		panic!(
 			"SQLite does not support DCL (GRANT/REVOKE) statements. Use file-based permissions instead."
+		);
+	}
+
+	fn build_alter_default_privileges(
+		&self,
+		_stmt: &crate::dcl::AlterDefaultPrivilegesStatement,
+	) -> (String, Values) {
+		panic!(
+			"SQLite does not support ALTER DEFAULT PRIVILEGES; use build_alter_default_privileges_checked to get an error"
 		);
 	}
 
