@@ -9,7 +9,11 @@ use super::types::RouteContractMetadata;
 use super::types::{
 	DocumentedTopology, MiddlewareInfo, MountedRouteContract, RouteInfo, join_path,
 };
+#[cfg(feature = "viewsets")]
+use super::viewset_routes::{MountedViewSet, ViewSetRouteTarget, documented_viewset_routes};
 use crate::routers::RouteTopologyError;
+#[cfg(feature = "viewsets")]
+use crate::routers::path_utils::{viewset_action_name, viewset_action_path};
 use hyper::Method;
 use reinhardt_core::endpoint::ResolvedEndpoint;
 use std::borrow::Cow;
@@ -31,69 +35,10 @@ fn mounted_contract_name(name: &Option<String>, namespace: Option<&str>) -> Opti
 /// ViewSets are stored in a `HashMap`, whose iteration order changes between
 /// runs; documented operations and contracts must not.
 #[cfg(feature = "viewsets")]
-fn viewsets_by_prefix(
-	router: &ServerRouter,
-) -> Vec<(
-	&String,
-	&std::sync::Arc<dyn reinhardt_views::viewsets::ViewSet>,
-)> {
+fn viewsets_by_prefix(router: &ServerRouter) -> Vec<(&String, &MountedViewSet)> {
 	let mut viewsets: Vec<_> = router.viewsets.iter().collect();
 	viewsets.sort_by_key(|(prefix, _)| *prefix);
 	viewsets
-}
-
-/// One route that a mounted ViewSet serves.
-#[cfg(feature = "viewsets")]
-struct ViewSetRoute {
-	path: String,
-	method: Method,
-	/// Built-in action, such as `list` or `retrieve`.
-	action: &'static str,
-	/// Route name: `<basename>-list` or `<basename>-detail`.
-	name: Option<String>,
-}
-
-/// The routes a ViewSet mounted at `prefix` serves below `current_prefix`.
-///
-/// Only the built-in actions the ViewSet supports are routed: `list` and
-/// `create` on the collection path, and `retrieve`, `update`, and `destroy`
-/// on the detail path.
-#[cfg(feature = "viewsets")]
-fn viewset_routes(
-	current_prefix: &str,
-	prefix: &str,
-	viewset: &dyn reinhardt_views::viewsets::ViewSet,
-) -> Vec<ViewSetRoute> {
-	let prefix = format!("/{}", prefix.trim_matches('/'));
-	let base_path = crate::routers::path_utils::join_prefix_path(current_prefix, &prefix);
-	let base_without_trailing_slash = base_path.trim_end_matches('/');
-	let collection_path = if base_without_trailing_slash.is_empty() {
-		"/".to_string()
-	} else {
-		format!("{base_without_trailing_slash}/")
-	};
-	let detail_path = format!(
-		"{base_without_trailing_slash}/{{{}}}/",
-		viewset.get_lookup_field()
-	);
-	let list_name = Some(format!("{}-list", viewset.get_basename()));
-	let detail_name = Some(format!("{}-detail", viewset.get_basename()));
-	[
-		(collection_path.clone(), Method::GET, "list", &list_name),
-		(collection_path, Method::POST, "create", &list_name),
-		(detail_path.clone(), Method::GET, "retrieve", &detail_name),
-		(detail_path.clone(), Method::PUT, "update", &detail_name),
-		(detail_path, Method::DELETE, "destroy", &detail_name),
-	]
-	.into_iter()
-	.filter(|(_, _, action, _)| viewset.supports_contract_action(action))
-	.map(|(path, method, action, name)| ViewSetRoute {
-		path,
-		method,
-		action,
-		name: name.clone(),
-	})
-	.collect()
 }
 
 /// Authentication level of a mounted ViewSet's routes.
@@ -114,14 +59,16 @@ fn viewset_authentication(
 	}
 }
 
-/// Operation documentation of the built-in ViewSet actions.
+/// Operation documentation of ViewSet actions.
 ///
-/// ViewSets carry no declared documentation, so each action documents its
-/// conventional statuses. Bodies have no schema because a ViewSet does not
-/// expose its serializer's types.
+/// ViewSets carry no declared documentation, so each built-in action documents
+/// its conventional statuses and a custom action only its success. Bodies have
+/// no schema because a ViewSet does not expose its serializer's types.
 #[cfg(feature = "viewsets")]
 mod viewset_docs {
+	use super::ViewSetRouteTarget;
 	use reinhardt_core::endpoint::{EndpointDocs, RequestBodyDocs, ResponseDocs};
+	use reinhardt_views::viewsets::ActionType;
 
 	const JSON_BODY: RequestBodyDocs = RequestBodyDocs::new("application/json", None);
 	const NOT_FOUND: ResponseDocs = ResponseDocs::new("404").with_description("Not found");
@@ -132,7 +79,8 @@ mod viewset_docs {
 	static DETAIL_RESPONSES: [ResponseDocs; 1] = [NOT_FOUND];
 	static UPDATE_RESPONSES: [ResponseDocs; 2] = [BAD_REQUEST, NOT_FOUND];
 
-	static LIST: EndpointDocs = EndpointDocs::EMPTY;
+	/// Success only: a list, or a custom action, which declares no statuses.
+	static UNDECLARED: EndpointDocs = EndpointDocs::EMPTY;
 	static CREATE: EndpointDocs = EndpointDocs::EMPTY
 		.with_status_code(201)
 		.with_request_body(JSON_BODY)
@@ -145,14 +93,17 @@ mod viewset_docs {
 		.with_status_code(204)
 		.with_responses(&DETAIL_RESPONSES);
 
-	/// Documentation of a built-in action.
-	pub(super) fn for_action(action: &str) -> &'static EndpointDocs {
-		match action {
-			"create" => &CREATE,
-			"retrieve" => &RETRIEVE,
-			"update" => &UPDATE,
-			"destroy" => &DESTROY,
-			_ => &LIST,
+	/// Documentation of the operation a route serves.
+	pub(super) fn for_target(target: &ViewSetRouteTarget) -> &'static EndpointDocs {
+		match target {
+			ViewSetRouteTarget::Builtin(action) => match action.action_type {
+				ActionType::Create => &CREATE,
+				ActionType::Retrieve => &RETRIEVE,
+				ActionType::Update | ActionType::PartialUpdate => &UPDATE,
+				ActionType::Destroy => &DESTROY,
+				ActionType::List | ActionType::Custom(_) => &UNDECLARED,
+			},
+			ViewSetRouteTarget::Custom(_) => &UNDECLARED,
 		}
 	}
 }
@@ -259,7 +210,7 @@ impl ServerRouter {
 
 		// Collect ViewSet routes
 		#[cfg(feature = "viewsets")]
-		for prefix in self.viewsets.keys() {
+		for (prefix, mounted) in &self.viewsets {
 			// Same composition rule as `collect_routes_recursive` below: normalize
 			// the viewset prefix to a single leading `/` and join via
 			// `join_prefix_path` so a trailing `/` on `self.prefix` and a leading
@@ -270,13 +221,20 @@ impl ServerRouter {
 				crate::routers::path_utils::join_prefix_path(&self.prefix, &prefix_normalized);
 
 			// ViewSets generate standard CRUD routes
-			let viewset_routes = vec![
+			let mut viewset_routes = vec![
 				(format!("{}/", base_path), vec![Method::GET, Method::POST]),
 				(
 					format!("{}/<id>/", base_path),
-					vec![Method::GET, Method::PUT, Method::DELETE],
+					vec![Method::GET, Method::PUT, Method::PATCH, Method::DELETE],
 				),
 			];
+			let lookup_field = mounted.viewset.get_lookup_field();
+			viewset_routes.extend(mounted.custom_actions().into_iter().map(|action| {
+				(
+					viewset_action_path(&base_path, lookup_field, &action),
+					action.methods,
+				)
+			}));
 
 			for (path, methods) in viewset_routes {
 				routes.push((
@@ -365,11 +323,12 @@ impl ServerRouter {
 	///
 	/// Routes registered through [`Self::endpoint`] and its synchronous
 	/// variants are documented: their handlers were declared with an HTTP
-	/// method macro. The built-in actions of mounted ViewSets are documented
-	/// too, each named `<basename>-<action>`, such as `users-create`. Raw
-	/// handlers, closures, and views are served but left out. Operations
-	/// keep registration order, paths are the mounted paths, and names
-	/// include the mounted namespaces.
+	/// method macro. The built-in and custom actions of mounted ViewSets are
+	/// documented too. A built-in action is named `<basename>-<action>`, such
+	/// as `users-create`, and a custom action by its route name, followed by
+	/// the HTTP method when it accepts several. Raw handlers, closures, and
+	/// views are served but left out. Operations keep registration order,
+	/// paths are the mounted paths, and names include the mounted namespaces.
 	///
 	/// # Errors
 	///
@@ -411,25 +370,26 @@ impl ServerRouter {
 		}
 
 		#[cfg(feature = "viewsets")]
-		for (prefix, viewset) in viewsets_by_prefix(self) {
+		for (prefix, mounted) in viewsets_by_prefix(self) {
+			let viewset = &mounted.viewset;
 			let basename = viewset.get_basename();
 			let authentication = viewset_authentication(viewset.as_ref());
-			for route in viewset_routes(&current_prefix, prefix, viewset.as_ref()) {
-				// List and create share a route name, as do the detail actions,
-				// so each operation is named after its action instead.
-				let operation_name = Some(format!("{basename}-{}", route.action));
+			for route in documented_viewset_routes(&current_prefix, prefix, mounted) {
 				operations.push(ResolvedEndpoint {
 					handler_identity: format!("viewset:{basename}::{}", route.action),
 					method: route.method.to_string(),
 					resolved_path: route.path,
-					name: mounted_contract_name(&operation_name, full_namespace.as_deref()),
+					name: mounted_contract_name(
+						&Some(route.operation_name),
+						full_namespace.as_deref(),
+					),
 					auth_protection: authentication,
 					guard_description: None,
 					// The type name locates the app, also through the model
 					// argument of a generic ViewSet.
 					module_path: viewset.type_name().to_string(),
-					function_name: route.action.to_string(),
-					docs: Some(viewset_docs::for_action(route.action)),
+					docs: Some(viewset_docs::for_target(&route.target)),
+					function_name: route.action,
 				});
 			}
 		}
@@ -537,14 +497,15 @@ impl ServerRouter {
 		}
 
 		#[cfg(feature = "viewsets")]
-		for (prefix, viewset) in viewsets_by_prefix(self) {
+		for (prefix, mounted) in viewsets_by_prefix(self) {
+			let viewset = &mounted.viewset;
 			let handler = format!("viewset:{}", viewset.get_basename());
 			let authentication = viewset_authentication(viewset.as_ref());
-			for route in viewset_routes(&current_prefix, prefix, viewset.as_ref()) {
+			for route in documented_viewset_routes(&current_prefix, prefix, mounted) {
 				contracts.push(MountedRouteContract {
 					path: route.path,
 					method: route.method,
-					name: mounted_contract_name(&route.name, full_namespace.as_deref()),
+					name: mounted_contract_name(&Some(route.name), full_namespace.as_deref()),
 					metadata: RouteContractMetadata {
 						handler: format!("{handler}::{}", route.action),
 						module_path: None,
@@ -718,7 +679,8 @@ impl ServerRouter {
 
 		// Collect ViewSet routes with standard names (Django convention: basename, not prefix)
 		#[cfg(feature = "viewsets")]
-		for (prefix, viewset) in &self.viewsets {
+		for (prefix, mounted) in &self.viewsets {
+			let viewset = &mounted.viewset;
 			// Normalize the viewset prefix to a single leading `/` (and no
 			// trailing `/`) before composing it under `current_prefix` with
 			// `join_prefix_path`. Function and view routes already go through
@@ -770,25 +732,9 @@ impl ServerRouter {
 			// `urls.server().<app>().<action>(id)` would panic with
 			// `Route '<ns>:<basename>-<action>' not found in router`.
 			// Refs Issue #4507.
-			for action in viewset.get_extra_actions() {
-				// `#[action]` enforces that `url_path` starts with `/`
-				// (see `crates/reinhardt-core/macros/src/action.rs`). When
-				// concatenated with `format!("{}/.../{}/", base_path, ...)`,
-				// a stored value of `/children` would yield `.../{id}//children/`
-				// (double slash). Strip the leading `/` here so the segment
-				// joins cleanly, regardless of whether the value originated
-				// from `#[action(url_path = "/...")]` or the
-				// `action.name`-derived fallback (which has no slash).
-				let raw_url_path = action.url_path.as_deref().unwrap_or(action.name.as_str());
-				let action_url_path = raw_url_path.trim_start_matches('/');
-				let action_url_name = action.url_name.as_deref().unwrap_or(action.name.as_str());
-
-				let action_path = if action.detail {
-					format!("{}/{{{}}}/{}/", base_path, lookup_field, action_url_path)
-				} else {
-					format!("{}/{}/", base_path, action_url_path)
-				};
-				let action_name = format!("{}-{}", basename, action_url_name);
+			for action in mounted.custom_actions() {
+				let action_path = viewset_action_path(&base_path, lookup_field, &action);
+				let action_name = viewset_action_name(basename, &action);
 				let qualified_name = if let Some(ref ns) = full_namespace {
 					format!("{}:{}", ns, action_name)
 				} else {

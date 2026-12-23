@@ -66,6 +66,8 @@ mod introspection;
 mod registration;
 mod router_impls;
 mod types;
+#[cfg(feature = "viewsets")]
+mod viewset_routes;
 
 #[cfg(test)]
 mod tests;
@@ -156,7 +158,7 @@ pub struct ServerRouter {
 
 	/// ViewSet registrations
 	#[cfg(feature = "viewsets")]
-	pub(crate) viewsets: HashMap<String, Arc<dyn reinhardt_views::viewsets::ViewSet>>,
+	pub(crate) viewsets: HashMap<String, viewset_routes::MountedViewSet>,
 
 	/// Function-based routes
 	pub(crate) functions: Vec<FunctionRoute>,

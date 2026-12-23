@@ -2428,35 +2428,43 @@ fn mounted_contract_uses_declared_class_view_authentication() {
 
 #[cfg(feature = "viewsets")]
 #[test]
-fn mounted_contract_omits_viewset_extra_actions() {
+fn mounted_contract_lists_builtin_and_custom_viewset_actions() {
+	// Arrange
 	let router = ServerRouter::new().viewset("/contracts", ContractViewSet);
 
+	// Act
 	let contracts = router.get_mounted_route_contracts().unwrap();
+
+	// Assert
 	assert!(contracts.iter().all(|contract| {
 		contract.metadata.authentication == reinhardt_core::endpoint::AuthProtection::Public
 	}));
-	let handlers: Vec<_> = contracts
-		.into_iter()
-		.map(|contract| contract.metadata.handler)
+	let routes: Vec<_> = contracts
+		.iter()
+		.map(|contract| {
+			(
+				contract.method.as_str(),
+				contract.path.as_str(),
+				contract.metadata.handler.as_str(),
+			)
+		})
 		.collect();
-	let viewset_name = "viewset:contracts";
-
 	assert_eq!(
-		handlers,
+		routes,
 		vec![
-			format!("{viewset_name}::list"),
-			format!("{viewset_name}::create"),
-			format!("{viewset_name}::retrieve"),
-			format!("{viewset_name}::update"),
-			format!("{viewset_name}::destroy"),
+			("GET", "/contracts/", "viewset:contracts::list"),
+			("POST", "/contracts/", "viewset:contracts::create"),
+			("GET", "/contracts/{id}/", "viewset:contracts::retrieve"),
+			("PUT", "/contracts/{id}/", "viewset:contracts::update"),
+			(
+				"PATCH",
+				"/contracts/{id}/",
+				"viewset:contracts::partial_update"
+			),
+			("DELETE", "/contracts/{id}/", "viewset:contracts::destroy"),
+			("GET", "/contracts/archive/", "viewset:contracts::archive"),
 		]
 	);
-	assert!(
-		!handlers
-			.iter()
-			.any(|handler| handler.ends_with("::archive"))
-	);
-	assert!(!handlers.iter().any(|handler| handler == "<erased handler>"));
 }
 
 #[cfg(feature = "viewsets")]
@@ -2490,7 +2498,7 @@ fn mounted_contract_rejects_viewset_builder_erased_handler_metadata() {
 
 #[cfg(feature = "viewsets")]
 #[test]
-fn mounted_contract_qualifies_standard_viewset_route_names() {
+fn mounted_contract_qualifies_viewset_route_names() {
 	let router = ServerRouter::new()
 		.with_namespace("api")
 		.viewset("/contracts", ContractViewSet);
@@ -2509,6 +2517,8 @@ fn mounted_contract_qualifies_standard_viewset_route_names() {
 			Some("api:contracts-detail".to_string()),
 			Some("api:contracts-detail".to_string()),
 			Some("api:contracts-detail".to_string()),
+			Some("api:contracts-detail".to_string()),
+			Some("api:contracts-archive".to_string()),
 		]
 	);
 }
@@ -3338,12 +3348,28 @@ fn documented_topology_lists_mounted_viewset_actions() {
 				Some(200)
 			),
 			(
+				"PATCH",
+				"/api/contracts/{id}/",
+				Some("api:contracts-partial_update"),
+				"viewset:contracts::partial_update",
+				"partial_update",
+				Some(200)
+			),
+			(
 				"DELETE",
 				"/api/contracts/{id}/",
 				Some("api:contracts-destroy"),
 				"viewset:contracts::destroy",
 				"destroy",
 				Some(204)
+			),
+			(
+				"GET",
+				"/api/contracts/archive/",
+				Some("api:contracts-archive"),
+				"viewset:contracts::archive",
+				"archive",
+				Some(200)
 			),
 		]
 	);
@@ -3409,7 +3435,7 @@ fn documented_topology_follows_viewset_authentication() {
 	let topology = router.documented_topology().unwrap();
 
 	// Assert
-	assert_eq!(topology.operations.len(), 5);
+	assert_eq!(topology.operations.len(), 6);
 	assert!(topology.operations.iter().all(|operation| {
 		operation.auth_protection == reinhardt_core::endpoint::AuthProtection::None
 	}));
@@ -3507,5 +3533,314 @@ fn endpoint_registration_records_endpoint_docs() {
 			.metadata
 			.docs
 			.is_some_and(|docs| std::ptr::eq(docs, ProtectedEndpoint::docs()))
+	);
+}
+
+// --- ViewSet partial updates and custom actions (Issue #6988) ---
+
+/// ViewSet that echoes the dispatched action, with configurable custom actions.
+#[cfg(feature = "viewsets")]
+struct ActionViewSet {
+	actions: Vec<ActionMetadata>,
+	permitted: bool,
+	middleware: Option<Arc<dyn ViewSetMiddleware>>,
+}
+
+#[cfg(feature = "viewsets")]
+impl ActionViewSet {
+	fn new(actions: Vec<ActionMetadata>) -> Self {
+		Self {
+			actions,
+			permitted: true,
+			middleware: None,
+		}
+	}
+}
+
+#[cfg(feature = "viewsets")]
+#[async_trait::async_trait]
+impl ViewSet for ActionViewSet {
+	fn get_basename(&self) -> &str {
+		"articles"
+	}
+
+	async fn dispatch(&self, _request: Request, action: Action) -> Result<Response> {
+		Ok(Response::ok().with_body(format!("{:?}", action.action_type)))
+	}
+
+	async fn check_action_permissions(&self, _request: &Request) -> Result<()> {
+		if self.permitted {
+			Ok(())
+		} else {
+			Err(reinhardt_http::Error::Authorization("denied".to_string()))
+		}
+	}
+
+	fn get_extra_actions(&self) -> Vec<ActionMetadata> {
+		self.actions.clone()
+	}
+
+	fn get_middleware(&self) -> Option<Arc<dyn ViewSetMiddleware>> {
+		self.middleware.clone()
+	}
+}
+
+/// Custom action that answers with its name and the path parameters it saw.
+#[cfg(feature = "viewsets")]
+fn echo_action(name: &'static str) -> ActionMetadata {
+	ActionMetadata::new(name).with_handler(reinhardt_views::viewsets::FunctionActionHandler::new(
+		move |request| {
+			Box::pin(async move {
+				let params: Vec<String> = request
+					.path_params
+					.iter()
+					.map(|(key, value)| format!("{key}={value}"))
+					.collect();
+				Ok(Response::ok().with_body(format!("{name}({})", params.join(","))))
+			})
+		},
+	))
+}
+
+#[cfg(feature = "viewsets")]
+async fn send(router: &ServerRouter, method: Method, uri: &str) -> (hyper::StatusCode, String) {
+	let request = Request::builder().method(method).uri(uri).build().unwrap();
+	let response = match Handler::handle(router, request).await {
+		Ok(response) => response,
+		Err(error) => Response::from(error),
+	};
+	(
+		response.status,
+		String::from_utf8(response.body.to_vec()).unwrap(),
+	)
+}
+
+#[cfg(feature = "viewsets")]
+#[rstest]
+#[tokio::test]
+async fn viewset_routes_patch_to_partial_update() {
+	// Arrange
+	let router = ServerRouter::new().viewset("/articles", ActionViewSet::new(vec![]));
+
+	// Act
+	let response = send(&router, Method::PATCH, "/articles/7/").await;
+
+	// Assert
+	assert_eq!(
+		response,
+		(hyper::StatusCode::OK, "PartialUpdate".to_string())
+	);
+}
+
+#[cfg(feature = "viewsets")]
+#[rstest]
+#[case::collection(Method::GET, "/api/articles/recent/", "recent()")]
+#[case::detail(Method::POST, "/api/articles/7/publish/", "publish(id=7)")]
+#[case::second_method(Method::PUT, "/api/articles/7/publish/", "publish(id=7)")]
+#[case::typed_placeholder(
+	Method::GET,
+	"/api/articles/7/comments/3/",
+	"comment(id=7,comment_id=3)"
+)]
+#[tokio::test]
+async fn viewset_custom_actions_are_served_at_their_mounted_paths(
+	#[case] method: Method,
+	#[case] uri: &str,
+	#[case] body: &str,
+) {
+	// Arrange
+	let actions = vec![
+		echo_action("recent"),
+		echo_action("publish")
+			.with_detail(true)
+			.with_methods(vec![Method::POST, Method::PUT]),
+		echo_action("comment")
+			.with_detail(true)
+			.with_url_path("/comments/{<int:comment_id>}/"),
+	];
+	let router = ServerRouter::new().mount(
+		"/api/",
+		ServerRouter::new().viewset("/articles", ActionViewSet::new(actions)),
+	);
+
+	// Act
+	let response = send(&router, method, uri).await;
+
+	// Assert
+	assert_eq!(response, (hyper::StatusCode::OK, body.to_string()));
+}
+
+#[cfg(feature = "viewsets")]
+#[rstest]
+#[tokio::test]
+async fn viewset_custom_action_rejects_undeclared_methods() {
+	// Arrange
+	let actions = vec![
+		echo_action("publish")
+			.with_detail(true)
+			.with_methods(vec![Method::POST]),
+	];
+	let router = ServerRouter::new().viewset("/articles", ActionViewSet::new(actions));
+
+	// Act
+	let (status, _) = send(&router, Method::GET, "/articles/7/publish/").await;
+
+	// Assert
+	assert_eq!(status, hyper::StatusCode::METHOD_NOT_ALLOWED);
+}
+
+#[cfg(feature = "viewsets")]
+#[rstest]
+#[tokio::test]
+async fn viewset_custom_actions_enforce_viewset_permissions() {
+	// Arrange
+	let viewset = ActionViewSet {
+		permitted: false,
+		..ActionViewSet::new(vec![echo_action("recent")])
+	};
+	let router = ServerRouter::new().viewset("/articles", viewset);
+
+	// Act
+	let (status, _) = send(&router, Method::GET, "/articles/recent/").await;
+
+	// Assert
+	assert_eq!(status, hyper::StatusCode::FORBIDDEN);
+}
+
+#[cfg(feature = "viewsets")]
+#[rstest]
+#[tokio::test]
+async fn viewset_custom_actions_run_viewset_middleware() {
+	// Arrange
+	let viewset = ActionViewSet {
+		middleware: Some(Arc::new(
+			reinhardt_views::viewsets::AuthenticationMiddleware::new(true),
+		)),
+		..ActionViewSet::new(vec![echo_action("recent")])
+	};
+	let router = ServerRouter::new().viewset("/articles", viewset);
+
+	// Act
+	let (status, _) = send(&router, Method::GET, "/articles/recent/").await;
+
+	// Assert
+	assert_eq!(status, hyper::StatusCode::UNAUTHORIZED);
+}
+
+#[cfg(feature = "viewsets")]
+#[rstest]
+fn viewset_custom_action_path_conflict_is_reported() {
+	// Arrange: the placeholder occupies the same segment as the lookup field.
+	let actions = vec![echo_action("by_slug").with_url_path("/{slug}/")];
+	let router = ServerRouter::new().viewset("/articles", ActionViewSet::new(actions));
+
+	// Act
+	let errors = router.validate_routes().unwrap_err();
+
+	// Assert
+	assert_eq!(errors.len(), 1, "{errors:?}");
+	assert!(
+		errors[0]
+			.starts_with("Failed to compile ViewSet by_slug route '/articles/{slug}/' (GET): "),
+		"{errors:?}"
+	);
+}
+
+#[cfg(feature = "viewsets")]
+#[rstest]
+fn viewset_custom_actions_with_several_methods_have_distinct_operation_names() {
+	// Arrange
+	let actions = vec![
+		echo_action("publish")
+			.with_detail(true)
+			.with_url_name("release")
+			.with_methods(vec![Method::POST, Method::PUT, Method::POST]),
+	];
+	let router = ServerRouter::new()
+		.with_namespace("api")
+		.viewset("/articles", ActionViewSet::new(actions));
+
+	// Act
+	let topology = router.documented_topology().unwrap();
+
+	// Assert
+	let operations: Vec<_> = topology
+		.operations
+		.iter()
+		.filter(|operation| operation.function_name == "publish")
+		.map(|operation| {
+			(
+				operation.method.as_str(),
+				operation.resolved_path.as_str(),
+				operation.name.as_deref(),
+			)
+		})
+		.collect();
+	assert_eq!(
+		operations,
+		vec![
+			(
+				"POST",
+				"/articles/{id}/publish/",
+				Some("api:articles-release-post")
+			),
+			(
+				"PUT",
+				"/articles/{id}/publish/",
+				Some("api:articles-release-put")
+			),
+		]
+	);
+}
+
+#[cfg(feature = "viewsets")]
+#[rstest]
+fn viewset_custom_action_reverses_to_its_served_path() {
+	// Arrange
+	let actions = vec![
+		echo_action("comment")
+			.with_detail(true)
+			.with_url_path("/comments/{comment_id}/"),
+	];
+	let mut router = ServerRouter::new().viewset("/articles", ActionViewSet::new(actions));
+	let warnings = router.register_all_routes();
+
+	// Act
+	let url = router.reverse("articles-comment", &[("id", "7"), ("comment_id", "3")]);
+
+	// Assert
+	assert_eq!(warnings, Vec::<String>::new());
+	assert_eq!(url.as_deref(), Some("/articles/7/comments/3/"));
+}
+
+#[cfg(feature = "viewsets")]
+#[rstest]
+fn route_listing_includes_viewset_patch_and_custom_actions() {
+	// Arrange
+	let actions = vec![
+		echo_action("publish")
+			.with_detail(true)
+			.with_methods(vec![Method::POST]),
+	];
+	let router = ServerRouter::new().viewset("/articles", ActionViewSet::new(actions));
+
+	// Act
+	let routes: Vec<_> = router
+		.get_all_routes()
+		.into_iter()
+		.map(|(path, _, _, methods)| (path, methods))
+		.collect();
+
+	// Assert
+	assert_eq!(
+		routes,
+		vec![
+			("/articles/".to_string(), vec![Method::GET, Method::POST]),
+			(
+				"/articles/<id>/".to_string(),
+				vec![Method::GET, Method::PUT, Method::PATCH, Method::DELETE]
+			),
+			("/articles/{id}/publish/".to_string(), vec![Method::POST]),
+		]
 	);
 }

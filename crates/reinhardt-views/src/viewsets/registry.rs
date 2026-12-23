@@ -82,10 +82,10 @@ pub fn clear_actions() {
 /// entries must be re-registered under the runtime key before the
 /// dispatcher can find them.
 ///
-/// `viewset_with_actions::<V, M>(...)` calls this helper after inserting
-/// the ViewSet into the router, passing the marker's `type_name` as
-/// `marker_type` and the concrete ViewSet's `type_name` as `viewset_type`.
-/// The bridge:
+/// This affects every ViewSet of that type. `viewset_with_actions::<V, M>(...)`
+/// does not use it: it attaches the marker's actions to one mount. Call it for
+/// a `DefaultRouter`, which has no per-mount registration, and only when every
+/// instance of the type should serve the actions. The bridge:
 ///
 /// 1. Reads every action registered under `marker_type` (from both the
 ///    manual registry — populated by the `#[ctor]` emitter — and the
@@ -105,9 +105,8 @@ pub fn bridge_marker_actions_to_viewset(marker_type: &str, viewset_type: &str) {
 	}
 
 	// Dedupe by `(url_name, name, detail)` against the destination slot so
-	// repeated bridge calls (multiple `viewset_with_actions::<V, M>(...)`
-	// mounts, repeated `register_router` runs, or test setups that rebuild
-	// the router) do not append duplicate `ActionMetadata` entries. The
+	// repeated bridge calls (repeated `register_router` runs, or test setups
+	// that rebuild the router) do not append duplicate `ActionMetadata` entries. The
 	// underlying `ManualActionRegistry::register` appends without checking,
 	// and downstream routers warn on duplicate route names and keep only
 	// the first registration in the reverser — silently dropping later
