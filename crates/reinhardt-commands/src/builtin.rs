@@ -5427,8 +5427,13 @@ impl RunServerCommand {
 			let grpc_coordinator = coordinator.clone();
 			let mut grpc_shutdown = grpc_coordinator.subscribe();
 			let grpc_di_context = std::sync::Arc::clone(&di_context);
+			// gRPC calls get the same request ids, trace context and access
+			// log as HTTP requests, judged against the same trusted upstreams.
+			let grpc_observability =
+				reinhardt_grpc::RequestObservabilityLayer::new(server.request_entry().clone());
 			let grpc_future = async move {
 				tonic::transport::Server::builder()
+					.layer(grpc_observability)
 					.layer(tonic::service::InterceptorLayer::new(
 						move |mut request: tonic::Request<()>| {
 							request

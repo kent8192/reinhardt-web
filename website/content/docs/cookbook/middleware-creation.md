@@ -292,6 +292,14 @@ and other events at `warn`. Set `RUST_LOG` to change the filter, for example
 install their own subscriber can add `reinhardt::server::AccessLogRenderer` to
 keep the development format.
 
+`runserver`'s gRPC listener does the same for every call through
+`reinhardt::grpc::RequestObservabilityLayer`: the same request id and trusted
+upstreams, an `rpc.request` span, and one access log event with `rpc.service`,
+`rpc.method` and `rpc.grpc.status_code` when the response stream ends. The
+event is logged at `error` for `UNKNOWN`, `DEADLINE_EXCEEDED`, `UNIMPLEMENTED`,
+`INTERNAL`, `UNAVAILABLE` and `DATA_LOSS`, and at `info` otherwise. To get the
+same behaviour on your own tonic server, add the layer as its outermost layer.
+
 ### Distributed tracing
 
 Every request runs inside an `http.request` span. When a trusted upstream
@@ -299,6 +307,12 @@ Every request runs inside an `http.request` span. When a trusted upstream
 `tracestate` headers, the server records the trace id as `trace_id` on the span
 and on the access log event, and stores a `TraceContext` in the request
 extensions. Trace context from any other peer is ignored.
+
+When the router matches a route, it records the declared route template on the
+span as `http.route` and names the span after it, for example
+`GET /api/users/{id}/`. Group spans and metrics by the template rather than the
+concrete path, which creates one series per id. Requests that match no route
+leave `http.route` empty, and the span name stays the method alone.
 
 Reinhardt does not depend on OpenTelemetry. To export spans with a remote
 parent, register a request span hook; it runs before the span is first
