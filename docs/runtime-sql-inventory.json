@@ -3021,8 +3021,8 @@
       "path": "crates/reinhardt-auth/src/oauth2_server/http.rs",
       "symbol": "OAuthHandler::authorization_request",
       "kind": "execution-wrapper",
-      "line": 97,
-      "fingerprint": "1a3438e6a02ac4178388c1c5312b1701c279d6c79f56696d8159ab4b673ad933",
+      "line": 113,
+      "fingerprint": "3e8e25a566467d6c7914bfd1ae5638f8bd5d271587f67bc480afcfe0dca03106",
       "conditions": [],
       "test_only": false,
       "category": "review-required",
@@ -3044,8 +3044,8 @@
       "path": "crates/reinhardt-auth/src/oauth2_server/http.rs",
       "symbol": "OAuthHandler::metadata_request",
       "kind": "macro-sql-literal",
-      "line": 375,
-      "fingerprint": "ce14d9d569eade3739ea4f6cc144b81e5bf9703049cdb942a982660750f02e7b",
+      "line": 407,
+      "fingerprint": "56c95a567ff806cd4480fafdeb88bbc155dfa98f438f75c3cd91ee792a644ca9",
       "conditions": [],
       "test_only": false,
       "category": "vendor-administration",
@@ -3107,6 +3107,185 @@
         "review-required"
       ],
       "evidence": []
+    },
+    {
+      "id": "crates/reinhardt-auth/src/oauth2_server/metadata_document.rs::client_id_url::execution-wrapper#1",
+      "path": "crates/reinhardt-auth/src/oauth2_server/metadata_document.rs",
+      "symbol": "client_id_url",
+      "kind": "execution-wrapper",
+      "line": 321,
+      "fingerprint": "e0f1288e67e28ba604b17808414b05500ec80009d01ad69103098404b3555a55",
+      "conditions": [],
+      "test_only": false,
+      "category": "review-required",
+      "ownership": "framework",
+      "status": "pending",
+      "operation": "review-required",
+      "representation": "review-required",
+      "feature_reachability": [
+        "review-required"
+      ],
+      "rationale": "Conservative runtime candidate; caller ownership, inherited feature reachability and SQL representation require slice review.",
+      "backends": [
+        "review-required"
+      ],
+      "evidence": []
+    },
+    {
+      "id": "crates/reinhardt-auth/src/oauth2_server/postgres.rs::PostgresOAuthStore as OAuthServerStore::authorized_clients::execution-wrapper#1",
+      "path": "crates/reinhardt-auth/src/oauth2_server/postgres.rs",
+      "symbol": "PostgresOAuthStore as OAuthServerStore::authorized_clients",
+      "kind": "execution-wrapper",
+      "line": 1665,
+      "fingerprint": "49b4dbe3cc3f69df2d51c705a54c97a4b5c967675fc6345c73ed48781db5f553",
+      "conditions": [],
+      "test_only": false,
+      "category": "review-required",
+      "ownership": "framework",
+      "status": "typed",
+      "operation": "dml",
+      "representation": "typed-query",
+      "feature_reachability": [
+        "database and oauth (oidc-op for OIDC state)",
+        "native PostgreSQL executor"
+      ],
+      "rationale": "Private authentication statements consume exact rendered Values; JSON operators are typed. Built-in schema/reverse statements preserve migration identities and constant/default semantics.",
+      "backends": [
+        "postgres"
+      ],
+      "evidence": [
+        "#7036: authorized-client listing and per-pair/client revocation statements are typed reinhardt-query builders; covered by Memory and PostgreSQL TestContainers store-contract tests, including a concurrent refresh/revocation race."
+      ]
+    },
+    {
+      "id": "crates/reinhardt-auth/src/oauth2_server/postgres.rs::PostgresOAuthStore as OAuthServerStore::authorized_clients::execution-wrapper#2",
+      "path": "crates/reinhardt-auth/src/oauth2_server/postgres.rs",
+      "symbol": "PostgresOAuthStore as OAuthServerStore::authorized_clients",
+      "kind": "execution-wrapper",
+      "line": 1679,
+      "fingerprint": "49b4dbe3cc3f69df2d51c705a54c97a4b5c967675fc6345c73ed48781db5f553",
+      "conditions": [],
+      "test_only": false,
+      "category": "review-required",
+      "ownership": "framework",
+      "status": "typed",
+      "operation": "dml",
+      "representation": "typed-query",
+      "feature_reachability": [
+        "database and oauth (oidc-op for OIDC state)",
+        "native PostgreSQL executor"
+      ],
+      "rationale": "Private authentication statements consume exact rendered Values; JSON operators are typed. Built-in schema/reverse statements preserve migration identities and constant/default semantics.",
+      "backends": [
+        "postgres"
+      ],
+      "evidence": [
+        "#7036: authorized-client listing and per-pair/client revocation statements are typed reinhardt-query builders; covered by Memory and PostgreSQL TestContainers store-contract tests, including a concurrent refresh/revocation race."
+      ]
+    },
+    {
+      "id": "crates/reinhardt-auth/src/oauth2_server/postgres.rs::PostgresOAuthStore as OAuthServerStore::authorized_clients::execution-wrapper#3",
+      "path": "crates/reinhardt-auth/src/oauth2_server/postgres.rs",
+      "symbol": "PostgresOAuthStore as OAuthServerStore::authorized_clients",
+      "kind": "execution-wrapper",
+      "line": 1697,
+      "fingerprint": "49b4dbe3cc3f69df2d51c705a54c97a4b5c967675fc6345c73ed48781db5f553",
+      "conditions": [],
+      "test_only": false,
+      "category": "review-required",
+      "ownership": "framework",
+      "status": "typed",
+      "operation": "dml",
+      "representation": "typed-query",
+      "feature_reachability": [
+        "database and oauth (oidc-op for OIDC state)",
+        "native PostgreSQL executor"
+      ],
+      "rationale": "Private authentication statements consume exact rendered Values; JSON operators are typed. Built-in schema/reverse statements preserve migration identities and constant/default semantics.",
+      "backends": [
+        "postgres"
+      ],
+      "evidence": [
+        "#7036: authorized-client listing and per-pair/client revocation statements are typed reinhardt-query builders; covered by Memory and PostgreSQL TestContainers store-contract tests, including a concurrent refresh/revocation race."
+      ]
+    },
+    {
+      "id": "crates/reinhardt-auth/src/oauth2_server/postgres.rs::PostgresOAuthStore as OAuthServerStore::authorized_clients::executor#1",
+      "path": "crates/reinhardt-auth/src/oauth2_server/postgres.rs",
+      "symbol": "PostgresOAuthStore as OAuthServerStore::authorized_clients",
+      "kind": "executor",
+      "line": 1665,
+      "fingerprint": "2777ac091795c143de135471aa01e4f669fbd14e8d19a869fb314da1883c32e2",
+      "conditions": [],
+      "test_only": false,
+      "category": "review-required",
+      "ownership": "framework",
+      "status": "typed",
+      "operation": "dml",
+      "representation": "typed-query",
+      "feature_reachability": [
+        "database and oauth (oidc-op for OIDC state)",
+        "native PostgreSQL executor"
+      ],
+      "rationale": "Private authentication statements consume exact rendered Values; JSON operators are typed. Built-in schema/reverse statements preserve migration identities and constant/default semantics.",
+      "backends": [
+        "postgres"
+      ],
+      "evidence": [
+        "#7036: authorized-client listing and per-pair/client revocation statements are typed reinhardt-query builders; covered by Memory and PostgreSQL TestContainers store-contract tests, including a concurrent refresh/revocation race."
+      ]
+    },
+    {
+      "id": "crates/reinhardt-auth/src/oauth2_server/postgres.rs::PostgresOAuthStore as OAuthServerStore::authorized_clients::executor#2",
+      "path": "crates/reinhardt-auth/src/oauth2_server/postgres.rs",
+      "symbol": "PostgresOAuthStore as OAuthServerStore::authorized_clients",
+      "kind": "executor",
+      "line": 1679,
+      "fingerprint": "2777ac091795c143de135471aa01e4f669fbd14e8d19a869fb314da1883c32e2",
+      "conditions": [],
+      "test_only": false,
+      "category": "review-required",
+      "ownership": "framework",
+      "status": "typed",
+      "operation": "dml",
+      "representation": "typed-query",
+      "feature_reachability": [
+        "database and oauth (oidc-op for OIDC state)",
+        "native PostgreSQL executor"
+      ],
+      "rationale": "Private authentication statements consume exact rendered Values; JSON operators are typed. Built-in schema/reverse statements preserve migration identities and constant/default semantics.",
+      "backends": [
+        "postgres"
+      ],
+      "evidence": [
+        "#7036: authorized-client listing and per-pair/client revocation statements are typed reinhardt-query builders; covered by Memory and PostgreSQL TestContainers store-contract tests, including a concurrent refresh/revocation race."
+      ]
+    },
+    {
+      "id": "crates/reinhardt-auth/src/oauth2_server/postgres.rs::PostgresOAuthStore as OAuthServerStore::authorized_clients::executor#3",
+      "path": "crates/reinhardt-auth/src/oauth2_server/postgres.rs",
+      "symbol": "PostgresOAuthStore as OAuthServerStore::authorized_clients",
+      "kind": "executor",
+      "line": 1697,
+      "fingerprint": "2777ac091795c143de135471aa01e4f669fbd14e8d19a869fb314da1883c32e2",
+      "conditions": [],
+      "test_only": false,
+      "category": "review-required",
+      "ownership": "framework",
+      "status": "typed",
+      "operation": "dml",
+      "representation": "typed-query",
+      "feature_reachability": [
+        "database and oauth (oidc-op for OIDC state)",
+        "native PostgreSQL executor"
+      ],
+      "rationale": "Private authentication statements consume exact rendered Values; JSON operators are typed. Built-in schema/reverse statements preserve migration identities and constant/default semantics.",
+      "backends": [
+        "postgres"
+      ],
+      "evidence": [
+        "#7036: authorized-client listing and per-pair/client revocation statements are typed reinhardt-query builders; covered by Memory and PostgreSQL TestContainers store-contract tests, including a concurrent refresh/revocation race."
+      ]
     },
     {
       "id": "crates/reinhardt-auth/src/oauth2_server/postgres.rs::PostgresOAuthStore as OAuthServerStore::client::execution-wrapper#1",
@@ -4729,12 +4908,64 @@
       ]
     },
     {
+      "id": "crates/reinhardt-auth/src/oauth2_server/postgres.rs::PostgresOAuthStore as OAuthServerStore::revoke_authorization::execution-wrapper#1",
+      "path": "crates/reinhardt-auth/src/oauth2_server/postgres.rs",
+      "symbol": "PostgresOAuthStore as OAuthServerStore::revoke_authorization",
+      "kind": "execution-wrapper",
+      "line": 1721,
+      "fingerprint": "dfe56bb9f76459ae2cc275d0d78c2317017b6491475aa17d679c3b54aac41156",
+      "conditions": [],
+      "test_only": false,
+      "category": "review-required",
+      "ownership": "framework",
+      "status": "typed",
+      "operation": "dml",
+      "representation": "typed-query",
+      "feature_reachability": [
+        "database and oauth (oidc-op for OIDC state)",
+        "native PostgreSQL executor"
+      ],
+      "rationale": "Private authentication statements consume exact rendered Values; JSON operators are typed. Built-in schema/reverse statements preserve migration identities and constant/default semantics.",
+      "backends": [
+        "postgres"
+      ],
+      "evidence": [
+        "#7036: authorized-client listing and per-pair/client revocation statements are typed reinhardt-query builders; covered by Memory and PostgreSQL TestContainers store-contract tests, including a concurrent refresh/revocation race."
+      ]
+    },
+    {
+      "id": "crates/reinhardt-auth/src/oauth2_server/postgres.rs::PostgresOAuthStore as OAuthServerStore::revoke_authorization::execution-wrapper#2",
+      "path": "crates/reinhardt-auth/src/oauth2_server/postgres.rs",
+      "symbol": "PostgresOAuthStore as OAuthServerStore::revoke_authorization",
+      "kind": "execution-wrapper",
+      "line": 1737,
+      "fingerprint": "dfe56bb9f76459ae2cc275d0d78c2317017b6491475aa17d679c3b54aac41156",
+      "conditions": [],
+      "test_only": false,
+      "category": "review-required",
+      "ownership": "framework",
+      "status": "typed",
+      "operation": "dml",
+      "representation": "typed-query",
+      "feature_reachability": [
+        "database and oauth (oidc-op for OIDC state)",
+        "native PostgreSQL executor"
+      ],
+      "rationale": "Private authentication statements consume exact rendered Values; JSON operators are typed. Built-in schema/reverse statements preserve migration identities and constant/default semantics.",
+      "backends": [
+        "postgres"
+      ],
+      "evidence": [
+        "#7036: authorized-client listing and per-pair/client revocation statements are typed reinhardt-query builders; covered by Memory and PostgreSQL TestContainers store-contract tests, including a concurrent refresh/revocation race."
+      ]
+    },
+    {
       "id": "crates/reinhardt-auth/src/oauth2_server/postgres.rs::PostgresOAuthStore as OAuthServerStore::revoke_client::execution-wrapper#1",
       "path": "crates/reinhardt-auth/src/oauth2_server/postgres.rs",
       "symbol": "PostgresOAuthStore as OAuthServerStore::revoke_client",
       "kind": "execution-wrapper",
-      "line": 1594,
-      "fingerprint": "5f4a6b02bea3b382cab45ee4451e72d796377baaa040b2bb059a2d6245dcbb1e",
+      "line": 1631,
+      "fingerprint": "9a4ad26690b21093bc67c2565b2ff469700a2c290a7f3d4567ed46fe97673a44",
       "conditions": [],
       "test_only": false,
       "category": "review-required",
@@ -4753,7 +4984,34 @@
       "evidence": [
         "16 native PostgreSQL OAuth/OIDC tests passed, including CAS, replay, transactional rollback, apply/reapply/rollback.",
         "4 database-filtered tests passed, including both token expiry cases, schema default equivalence, and JSON argument order.",
-        "Normal production library Clippy and rustdoc build passed; unrelated broad test/doc failures tracked in #6514/#6518."
+        "Normal production library Clippy and rustdoc build passed; unrelated broad test/doc failures tracked in #6514/#6518.",
+        "#7036: authorized-client listing and per-pair/client revocation statements are typed reinhardt-query builders; covered by Memory and PostgreSQL TestContainers store-contract tests, including a concurrent refresh/revocation race."
+      ]
+    },
+    {
+      "id": "crates/reinhardt-auth/src/oauth2_server/postgres.rs::PostgresOAuthStore as OAuthServerStore::revoke_client::execution-wrapper#2",
+      "path": "crates/reinhardt-auth/src/oauth2_server/postgres.rs",
+      "symbol": "PostgresOAuthStore as OAuthServerStore::revoke_client",
+      "kind": "execution-wrapper",
+      "line": 1643,
+      "fingerprint": "28861e1581362b26d3115a94150a0a9392a3cdf05e8ed3a40034404bdff6aff0",
+      "conditions": [],
+      "test_only": false,
+      "category": "review-required",
+      "ownership": "framework",
+      "status": "typed",
+      "operation": "dml",
+      "representation": "typed-query",
+      "feature_reachability": [
+        "database and oauth (oidc-op for OIDC state)",
+        "native PostgreSQL executor"
+      ],
+      "rationale": "Private authentication statements consume exact rendered Values; JSON operators are typed. Built-in schema/reverse statements preserve migration identities and constant/default semantics.",
+      "backends": [
+        "postgres"
+      ],
+      "evidence": [
+        "#7036: authorized-client listing and per-pair/client revocation statements are typed reinhardt-query builders; covered by Memory and PostgreSQL TestContainers store-contract tests, including a concurrent refresh/revocation race."
       ]
     },
     {
@@ -5613,6 +5871,32 @@
       ]
     },
     {
+      "id": "crates/reinhardt-auth/src/oauth2_server/postgres.rs::invalidate_codes::execution-wrapper#1",
+      "path": "crates/reinhardt-auth/src/oauth2_server/postgres.rs",
+      "symbol": "invalidate_codes",
+      "kind": "execution-wrapper",
+      "line": 902,
+      "fingerprint": "fdfee261c581e04a0b84b5eca87b7278e844d5038e0b759aa25218ed67d1ca51",
+      "conditions": [],
+      "test_only": false,
+      "category": "review-required",
+      "ownership": "framework",
+      "status": "typed",
+      "operation": "dml",
+      "representation": "typed-query",
+      "feature_reachability": [
+        "database and oauth (oidc-op for OIDC state)",
+        "native PostgreSQL executor"
+      ],
+      "rationale": "Private authentication statements consume exact rendered Values; JSON operators are typed. Built-in schema/reverse statements preserve migration identities and constant/default semantics.",
+      "backends": [
+        "postgres"
+      ],
+      "evidence": [
+        "#7036: authorized-client listing and per-pair/client revocation statements are typed reinhardt-query builders; covered by Memory and PostgreSQL TestContainers store-contract tests, including a concurrent refresh/revocation race."
+      ]
+    },
+    {
       "id": "crates/reinhardt-auth/src/oauth2_server/postgres.rs::invalidate_device_authorizations::execution-wrapper#1",
       "path": "crates/reinhardt-auth/src/oauth2_server/postgres.rs",
       "symbol": "invalidate_device_authorizations",
@@ -6184,8 +6468,8 @@
       "path": "crates/reinhardt-auth/src/oauth2_server/protocol.rs",
       "symbol": "OAuthServerConfig::validate",
       "kind": "execution-wrapper",
-      "line": 353,
-      "fingerprint": "cd26b9a0d0791cd6f699107c26f27c1b58c125adec3e2c38c71a1d5d866d4b26",
+      "line": 385,
+      "fingerprint": "04acf0749004fc9787177204edf2e9b123d199776a89e6b6780b3c3a76ba5536",
       "conditions": [],
       "test_only": false,
       "category": "review-required",
@@ -6207,8 +6491,8 @@
       "path": "crates/reinhardt-auth/src/oauth2_server/protocol.rs",
       "symbol": "OAuthServerConfig::validate",
       "kind": "execution-wrapper",
-      "line": 376,
-      "fingerprint": "dda7429ad129f8a40c4b14844b938b8b94f3d486f795b2d9e9bb120570c19748",
+      "line": 408,
+      "fingerprint": "60ffff4edbee57decffa6c6d29b3d872906680e2b61a918187f8daf17c55377c",
       "conditions": [],
       "test_only": false,
       "category": "review-required",
