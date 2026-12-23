@@ -25,11 +25,12 @@ static = ["reinhardt-utils/staticfiles"]
 websockets = ["dep:reinhardt-websockets", "reinhardt-server/websocket"]
 graphql = ["reinhardt-server/graphql", "dep:async-graphql"]
 property-based = ["dep:proptest"]
+openapi = ["dep:jsonschema"]
 viewsets = []
 admin = ["dep:reinhardt-conf"]
 messages = ["reinhardt-core/messages"]
 pgvector = ["reinhardt-db/pgvector"]
-full = ["testcontainers", "static", "websockets", "graphql", "property-based", "viewsets", "admin", "messages"]
+full = ["testcontainers", "static", "websockets", "graphql", "property-based", "viewsets", "admin", "messages", "openapi"]
 
 [dependencies]
 reinhardt-db = { workspace = true, features = ["backends", "migrations", "mysql", "orm", "postgres", "sqlite"] }
@@ -80,6 +81,11 @@ redis = { workspace = true, optional = true, features = [
   "cluster-async",
 ] }
 fs2 = { version = "0.4", optional = true }
+
+# Optional dependency for validating response bodies against OpenAPI schemas.
+# Default features are off so that schema references never resolve over HTTP
+# or the filesystem.
+jsonschema = { version = "0.26", default-features = false, optional = true }
 
 # Optional dependencies for property-based testing
 proptest = { workspace = true, optional = true }

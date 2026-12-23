@@ -20,6 +20,7 @@ Guide to the OpenAPI document Reinhardt generates from the routes an application
 - [Security Schemes](#security-schemes)
 - [ViewSet Operations](#viewset-operations)
 - [Router Defaults](#router-defaults)
+- [Checking Responses in Tests](#checking-responses-in-tests)
 - [Document Configuration](#document-configuration)
 
 ---
@@ -125,7 +126,7 @@ Schemas are resolved by type, so two payload types with the same name in
 different modules keep their own schemas.
 
 A payload type without `ToSchema` is still documented, with a placeholder
-schema. Document generation logs one warning that lists every such route and
+schema that names the type and accepts any value. Document generation logs one warning that lists every such route and
 type. To turn the warning into an error, require schemas in the
 [document configuration](#document-configuration).
 
@@ -387,6 +388,44 @@ A response status must be a status code from `100` to `599`, a range from
 `OperationDefaults`. An invalid or duplicate status, or a security scheme the
 document does not declare, fails document generation when at least one
 documented operation is mounted beneath the router.
+
+## Checking Responses in Tests
+
+Route options such as `status_code`, `response`, and `responses` document a
+handler without changing what it returns. To catch a handler that drifts from
+its documentation, check test responses against the generated document with
+`OpenApiContract`, from the `openapi` feature of `reinhardt-test`:
+
+```rust
+use reinhardt::OpenApiRouter;
+use reinhardt_test::client::APIClient;
+use reinhardt_test::openapi::OpenApiContract;
+
+let wrapped = OpenApiRouter::wrap(routes())?;
+let document = wrapped
+    .handle(Request::builder().uri("/api/openapi.json").build()?)
+    .await?;
+let contract = OpenApiContract::new(serde_json::from_slice(&document.body)?)
+    .validate_bodies();
+
+let client = APIClient::from_handler(routes());
+client.get("/api/threads/7/").await?.assert_documented(&contract);
+```
+
+`assert_documented` finds the operation by the request's method and path. A
+literal segment matches before a `{placeholder}`. It panics unless the
+operation declares the received status exactly, by its range such as `"4XX"`,
+or by `"default"`. The message names the operation and lists the declared
+statuses. Router defaults count, because the document already merges them.
+`OpenApiContract::check` returns the violation instead, for a response with a
+known method and path.
+
+`validate_bodies` also validates JSON bodies against the schema declared for
+the received status and media type, including local `#/components/...`
+references (external references are rejected). A non-empty body with an
+undeclared or missing `Content-Type` header fails when the response declares
+content. A response without declared content or schema, and an empty body,
+are not validated.
 
 ## Document Configuration
 
