@@ -15,8 +15,10 @@ use crate::routers::RouteTopologyError;
 #[cfg(feature = "viewsets")]
 use crate::routers::path_utils::{viewset_action_name, viewset_action_path};
 use hyper::Method;
-use reinhardt_core::endpoint::ResolvedEndpoint;
+use reinhardt_core::endpoint::{DocumentedOperation, ResolvedEndpoint};
+use reinhardt_core::openapi_document::OperationDefaults;
 use std::borrow::Cow;
+use std::sync::Arc;
 
 fn introspection_route_name(name: &Option<String>) -> Option<String> {
 	name.as_deref()
@@ -79,14 +81,18 @@ mod viewset_docs {
 	static DETAIL_RESPONSES: [ResponseDocs; 1] = [NOT_FOUND];
 	static UPDATE_RESPONSES: [ResponseDocs; 2] = [BAD_REQUEST, NOT_FOUND];
 
-	/// Success only: a list, or a custom action, which declares no statuses.
+	/// Custom actions declare no statuses, so router defaults apply.
 	static UNDECLARED: EndpointDocs = EndpointDocs::EMPTY;
+	static LIST: EndpointDocs = EndpointDocs::EMPTY.with_status_code(200);
 	static CREATE: EndpointDocs = EndpointDocs::EMPTY
 		.with_status_code(201)
 		.with_request_body(JSON_BODY)
 		.with_responses(&CREATE_RESPONSES);
-	static RETRIEVE: EndpointDocs = EndpointDocs::EMPTY.with_responses(&DETAIL_RESPONSES);
+	static RETRIEVE: EndpointDocs = EndpointDocs::EMPTY
+		.with_status_code(200)
+		.with_responses(&DETAIL_RESPONSES);
 	static UPDATE: EndpointDocs = EndpointDocs::EMPTY
+		.with_status_code(200)
 		.with_request_body(JSON_BODY)
 		.with_responses(&UPDATE_RESPONSES);
 	static DESTROY: EndpointDocs = EndpointDocs::EMPTY
@@ -97,11 +103,12 @@ mod viewset_docs {
 	pub(super) fn for_target(target: &ViewSetRouteTarget) -> &'static EndpointDocs {
 		match target {
 			ViewSetRouteTarget::Builtin(action) => match action.action_type {
+				ActionType::List => &LIST,
 				ActionType::Create => &CREATE,
 				ActionType::Retrieve => &RETRIEVE,
 				ActionType::Update | ActionType::PartialUpdate => &UPDATE,
 				ActionType::Destroy => &DESTROY,
-				ActionType::List | ActionType::Custom(_) => &UNDECLARED,
+				ActionType::Custom(_) => &UNDECLARED,
 			},
 			ViewSetRouteTarget::Custom(_) => &UNDECLARED,
 		}
@@ -339,7 +346,7 @@ impl ServerRouter {
 	/// [`RouteTopologyError::NestedOpenApiDocument`]: crate::routers::RouteTopologyError::NestedOpenApiDocument
 	pub fn documented_topology(&self) -> Result<DocumentedTopology, RouteTopologyError> {
 		let mut operations = Vec::new();
-		self.collect_documented_operations(None, "", &mut operations)?;
+		self.collect_documented_operations(None, "", &[], &mut operations)?;
 		Ok(DocumentedTopology {
 			document: self.openapi_document.clone().unwrap_or_default(),
 			operations,
@@ -350,11 +357,17 @@ impl ServerRouter {
 		&self,
 		parent_namespace: Option<&str>,
 		parent_prefix: &str,
-		operations: &mut Vec<ResolvedEndpoint>,
+		parent_defaults: &[Arc<OperationDefaults>],
+		operations: &mut Vec<DocumentedOperation>,
 	) -> Result<(), RouteTopologyError> {
 		let full_namespace = self.get_full_namespace(parent_namespace);
 		let current_prefix =
 			crate::routers::path_utils::join_prefix_path(parent_prefix, &self.prefix);
+		let mut defaults = parent_defaults.to_vec();
+		defaults.extend(self.openapi_defaults.clone());
+		let document = |endpoint: ResolvedEndpoint| {
+			DocumentedOperation::new(endpoint).with_defaults(defaults.clone())
+		};
 
 		for route in &self.functions {
 			if route.metadata.docs.is_none() {
@@ -366,7 +379,7 @@ impl ServerRouter {
 				name: mounted_contract_name(&route.name, full_namespace.as_deref()),
 				metadata: route.metadata.clone(),
 			};
-			operations.push(contract.into_resolved_endpoint());
+			operations.push(document(contract.into_resolved_endpoint()));
 		}
 
 		#[cfg(feature = "viewsets")]
@@ -375,7 +388,7 @@ impl ServerRouter {
 			let basename = viewset.get_basename();
 			let authentication = viewset_authentication(viewset.as_ref());
 			for route in documented_viewset_routes(&current_prefix, prefix, mounted) {
-				operations.push(ResolvedEndpoint {
+				operations.push(document(ResolvedEndpoint {
 					handler_identity: format!("viewset:{basename}::{}", route.action),
 					method: route.method.to_string(),
 					resolved_path: route.path,
@@ -390,7 +403,7 @@ impl ServerRouter {
 					module_path: viewset.type_name().to_string(),
 					docs: Some(viewset_docs::for_target(&route.target)),
 					function_name: route.action,
-				});
+				}));
 			}
 		}
 
@@ -406,6 +419,7 @@ impl ServerRouter {
 			child.collect_documented_operations(
 				full_namespace.as_deref(),
 				&current_prefix,
+				&defaults,
 				operations,
 			)?;
 		}

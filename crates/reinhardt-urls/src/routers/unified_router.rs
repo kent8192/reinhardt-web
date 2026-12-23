@@ -432,6 +432,19 @@ impl UnifiedRouter {
 		self
 	}
 
+	/// Declares documentation for every documented operation mounted beneath
+	/// this router.
+	///
+	/// Parity: P1. Native builds store the defaults on the server router;
+	/// the WASM counterpart drops them. See [`ServerRouter::openapi_defaults`].
+	pub fn openapi_defaults(
+		mut self,
+		defaults: reinhardt_core::openapi_document::OperationDefaults,
+	) -> Self {
+		self.server = self.server.openapi_defaults(defaults);
+		self
+	}
+
 	/// Collects the documented operations and the OpenAPI document
 	/// configuration of the server router.
 	///
@@ -782,6 +795,19 @@ impl UnifiedRouter {
 		self
 	}
 
+	/// Declares documentation for every documented operation mounted beneath
+	/// this router.
+	///
+	/// Parity: P1. Native builds store the defaults on the server router;
+	/// the WASM counterpart drops them. See [`ServerRouter::openapi_defaults`].
+	pub fn openapi_defaults(
+		mut self,
+		defaults: reinhardt_core::openapi_document::OperationDefaults,
+	) -> Self {
+		self.server = self.server.openapi_defaults(defaults);
+		self
+	}
+
 	/// Collects the documented operations and the OpenAPI document
 	/// configuration of the server router.
 	///
@@ -948,6 +974,14 @@ impl ServerRouter {
 	pub fn openapi_document(
 		self,
 		_document: reinhardt_core::openapi_document::OpenApiDocument,
+	) -> Self {
+		self
+	}
+
+	/// No-op for `ServerRouter::openapi_defaults`.
+	pub fn openapi_defaults(
+		self,
+		_defaults: reinhardt_core::openapi_document::OperationDefaults,
 	) -> Self {
 		self
 	}
@@ -1216,6 +1250,18 @@ impl UnifiedRouter {
 	pub fn openapi_document(
 		self,
 		_document: reinhardt_core::openapi_document::OpenApiDocument,
+	) -> Self {
+		self
+	}
+
+	/// Declares documentation for every documented operation mounted beneath
+	/// this router.
+	///
+	/// Parity: P1. No-op on WASM: the API document describes server routes,
+	/// which only native builds register.
+	pub fn openapi_defaults(
+		self,
+		_defaults: reinhardt_core::openapi_document::OperationDefaults,
 	) -> Self {
 		self
 	}

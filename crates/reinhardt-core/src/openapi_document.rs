@@ -13,8 +13,10 @@
 //! builds generate a document; on WASM the configuration is inert data with
 //! no network, filesystem, or registration side effect.
 
+mod defaults;
 mod security;
 
+pub use defaults::{DefaultResponse, OperationDefaults};
 pub use security::{ApiKeyLocation, SecurityScheme, SecuritySchemeKind};
 
 /// Document-level configuration for the generated OpenAPI document.

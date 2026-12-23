@@ -8,7 +8,9 @@
 use crate::routers::pattern::validate_path_param;
 use hyper::Method;
 use matchit::Router as MatchitRouter;
-use reinhardt_core::endpoint::{AuthProtection, EndpointDocs, ResolvedEndpoint};
+use reinhardt_core::endpoint::{
+	AuthProtection, DocumentedOperation, EndpointDocs, ResolvedEndpoint,
+};
 use reinhardt_core::openapi_document::OpenApiDocument;
 use reinhardt_di::InjectionContext;
 use reinhardt_http::{Handler, PathParams, RequestlessSyncHandler, SyncHandler};
@@ -136,11 +138,11 @@ impl MountedRouteContract {
 pub struct DocumentedTopology {
 	/// Document configuration declared on the root router, or the default.
 	pub document: OpenApiDocument,
-	/// Documented operations in registration order.
+	/// Documented operations in registration order, each with the defaults
+	/// of the routers it is mounted beneath.
 	///
-	/// Each operation was registered through an endpoint registration method.
 	/// Paths are mounted paths, and names include the mounted namespaces.
-	pub operations: Vec<ResolvedEndpoint>,
+	pub operations: Vec<DocumentedOperation>,
 }
 
 /// Immutable method-indexed route table built from registered routes.
@@ -320,6 +322,9 @@ pub(crate) fn join_path(prefix: &str, suffix: &str) -> String {
 /// Handler information stored in matchit router
 #[derive(Clone)]
 pub(crate) struct RouteHandler {
+	/// Declared route template relative to this router's prefix.
+	pub(crate) template: Arc<str>,
+
 	/// Typed path captures that require traversal validation before dispatch.
 	pub(crate) path_type_params: Vec<String>,
 
@@ -350,6 +355,9 @@ impl RouteHandler {
 
 /// Route match result with metadata
 pub(crate) struct RouteMatch<'a> {
+	/// Matched route template including every mounted router prefix.
+	pub route_template: std::borrow::Cow<'a, str>,
+
 	/// Matched handler
 	pub handler: &'a Arc<dyn Handler>,
 
@@ -400,6 +408,18 @@ pub(crate) struct FunctionRoute {
 	pub metadata: RouteContractMetadata,
 	/// Middleware stack for this route
 	pub middleware: Vec<Arc<dyn Middleware>>,
+}
+
+/// Prepend `prefix` to a matched route template when `prefix` is non-empty.
+pub(crate) fn prefixed_route_template<'a>(
+	prefix: &str,
+	template: std::borrow::Cow<'a, str>,
+) -> std::borrow::Cow<'a, str> {
+	if prefix.is_empty() {
+		template
+	} else {
+		std::borrow::Cow::Owned(join_path(prefix, template.as_ref()))
+	}
 }
 
 /// Class-based view route

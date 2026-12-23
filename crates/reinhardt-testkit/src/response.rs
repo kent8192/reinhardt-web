@@ -6,12 +6,30 @@ use http_body_util::{BodyExt, Full};
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
+/// Request provenance attached to a [`TestResponse`] by `APIClient`.
+#[cfg(feature = "openapi")]
+pub(crate) enum RecordedRequest {
+	/// The exact HTTP method, request target, and optional router-matched
+	/// template that produced this response.
+	Exact {
+		method: http::Method,
+		path: String,
+		matched_template: Option<String>,
+	},
+	/// A non-`GET`/`HEAD` request followed at least one HTTP redirect, so the
+	/// final HTTP method cannot be inferred from `reqwest::Response`.
+	RedirectedNonIdempotent,
+}
+
 /// Test response wrapper
 pub struct TestResponse {
 	status: StatusCode,
 	headers: HeaderMap,
 	body: Bytes,
 	version: Version,
+	/// Method and path of the request, recorded by `APIClient`.
+	#[cfg(feature = "openapi")]
+	request: Option<RecordedRequest>,
 }
 
 impl TestResponse {
@@ -49,6 +67,8 @@ impl TestResponse {
 			headers: parts.headers,
 			body: body_bytes,
 			version: parts.version,
+			#[cfg(feature = "openapi")]
+			request: None,
 		}
 	}
 
@@ -59,6 +79,8 @@ impl TestResponse {
 			headers,
 			body,
 			version: Version::HTTP_11,
+			#[cfg(feature = "openapi")]
+			request: None,
 		}
 	}
 
@@ -74,7 +96,22 @@ impl TestResponse {
 			headers,
 			body,
 			version,
+			#[cfg(feature = "openapi")]
+			request: None,
 		}
+	}
+
+	/// Record the request that produced the response.
+	#[cfg(feature = "openapi")]
+	pub(crate) fn with_recorded_request(mut self, request: RecordedRequest) -> Self {
+		self.request = Some(request);
+		self
+	}
+
+	/// The recorded request provenance.
+	#[cfg(feature = "openapi")]
+	pub(crate) fn recorded_request(&self) -> Option<&RecordedRequest> {
+		self.request.as_ref()
 	}
 	/// Get response status
 	pub fn status(&self) -> StatusCode {

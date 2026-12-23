@@ -8,12 +8,14 @@ use super::endpoint_inspector::{EndpointInspector, endpoint_operation_id};
 use super::registry::SchemaRegistry;
 use super::{OpenApiSchema, SchemaError};
 use indexmap::IndexMap;
-use reinhardt_core::endpoint::ResolvedEndpoint;
+use reinhardt_core::endpoint::{DocumentedOperation, ResolvedEndpoint};
+use reinhardt_core::openapi_document::OperationDefaults;
 use reinhardt_core::openapi_document::{
 	ApiKeyLocation, DocumentServer, DocumentTag, OpenApiDocument,
 	SecurityScheme as DeclaredSecurityScheme, SecuritySchemeKind,
 };
 use std::collections::HashMap;
+use std::sync::Arc;
 use utoipa::openapi::extensions::Extensions;
 use utoipa::openapi::path::PathItemBuilder;
 use utoipa::openapi::security::{
@@ -74,7 +76,7 @@ pub struct SchemaGenerator {
 	description: Option<String>,
 	registry: SchemaRegistry,
 	inspector: EndpointInspector,
-	operations: Vec<ResolvedEndpoint>,
+	operations: Vec<DocumentedOperation>,
 	require_schemas: bool,
 	security_schemes: Vec<(String, SecurityScheme)>,
 	security_scheme_names: Vec<String>,
@@ -262,7 +264,9 @@ impl SchemaGenerator {
 	///
 	/// Pass the operations collected from the router being documented, such
 	/// as the `operations` of `ServerRouter::documented_topology()` in
-	/// `reinhardt-urls`. Each operation is documented at its mounted path.
+	/// `reinhardt-urls`. Each operation is documented at its mounted path,
+	/// merged with the defaults of the routers it is mounted beneath. A bare
+	/// `ResolvedEndpoint` is an operation beneath no router defaults.
 	///
 	/// # Example
 	///
@@ -289,9 +293,10 @@ impl SchemaGenerator {
 	/// ```
 	pub fn add_operations(
 		mut self,
-		operations: impl IntoIterator<Item = ResolvedEndpoint>,
+		operations: impl IntoIterator<Item = impl Into<DocumentedOperation>>,
 	) -> Self {
-		self.operations.extend(operations);
+		self.operations
+			.extend(operations.into_iter().map(Into::into));
 		self
 	}
 
@@ -314,7 +319,11 @@ impl SchemaGenerator {
 	/// - [`SchemaError::DuplicateOperationId`] when two operations share an
 	///   `operationId`.
 	/// - [`SchemaError::MissingSchemas`] when the document configuration
-	///   requires schemas and a request body type has none.
+	///   requires schemas and a request body or parameter type has none.
+	/// - [`SchemaError::UndeclaredSecurityScheme`] when an operation or router
+	///   defaults name a security scheme that the document does not declare.
+	/// - [`SchemaError::InvalidOperationDefaults`] when router defaults declare
+	///   an invalid or duplicate response status.
 	///
 	/// # Example
 	///
@@ -399,12 +408,28 @@ impl SchemaGenerator {
 		let mut used_tags: Vec<String> = Vec::new();
 		let mut operation_ids: HashMap<&str, &ResolvedEndpoint> = HashMap::new();
 		let mut missing_schemas = Vec::new();
+		let mut checked_defaults: Vec<&Arc<OperationDefaults>> = Vec::new();
 
-		let published = self
-			.operations
-			.iter()
-			.filter(|endpoint| endpoint.docs.is_none_or(|docs| docs.include_in_schema));
-		for endpoint in published {
+		let published = self.operations.iter().filter(|operation| {
+			operation
+				.endpoint
+				.docs
+				.is_none_or(|docs| docs.include_in_schema)
+		});
+		for DocumentedOperation {
+			endpoint, defaults, ..
+		} in published
+		{
+			for level in defaults {
+				if !checked_defaults
+					.iter()
+					.any(|checked| Arc::ptr_eq(checked, level))
+				{
+					self.check_defaults(level, endpoint)?;
+					checked_defaults.push(level);
+				}
+			}
+
 			let operation_id = endpoint_operation_id(endpoint);
 			if let Some(first) = operation_ids.insert(operation_id, endpoint) {
 				return Err(SchemaError::DuplicateOperationId {
@@ -414,9 +439,12 @@ impl SchemaGenerator {
 				});
 			}
 
-			let inspected =
-				self.inspector
-					.inspect(endpoint, operation_id, &self.security_scheme_names)?;
+			let inspected = self.inspector.inspect(
+				endpoint,
+				defaults,
+				operation_id,
+				&self.security_scheme_names,
+			)?;
 			for type_name in inspected.missing_schemas {
 				missing_schemas.push(format!("{}: {type_name}", describe_route(endpoint)));
 			}
@@ -441,6 +469,56 @@ impl SchemaGenerator {
 		}
 
 		Ok((paths, used_tags))
+	}
+
+	/// Checks router defaults once, naming the first operation beneath them.
+	fn check_defaults(
+		&self,
+		defaults: &OperationDefaults,
+		endpoint: &ResolvedEndpoint,
+	) -> Result<(), SchemaError> {
+		let invalid = |reason: String| SchemaError::InvalidOperationDefaults {
+			route: describe_route(endpoint),
+			reason,
+		};
+		let responses = defaults.declared_responses();
+		for (index, response) in responses.iter().enumerate() {
+			if !is_response_status(&response.status) {
+				return Err(invalid(format!(
+					"response status `{}` is not a status code from 100 to 599, a range from \
+					 `1XX` to `5XX`, or `default`",
+					response.status
+				)));
+			}
+			if responses[..index]
+				.iter()
+				.any(|earlier| earlier.status == response.status)
+			{
+				return Err(invalid(format!(
+					"response status `{}` is declared twice",
+					response.status
+				)));
+			}
+		}
+		if let Some(names) = defaults.declared_security() {
+			if names.is_empty() {
+				return Err(invalid("security must name at least one scheme".to_string()));
+			}
+			for (index, name) in names.iter().enumerate() {
+				if names[..index].iter().any(|earlier| earlier == name) {
+					return Err(invalid(format!(
+						"security scheme `{name}` is declared twice"
+					)));
+				}
+				if !self.security_scheme_names.contains(name) {
+					return Err(SchemaError::UndeclaredSecurityScheme {
+						scheme: name.clone(),
+						route: format!("router defaults above {}", describe_route(endpoint)),
+					});
+				}
+			}
+		}
+		Ok(())
 	}
 
 	/// Generate OpenAPI schema as JSON string
@@ -536,6 +614,18 @@ fn set_security_scheme_description(scheme: &mut SecurityScheme, description: &st
 		}
 		_ => {}
 	}
+}
+
+/// Whether `status` is an OpenAPI response key: a status code from 100 to
+/// 599, a range from `1XX` to `5XX`, or `default`.
+fn is_response_status(status: &str) -> bool {
+	if status == "default" {
+		return true;
+	}
+	matches!(
+		status.as_bytes(),
+		[b'1'..=b'5', b'X', b'X'] | [b'1'..=b'5', b'0'..=b'9', b'0'..=b'9']
+	)
 }
 
 pub(crate) fn describe_route(endpoint: &ResolvedEndpoint) -> String {
@@ -976,6 +1066,381 @@ mod tests {
 			);
 		}
 
+		mod router_defaults {
+			use super::super::super::SchemaGenerator;
+			use super::endpoint;
+			use crate::openapi::SchemaError;
+			use reinhardt_core::endpoint::{
+				AuthProtection, DocumentedOperation, EndpointDocs, ResponseDocs,
+			};
+			use reinhardt_core::openapi_document::{
+				OpenApiDocument, OperationDefaults, SecurityScheme,
+			};
+			use rstest::rstest;
+			use std::sync::Arc;
+
+			static THREADS_AND_ROOT_TAGS: EndpointDocs =
+				EndpointDocs::EMPTY.with_tags(&["Threads", "Root"]);
+			static OPERATION_UNAUTHORIZED: EndpointDocs = EndpointDocs::EMPTY.with_responses(&[
+				ResponseDocs::new("401").with_description("Operation unauthorized"),
+			]);
+			static API_KEY_SECURITY: EndpointDocs = EndpointDocs::EMPTY.with_security(&["api_key"]);
+
+			fn operation(
+				docs: &'static EndpointDocs,
+				defaults: Vec<OperationDefaults>,
+			) -> DocumentedOperation {
+				DocumentedOperation::new(endpoint("GET", "/threads/", Some("thread-list"), docs))
+					.with_defaults(defaults.into_iter().map(Arc::new).collect())
+			}
+
+			fn protected(operation: DocumentedOperation) -> DocumentedOperation {
+				let mut endpoint = operation.endpoint;
+				endpoint.auth_protection = AuthProtection::Protected;
+				DocumentedOperation::new(endpoint).with_defaults(operation.defaults)
+			}
+
+			fn generate(
+				document: &OpenApiDocument,
+				operation: DocumentedOperation,
+			) -> Result<serde_json::Value, SchemaError> {
+				let schema = SchemaGenerator::new()
+					.document(document)
+					.add_operations([operation])
+					.generate()?;
+				Ok(serde_json::to_value(schema).unwrap()["paths"]["/threads/"]["get"].clone())
+			}
+
+			fn with_schemes() -> OpenApiDocument {
+				OpenApiDocument::new()
+					.security_scheme("bearer_auth", SecurityScheme::http_bearer())
+					.security_scheme(
+						"api_key",
+						SecurityScheme::api_key(
+							reinhardt_core::openapi_document::ApiKeyLocation::Header,
+							"X-API-Key",
+						),
+					)
+			}
+
+			#[rstest]
+			fn tags_concatenate_outermost_first_without_duplicates() {
+				// Arrange
+				let operation = operation(
+					&THREADS_AND_ROOT_TAGS,
+					vec![
+						OperationDefaults::new().tags(["Root", "Shared"]),
+						OperationDefaults::new().tags(["Inner", "Shared"]),
+					],
+				);
+
+				// Act
+				let json = generate(&OpenApiDocument::new(), operation).unwrap();
+
+				// Assert
+				assert_eq!(
+					json["tags"],
+					serde_json::json!(["Root", "Shared", "Inner", "Threads"])
+				);
+			}
+
+			#[rstest]
+			#[case::router_tags(vec![OperationDefaults::new().tags(["Root"])], serde_json::json!(["Root"]))]
+			#[case::no_tags(vec![OperationDefaults::new().deprecated()], serde_json::json!(["Default"]))]
+			fn tags_are_inferred_only_when_no_level_declares_any(
+				#[case] defaults: Vec<OperationDefaults>,
+				#[case] expected: serde_json::Value,
+			) {
+				// Arrange
+				let operation = operation(&EndpointDocs::EMPTY, defaults);
+
+				// Act
+				let json = generate(&OpenApiDocument::new(), operation).unwrap();
+
+				// Assert
+				assert_eq!(json["tags"], expected);
+			}
+
+			#[rstest]
+			fn responses_merge_by_status_with_inner_levels_winning() {
+				// Arrange
+				let operation = operation(
+					&OPERATION_UNAUTHORIZED,
+					vec![
+						OperationDefaults::new()
+							.response(404, "Outer not found")
+							.response("5XX", "Server error")
+							.response(401, "Outer unauthorized"),
+						OperationDefaults::new()
+							.response(404, "Inner not found")
+							.response("default", "Unexpected error"),
+					],
+				);
+
+				// Act
+				let json = generate(&OpenApiDocument::new(), operation).unwrap();
+
+				// Assert
+				let descriptions: serde_json::Map<String, serde_json::Value> = json["responses"]
+					.as_object()
+					.unwrap()
+					.iter()
+					.map(|(status, response)| (status.clone(), response["description"].clone()))
+					.collect();
+				assert_eq!(
+					serde_json::Value::Object(descriptions),
+					serde_json::json!({
+						"200": "Successful response",
+						"401": "Operation unauthorized",
+						"404": "Inner not found",
+						"5XX": "Server error",
+						"default": "Unexpected error",
+					})
+				);
+			}
+
+			#[rstest]
+			#[case::router_deprecates(vec![OperationDefaults::new(), OperationDefaults::new().deprecated()], Some(true))]
+			#[case::nobody_deprecates(vec![OperationDefaults::new().tags(["Root"])], None)]
+			fn any_deprecated_level_deprecates_the_operation(
+				#[case] defaults: Vec<OperationDefaults>,
+				#[case] expected: Option<bool>,
+			) {
+				// Arrange
+				let operation = operation(&EndpointDocs::EMPTY, defaults);
+
+				// Act
+				let json = generate(&OpenApiDocument::new(), operation).unwrap();
+
+				// Assert
+				assert_eq!(json["deprecated"].as_bool(), expected);
+			}
+
+			#[rstest]
+			#[case::inner_router_wins(
+				&EndpointDocs::EMPTY,
+				vec![
+					OperationDefaults::new().security(["api_key"]),
+					OperationDefaults::new().security(["bearer_auth"]),
+				],
+				serde_json::json!([{"bearer_auth": []}])
+			)]
+			#[case::outer_router_applies(
+				&EndpointDocs::EMPTY,
+				vec![OperationDefaults::new().security(["api_key"]), OperationDefaults::new()],
+				serde_json::json!([{"api_key": []}])
+			)]
+			#[case::operation_wins(
+				&API_KEY_SECURITY,
+				vec![OperationDefaults::new().security(["bearer_auth"])],
+				serde_json::json!([{"api_key": []}])
+			)]
+			#[case::no_declaration(
+				&EndpointDocs::EMPTY,
+				vec![OperationDefaults::new()],
+				serde_json::json!([{"bearer_auth": []}, {"api_key": []}])
+			)]
+			fn the_innermost_security_declaration_wins(
+				#[case] docs: &'static EndpointDocs,
+				#[case] defaults: Vec<OperationDefaults>,
+				#[case] expected: serde_json::Value,
+			) {
+				// Arrange
+				let operation = protected(operation(docs, defaults));
+
+				// Act
+				let json = generate(&with_schemes(), operation).unwrap();
+
+				// Assert
+				assert_eq!(json["security"], expected);
+			}
+
+			#[rstest]
+			fn router_security_does_not_document_public_operations() {
+				// Arrange
+				let operation = operation(
+					&EndpointDocs::EMPTY,
+					vec![OperationDefaults::new().security(["bearer_auth"])],
+				);
+
+				// Act
+				let json = generate(&with_schemes(), operation).unwrap();
+
+				// Assert
+				assert_eq!(json["security"], serde_json::json!([{}]));
+			}
+
+			#[rstest]
+			#[case::out_of_range("600")]
+			#[case::lowercase_range("4xx")]
+			#[case::not_a_status("not-found")]
+			#[case::informational_range_too_low("0XX")]
+			fn invalid_default_status_fails_generation(#[case] status: &str) {
+				// Arrange
+				let operation = operation(
+					&EndpointDocs::EMPTY,
+					vec![OperationDefaults::new().response(status, "Broken")],
+				);
+
+				// Act
+				let error = generate(&OpenApiDocument::new(), operation).unwrap_err();
+
+				// Assert
+				assert_eq!(
+					error.to_string(),
+					format!(
+						"operation defaults of the router mounting GET /threads/ \
+						 (app::views::handler_get) are invalid: response status `{status}` is not \
+						 a status code from 100 to 599, a range from `1XX` to `5XX`, or `default`"
+					)
+				);
+			}
+
+			#[rstest]
+			fn duplicate_default_status_fails_generation() {
+				// Arrange
+				let operation = operation(
+					&EndpointDocs::EMPTY,
+					vec![
+						OperationDefaults::new()
+							.response(404, "Not found")
+							.response("404", "Missing"),
+					],
+				);
+
+				// Act
+				let error = generate(&OpenApiDocument::new(), operation).unwrap_err();
+
+				// Assert
+				assert!(matches!(
+					error,
+					SchemaError::InvalidOperationDefaults { ref reason, .. }
+						if reason == "response status `404` is declared twice"
+				));
+			}
+
+			#[rstest]
+			fn undeclared_default_security_scheme_fails_generation() {
+				// Arrange
+				let operation = operation(
+					&API_KEY_SECURITY,
+					vec![OperationDefaults::new().security(["oauth"])],
+				);
+
+				// Act
+				let error = generate(&with_schemes(), operation).unwrap_err();
+
+				// Assert
+				assert!(matches!(
+					error,
+					SchemaError::UndeclaredSecurityScheme { ref scheme, .. } if scheme == "oauth"
+				));
+			}
+
+			#[rstest]
+			fn empty_default_security_fails_generation() {
+				// Arrange
+				let operation = protected(operation(
+					&EndpointDocs::EMPTY,
+					vec![
+						OperationDefaults::new().security(["bearer_auth"]),
+						OperationDefaults::new().security::<[&str; 0], _>([]),
+					],
+				));
+
+				// Act
+				let error = generate(&with_schemes(), operation).unwrap_err();
+
+				// Assert
+				assert!(matches!(
+					error,
+					SchemaError::InvalidOperationDefaults { ref reason, .. }
+						if reason == "security must name at least one scheme"
+				));
+			}
+
+			#[rstest]
+			fn duplicate_default_security_scheme_fails_generation() {
+				// Arrange
+				let operation = protected(operation(
+					&EndpointDocs::EMPTY,
+					vec![OperationDefaults::new().security(["bearer_auth", "bearer_auth"])],
+				));
+
+				// Act
+				let error = generate(&with_schemes(), operation).unwrap_err();
+
+				// Assert
+				assert!(matches!(
+					error,
+					SchemaError::InvalidOperationDefaults { ref reason, .. }
+						if reason == "security scheme `bearer_auth` is declared twice"
+				));
+			}
+
+			#[rstest]
+			fn inferred_success_response_inherits_innermost_router_default() {
+				// Arrange
+				let operation = operation(
+					&EndpointDocs::EMPTY,
+					vec![
+						OperationDefaults::new().response(200, "Outer 200"),
+						OperationDefaults::new().response(200, "Inner 200"),
+					],
+				);
+
+				// Act
+				let json = generate(&OpenApiDocument::new(), operation).unwrap();
+
+				// Assert
+				assert_eq!(json["responses"]["200"]["description"], "Inner 200");
+			}
+
+			#[rstest]
+			fn explicit_operation_success_response_beats_router_default() {
+				// Arrange
+				static EXPLICIT_DESC: EndpointDocs =
+					EndpointDocs::EMPTY.with_response_description("Operation 200");
+				static EXPLICIT_STATUS: EndpointDocs = EndpointDocs::EMPTY.with_status_code(200);
+				let defaults = vec![OperationDefaults::new().response(200, "Router 200")];
+
+				// Act
+				let with_desc =
+					generate(&OpenApiDocument::new(), operation(&EXPLICIT_DESC, defaults.clone()))
+						.unwrap();
+				let with_status =
+					generate(&OpenApiDocument::new(), operation(&EXPLICIT_STATUS, defaults))
+						.unwrap();
+
+				// Assert
+				assert_eq!(with_desc["responses"]["200"]["description"], "Operation 200");
+				assert_eq!(
+					with_status["responses"]["200"]["description"],
+					"Successful response"
+				);
+			}
+
+			#[rstest]
+			#[case::boundaries(&["100", "599", "1XX", "5XX", "default"])]
+			fn valid_default_statuses_generate(#[case] statuses: &[&str]) {
+				// Arrange
+				let defaults = statuses
+					.iter()
+					.fold(OperationDefaults::new(), |defaults, status| {
+						defaults.response(status, "Declared")
+					});
+				let operation = operation(&EndpointDocs::EMPTY, vec![defaults]);
+
+				// Act
+				let json = generate(&OpenApiDocument::new(), operation).unwrap();
+
+				// Assert
+				for status in statuses {
+					assert_eq!(json["responses"][status]["description"], "Declared");
+				}
+			}
+		}
+
 		#[rstest]
 		fn operations_on_one_path_share_a_path_item() {
 			// Arrange
@@ -1091,7 +1556,6 @@ mod tests {
 				json["paths"]["/api/notes/"]["post"]["requestBody"]["content"]["application/json"]
 					["schema"],
 				serde_json::json!({
-					"type": "object",
 					"description": "Request body for Undocumented"
 				})
 			);
