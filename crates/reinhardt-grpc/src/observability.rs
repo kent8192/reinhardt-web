@@ -99,6 +99,7 @@ pub struct RequestObservability<S> {
 impl<S, ReqBody, ResBody> Service<http::Request<ReqBody>> for RequestObservability<S>
 where
 	S: Service<http::Request<ReqBody>, Response = http::Response<ResBody>>,
+	ResBody: Body,
 {
 	type Response = http::Response<ObservedBody<ResBody>>;
 	type Error = S::Error;
@@ -157,6 +158,7 @@ pub struct ObservedResponseFuture<F> {
 impl<F, ResBody, E> Future for ObservedResponseFuture<F>
 where
 	F: Future<Output = Result<http::Response<ResBody>, E>>,
+	ResBody: Body,
 {
 	type Output = Result<http::Response<ObservedBody<ResBody>>, E>;
 
@@ -182,9 +184,11 @@ where
 		if let Some(code) = grpc_status(response.headers()) {
 			access_log.set_grpc_status(code);
 		}
+		let empty_body = response.body().is_end_stream();
 		Poll::Ready(Ok(response.map(|body| ObservedBody {
 			inner: Box::pin(body),
 			access_log: Some(access_log),
+			empty_body,
 		})))
 	}
 }
@@ -194,6 +198,7 @@ where
 pub struct ObservedBody<B> {
 	inner: Pin<Box<B>>,
 	access_log: Option<AccessLog>,
+	empty_body: bool,
 }
 
 impl<B> ObservedBody<B> {
@@ -213,7 +218,10 @@ impl<B: Body> Body for ObservedBody<B> {
 		cx: &mut Context<'_>,
 	) -> Poll<Option<Result<Frame<B::Data>, B::Error>>> {
 		let this = self.get_mut();
-		let polled = this.inner.as_mut().poll_frame(cx);
+		let polled = {
+			let _entered = this.access_log.as_ref().map(|log| log.span().enter());
+			this.inner.as_mut().poll_frame(cx)
+		};
 		match &polled {
 			Poll::Ready(Some(Ok(frame))) => {
 				if let Some(access_log) = this.access_log.as_mut() {
@@ -245,12 +253,178 @@ impl<B> Drop for ObservedBody<B> {
 	fn drop(&mut self) {
 		// The status arrives in the final trailers, or in the headers of a
 		// trailers-only response whose empty body the transport may drop
-		// without polling. A known status therefore means the call's outcome
-		// reached the transport; without one the stream was cut short.
-		let complete = self
-			.access_log
-			.as_ref()
-			.is_some_and(|access_log| access_log.grpc_status().is_some());
+		// without polling. An empty body (such as a non-gRPC HTTP error like
+		// 415) is also already complete without polling; otherwise a missing
+		// status means the stream was cut short.
+		let complete = self.empty_body
+			|| self
+				.access_log
+				.as_ref()
+				.is_some_and(|access_log| access_log.grpc_status().is_some());
 		self.finish(!complete);
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+	use rstest::rstest;
+	use std::convert::Infallible;
+	use std::future::poll_fn;
+	use std::sync::Mutex;
+	use tracing::field::{Field, Visit};
+	use tracing_subscriber::layer::{Context as LayerContext, Layer as TracingLayer, SubscriberExt};
+
+	struct SpanObservingBody {
+		yielded: bool,
+		observed_span: Arc<Mutex<Option<&'static str>>>,
+	}
+
+	impl Body for SpanObservingBody {
+		type Data = bytes::Bytes;
+		type Error = Infallible;
+
+		fn poll_frame(
+			mut self: Pin<&mut Self>,
+			_cx: &mut Context<'_>,
+		) -> Poll<Option<Result<Frame<Self::Data>, Self::Error>>> {
+			if self.yielded {
+				return Poll::Ready(None);
+			}
+			self.yielded = true;
+			*self.observed_span.lock().unwrap() =
+				tracing::Span::current().metadata().map(|meta| meta.name());
+			Poll::Ready(Some(Ok(Frame::data(bytes::Bytes::from_static(b"chunk")))))
+		}
+
+		fn is_end_stream(&self) -> bool {
+			self.yielded
+		}
+	}
+
+	struct EmptyBody;
+
+	impl Body for EmptyBody {
+		type Data = bytes::Bytes;
+		type Error = Infallible;
+
+		fn poll_frame(
+			self: Pin<&mut Self>,
+			_cx: &mut Context<'_>,
+		) -> Poll<Option<Result<Frame<Self::Data>, Self::Error>>> {
+			Poll::Ready(None)
+		}
+
+		fn is_end_stream(&self) -> bool {
+			true
+		}
+	}
+
+	#[derive(Clone)]
+	struct StubService<B> {
+		make_response: Arc<dyn Fn() -> http::Response<B> + Send + Sync>,
+	}
+
+	impl<B> Service<http::Request<()>> for StubService<B> {
+		type Response = http::Response<B>;
+		type Error = Infallible;
+		type Future = std::future::Ready<Result<Self::Response, Self::Error>>;
+
+		fn poll_ready(&mut self, _cx: &mut Context<'_>) -> Poll<Result<(), Self::Error>> {
+			Poll::Ready(Ok(()))
+		}
+
+		fn call(&mut self, _req: http::Request<()>) -> Self::Future {
+			std::future::ready(Ok((self.make_response)()))
+		}
+	}
+
+	#[derive(Clone, Default)]
+	struct AbortedCapture(Arc<Mutex<Vec<bool>>>);
+
+	struct AbortedVisitor(Option<bool>);
+
+	impl Visit for AbortedVisitor {
+		fn record_bool(&mut self, field: &Field, value: bool) {
+			if field.name() == "aborted" {
+				self.0 = Some(value);
+			}
+		}
+
+		fn record_debug(&mut self, _field: &Field, _value: &dyn std::fmt::Debug) {}
+	}
+
+	impl<S: tracing::Subscriber> TracingLayer<S> for AbortedCapture {
+		fn on_event(&self, event: &tracing::Event<'_>, _ctx: LayerContext<'_, S>) {
+			if event.metadata().target() == reinhardt_http::ACCESS_LOG_TARGET {
+				let mut visitor = AbortedVisitor(None);
+				event.record(&mut visitor);
+				if let Some(aborted) = visitor.0 {
+					self.0.lock().unwrap().push(aborted);
+				}
+			}
+		}
+	}
+
+	#[rstest]
+	#[tokio::test(flavor = "current_thread")]
+	async fn streaming_poll_frame_enters_rpc_request_span() {
+		// Arrange
+		let _guard = tracing::subscriber::set_default(tracing_subscriber::registry());
+		let observed_span = Arc::new(Mutex::new(None));
+		let span_ref = Arc::clone(&observed_span);
+		let mut service = RequestObservabilityLayer::new(RequestEntry::default()).layer(
+			StubService {
+				make_response: Arc::new(move || {
+					http::Response::new(SpanObservingBody {
+						yielded: false,
+						observed_span: Arc::clone(&span_ref),
+					})
+				}),
+			},
+		);
+		let request = http::Request::builder()
+			.uri("/pkg.Svc/Stream")
+			.body(())
+			.unwrap();
+
+		// Act
+		let response = service.call(request).await.unwrap();
+		let mut body = Box::pin(response.into_body());
+		while poll_fn(|cx| body.as_mut().poll_frame(cx)).await.is_some() {}
+
+		// Assert
+		assert_eq!(*observed_span.lock().unwrap(), Some("rpc.request"));
+	}
+
+	#[rstest]
+	#[tokio::test(flavor = "current_thread")]
+	async fn empty_non_grpc_body_drop_logs_not_aborted() {
+		// Arrange
+		let capture = AbortedCapture::default();
+		let _guard = tracing::subscriber::set_default(
+			tracing_subscriber::registry().with(capture.clone()),
+		);
+		let mut service = RequestObservabilityLayer::new(RequestEntry::default()).layer(
+			StubService {
+				make_response: Arc::new(|| {
+					http::Response::builder()
+						.status(http::StatusCode::UNSUPPORTED_MEDIA_TYPE)
+						.body(EmptyBody)
+						.unwrap()
+				}),
+			},
+		);
+		let request = http::Request::builder()
+			.uri("/pkg.Svc/Unary")
+			.body(())
+			.unwrap();
+
+		// Act: drop the empty response body without polling.
+		let response = service.call(request).await.unwrap();
+		drop(response);
+
+		// Assert
+		assert_eq!(*capture.0.lock().unwrap(), vec![false]);
 	}
 }

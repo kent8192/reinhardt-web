@@ -124,6 +124,11 @@ impl AccessLog {
 		}
 	}
 
+	/// The request span associated with this access log.
+	pub fn span(&self) -> &Span {
+		&self.span
+	}
+
 	/// Count `bytes` more response body bytes as sent.
 	pub fn record_bytes(&mut self, bytes: u64) {
 		self.bytes_sent = self.bytes_sent.saturating_add(bytes);

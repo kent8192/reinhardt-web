@@ -239,6 +239,22 @@ fn format_duration(duration_ms: f64) -> String {
 mod tests {
 	use super::*;
 	use rstest::rstest;
+	use serial_test::serial;
+
+	struct NoColorGuard;
+
+	impl NoColorGuard {
+		fn new() -> Self {
+			colored::control::set_override(false);
+			Self
+		}
+	}
+
+	impl Drop for NoColorGuard {
+		fn drop(&mut self) {
+			colored::control::unset_override();
+		}
+	}
 
 	fn record(status: Option<u64>, aborted: bool) -> AccessRecord {
 		AccessRecord {
@@ -268,6 +284,7 @@ mod tests {
 	}
 
 	#[rstest]
+	#[serial(colored_control)]
 	#[case::ok(Some(0), false, "\"gRPC pkg.Users/Get\" OK 128 3ms", false)]
 	#[case::not_found(Some(5), false, "\"gRPC pkg.Users/Get\" NOT_FOUND 128 3ms", true)]
 	#[case::unknown_code(Some(42), false, "\"gRPC pkg.Users/Get\" 42 128 3ms", true)]
@@ -279,7 +296,7 @@ mod tests {
 		#[case] failure: bool,
 	) {
 		// Arrange
-		colored::control::set_override(false);
+		let _no_color = NoColorGuard::new();
 		let record = grpc_record(status, aborted);
 
 		// Act
@@ -291,9 +308,10 @@ mod tests {
 	}
 
 	#[rstest]
+	#[serial(colored_control)]
 	fn renders_the_django_request_line() {
 		// Arrange
-		colored::control::set_override(false);
+		let _no_color = NoColorGuard::new();
 		let record = record(Some(200), false);
 
 		// Act
@@ -307,9 +325,10 @@ mod tests {
 	}
 
 	#[rstest]
+	#[serial(colored_control)]
 	fn marks_aborted_responses() {
 		// Arrange
-		colored::control::set_override(false);
+		let _no_color = NoColorGuard::new();
 		let record = record(None, true);
 
 		// Act
