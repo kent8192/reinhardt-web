@@ -85,6 +85,8 @@ impl TestServerGuard {
 		// Spawn server using the already-bound listener to avoid port race
 		let server_coordinator = (*coordinator).clone();
 		let handler: Arc<dyn Handler> = Arc::new(router);
+		#[cfg(feature = "openapi")]
+		let handler = crate::openapi::RouteRecordingHandler::wrap(handler);
 		let server = HttpServer::new(handler);
 		let mut shutdown_rx = server_coordinator.subscribe();
 		let server_task = tokio::spawn(async move {
@@ -844,6 +846,8 @@ impl TestServerBuilder {
 			}
 
 			if let Some(h) = handler {
+				#[cfg(feature = "openapi")]
+				let h = crate::openapi::RouteRecordingHandler::wrap(h);
 				if http2 {
 					drop(listener);
 					let server = reinhardt_server::Http2Server::new(h);

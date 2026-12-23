@@ -41,6 +41,8 @@ pub async fn spawn_test_server(handler: Arc<dyn Handler>) -> (String, JoinHandle
 	let url = format!("http://{}", addr);
 
 	// Create server
+	#[cfg(feature = "openapi")]
+	let handler = crate::openapi::RouteRecordingHandler::wrap(handler);
 	let server = HttpServer::new(handler);
 
 	// Spawn server in background task

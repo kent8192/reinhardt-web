@@ -891,6 +891,15 @@ impl Request {
 		span.record("otel.name", format!("{} {template}", self.method).as_str());
 	}
 
+	/// Clone the shared matched-route slot attached by
+	/// [`EnteredRequest::attach`](crate::EnteredRequest::attach).
+	#[doc(hidden)]
+	pub fn matched_route_handle(&self) -> Option<Arc<Mutex<Option<Arc<str>>>>> {
+		self.extensions
+			.get::<crate::observability::MatchedRoute>()
+			.map(|matched| Arc::clone(&matched.0))
+	}
+
 	/// Validate Content-Type header
 	///
 	/// Checks if the Content-Type header matches the expected value.

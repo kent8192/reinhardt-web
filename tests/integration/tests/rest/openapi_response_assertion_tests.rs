@@ -667,3 +667,66 @@ async fn canonical_route_identity_matches_between_openapi_contract_and_access_lo
 		.expect("unmatched request emits access log");
 	assert_eq!(unmatched_event.get("http.route"), None);
 }
+
+#[rstest]
+#[tokio::test]
+async fn mounted_child_priority_is_preserved_over_network_apiclient() {
+	// Arrange: same mounted child `/users/{id}/` vs root `/users/me/` topology over real TCP.
+	let build_router = || {
+		let users_child = ServerRouter::new().endpoint(child_user_detail);
+		ServerRouter::new()
+			.mount("/users/", users_child)
+			.endpoint(root_user_me)
+	};
+	let wrapped = OpenApiRouter::wrap(build_router()).expect("document generation succeeds");
+	let doc_request = Request::builder()
+		.uri("/api/openapi.json")
+		.build()
+		.expect("request is valid");
+	let doc_response = wrapped.handle(doc_request).await.expect("document served");
+	let contract = OpenApiContract::new(
+		serde_json::from_slice(&doc_response.body).expect("document is JSON"),
+	)
+	.validate_bodies();
+
+	let server = test_server_guard(build_router()).await;
+	let client = APIClient::builder().base_url(&server.url).build();
+
+	// Act: valid mounted child response over TCP passes against `/users/{id}/`.
+	let response = client.get("/users/me/").await.expect("request succeeds");
+
+	// Assert
+	assert_eq!(response.status_code(), 200);
+	response.assert_documented(&contract);
+	assert_eq!(
+		contract.check(&hyper::Method::GET, "/users/me/", &response),
+		Ok(())
+	);
+
+	// Misbehaving child returning root's 201/RootMe must fail over TCP too.
+	let misbehaving_router = ServerRouter::new()
+		.mount(
+			"/users/",
+			ServerRouter::new().endpoint(child_user_detail_returning_root_contract),
+		)
+		.endpoint(root_user_me);
+	let misbehaving_server = test_server_guard(misbehaving_router).await;
+	let misbehaving_client = APIClient::builder()
+		.base_url(&misbehaving_server.url)
+		.build();
+	let wrong_response = misbehaving_client
+		.get("/users/me/")
+		.await
+		.expect("request succeeds");
+	let violation = contract
+		.check(&hyper::Method::GET, "/users/me/", &wrong_response)
+		.unwrap_err();
+	assert_eq!(
+		violation,
+		ContractViolation::UndeclaredStatus {
+			operation: "GET /users/{id}/ (operationId `child-user-detail`)".to_string(),
+			status: 201,
+			declared: vec!["200".to_string()],
+		}
+	);
+}
