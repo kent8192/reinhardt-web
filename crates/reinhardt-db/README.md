@@ -1780,8 +1780,7 @@ Both operations round-trip through generated Rust migration files and JSON.
 automatic reversal returns `MigrationError::IrreversibleError` before any
 rollback statements run; the extension and applied-migration record remain.
 For a shared extension, provision it separately from reversible application
-migrations. The low-level `CreateExtension::database_backwards` helper returns
-no statements for conditional creation.
+migrations.
 
 Explicit `DropExtension { name, if_exists, cascade }` is forward-only because it
 does not capture the original schema and version. The exported `DropExtension`
