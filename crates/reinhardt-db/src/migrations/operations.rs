@@ -2787,14 +2787,13 @@ impl Operation {
 			Operation::RunSQL { reverse_sql, .. } => {
 				Ok(reverse_sql.as_ref().map(|s| vec![s.to_string()]))
 			}
-			// RunRust is deprecated but stays handled until its removal in 0.4.0.
+			// RunRust code never ran, so its reverse is a comment whatever
+			// `reverse_code` holds. The variant is deprecated until its removal in 0.4.0.
 			#[allow(deprecated)]
-			Operation::RunRust { reverse_code, .. } => Ok(reverse_code.as_ref().map(|code| {
-				vec![format!(
-					"-- RunRust (reverse): {}",
-					code.lines().next().unwrap_or("")
-				)]
-			})),
+			Operation::RunRust { .. } => Ok(Some(vec![
+				"-- RunRust (unexecuted operation): its code never ran, so there is nothing to reverse"
+					.to_string(),
+			])),
 			// Phase 1: Simple reverse operations
 			Operation::RenameTable { old_name, new_name } => Ok(Some(vec![format!(
 				"ALTER TABLE {} RENAME TO {};",

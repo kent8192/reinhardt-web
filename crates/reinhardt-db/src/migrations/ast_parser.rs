@@ -504,9 +504,12 @@ fn parse_single_operation(expr: &Expr) -> Option<super::Operation> {
 			}
 			"RunRust" => {
 				// Kept rather than dropped so the executor can reject it: its code
-				// is never compiled, so it can never run.
-				let code = extract_string_field(&expr_struct.fields, "code")?;
-				let reverse_code = extract_optional_str_field(&expr_struct.fields, "reverse_code");
+				// is never compiled, so it can never run. Never drop it even when
+				// `code` uses `.into()`, `.to_owned()`, or a non-literal expression.
+				let code = extract_run_rust_string_field(&expr_struct.fields, "code")
+					.unwrap_or_default();
+				let reverse_code =
+					extract_optional_run_rust_string_field(&expr_struct.fields, "reverse_code");
 				#[allow(deprecated)] // Parsed so the executor can reject it.
 				return Some(super::Operation::RunRust { code, reverse_code });
 			}
@@ -633,6 +636,76 @@ fn extract_columns_field(
 			&& ident == "columns"
 		{
 			return Some(parse_columns_vec(&field.expr));
+		}
+	}
+	None
+}
+
+/// Extract a string expression for `RunRust` fields, accepting string literals,
+/// `.to_string()`, `.to_owned()`, `.into()`, and `String::from(...)`.
+fn extract_run_rust_string(expr: &Expr) -> Option<String> {
+	if let Expr::Lit(expr_lit) = expr
+		&& let syn::Lit::Str(lit_str) = &expr_lit.lit
+	{
+		return Some(lit_str.value());
+	}
+	if let Expr::MethodCall(method_call) = expr
+		&& method_call.args.is_empty()
+		&& matches!(
+			method_call.method.to_string().as_str(),
+			"to_string" | "to_owned" | "into"
+		)
+	{
+		return extract_run_rust_string(&method_call.receiver);
+	}
+	if let Expr::Call(expr_call) = expr
+		&& expr_call.args.len() == 1
+		&& let Expr::Path(func_path) = &*expr_call.func
+		&& func_path
+			.path
+			.segments
+			.last()
+			.is_some_and(|seg| seg.ident == "from")
+	{
+		return extract_run_rust_string(&expr_call.args[0]);
+	}
+	None
+}
+
+fn extract_run_rust_string_field(
+	fields: &syn::punctuated::Punctuated<syn::FieldValue, syn::token::Comma>,
+	field_name: &str,
+) -> Option<String> {
+	for field in fields {
+		if let syn::Member::Named(ident) = &field.member
+			&& ident == field_name
+		{
+			return extract_run_rust_string(&field.expr);
+		}
+	}
+	None
+}
+
+fn extract_optional_run_rust_string_field(
+	fields: &syn::punctuated::Punctuated<syn::FieldValue, syn::token::Comma>,
+	field_name: &str,
+) -> Option<String> {
+	for field in fields {
+		if let syn::Member::Named(ident) = &field.member
+			&& ident == field_name
+		{
+			if let Expr::Path(expr_path) = &field.expr
+				&& expr_path.path.is_ident("None")
+			{
+				return None;
+			}
+			if let Expr::Call(expr_call) = &field.expr
+				&& let Expr::Path(func_path) = &*expr_call.func
+				&& func_path.path.is_ident("Some")
+				&& !expr_call.args.is_empty()
+			{
+				return extract_run_rust_string(&expr_call.args[0]);
+			}
 		}
 	}
 	None
@@ -1716,6 +1789,10 @@ mod tests {
 			r#"[
 				Operation::RunRust { code: "seed()".to_string(), reverse_code: None },
 				Operation::RunRust { code: "seed()", reverse_code: Some("unseed()".to_string()) },
+				Operation::RunRust { code: "seed_admin(&conn).await?;".into(), reverse_code: None },
+				Operation::RunRust { code: "seed()".to_owned(), reverse_code: Some("unseed()".into()) },
+				Operation::RunRust { code: String::from("seed()"), reverse_code: None },
+				Operation::RunRust { code: dynamic_code(), reverse_code: None },
 			]"#,
 		));
 
@@ -1729,6 +1806,22 @@ mod tests {
 				super::super::Operation::RunRust {
 					code: "seed()".to_string(),
 					reverse_code: Some("unseed()".to_string()),
+				},
+				super::super::Operation::RunRust {
+					code: "seed_admin(&conn).await?;".to_string(),
+					reverse_code: None,
+				},
+				super::super::Operation::RunRust {
+					code: "seed()".to_string(),
+					reverse_code: Some("unseed()".to_string()),
+				},
+				super::super::Operation::RunRust {
+					code: "seed()".to_string(),
+					reverse_code: None,
+				},
+				super::super::Operation::RunRust {
+					code: String::new(),
+					reverse_code: None,
 				},
 			]
 		);

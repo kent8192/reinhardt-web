@@ -357,7 +357,9 @@ impl DatabaseMigrationExecutor {
 		// Perform topological sort (automatically detects circular dependencies)
 		let sorted_keys = graph.topological_sort()?;
 
-		// Apply migrations in dependency-resolved order
+		// Resolve pending migrations and validate executability before running any DDL
+		// or recorder writes so a later unexecutable migration leaves earlier ones untouched.
+		let mut pending = Vec::new();
 		for key in sorted_keys {
 			// Find the migration corresponding to this key
 			let migration = migrations
@@ -376,6 +378,12 @@ impl DatabaseMigrationExecutor {
 				continue;
 			}
 
+			migration.ensure_executable()?;
+			pending.push(migration);
+		}
+
+		// Apply migrations in dependency-resolved order
+		for migration in pending {
 			// Apply migration operations
 			self.apply_migration(migration).await?;
 
@@ -747,6 +755,7 @@ impl DatabaseMigrationExecutor {
 			DatabaseType::Mysql => SqlDialect::Mysql,
 		};
 
+		let mut pending = Vec::new();
 		for migration in &plan.migrations {
 			// Check if already applied
 			if self
@@ -758,7 +767,10 @@ impl DatabaseMigrationExecutor {
 			}
 
 			migration.ensure_executable()?;
+			pending.push(migration);
+		}
 
+		for migration in pending {
 			// Apply migration
 			for operation in &migration.operations {
 				// Check if this is a CreateTable operation and if the table already exists
