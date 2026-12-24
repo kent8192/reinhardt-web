@@ -1,6 +1,8 @@
 //! Shared index initialization for SQL settings and audit storage.
 
-use sqlx::{AnyPool, mysql::MySqlDatabaseError};
+use sqlx::AnyPool;
+#[cfg(feature = "mysql")]
+use sqlx::mysql::MySqlDatabaseError;
 
 /// Execute index DDL, accepting only MySQL's duplicate-index-name error.
 ///
@@ -8,6 +10,7 @@ use sqlx::{AnyPool, mysql::MySqlDatabaseError};
 /// creation also makes concurrent initialization safe without a check/create race.
 pub(super) async fn create_index(pool: &AnyPool, sql: &str) -> Result<(), sqlx::Error> {
 	match sqlx::query(sql).execute(pool).await {
+		#[cfg(feature = "mysql")]
 		Err(sqlx::Error::Database(error))
 			if error
 				.try_downcast_ref::<MySqlDatabaseError>()
