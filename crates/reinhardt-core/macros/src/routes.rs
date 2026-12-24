@@ -869,7 +869,7 @@ fn generate_wrapper_with_both(
 				quote! {
 					let #temp = <#ty as #params_crate::FromRequest>::from_request(
 						&#request_binding,
-						&ctx,
+						__param_ctx,
 					)
 						.await
 						.map_err(#core_crate::exception::Error::from)?;
@@ -909,7 +909,7 @@ fn generate_wrapper_with_both(
 				quote! {
 					let #temp = <#ty as #params_crate::FromRequest>::from_request(
 						&#request_binding,
-						&ctx,
+						__param_ctx,
 					)
 						.await
 						.map_err(#core_crate::exception::Error::from)?;
@@ -974,6 +974,28 @@ fn generate_wrapper_with_both(
 		handler_body
 	};
 
+	// Reuse the DI ParamContext when both DI and extractors are active so
+	// request-scoped body reads share a single cache without allocating a
+	// second ParamContext. Skip ParamContext entirely when no extractors exist.
+	let param_context_setup = if extractors.is_empty() {
+		quote! {}
+	} else if !inject_params.is_empty() {
+		quote! {
+			let __param_ctx = __di_ctx
+				.get_param_context()
+				.ok_or_else(|| #core_crate::exception::Error::Internal(
+					"DI ParamContext missing".to_string()
+				))?;
+		}
+	} else {
+		quote! {
+			let __owned_param_ctx = #params_crate::ParamContext::with_path_params(
+				#request_binding.path_params.clone(),
+			);
+			let __param_ctx = &__owned_param_ctx;
+		}
+	};
+
 	// Generate code
 	(
 		quote! {
@@ -984,11 +1006,11 @@ fn generate_wrapper_with_both(
 			}
 		},
 		quote! {
-			// Build ParamContext for extractors
-		let ctx = #params_crate::ParamContext::with_path_params(#request_binding.path_params.clone());
-
 			// Extract DI context (if needed)
 			#di_context_extraction
+
+			// Bind ParamContext for extractors (reusing DI ParamContext when active)
+			#param_context_setup
 
 			// Execute handler within resolve context scope
 			#scoped_handler_body
@@ -2140,6 +2162,84 @@ mod url_resolver_tests {
 			"{generated}"
 		);
 		assert!(generated.contains("Some (\"role=admin\")"), "{generated}");
+	}
+
+	#[rstest]
+	fn route_wrapper_omits_param_context_for_inject_only_handler() {
+		// Arrange
+		let input: ItemFn = syn::parse_quote! {
+			async fn handler(#[inject] service: Service) -> String { String::new() }
+		};
+		let extractors = detect_extractors(&input.sig.inputs);
+		let inject_params = detect_inject_params(&input.sig.inputs);
+
+		// Act
+		let (_, wrapper) = generate_wrapper_with_both(
+			&input,
+			&extractors,
+			&inject_params,
+			&RouteOptions::default(),
+		);
+		let generated = wrapper.to_string();
+
+		// Assert
+		assert!(!generated.contains("ParamContext"), "{generated}");
+		assert!(!generated.contains("get_param_context"), "{generated}");
+	}
+
+	#[rstest]
+	fn route_wrapper_allocates_param_context_for_extractor_only_handler() {
+		// Arrange
+		let input: ItemFn = syn::parse_quote! {
+			async fn handler(Json(payload): Json<Payload>) -> String { String::new() }
+		};
+		let extractors = detect_extractors(&input.sig.inputs);
+		let inject_params = detect_inject_params(&input.sig.inputs);
+
+		// Act
+		let (_, wrapper) = generate_wrapper_with_both(
+			&input,
+			&extractors,
+			&inject_params,
+			&RouteOptions::default(),
+		);
+		let generated = wrapper.to_string();
+
+		// Assert
+		assert!(
+			generated.contains("ParamContext :: with_path_params"),
+			"{generated}"
+		);
+		assert!(!generated.contains("get_param_context"), "{generated}");
+	}
+
+	#[rstest]
+	fn route_wrapper_reuses_di_param_context_when_combining_inject_and_extractors() {
+		// Arrange
+		let input: ItemFn = syn::parse_quote! {
+			async fn handler(#[inject] audit: Json<Audit>, Json(payload): Json<Payload>) -> String { String::new() }
+		};
+		let extractors = detect_extractors(&input.sig.inputs);
+		let inject_params = detect_inject_params(&input.sig.inputs);
+
+		// Act
+		let (_, wrapper) = generate_wrapper_with_both(
+			&input,
+			&extractors,
+			&inject_params,
+			&RouteOptions::default(),
+		);
+		let generated = wrapper.to_string();
+
+		// Assert
+		assert!(
+			generated.contains("__di_ctx . get_param_context ()"),
+			"{generated}"
+		);
+		assert!(
+			!generated.contains("ParamContext :: with_path_params"),
+			"{generated}"
+		);
 	}
 }
 
