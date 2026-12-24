@@ -22,40 +22,76 @@ use std::{collections::HashMap, sync::Arc};
 use smallvec::SmallVec;
 
 const INLINE_PARAM_CAPACITY: usize = 4;
-const INLINE_VALUE_CAPACITY: usize = 32;
+/// Inline capacity large enough for standard 36-byte UUID path parameters
+/// while keeping `size_of::<PathParamValue>()` at 40 bytes (matching the
+/// previous `SmallVec<[u8; 32]>` layout).
+const INLINE_VALUE_CAPACITY: usize = 38;
 type PathParamNames = SmallVec<[String; INLINE_PARAM_CAPACITY]>;
 type PathParamValues = SmallVec<[PathParamValue; INLINE_PARAM_CAPACITY]>;
-type PathParamValueBytes = SmallVec<[u8; INLINE_VALUE_CAPACITY]>;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct PathParamValue {
-	inner: PathParamValueBytes,
+#[derive(Debug, Clone)]
+enum PathParamValue {
+	Inline {
+		len: u8,
+		buf: [u8; INLINE_VALUE_CAPACITY],
+	},
+	Shared(Arc<str>),
 }
+
+impl PartialEq for PathParamValue {
+	fn eq(&self, other: &Self) -> bool {
+		self.as_str() == other.as_str()
+	}
+}
+
+impl Eq for PathParamValue {}
 
 impl PathParamValue {
 	fn as_str(&self) -> &str {
-		std::str::from_utf8(&self.inner)
-			.expect("path parameter values are created from valid UTF-8 strings")
+		match self {
+			Self::Inline { len, buf } => std::str::from_utf8(&buf[..usize::from(*len)])
+				.expect("path parameter values are created from valid UTF-8 strings"),
+			Self::Shared(value) => value.as_ref(),
+		}
 	}
 
 	fn into_string(self) -> String {
-		String::from_utf8(self.inner.into_vec())
-			.expect("path parameter values are created from valid UTF-8 strings")
+		match self {
+			Self::Inline { len, buf } => String::from_utf8(buf[..usize::from(len)].to_vec())
+				.expect("path parameter values are created from valid UTF-8 strings"),
+			Self::Shared(value) => value.as_ref().to_owned(),
+		}
 	}
 }
 
 impl From<&str> for PathParamValue {
 	fn from(value: &str) -> Self {
-		Self {
-			inner: PathParamValueBytes::from_slice(value.as_bytes()),
+		let bytes = value.as_bytes();
+		if bytes.len() <= INLINE_VALUE_CAPACITY {
+			let mut buf = [0u8; INLINE_VALUE_CAPACITY];
+			buf[..bytes.len()].copy_from_slice(bytes);
+			Self::Inline {
+				len: bytes.len() as u8,
+				buf,
+			}
+		} else {
+			Self::Shared(Arc::<str>::from(value))
 		}
 	}
 }
 
 impl From<String> for PathParamValue {
 	fn from(value: String) -> Self {
-		Self {
-			inner: value.into_bytes().into_iter().collect(),
+		let bytes = value.as_bytes();
+		if bytes.len() <= INLINE_VALUE_CAPACITY {
+			let mut buf = [0u8; INLINE_VALUE_CAPACITY];
+			buf[..bytes.len()].copy_from_slice(bytes);
+			Self::Inline {
+				len: bytes.len() as u8,
+				buf,
+			}
+		} else {
+			Self::Shared(Arc::<str>::from(value))
 		}
 	}
 }
@@ -428,5 +464,63 @@ mod tests {
 		// Assert
 		assert_eq!(iter.next(), Some(("org".to_string(), "myslug".to_string())));
 		assert_eq!(iter.next(), None);
+	}
+
+	#[rstest]
+	fn path_param_value_layout_stays_at_40_bytes() {
+		assert_eq!(std::mem::size_of::<PathParamValue>(), 40);
+	}
+
+	#[rstest]
+	#[case(0)]
+	#[case(8)]
+	#[case(31)]
+	#[case(32)]
+	#[case(33)]
+	#[case(36)]
+	#[case(38)]
+	#[case(39)]
+	#[case(40)]
+	#[case(41)]
+	#[case(64)]
+	#[case(256)]
+	fn value_roundtrips_across_inline_and_shared_boundaries(#[case] len: usize) {
+		// Arrange
+		let raw = "a".repeat(len);
+		let names: Arc<[String]> = Arc::from([String::from("id")]);
+
+		// Act
+		let params = PathParams::from_shared_names(Arc::clone(&names), [raw.as_str()]);
+		let cloned = params.clone();
+
+		// Assert
+		assert_eq!(params.get("id"), Some(raw.as_str()));
+		assert_eq!(cloned.get("id"), Some(raw.as_str()));
+		assert_eq!(params, cloned);
+		assert_eq!(cloned.into_vec(), vec![("id".to_string(), raw)]);
+	}
+
+	#[rstest]
+	fn multibyte_utf8_roundtrips_across_inline_boundary() {
+		// 12 * 3 = 36 bytes (inline), 13 * 3 = 39 bytes (shared)
+		let inline_jp = "あ".repeat(12);
+		let shared_jp = "あ".repeat(13);
+		assert_eq!(inline_jp.len(), 36);
+		assert_eq!(shared_jp.len(), 39);
+
+		let mut params = PathParams::new();
+		params.insert("short", &inline_jp);
+		params.insert("long", &shared_jp);
+		let cloned = params.clone();
+
+		assert_eq!(cloned.get("short"), Some(inline_jp.as_str()));
+		assert_eq!(cloned.get("long"), Some(shared_jp.as_str()));
+		assert_eq!(
+			cloned.into_vec(),
+			vec![
+				("short".to_string(), inline_jp),
+				("long".to_string(), shared_jp),
+			]
+		);
 	}
 }
