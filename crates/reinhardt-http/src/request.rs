@@ -1060,20 +1060,14 @@ impl Request {
 			.map_err(|e| crate::Error::Http(format!("Failed to parse query parameters: {}", e)))
 	}
 
-	/// Creates a lightweight copy of this request for dependency injection.
-	///
-	/// The clone shares the same initialized extensions store (via internal
-	/// `Arc`), so `AuthState` and other extensions set on the original request
-	/// are accessible in the clone. Empty extension stores stay uninitialized
-	/// until either request writes an extension. Body and parsers are not copied
-	/// as they are not needed for DI resolution.
-	pub fn clone_for_di(&self) -> Self {
+	/// Shared helper for creating lightweight request copies with a chosen body.
+	fn clone_with_body(&self, body: Bytes) -> Self {
 		Request {
 			method: self.method.clone(),
 			uri: self.uri.clone(),
 			version: self.version,
 			headers: self.headers.clone(),
-			body: Bytes::new(),
+			body,
 			path_params: self.path_params.clone(),
 			query_params: self.query_params.clone(),
 			is_secure: self.is_secure,
@@ -1086,6 +1080,32 @@ impl Request {
 			extensions: self.extensions.clone_if_initialized(),
 			exception_handler_installed: self.exception_handler_installed,
 		}
+	}
+
+	/// Creates a lightweight DI request view preserving metadata, shared
+	/// initialized extensions, and a zero-copy handle to the inbound body.
+	///
+	/// The view clones the body via O(1) zero-copy [`Bytes::clone`] so
+	/// body-reading `Injectable` types (such as `Json<T>` and `ServerFnBody`)
+	/// observe the real request payload. It shares the same initialized
+	/// extensions store (via internal `Arc`), so `AuthState` and other
+	/// extensions set on the original request are accessible in the clone;
+	/// empty extension stores stay uninitialized until either request writes an
+	/// extension. Parsers are not copied because parser implementations are not
+	/// clonable.
+	pub fn clone_for_di(&self) -> Self {
+		self.clone_with_body(self.body.clone())
+	}
+
+	/// Creates a bodyless snapshot of this request for exception handling.
+	///
+	/// Preserves metadata, path and query parameters, and any initialized
+	/// extensions store (via internal `Arc`), while replacing the body with an
+	/// empty [`Bytes`] so error paths (`ExceptionHandler`, `MiddlewareChain`,
+	/// `ServerRouter`) do not retain large request payloads. Empty extension
+	/// stores stay uninitialized until either request writes an extension.
+	pub fn clone_for_exception(&self) -> Self {
+		self.clone_with_body(Bytes::new())
 	}
 
 	/// Clone the request state needed by response middleware.
@@ -1365,6 +1385,10 @@ mod tests {
 			.uri("/api/users/42?page=1")
 			.version(Version::HTTP_11)
 			.header(header::CONTENT_TYPE, "application/json")
+			.path_params(PathParams::from_iter([(
+				String::from("id"),
+				String::from("42"),
+			)]))
 			.body(Bytes::from("request body"))
 			.build()
 			.unwrap();
@@ -1382,10 +1406,17 @@ mod tests {
 		assert_eq!(cloned.uri.path(), "/api/users/42");
 		assert_eq!(cloned.version, Version::HTTP_11);
 		assert!(cloned.headers.contains_key(header::CONTENT_TYPE));
+		assert_eq!(cloned.path_params.get("id"), Some("42"));
 		assert_eq!(cloned.query_params.get("page"), Some("1"));
 
-		// Body should be empty (not needed for DI)
-		assert!(cloned.body().is_empty());
+		// Body is preserved via zero-copy Bytes::clone() for body-reading DI providers
+		assert_eq!(cloned.body(), &Bytes::from("request body"));
+		assert_eq!(
+			cloned
+				.read_body()
+				.expect("DI request view body should be readable"),
+			Bytes::from("request body")
+		);
 	}
 
 	#[rstest]
@@ -1407,6 +1438,71 @@ mod tests {
 		assert_eq!(
 			cloned.extensions.get::<String>(),
 			Some("from_clone".to_string())
+		);
+	}
+
+	#[rstest]
+	fn test_clone_for_exception_omits_body_and_shares_extensions() {
+		// Arrange
+		let request = Request::builder()
+			.method(Method::POST)
+			.uri("/api/users/42?page=1")
+			.version(Version::HTTP_11)
+			.header(header::CONTENT_TYPE, "application/json")
+			.path_params(PathParams::from_iter([(
+				String::from("id"),
+				String::from("42"),
+			)]))
+			.body(Bytes::from("sensitive request body"))
+			.build()
+			.unwrap();
+
+		request.extensions.insert(42u32);
+
+		// Act
+		let snapshot = request.clone_for_exception();
+
+		// Assert - extensions are shared (same Arc backing store)
+		assert_eq!(snapshot.extensions.get::<u32>(), Some(42));
+
+		// Verify metadata, path params, and query params are preserved
+		assert_eq!(snapshot.method, Method::POST);
+		assert_eq!(snapshot.uri.path(), "/api/users/42");
+		assert_eq!(snapshot.version, Version::HTTP_11);
+		assert!(snapshot.headers.contains_key(header::CONTENT_TYPE));
+		assert_eq!(snapshot.path_params.get("id"), Some("42"));
+		assert_eq!(snapshot.query_params.get("page"), Some("1"));
+
+		// Exception snapshot omits body while leaving the original request body intact
+		assert!(snapshot.body().is_empty());
+		assert_eq!(
+			snapshot
+				.read_body()
+				.expect("empty exception snapshot body should be readable"),
+			Bytes::new()
+		);
+		assert_eq!(request.body(), &Bytes::from("sensitive request body"));
+	}
+
+	#[rstest]
+	fn test_clone_for_exception_keeps_empty_extensions_independent() {
+		// Arrange
+		let request = Request::builder()
+			.method(Method::GET)
+			.uri("/")
+			.build()
+			.unwrap();
+
+		let snapshot = request.clone_for_exception();
+
+		// Act - insert into snapshot extensions
+		snapshot.extensions.insert("from_snapshot".to_string());
+
+		// Assert - empty stores are not initialized solely by clone_for_exception
+		assert_eq!(request.extensions.get::<String>(), None);
+		assert_eq!(
+			snapshot.extensions.get::<String>(),
+			Some("from_snapshot".to_string())
 		);
 	}
 
