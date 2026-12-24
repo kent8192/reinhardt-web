@@ -321,7 +321,7 @@ impl TokenStorage for InMemoryTokenStorage {
 }
 
 // Database-backed token storage implementation
-#[cfg(feature = "database")]
+#[cfg(all(feature = "database", feature = "postgres"))]
 mod database_storage {
 	use super::*;
 	use crate::database_query::prepare;
@@ -749,7 +749,7 @@ mod database_storage {
 	}
 }
 
-#[cfg(feature = "database")]
+#[cfg(all(feature = "database", feature = "postgres"))]
 pub use database_storage::DatabaseTokenStorage;
 
 #[cfg(test)]
