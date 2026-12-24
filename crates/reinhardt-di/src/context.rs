@@ -201,6 +201,28 @@ impl Clone for InjectionContext {
 }
 
 impl InjectionContext {
+	/// Creates a handle that shares this context's live [`RequestScope`] via a
+	/// non-owning reference.
+	///
+	/// Unlike [`Clone::clone`], which deep-clones the request scope to produce a
+	/// detached context, this handle shares the active request scope so sibling
+	/// factories resolved within the same request share cached request-scoped
+	/// dependencies (and `set_request()` writes) without allocating a copy of the
+	/// cache map. Because the shared scope handle is non-owning (`Weak`),
+	/// retaining the resulting `Arc<InjectionContext>` inside a request-scoped
+	/// dependency cannot form a reference cycle when the request ends.
+	pub(crate) fn with_shared_request_scope(&self) -> Self {
+		Self {
+			request_scope: self.request_scope.downgrade_handle(),
+			singleton_scope: Arc::clone(&self.singleton_scope),
+			override_registry: Arc::clone(&self.override_registry),
+			registry: self.registry.clone(),
+			#[cfg(feature = "params")]
+			request: self.request.clone(),
+			#[cfg(feature = "params")]
+			param_context: self.param_context.clone(),
+		}
+	}
 	/// Create a new `InjectionContextBuilder`.
 	///
 	/// This is the recommended way to construct an `InjectionContext`.

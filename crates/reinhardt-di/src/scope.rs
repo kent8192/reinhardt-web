@@ -2,7 +2,7 @@
 
 use std::any::{Any, TypeId};
 use std::collections::HashMap;
-use std::sync::{Arc, PoisonError, RwLock};
+use std::sync::{Arc, PoisonError, RwLock, Weak};
 
 /// Defines the lifetime scope of a dependency.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -13,10 +13,33 @@ pub enum Scope {
 	Singleton,
 }
 
+type RequestScopeMap = RwLock<HashMap<TypeId, Arc<dyn Any + Send + Sync>>>;
+
+#[derive(Clone)]
+enum RequestScopeStorage {
+	/// Owning handle created by `RequestScope::new()` or `deep_clone()`.
+	Owned(Arc<RequestScopeMap>),
+	/// Non-owning handle used by factory invocations sharing an active request scope.
+	///
+	/// Using a `Weak` reference prevents a strong reference cycle when a
+	/// request-scoped provider retains the factory's `Arc<InjectionContext>`
+	/// (either from `AsyncFactory`'s parameter or `get_di_context(Current)`).
+	Borrowed(Weak<RequestScopeMap>),
+}
+
+impl RequestScopeStorage {
+	fn upgrade(&self) -> Option<Arc<RequestScopeMap>> {
+		match self {
+			Self::Owned(arc) => Some(Arc::clone(arc)),
+			Self::Borrowed(weak) => weak.upgrade(),
+		}
+	}
+}
+
 /// Per-request dependency cache that stores resolved instances for the duration of a request.
 #[derive(Clone)]
 pub struct RequestScope {
-	cache: Arc<RwLock<HashMap<TypeId, Arc<dyn Any + Send + Sync>>>>,
+	storage: RequestScopeStorage,
 }
 
 impl RequestScope {
@@ -31,9 +54,26 @@ impl RequestScope {
 	/// ```
 	pub fn new() -> Self {
 		Self {
-			cache: Arc::new(RwLock::new(HashMap::new())),
+			storage: RequestScopeStorage::Owned(Arc::new(RwLock::new(HashMap::new()))),
 		}
 	}
+
+	/// Creates a non-owning handle referencing the same active cache.
+	///
+	/// Reads and writes operate on the live cache while the owning
+	/// `RequestScope` is alive. Once the owning scope drops, further reads
+	/// return `None` and writes are ignored instead of keeping the cache alive
+	/// through a reference cycle.
+	pub(crate) fn downgrade_handle(&self) -> Self {
+		let weak = match &self.storage {
+			RequestScopeStorage::Owned(arc) => Arc::downgrade(arc),
+			RequestScopeStorage::Borrowed(weak) => Weak::clone(weak),
+		};
+		Self {
+			storage: RequestScopeStorage::Borrowed(weak),
+		}
+	}
+
 	/// Retrieves a value from the request scope cache by type.
 	///
 	/// Returns `None` if no value of type `T` exists in the cache.
@@ -50,7 +90,8 @@ impl RequestScope {
 	/// assert_eq!(*value, 42);
 	/// ```
 	pub fn get<T: Any + Send + Sync>(&self) -> Option<Arc<T>> {
-		let cache = self.cache.read().unwrap_or_else(PoisonError::into_inner);
+		let cache_arc = self.storage.upgrade()?;
+		let cache = cache_arc.read().unwrap_or_else(PoisonError::into_inner);
 		let type_id = TypeId::of::<T>();
 		cache
 			.get(&type_id)
@@ -73,7 +114,10 @@ impl RequestScope {
 	/// assert_eq!(*scope.get::<String>().unwrap(), "hello");
 	/// ```
 	pub fn set<T: Any + Send + Sync>(&self, value: T) {
-		let mut cache = self.cache.write().unwrap_or_else(PoisonError::into_inner);
+		let Some(cache_arc) = self.storage.upgrade() else {
+			return;
+		};
+		let mut cache = cache_arc.write().unwrap_or_else(PoisonError::into_inner);
 		let type_id = TypeId::of::<T>();
 		cache.insert(type_id, Arc::new(value));
 	}
@@ -97,7 +141,10 @@ impl RequestScope {
 	/// assert_eq!(*scope.get::<i32>().unwrap(), 42);
 	/// ```
 	pub fn set_arc<T: Any + Send + Sync>(&self, value: Arc<T>) {
-		let mut cache = self.cache.write().unwrap_or_else(PoisonError::into_inner);
+		let Some(cache_arc) = self.storage.upgrade() else {
+			return;
+		};
+		let mut cache = cache_arc.write().unwrap_or_else(PoisonError::into_inner);
 		let type_id = TypeId::of::<T>();
 		cache.insert(type_id, value);
 	}
@@ -109,9 +156,15 @@ impl RequestScope {
 	/// The cloned scope contains the same cached entries as the original,
 	/// but modifications to either scope will not affect the other.
 	pub fn deep_clone(&self) -> Self {
-		let cache = self.cache.read().unwrap_or_else(PoisonError::into_inner);
+		let cloned_map = match self.storage.upgrade() {
+			Some(cache_arc) => {
+				let cache = cache_arc.read().unwrap_or_else(PoisonError::into_inner);
+				cache.clone()
+			}
+			None => HashMap::new(),
+		};
 		Self {
-			cache: Arc::new(RwLock::new(cache.clone())),
+			storage: RequestScopeStorage::Owned(Arc::new(RwLock::new(cloned_map))),
 		}
 	}
 }

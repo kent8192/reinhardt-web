@@ -50,7 +50,14 @@ pub trait FactoryTrait: Send + Sync {
 	async fn create(&self, ctx: &InjectionContext) -> DiResult<Arc<dyn Any + Send + Sync>>;
 }
 
-/// Wrapper for async factory functions
+/// Wrapper for async factory functions.
+///
+/// The `Arc<InjectionContext>` passed to the closure (and exposed via
+/// [`crate::get_di_context`]) shares the active request's live
+/// [`crate::RequestScope`] via a non-owning reference. Sibling providers
+/// resolved within the same request share cached request-scoped dependencies
+/// and `set_request()` writes, while dropping the owning request context
+/// reclaims the cache even if a request-scoped value retained the handle.
 pub struct AsyncFactory<F, Fut, T>
 where
 	F: Fn(Arc<InjectionContext>) -> Fut + Send + Sync,
@@ -84,8 +91,17 @@ where
 	T: Any + Send + Sync + 'static,
 {
 	async fn create(&self, ctx: &InjectionContext) -> DiResult<Arc<dyn Any + Send + Sync>> {
-		let ctx_arc = Arc::new(ctx.clone());
-		let instance = (self.factory)(ctx_arc).await?;
+		let ctx_arc = Arc::new(ctx.with_shared_request_scope());
+		let resolve_ctx = crate::resolve_context::ResolveContext {
+			root: crate::resolve_context::RESOLVE_CTX
+				.try_with(|outer| Arc::clone(&outer.root))
+				.unwrap_or_else(|_| Arc::clone(&ctx_arc)),
+			current: Arc::clone(&ctx_arc),
+		};
+
+		let instance = crate::resolve_context::RESOLVE_CTX
+			.scope(resolve_ctx, (self.factory)(ctx_arc))
+			.await?;
 		Ok(Arc::new(instance))
 	}
 }
@@ -95,6 +111,9 @@ where
 /// Bypasses `AsyncFactory`'s `Fut: Sync` bound by implementing `FactoryTrait`
 /// directly. This is necessary because `Injectable::inject` uses `async_trait`,
 /// which returns `Pin<Box<dyn Future + Send>>` (not `Sync`).
+///
+/// Sets the task-local resolve context so [`crate::get_di_context`] observes
+/// the active request's live [`crate::RequestScope`] via a non-owning handle.
 pub struct InjectableFactory<T>(PhantomData<T>);
 
 impl<T> Default for InjectableFactory<T> {
@@ -113,9 +132,10 @@ impl<T> InjectableFactory<T> {
 #[async_trait]
 impl<T: Injectable + Any + Send + Sync + 'static> FactoryTrait for InjectableFactory<T> {
 	async fn create(&self, ctx: &InjectionContext) -> DiResult<Arc<dyn Any + Send + Sync>> {
-		// Set task-local resolve context for get_di_context() access.
-		// Since we only have &InjectionContext, clone into Arc (same pattern as AsyncFactory).
-		let ctx_arc = Arc::new(ctx.clone());
+		// Set task-local resolve context for get_di_context() access, sharing
+		// the active request scope with `T::inject(ctx)` so sibling providers
+		// see cached request-scoped dependencies.
+		let ctx_arc = Arc::new(ctx.with_shared_request_scope());
 		let resolve_ctx = crate::resolve_context::ResolveContext {
 			root: crate::resolve_context::RESOLVE_CTX
 				.try_with(|outer| Arc::clone(&outer.root))
