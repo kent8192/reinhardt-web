@@ -75,9 +75,12 @@ impl SqliteManager {
 }
 
 // Type aliases for convenient use in dependency injection
-/// Type alias for my sql pool.
+/// Type alias for MySQL pool.
+#[cfg(feature = "mysql")]
 pub type MySqlPool = super::pool::ConnectionPool<sqlx::MySql>;
-/// Type alias for postgres pool.
+/// Type alias for PostgreSQL pool.
+#[cfg(feature = "postgres")]
 pub type PostgresPool = super::pool::ConnectionPool<sqlx::Postgres>;
-/// Type alias for sqlite pool.
+/// Type alias for SQLite pool.
+#[cfg(feature = "sqlite")]
 pub type SqlitePool = super::pool::ConnectionPool<sqlx::Sqlite>;

@@ -16,7 +16,7 @@ documentation = "https://docs.rs/reinhardt-db"
 # Internal crates (optional)
 reinhardt-storages = { path = "../reinhardt-storages", version = "0.4.0-alpha.23", default-features = false, optional = true }
 
-# Database drivers and query builders
+# Database drivers and query builders (backend drivers enabled via postgres/mysql/sqlite features)
 sqlx = { version = "0.8", features = [
   "any",
   "bigdecimal",
@@ -24,11 +24,8 @@ sqlx = { version = "0.8", features = [
   "json",
   "macros",
   "migrate",
-  "mysql",
-  "postgres",
   "runtime-tokio",
   "rust_decimal",
-  "sqlite",
   "tls-rustls",
   "uuid",
 ], optional = true }
@@ -114,13 +111,13 @@ pgvector = { version = "0.4.2", default-features = false, optional = true }
 default = [
   "backends",
   "pool",
-  "postgres",
   "orm",
   "migrations",
   "hybrid",
   "associations",
   "image-fields",
   "compressed-fields",
+  "postgres",
 ]
 
 # Module features (conditionally compiled when feature is enabled)
