@@ -33,8 +33,14 @@ fn is_inject_attr(attr: &syn::Attribute) -> bool {
 	attr.path().is_ident("inject")
 }
 
+/// Known option names for `#[inject(...)]`
+const KNOWN_INJECT_OPTIONS: &[&str] = &["cache"];
+
 /// Parse `#[inject]` or `#[inject(cache = false)]` attributes
-fn parse_inject_options(attrs: &[syn::Attribute]) -> InjectOptions {
+///
+/// Returns an error for non-list `#[inject = ...]` syntax, non-boolean `cache`
+/// values, or unrecognized options.
+fn parse_inject_options(attrs: &[syn::Attribute]) -> Result<InjectOptions> {
 	let mut options = InjectOptions {
 		use_cache: true, // Default to caching enabled
 	};
@@ -44,30 +50,72 @@ fn parse_inject_options(attrs: &[syn::Attribute]) -> InjectOptions {
 			continue;
 		}
 
-		// Try to parse as Meta::List: #[inject(cache = false)]
-		if let syn::Meta::List(meta_list) = &attr.meta
-			&& let Ok(nested) =
-				meta_list.parse_args_with(Punctuated::<syn::Meta, Token![,]>::parse_terminated)
-		{
-			for meta in nested {
-				if let syn::Meta::NameValue(nv) = meta
-					&& nv.path.is_ident("cache")
-					&& let syn::Expr::Lit(syn::ExprLit {
+		// #[inject] without arguments - use defaults
+		if matches!(&attr.meta, syn::Meta::Path(_)) {
+			continue;
+		}
+
+		// Parse as Meta::List: #[inject(cache = false)]
+		let syn::Meta::List(meta_list) = &attr.meta else {
+			return Err(Error::new_spanned(
+				&attr.meta,
+				"invalid `#[inject]` syntax. Expected `#[inject]` or `#[inject(cache = false)]`",
+			));
+		};
+
+		let nested =
+			meta_list.parse_args_with(Punctuated::<syn::Meta, Token![,]>::parse_terminated)?;
+
+		for meta in &nested {
+			match meta {
+				syn::Meta::NameValue(nv) if nv.path.is_ident("cache") => {
+					if let syn::Expr::Lit(syn::ExprLit {
 						lit: syn::Lit::Bool(lit_bool),
 						..
 					}) = &nv.value
-				{
-					options.use_cache = lit_bool.value;
+					{
+						options.use_cache = lit_bool.value;
+					} else {
+						return Err(Error::new_spanned(
+							&nv.value,
+							"`cache` option expects a boolean value (e.g., `cache = false`)",
+						));
+					}
+				}
+				other if other.path().is_ident("cache") => {
+					return Err(Error::new_spanned(
+						other,
+						"`cache` option expects a boolean value (e.g., `cache = false`)",
+					));
+				}
+				other => {
+					let name = other
+						.path()
+						.get_ident()
+						.map(ToString::to_string)
+						.unwrap_or_else(|| "<unknown>".to_string());
+					return Err(Error::new_spanned(
+						other.path(),
+						format!(
+							"unrecognized `inject` option `{name}`. \
+							 Valid options: {}",
+							KNOWN_INJECT_OPTIONS
+								.iter()
+								.map(|o| format!("`{o}`"))
+								.collect::<Vec<_>>()
+								.join(", ")
+						),
+					));
 				}
 			}
 		}
 	}
 
-	options
+	Ok(options)
 }
 
 /// Detect parameters with `#[inject]` attribute
-fn detect_inject_params(inputs: &Punctuated<FnArg, Token![,]>) -> Vec<InjectInfo> {
+fn detect_inject_params(inputs: &Punctuated<FnArg, Token![,]>) -> Result<Vec<InjectInfo>> {
 	let mut inject_params = Vec::new();
 
 	for input in inputs {
@@ -75,7 +123,7 @@ fn detect_inject_params(inputs: &Punctuated<FnArg, Token![,]>) -> Vec<InjectInfo
 			let has_inject = attrs.iter().any(is_inject_attr);
 
 			if has_inject {
-				let options = parse_inject_options(attrs);
+				let options = parse_inject_options(attrs)?;
 				inject_params.push(InjectInfo {
 					ty: ty.clone(),
 					use_cache: options.use_cache,
@@ -84,7 +132,7 @@ fn detect_inject_params(inputs: &Punctuated<FnArg, Token![,]>) -> Vec<InjectInfo
 		}
 	}
 
-	inject_params
+	Ok(inject_params)
 }
 
 /// Detect non-inject parameters (regular parameters)
@@ -132,7 +180,7 @@ fn strip_inject_attrs(inputs: &Punctuated<FnArg, Token![,]>) -> Vec<FnArg> {
 
 /// Generate wrapper function with DI support
 pub(crate) fn expand_graphql_handler(input: ItemFn) -> Result<TokenStream> {
-	let inject_params = detect_inject_params(&input.sig.inputs);
+	let inject_params = detect_inject_params(&input.sig.inputs)?;
 
 	// If no #[inject] parameters, return the function as-is
 	if inject_params.is_empty() {
@@ -295,4 +343,118 @@ pub(crate) fn expand_graphql_handler(input: ItemFn) -> Result<TokenStream> {
 	};
 
 	Ok(expanded)
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+	use syn::parse_quote;
+
+	#[test]
+	fn parse_inject_options_handles_default_and_boolean_cache() {
+		// Arrange
+		let bare: syn::Attribute = parse_quote!(#[inject]);
+		let disabled: syn::Attribute = parse_quote!(#[inject(cache = false)]);
+		let enabled: syn::Attribute = parse_quote!(#[inject(cache = true)]);
+
+		// Act
+		let bare_opts = parse_inject_options(&[bare]).unwrap();
+		let disabled_opts = parse_inject_options(&[disabled]).unwrap();
+		let enabled_opts = parse_inject_options(&[enabled]).unwrap();
+
+		// Assert
+		assert!(bare_opts.use_cache);
+		assert!(!disabled_opts.use_cache);
+		assert!(enabled_opts.use_cache);
+	}
+
+	#[test]
+	fn detect_inject_params_preserves_cache_false() {
+		// Arrange
+		let input: ItemFn = parse_quote! {
+			async fn resolve(
+				ctx: &async_graphql::Context<'_>,
+				#[inject(cache = false)] db: Database,
+				#[inject] cache: Cache,
+			) -> async_graphql::Result<String> {
+				let _ = (ctx, db, cache);
+				Ok(String::new())
+			}
+		};
+
+		// Act
+		let params = detect_inject_params(&input.sig.inputs).unwrap();
+
+		// Assert
+		assert_eq!(params.len(), 2);
+		assert!(!params[0].use_cache);
+		assert!(params[1].use_cache);
+	}
+
+	#[test]
+	fn graphql_handler_rejects_invalid_inject_options() {
+		// Arrange
+		let cases: [(ItemFn, &str); 4] = [
+			(
+				parse_quote! {
+					async fn resolve(
+						ctx: &async_graphql::Context<'_>,
+						#[inject(cache = "yes")] db: Database,
+					) -> async_graphql::Result<String> {
+						let _ = (ctx, db);
+						Ok(String::new())
+					}
+				},
+				"`cache` option expects a boolean value",
+			),
+			(
+				parse_quote! {
+					async fn resolve(
+						ctx: &async_graphql::Context<'_>,
+						#[inject(foo = true)] db: Database,
+					) -> async_graphql::Result<String> {
+						let _ = (ctx, db);
+						Ok(String::new())
+					}
+				},
+				"unrecognized `inject` option `foo`. Valid options: `cache`",
+			),
+			(
+				parse_quote! {
+					async fn resolve(
+						ctx: &async_graphql::Context<'_>,
+						#[inject = true] db: Database,
+					) -> async_graphql::Result<String> {
+						let _ = (ctx, db);
+						Ok(String::new())
+					}
+				},
+				"invalid `#[inject]` syntax",
+			),
+			(
+				parse_quote! {
+					async fn resolve(
+						ctx: &async_graphql::Context<'_>,
+						#[inject(scope = Singleton)] db: Database,
+					) -> async_graphql::Result<String> {
+						let _ = (ctx, db);
+						Ok(String::new())
+					}
+				},
+				"unrecognized `inject` option `scope`. Valid options: `cache`",
+			),
+		];
+
+		for (input, expected) in cases {
+			// Act
+			let err = expand_graphql_handler(input)
+				.expect_err("invalid #[inject] option must fail expansion");
+
+			// Assert
+			assert!(
+				err.to_string().contains(expected),
+				"expected `{expected}`, got `{err}`"
+			);
+		}
+	}
 }
