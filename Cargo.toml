@@ -39,6 +39,10 @@ name = "native_http_streaming"
 required-features = ["minimal"]
 
 [[test]]
+name = "route_body_cache_integration"
+required-features = ["minimal", "di"]
+
+[[test]]
 name = "rest_scaffold_settings"
 required-features = ["commands", "conf", "test"]
 

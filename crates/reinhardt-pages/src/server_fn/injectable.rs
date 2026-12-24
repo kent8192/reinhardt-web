@@ -131,4 +131,28 @@ mod tests {
 		assert_eq!(body.inner(), "test body");
 		assert_eq!(body.into_inner(), "test body".to_string());
 	}
+
+	#[rstest::rstest]
+	#[tokio::test]
+	async fn test_server_fn_body_inject_reads_body_from_forked_clone_for_di() {
+		// Arrange
+		let payload = r#"{"message":"hello server fn"}"#;
+		let request = Request::builder()
+			.method(hyper::Method::POST)
+			.uri("/api/server_fn/echo")
+			.header(hyper::header::CONTENT_TYPE, "application/json")
+			.body(bytes::Bytes::from(payload))
+			.build()
+			.unwrap();
+		let root_ctx =
+			InjectionContext::builder(Arc::new(reinhardt_di::SingletonScope::new())).build();
+		let di_ctx = root_ctx.fork_for_request(request.clone_for_di());
+
+		// Act
+		let injected = ServerFnBody::inject(&di_ctx).await;
+
+		// Assert
+		let body = injected.expect("ServerFnBody::inject must succeed on forked DI request");
+		assert_eq!(body.inner(), payload);
+	}
 }
