@@ -7,7 +7,9 @@
 // compatibility window. Remove this allowance once `DeeplinkConfig` is deleted.
 #![allow(deprecated)]
 
-use async_trait::async_trait;
+use std::future::Future;
+use std::pin::Pin;
+
 use hyper::Method;
 use reinhardt_core::endpoint::EndpointInfo;
 use reinhardt_http::{Handler, Request, Response};
@@ -74,24 +76,57 @@ impl EndpointInfo for AssetLinksEndpoint {
 	}
 }
 
-#[async_trait]
 impl Handler for AasaEndpoint {
-	async fn handle(&self, request: Request) -> reinhardt_core::exception::Result<Response> {
-		self.handler.handle(request).await
+	// Matches the expanded `#[async_trait]` signature on `Handler` so `AasaEndpoint`
+	// forwards `AasaHandler::handle` directly without allocating a second box.
+	#[allow(clippy::needless_lifetimes, clippy::type_complexity)]
+	fn handle<'life0, 'async_trait>(
+		&'life0 self,
+		request: Request,
+	) -> Pin<
+		Box<dyn Future<Output = reinhardt_core::exception::Result<Response>> + Send + 'async_trait>,
+	>
+	where
+		'life0: 'async_trait,
+		Self: 'async_trait,
+	{
+		self.handler.handle(request)
 	}
 }
 
-#[async_trait]
 impl Handler for AasaJsonEndpoint {
-	async fn handle(&self, request: Request) -> reinhardt_core::exception::Result<Response> {
-		self.handler.handle(request).await
+	// Matches the expanded `#[async_trait]` signature on `Handler` so `AasaJsonEndpoint`
+	// forwards `AasaHandler::handle` directly without allocating a second box.
+	#[allow(clippy::needless_lifetimes, clippy::type_complexity)]
+	fn handle<'life0, 'async_trait>(
+		&'life0 self,
+		request: Request,
+	) -> Pin<
+		Box<dyn Future<Output = reinhardt_core::exception::Result<Response>> + Send + 'async_trait>,
+	>
+	where
+		'life0: 'async_trait,
+		Self: 'async_trait,
+	{
+		self.handler.handle(request)
 	}
 }
 
-#[async_trait]
 impl Handler for AssetLinksEndpoint {
-	async fn handle(&self, request: Request) -> reinhardt_core::exception::Result<Response> {
-		self.handler.handle(request).await
+	// Matches the expanded `#[async_trait]` signature on `Handler` so `AssetLinksEndpoint`
+	// forwards `AssetLinksHandler::handle` directly without allocating a second box.
+	#[allow(clippy::needless_lifetimes, clippy::type_complexity)]
+	fn handle<'life0, 'async_trait>(
+		&'life0 self,
+		request: Request,
+	) -> Pin<
+		Box<dyn Future<Output = reinhardt_core::exception::Result<Response>> + Send + 'async_trait>,
+	>
+	where
+		'life0: 'async_trait,
+		Self: 'async_trait,
+	{
+		self.handler.handle(request)
 	}
 }
 
@@ -352,5 +387,142 @@ mod tests {
 
 		// Empty config should still create a valid router
 		assert!(!router.config().is_configured());
+	}
+
+	fn create_get_request(uri: &str) -> Request {
+		Request::builder()
+			.method(Method::GET)
+			.uri(uri)
+			.build()
+			.unwrap()
+	}
+
+	#[rstest]
+	#[tokio::test]
+	async fn test_aasa_endpoint_forwards_to_handler() {
+		// Arrange
+		let handler = AasaHandler::new(create_ios_config()).unwrap();
+		let expected_body = handler.json().to_owned();
+		let endpoint = AasaEndpoint { handler };
+		let request = create_get_request("/apple-app-site-association");
+
+		// Act
+		let response = endpoint.handle(request).await.unwrap();
+
+		// Assert
+		assert_eq!(response.status, hyper::StatusCode::OK);
+		assert_eq!(
+			response
+				.headers
+				.get("content-type")
+				.and_then(|v| v.to_str().ok()),
+			Some("application/json")
+		);
+		assert_eq!(
+			std::str::from_utf8(&response.body).unwrap(),
+			expected_body.as_str()
+		);
+	}
+
+	#[rstest]
+	#[tokio::test]
+	async fn test_aasa_json_endpoint_forwards_to_handler() {
+		// Arrange
+		let handler = AasaHandler::new(create_ios_config()).unwrap();
+		let expected_body = handler.json().to_owned();
+		let endpoint = AasaJsonEndpoint { handler };
+		let request = create_get_request("/apple-app-site-association.json");
+
+		// Act
+		let response = endpoint.handle(request).await.unwrap();
+
+		// Assert
+		assert_eq!(response.status, hyper::StatusCode::OK);
+		assert_eq!(
+			response
+				.headers
+				.get("content-type")
+				.and_then(|v| v.to_str().ok()),
+			Some("application/json")
+		);
+		assert_eq!(
+			std::str::from_utf8(&response.body).unwrap(),
+			expected_body.as_str()
+		);
+	}
+
+	#[rstest]
+	#[tokio::test]
+	async fn test_assetlinks_endpoint_forwards_to_handler() {
+		// Arrange
+		let handler = AssetLinksHandler::new(create_android_config()).unwrap();
+		let expected_body = handler.json().to_owned();
+		let endpoint = AssetLinksEndpoint { handler };
+		let request = create_get_request("/assetlinks.json");
+
+		// Act
+		let response = endpoint.handle(request).await.unwrap();
+
+		// Assert
+		assert_eq!(response.status, hyper::StatusCode::OK);
+		assert_eq!(
+			response
+				.headers
+				.get("content-type")
+				.and_then(|v| v.to_str().ok()),
+			Some("application/json")
+		);
+		assert_eq!(
+			std::str::from_utf8(&response.body).unwrap(),
+			expected_body.as_str()
+		);
+	}
+
+	#[rstest]
+	#[case("/.well-known/apple-app-site-association", true)]
+	#[case("/.well-known/apple-app-site-association.json", true)]
+	#[case("/.well-known/assetlinks.json", false)]
+	#[tokio::test]
+	async fn test_deeplink_router_serves_well_known_endpoints(
+		#[case] path: &str,
+		#[case] is_ios: bool,
+	) {
+		// Arrange
+		let ios_config = create_ios_config();
+		let android_config = create_android_config();
+		let expected_body = if is_ios {
+			AasaHandler::new(ios_config.clone())
+				.unwrap()
+				.json()
+				.to_owned()
+		} else {
+			AssetLinksHandler::new(android_config.clone())
+				.unwrap()
+				.json()
+				.to_owned()
+		};
+		let config = DeeplinkConfig::builder()
+			.ios(ios_config)
+			.android(android_config)
+			.build();
+		let router = ServerRouter::new().with_deeplinks(config).unwrap();
+		let request = create_get_request(path);
+
+		// Act
+		let response = router.handle(request).await.unwrap();
+
+		// Assert
+		assert_eq!(response.status, hyper::StatusCode::OK);
+		assert_eq!(
+			response
+				.headers
+				.get("content-type")
+				.and_then(|v| v.to_str().ok()),
+			Some("application/json")
+		);
+		assert_eq!(
+			std::str::from_utf8(&response.body).unwrap(),
+			expected_body.as_str()
+		);
 	}
 }
