@@ -12,6 +12,12 @@ use std::sync::{Arc, RwLock};
 /// Provides a singleton pattern for managing database connection pools
 /// across the serializer subsystem.
 ///
+/// # Deprecation
+///
+/// `ConnectionPoolManager` is hardcoded to a global `sqlx::Postgres` pool and
+/// has no framework callers. Inject [`reinhardt_db::backends::DatabaseConnection`]
+/// via `#[inject]` instead.
+///
 /// # Examples
 ///
 /// ```rust,no_run,ignore
@@ -32,10 +38,15 @@ use std::sync::{Arc, RwLock};
 ///
 /// # }
 /// ```
+#[deprecated(
+	since = "0.4.0",
+	note = "Use `reinhardt_db::backends::DatabaseConnection` via dependency injection (`#[inject]`) instead. Scheduled for removal before 0.4.0-rc.1."
+)]
 pub struct ConnectionPoolManager {
 	pool: Option<Arc<ConnectionPool<sqlx::Postgres>>>,
 }
 
+#[allow(deprecated)] // Trait impl for deprecated ConnectionPoolManager until removal.
 impl std::fmt::Debug for ConnectionPoolManager {
 	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
 		f.debug_struct("ConnectionPoolManager")
@@ -44,6 +55,7 @@ impl std::fmt::Debug for ConnectionPoolManager {
 	}
 }
 
+#[allow(deprecated)] // Inherent methods for deprecated ConnectionPoolManager until removal.
 impl ConnectionPoolManager {
 	/// Create a new connection pool manager
 	pub fn new() -> Self {
@@ -119,6 +131,7 @@ impl ConnectionPoolManager {
 	}
 }
 
+#[allow(deprecated)] // Default impl for deprecated ConnectionPoolManager until removal.
 impl Default for ConnectionPoolManager {
 	fn default() -> Self {
 		Self::new()
@@ -137,11 +150,16 @@ impl Default for ConnectionPoolManager {
 ///
 /// # }
 /// ```
+#[deprecated(
+	since = "0.4.0",
+	note = "Use `reinhardt_db::pool::PoolConfig::default()` directly or `reinhardt_db::backends::DatabaseConnection` instead. Scheduled for removal before 0.4.0-rc.1."
+)]
 pub fn default_pool_config() -> PoolConfig {
 	PoolConfig::default()
 }
 
 #[cfg(test)]
+#[allow(deprecated)] // Exercises deprecated ConnectionPoolManager and default_pool_config until removal.
 mod tests {
 	use super::*;
 
