@@ -3,13 +3,17 @@
 //! This module provides connection pool integration for ORM operations
 //! in serializers, enabling efficient database access in high-concurrency scenarios.
 
+#[cfg(feature = "postgres")]
 use super::SerializerError;
-use reinhardt_db::pool::{ConnectionPool, PoolConfig};
+#[cfg(feature = "postgres")]
+use reinhardt_db::pool::ConnectionPool;
+use reinhardt_db::pool::PoolConfig;
+#[cfg(feature = "postgres")]
 use std::sync::{Arc, RwLock};
 
 /// Global connection pool manager
 ///
-/// Provides a singleton pattern for managing database connection pools
+/// Provides a singleton pattern for managing PostgreSQL database connection pools
 /// across the serializer subsystem.
 ///
 /// # Examples
@@ -32,10 +36,12 @@ use std::sync::{Arc, RwLock};
 ///
 /// # }
 /// ```
+#[cfg(feature = "postgres")]
 pub struct ConnectionPoolManager {
 	pool: Option<Arc<ConnectionPool<sqlx::Postgres>>>,
 }
 
+#[cfg(feature = "postgres")]
 impl std::fmt::Debug for ConnectionPoolManager {
 	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
 		f.debug_struct("ConnectionPoolManager")
@@ -44,6 +50,7 @@ impl std::fmt::Debug for ConnectionPoolManager {
 	}
 }
 
+#[cfg(feature = "postgres")]
 impl ConnectionPoolManager {
 	/// Create a new connection pool manager
 	pub fn new() -> Self {
@@ -119,6 +126,7 @@ impl ConnectionPoolManager {
 	}
 }
 
+#[cfg(feature = "postgres")]
 impl Default for ConnectionPoolManager {
 	fn default() -> Self {
 		Self::new()
@@ -145,6 +153,7 @@ pub fn default_pool_config() -> PoolConfig {
 mod tests {
 	use super::*;
 
+	#[cfg(feature = "postgres")]
 	#[test]
 	fn test_pool_manager_not_initialized() {
 		// Clear any existing pool
@@ -161,12 +170,14 @@ mod tests {
 		assert_eq!(config.min_connections, 1);
 	}
 
+	#[cfg(feature = "postgres")]
 	#[test]
 	fn test_pool_manager_creation() {
 		let manager = ConnectionPoolManager::new();
 		let _ = manager; // Use the manager to suppress warning
 	}
 
+	#[cfg(feature = "postgres")]
 	#[test]
 	fn test_pool_manager_default() {
 		let manager = ConnectionPoolManager::default();

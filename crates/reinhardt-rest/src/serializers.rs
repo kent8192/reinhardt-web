@@ -284,7 +284,9 @@ pub use performance::{
 	BatchValidator, IntrospectionCache, N1Detector, PerformanceMetrics, PerformanceStats,
 	QueryCache,
 };
-pub use pool_manager::{ConnectionPoolManager, default_pool_config};
+#[cfg(feature = "postgres")]
+pub use pool_manager::ConnectionPoolManager;
+pub use pool_manager::default_pool_config;
 pub use queryset_integration::{CacheAwareSaveContext, SaveContext, SerializerSaveMixin};
 pub use relation_fields_orm::{
 	OptimizableRelationField, PrimaryKeyRelatedFieldORM, QueryOptimizer, SlugRelatedFieldORM,
