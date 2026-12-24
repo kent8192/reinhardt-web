@@ -1232,7 +1232,7 @@ fn contains_direct_window_expr(expr: &SimpleExpr) -> bool {
 				contains_direct_window_expr(cond) || contains_direct_window_expr(res)
 			}) || case
 				.else_clause
-				.as_deref()
+				.as_ref()
 				.is_some_and(contains_direct_window_expr)
 		}
 	}
@@ -2219,5 +2219,28 @@ mod pgvector_feature_tests {
 			select_pgvector_feature(&statement),
 			Some(PgvectorFeature::DistanceOperator)
 		);
+	}
+
+	#[rstest]
+	fn case_else_clause_window_expr_is_detected_by_policy_validation() {
+		// Arrange
+		let window_expr = SimpleExpr::Window {
+			func: Box::new(SimpleExpr::Value(Value::Int(Some(1)))),
+			window: crate::expr::WindowStatement::new(),
+		};
+		let case_expr = SimpleExpr::Case(Box::new(
+			crate::expr::CaseStatement::new()
+				.when(
+					SimpleExpr::Value(Value::Bool(Some(true))),
+					SimpleExpr::Value(Value::Int(Some(1))),
+				)
+				.else_result(window_expr),
+		));
+
+		// Act
+		let detected = contains_direct_window_expr(&case_expr);
+
+		// Assert
+		assert!(detected);
 	}
 }

@@ -953,7 +953,7 @@ impl PostgresQueryBuilder {
 					Self::expr_contains_custom(cond) || Self::expr_contains_custom(res)
 				}) || case
 					.else_clause
-					.as_deref()
+					.as_ref()
 					.is_some_and(Self::expr_contains_custom)
 			}
 		}
@@ -11990,5 +11990,26 @@ mod tests {
 			builder.build_alter_table_checked(&alter),
 			Err(crate::QueryBuildError::InvalidPgvectorDimensions { dimensions: 2001 })
 		);
+	}
+
+	#[test]
+	fn expr_contains_custom_detects_custom_sql_in_case_else_clause() {
+		// Arrange
+		let case_expr = crate::expr::SimpleExpr::Case(Box::new(
+			crate::expr::CaseStatement::new()
+				.when(
+					crate::expr::SimpleExpr::Value(Value::Bool(Some(true))),
+					crate::expr::SimpleExpr::Value(Value::Int(Some(1))),
+				)
+				.else_result(crate::expr::SimpleExpr::Custom(
+					"1 -- trailing comment".to_owned(),
+				)),
+		));
+
+		// Act
+		let contains_custom = PostgresQueryBuilder::expr_contains_custom(&case_expr);
+
+		// Assert
+		assert!(contains_custom);
 	}
 }
