@@ -19,7 +19,7 @@ pub(crate) enum InjectionScope {
 }
 
 /// Parsed options from `#[inject(...)]` attribute
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct InjectOptions {
 	/// Whether to use caching for dependency resolution
 	pub use_cache: bool,
@@ -63,48 +63,142 @@ pub(crate) fn is_no_inject_attr(attr: &syn::Attribute) -> bool {
 	attr.path().is_ident("no_inject")
 }
 
-/// Parse `#[inject]` or `#[inject(cache = false, scope = Singleton)]` attributes
-///
-/// Returns `InjectOptions` with parsed settings. If no `#[inject]` attribute is found,
-/// returns default options.
-pub(crate) fn parse_inject_options(attrs: &[syn::Attribute]) -> InjectOptions {
+/// Known option names for `#[inject(...)]` where `scope` is supported
+const KNOWN_FULL_INJECT_OPTIONS: &[&str] = &["cache", "scope"];
+
+/// Known option names for `#[inject(...)]` where only `cache` is supported
+const KNOWN_CACHE_ONLY_INJECT_OPTIONS: &[&str] = &["cache"];
+
+fn format_valid_inject_options(options: &[&str]) -> String {
+	options
+		.iter()
+		.map(|o| format!("`{o}`"))
+		.collect::<Vec<_>>()
+		.join(", ")
+}
+
+fn parse_inject_options_with_scope_support(
+	attrs: &[syn::Attribute],
+	allow_scope: bool,
+) -> syn::Result<InjectOptions> {
 	let mut options = InjectOptions::default();
+	let known_options = if allow_scope {
+		KNOWN_FULL_INJECT_OPTIONS
+	} else {
+		KNOWN_CACHE_ONLY_INJECT_OPTIONS
+	};
 
 	for attr in attrs {
 		if !is_inject_attr(attr) {
 			continue;
 		}
 
-		// Try to parse as Meta::List: #[inject(cache = false, scope = Singleton)]
-		if let syn::Meta::List(meta_list) = &attr.meta
-			&& let Ok(nested) =
-				meta_list.parse_args_with(Punctuated::<syn::Meta, Token![,]>::parse_terminated)
-		{
-			for meta in nested {
-				if let syn::Meta::NameValue(nv) = meta {
-					if nv.path.is_ident("cache") {
-						if let syn::Expr::Lit(syn::ExprLit {
-							lit: syn::Lit::Bool(lit_bool),
-							..
-						}) = &nv.value
-						{
-							options.use_cache = lit_bool.value;
-						}
-					} else if nv.path.is_ident("scope")
-						&& let syn::Expr::Path(path_expr) = &nv.value
+		// #[inject] without arguments - use defaults
+		if matches!(&attr.meta, syn::Meta::Path(_)) {
+			continue;
+		}
+
+		// Parse as Meta::List: #[inject(cache = false)] or #[inject(cache = false, scope = Singleton)]
+		let syn::Meta::List(meta_list) = &attr.meta else {
+			let expected = if allow_scope {
+				"`#[inject]` or `#[inject(cache = false, scope = Singleton)]`"
+			} else {
+				"`#[inject]` or `#[inject(cache = false)]`"
+			};
+			return Err(syn::Error::new_spanned(
+				&attr.meta,
+				format!("invalid `#[inject]` syntax. Expected {expected}"),
+			));
+		};
+
+		let nested =
+			meta_list.parse_args_with(Punctuated::<syn::Meta, Token![,]>::parse_terminated)?;
+
+		for meta in &nested {
+			match meta {
+				syn::Meta::NameValue(nv) if nv.path.is_ident("cache") => {
+					if let syn::Expr::Lit(syn::ExprLit {
+						lit: syn::Lit::Bool(lit_bool),
+						..
+					}) = &nv.value
 					{
+						options.use_cache = lit_bool.value;
+					} else {
+						return Err(syn::Error::new_spanned(
+							&nv.value,
+							"`cache` option expects a boolean value (e.g., `cache = false`)",
+						));
+					}
+				}
+				other if other.path().is_ident("cache") => {
+					return Err(syn::Error::new_spanned(
+						other,
+						"`cache` option expects a boolean value (e.g., `cache = false`)",
+					));
+				}
+				syn::Meta::NameValue(nv) if allow_scope && nv.path.is_ident("scope") => {
+					if let syn::Expr::Path(path_expr) = &nv.value {
 						if path_expr.path.is_ident("Singleton") {
 							options.scope = InjectionScope::Singleton;
 						} else if path_expr.path.is_ident("Request") {
 							options.scope = InjectionScope::Request;
+						} else {
+							return Err(syn::Error::new_spanned(
+								&nv.value,
+								"`scope` option expects `Singleton` or `Request` (e.g., `scope = Singleton`)",
+							));
 						}
+					} else {
+						return Err(syn::Error::new_spanned(
+							&nv.value,
+							"`scope` option expects `Singleton` or `Request` (e.g., `scope = Singleton`)",
+						));
 					}
+				}
+				other if allow_scope && other.path().is_ident("scope") => {
+					return Err(syn::Error::new_spanned(
+						other,
+						"`scope` option expects `Singleton` or `Request` (e.g., `scope = Singleton`)",
+					));
+				}
+				other => {
+					let name = other
+						.path()
+						.get_ident()
+						.map(ToString::to_string)
+						.unwrap_or_else(|| "<unknown>".to_string());
+					return Err(syn::Error::new_spanned(
+						other.path(),
+						format!(
+							"unrecognized `inject` option `{name}`. Valid options: {}",
+							format_valid_inject_options(known_options)
+						),
+					));
 				}
 			}
 		}
 	}
 
-	options
+	Ok(options)
+}
+
+/// Parse `#[inject]` or `#[inject(cache = false, scope = Singleton)]` attributes
+///
+/// Supports `cache` (boolean) and `scope` (`Singleton` | `Request`).
+/// Used only by `#[injectable]` on structs and functions where `scope` is implemented.
+/// Returns an error for non-list `#[inject = ...]` syntax, invalid values, or unrecognized options.
+pub(crate) fn parse_inject_options(attrs: &[syn::Attribute]) -> syn::Result<InjectOptions> {
+	parse_inject_options_with_scope_support(attrs, true)
+}
+
+/// Parse `#[inject]` or `#[inject(cache = false)]` attributes for cache-only macros
+///
+/// Supports `cache` (boolean) only; rejects `scope`, non-list `#[inject = ...]` syntax,
+/// non-boolean `cache` values, and unrecognized options.
+pub(crate) fn parse_cache_only_inject_options(
+	attrs: &[syn::Attribute],
+) -> syn::Result<InjectOptions> {
+	parse_inject_options_with_scope_support(attrs, false)
 }
 
 /// Parse `#[no_inject]` or `#[no_inject(default = ...)]` attributes
@@ -208,7 +302,7 @@ pub(crate) struct InjectParamInfo {
 /// - use_inject flag: Enable DI for custom macros
 pub(crate) fn detect_inject_params(
 	inputs: &syn::punctuated::Punctuated<syn::FnArg, Token![,]>,
-) -> Vec<InjectParamInfo> {
+) -> syn::Result<Vec<InjectParamInfo>> {
 	let mut inject_params = Vec::new();
 
 	for input in inputs {
@@ -216,7 +310,7 @@ pub(crate) fn detect_inject_params(
 			let has_inject = attrs.iter().any(is_inject_attr);
 
 			if has_inject {
-				let options = parse_inject_options(attrs);
+				let options = parse_cache_only_inject_options(attrs)?;
 				let resolved_ident = syn::Ident::new(
 					&format!("__reinhardt_injected_{}", inject_params.len()),
 					proc_macro2::Span::mixed_site(),
@@ -230,7 +324,7 @@ pub(crate) fn detect_inject_params(
 		}
 	}
 
-	inject_params
+	Ok(inject_params)
 }
 
 /// Generates DI context extraction code from a Request.
@@ -393,7 +487,8 @@ pub(crate) fn strip_inject_attrs(
 #[cfg(test)]
 mod tests {
 	use super::*;
-	use syn::{FnArg, parse_quote, punctuated::Punctuated};
+	use rstest::rstest;
+	use syn::{Attribute, FnArg, parse_quote, punctuated::Punctuated};
 
 	#[test]
 	fn mutable_inject_patterns_use_expression_safe_resolved_identifiers() {
@@ -404,10 +499,162 @@ mod tests {
 		};
 
 		// Act
-		let params = detect_inject_params(&inputs);
+		let params = detect_inject_params(&inputs).unwrap();
 
 		// Assert
 		assert_eq!(params[0].resolved_ident, "__reinhardt_injected_0");
 		assert_eq!(params[1].resolved_ident, "__reinhardt_injected_1");
+	}
+
+	#[rstest]
+	#[case::default(parse_quote!(#[inject]), true, InjectionScope::Request)]
+	#[case::cache_false(parse_quote!(#[inject(cache = false)]), false, InjectionScope::Request)]
+	#[case::scope_singleton(
+		parse_quote!(#[inject(scope = Singleton)]),
+		true,
+		InjectionScope::Singleton
+	)]
+	#[case::scope_request(
+		parse_quote!(#[inject(scope = Request)]),
+		true,
+		InjectionScope::Request
+	)]
+	#[case::cache_false_and_scope_singleton(
+		parse_quote!(#[inject(cache = false, scope = Singleton)]),
+		false,
+		InjectionScope::Singleton
+	)]
+	fn parse_inject_options_accepts_valid_cache_and_scope(
+		#[case] attr: Attribute,
+		#[case] expected_cache: bool,
+		#[case] expected_scope: InjectionScope,
+	) {
+		// Act
+		let options = parse_inject_options(&[attr]).unwrap();
+
+		// Assert
+		assert_eq!(
+			options,
+			InjectOptions {
+				use_cache: expected_cache,
+				scope: expected_scope,
+			}
+		);
+	}
+
+	#[rstest]
+	#[case::invalid_scope_ident(
+		parse_quote!(#[inject(scope = Invalid)]),
+		"`scope` option expects `Singleton` or `Request`"
+	)]
+	#[case::invalid_scope_literal(
+		parse_quote!(#[inject(scope = "Singleton")]),
+		"`scope` option expects `Singleton` or `Request`"
+	)]
+	#[case::wrong_cache_type(
+		parse_quote!(#[inject(cache = "yes")]),
+		"`cache` option expects a boolean value"
+	)]
+	#[case::unknown_option(
+		parse_quote!(#[inject(foo = true)]),
+		"unrecognized `inject` option `foo`. Valid options: `cache`, `scope`"
+	)]
+	#[case::non_list_syntax(
+		parse_quote!(#[inject = true]),
+		"invalid `#[inject]` syntax"
+	)]
+	fn parse_inject_options_rejects_invalid_attributes(
+		#[case] attr: Attribute,
+		#[case] expected: &str,
+	) {
+		// Act
+		let err = parse_inject_options(&[attr])
+			.expect_err("invalid #[inject] attribute must be rejected");
+
+		// Assert
+		assert!(
+			err.to_string().contains(expected),
+			"expected `{expected}`, got `{err}`"
+		);
+	}
+
+	#[rstest]
+	#[case::default(parse_quote!(#[inject]), true)]
+	#[case::cache_false(parse_quote!(#[inject(cache = false)]), false)]
+	#[case::cache_true(parse_quote!(#[inject(cache = true)]), true)]
+	fn parse_cache_only_inject_options_accepts_valid_cache(
+		#[case] attr: Attribute,
+		#[case] expected_cache: bool,
+	) {
+		// Act
+		let options = parse_cache_only_inject_options(&[attr]).unwrap();
+
+		// Assert
+		assert_eq!(options.use_cache, expected_cache);
+	}
+
+	#[rstest]
+	#[case::unsupported_scope(
+		parse_quote!(#[inject(scope = Singleton)]),
+		"unrecognized `inject` option `scope`. Valid options: `cache`"
+	)]
+	#[case::wrong_cache_type(
+		parse_quote!(#[inject(cache = "yes")]),
+		"`cache` option expects a boolean value"
+	)]
+	#[case::unknown_option(
+		parse_quote!(#[inject(foo = true)]),
+		"unrecognized `inject` option `foo`. Valid options: `cache`"
+	)]
+	#[case::non_list_syntax(
+		parse_quote!(#[inject = true]),
+		"invalid `#[inject]` syntax"
+	)]
+	fn parse_cache_only_inject_options_rejects_invalid_and_scope(
+		#[case] attr: Attribute,
+		#[case] expected: &str,
+	) {
+		// Act
+		let err = parse_cache_only_inject_options(&[attr])
+			.expect_err("invalid cache-only #[inject] attribute must be rejected");
+
+		// Assert
+		assert!(
+			err.to_string().contains(expected),
+			"expected `{expected}`, got `{err}`"
+		);
+	}
+
+	#[rstest]
+	#[case::unsupported_scope(
+		parse_quote! { #[inject(scope = Singleton)] db: Database },
+		"unrecognized `inject` option `scope`. Valid options: `cache`"
+	)]
+	#[case::wrong_cache_type(
+		parse_quote! { #[inject(cache = "yes")] db: Database },
+		"`cache` option expects a boolean value"
+	)]
+	#[case::unknown_option(
+		parse_quote! { #[inject(foo = true)] db: Database },
+		"unrecognized `inject` option `foo`. Valid options: `cache`"
+	)]
+	#[case::non_list_syntax(
+		parse_quote! { #[inject = true] db: Database },
+		"invalid `#[inject]` syntax"
+	)]
+	fn detect_inject_params_rejects_invalid_options(
+		#[case] inputs: Punctuated<FnArg, Token![,]>,
+		#[case] expected: &str,
+	) {
+		// Act
+		let err = detect_inject_params(&inputs)
+			.err()
+			.expect("invalid #[inject] parameter must be rejected");
+
+		// Assert
+		assert!(
+			err.to_string().contains(expected),
+			"expected `{expected}`, got `{err}`"
+		);
 	}
 }

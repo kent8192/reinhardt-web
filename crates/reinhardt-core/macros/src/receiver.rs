@@ -93,7 +93,7 @@ pub(crate) fn receiver_impl(args: TokenStream, input: ItemFn) -> Result<TokenStr
 	}
 
 	// Detect #[inject] parameters
-	let inject_params = detect_inject_params(&fn_sig.inputs);
+	let inject_params = detect_inject_params(&fn_sig.inputs)?;
 
 	// Validate: error if #[inject] is used when use_inject = false
 	if !use_inject && !inject_params.is_empty() {

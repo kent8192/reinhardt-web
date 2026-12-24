@@ -592,7 +592,7 @@ fn emit_action_handler(
 	let views_crate = crate::crate_paths::get_reinhardt_views_crate();
 	let request = syn::Ident::new("__reinhardt_request", Span::mixed_site());
 	let placeholders = extract_url_params(&action.url_path);
-	let inject_params = detect_inject_params(&method.sig.inputs);
+	let inject_params = detect_inject_params(&method.sig.inputs)?;
 	if let Some(param) = inject_params.first()
 		&& !action.use_inject
 	{

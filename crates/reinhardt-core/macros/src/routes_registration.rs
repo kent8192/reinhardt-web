@@ -83,7 +83,9 @@
 //! `Pin<Box<dyn Future>>` wrapping the complete route aggregate.
 
 use crate::crate_paths::{get_reinhardt_crate, get_reinhardt_di_crate};
-use crate::injectable_common::generate_inject_resolver_expr;
+use crate::injectable_common::{
+	generate_inject_resolver_expr, is_inject_attr, parse_cache_only_inject_options,
+};
 use proc_macro2::TokenStream;
 use quote::quote;
 use syn::{FnArg, ItemFn, PatType, Result, spanned::Spanned};
@@ -94,9 +96,10 @@ use syn::{FnArg, ItemFn, PatType, Result, spanned::Spanned};
 /// would silently register no client routes (Issue #6722).
 const ASYNC_WASM_DIAGNOSTIC: &str = "`#[routes]` on an `async fn` cannot register client routes on wasm32-unknown-unknown; client route discovery needs a synchronous function. Keep `routes()` synchronous and move async setup behind a native-only cfg, or track async client registration in issue #6733.";
 
-/// Check if an attribute is `#[inject]`
-fn is_inject_attr(attr: &syn::Attribute) -> bool {
-	attr.path().is_ident("inject")
+struct RoutesInjectParam {
+	ty: Box<syn::Type>,
+	resolved_ident: syn::Ident,
+	use_cache: bool,
 }
 
 /// Implementation of the `#[routes]` attribute macro
@@ -167,11 +170,16 @@ pub(crate) fn routes_impl(args: TokenStream, input: ItemFn) -> Result<TokenStrea
 			&& attrs.iter().any(is_inject_attr)
 		{
 			has_inject = true;
+			let options = parse_cache_only_inject_options(attrs)?;
 			let resolved_ident = syn::Ident::new(
 				&format!("__reinhardt_injected_{}", inject_params.len()),
 				pat.span(),
 			);
-			inject_params.push((pat.clone(), ty.clone(), resolved_ident));
+			inject_params.push(RoutesInjectParam {
+				ty: ty.clone(),
+				resolved_ident,
+				use_cache: options.use_cache,
+			});
 		}
 	}
 
@@ -298,9 +306,15 @@ pub(crate) fn routes_impl(args: TokenStream, input: ItemFn) -> Result<TokenStrea
 		// Generate dependency resolution code
 		let inject_resolutions: Vec<_> = inject_params
 			.iter()
-			.map(|(_, ty, resolved_ident)| {
-				let resolve_expr =
-					generate_inject_resolver_expr(&di_crate, ty, quote! { &*__ctx }, true);
+			.map(|param| {
+				let ty = &param.ty;
+				let resolved_ident = &param.resolved_ident;
+				let resolve_expr = generate_inject_resolver_expr(
+					&di_crate,
+					ty,
+					quote! { &*__ctx },
+					param.use_cache,
+				);
 				quote! {
 					let #resolved_ident: #ty = #resolve_expr
 						.map_err(|e| -> ::std::boxed::Box<dyn ::std::error::Error + Send + Sync> {
@@ -313,7 +327,7 @@ pub(crate) fn routes_impl(args: TokenStream, input: ItemFn) -> Result<TokenStrea
 		// Generate parameter names for the call
 		let inject_param_names: Vec<_> = inject_params
 			.iter()
-			.map(|(_, _, resolved_ident)| resolved_ident)
+			.map(|param| &param.resolved_ident)
 			.collect();
 
 		// Strip #[inject] from original function params
@@ -538,5 +552,114 @@ mod tests {
 		);
 		assert!(names_remedy, "diagnostic must name the remedy: {message}");
 		assert_eq!(message.lines().count(), 1);
+	}
+
+	#[test]
+	fn async_inject_cache_false_emits_false_in_resolver_call() {
+		// Arrange
+		let input: ItemFn = parse_quote! {
+			pub async fn routes(#[inject(cache = false)] value: Arc<Value>) -> UnifiedRouter {
+				let _ = value;
+				UnifiedRouter::new()
+			}
+		};
+
+		// Act
+		let generated = expansion(input);
+
+		// Assert
+		assert_eq!(
+			generated
+				.matches("__resolve_inject_parameter (& * __ctx , false)")
+				.count(),
+			1,
+			"{generated}"
+		);
+		assert_eq!(
+			generated
+				.matches("__resolve_inject_parameter (& * __ctx , true)")
+				.count(),
+			0,
+			"{generated}"
+		);
+	}
+
+	#[test]
+	fn async_inject_defaults_cache_to_true() {
+		// Arrange
+		let input: ItemFn = parse_quote! {
+			pub async fn routes(#[inject] value: Arc<Value>) -> UnifiedRouter {
+				let _ = value;
+				UnifiedRouter::new()
+			}
+		};
+
+		// Act
+		let generated = expansion(input);
+
+		// Assert
+		assert_eq!(
+			generated
+				.matches("__resolve_inject_parameter (& * __ctx , true)")
+				.count(),
+			1,
+			"{generated}"
+		);
+		assert_eq!(
+			generated
+				.matches("__resolve_inject_parameter (& * __ctx , false)")
+				.count(),
+			0,
+			"{generated}"
+		);
+	}
+
+	#[rstest]
+	#[case::wrong_cache_type(
+		parse_quote! {
+			pub async fn routes(#[inject(cache = "yes")] value: Arc<Value>) -> UnifiedRouter {
+				let _ = value;
+				UnifiedRouter::new()
+			}
+		},
+		"`cache` option expects a boolean value"
+	)]
+	#[case::unknown_option(
+		parse_quote! {
+			pub async fn routes(#[inject(foo = true)] value: Arc<Value>) -> UnifiedRouter {
+				let _ = value;
+				UnifiedRouter::new()
+			}
+		},
+		"unrecognized `inject` option `foo`. Valid options: `cache`"
+	)]
+	#[case::non_list_syntax(
+		parse_quote! {
+			pub async fn routes(#[inject = true] value: Arc<Value>) -> UnifiedRouter {
+				let _ = value;
+				UnifiedRouter::new()
+			}
+		},
+		"invalid `#[inject]` syntax"
+	)]
+	#[case::unsupported_scope(
+		parse_quote! {
+			pub async fn routes(#[inject(scope = Singleton)] value: Arc<Value>) -> UnifiedRouter {
+				let _ = value;
+				UnifiedRouter::new()
+			}
+		},
+		"unrecognized `inject` option `scope`. Valid options: `cache`"
+	)]
+	fn routes_rejects_invalid_inject_options(#[case] input: ItemFn, #[case] expected: &str) {
+		// Act
+		let err = routes_impl(TokenStream::new(), input)
+			.expect_err("invalid #[inject] option must fail expansion");
+
+		// Assert
+		assert!(
+			err.to_string().contains(expected),
+			"expected `{expected}`, got `{err}`"
+		);
 	}
 }

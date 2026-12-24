@@ -180,7 +180,7 @@ pub(crate) fn websocket_impl(args: TokenStream, mut input: ItemFn) -> Result<Tok
 	let route_name = ws_args.name.clone().or_else(|| Some(fn_name_str.clone()));
 
 	// Detect #[inject] params (same as route_impl)
-	let inject_params = detect_inject_params(&input.sig.inputs);
+	let inject_params = detect_inject_params(&input.sig.inputs)?;
 	let has_inject = !inject_params.is_empty();
 
 	// Consumer struct name: chat_ws → ChatWsConsumer
@@ -482,6 +482,7 @@ pub(crate) fn websocket_impl(args: TokenStream, mut input: ItemFn) -> Result<Tok
 #[cfg(test)]
 mod tests {
 	use super::*;
+	use rstest::rstest;
 	use syn::parse_quote;
 
 	#[test]
@@ -535,5 +536,58 @@ mod tests {
 		assert_eq!(preflight.matches(enabled_cache_call).count(), 0);
 		assert_eq!(build.matches(disabled_cache_call).count(), 1);
 		assert_eq!(build.matches(enabled_cache_call).count(), 0);
+	}
+
+	#[rstest]
+	#[case::wrong_cache_type(
+		parse_quote! {
+			async fn chat(
+				context: &mut ConsumerContext,
+				message: Message,
+				#[inject(cache = "yes")] service: Service,
+			) -> Result<(), Error> { Ok(()) }
+		},
+		"`cache` option expects a boolean value"
+	)]
+	#[case::unknown_option(
+		parse_quote! {
+			async fn chat(
+				context: &mut ConsumerContext,
+				message: Message,
+				#[inject(foo = true)] service: Service,
+			) -> Result<(), Error> { Ok(()) }
+		},
+		"unrecognized `inject` option `foo`. Valid options: `cache`"
+	)]
+	#[case::non_list_syntax(
+		parse_quote! {
+			async fn chat(
+				context: &mut ConsumerContext,
+				message: Message,
+				#[inject = true] service: Service,
+			) -> Result<(), Error> { Ok(()) }
+		},
+		"invalid `#[inject]` syntax"
+	)]
+	#[case::unsupported_scope(
+		parse_quote! {
+			async fn chat(
+				context: &mut ConsumerContext,
+				message: Message,
+				#[inject(scope = Singleton)] service: Service,
+			) -> Result<(), Error> { Ok(()) }
+		},
+		"unrecognized `inject` option `scope`. Valid options: `cache`"
+	)]
+	fn websocket_rejects_invalid_inject_options(#[case] input: ItemFn, #[case] expected: &str) {
+		// Act
+		let err = websocket_impl(quote! { "/chat" }, input)
+			.expect_err("invalid #[inject] option must fail websocket expansion");
+
+		// Assert
+		assert!(
+			err.to_string().contains(expected),
+			"expected `{expected}`, got `{err}`"
+		);
 	}
 }
