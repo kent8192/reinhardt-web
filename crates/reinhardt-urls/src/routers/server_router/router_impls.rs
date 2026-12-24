@@ -120,7 +120,7 @@ macro_rules! dispatch_router_request {
 					let error = routing_error(error_kind, method.as_ref(), &path);
 					return match exception_handler.as_ref() {
 						Some(exception_handler) => {
-							let context = req.clone_for_di();
+							let context = req.clone_for_exception();
 							context
 								.extensions
 								.insert(reinhardt_http::ExceptionHandlerInvoked);
