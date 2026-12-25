@@ -903,3 +903,147 @@ async fn cross_task_mutual_request_factories_detect_circular_dependency_without_
 	assert_eq!(u1.0, 1);
 	assert_eq!(unrelated_calls.load(Ordering::SeqCst), 1);
 }
+
+#[rstest]
+#[tokio::test]
+async fn concurrently_polled_sibling_join_dag_succeeds_without_false_cycle() {
+	// Arrange — exact acyclic DAG `A -> B`, `A -> C`, `C -> B` with deterministic
+	// oneshot coordination (no sleeps):
+	// 1. Task T2 starts leading `C` first and pauses until `A`'s `tokio::join!`
+	//    has both suspended leaf `B` (as leader on T1) and entered `resolve::<C>()`
+	//    (as waiter on T1).
+	// 2. When `C` then calls `ctx.resolve::<B>()`, the wait graph must carry
+	//    `A -> C` (NOT a false `B -> C` from `B`'s suspended poll!), so `C -> B`
+	//    is accepted as an acyclic wait and `B` is constructed once and shared.
+	#[derive(Debug)]
+	struct LeafB(usize);
+	#[derive(Debug)]
+	struct MidC(Arc<LeafB>);
+	#[derive(Debug)]
+	struct TopA {
+		b: Arc<LeafB>,
+		c: Arc<MidC>,
+	}
+
+	let b_constructions = Arc::new(AtomicUsize::new(0));
+	let (c_led_tx, c_led_rx) = tokio::sync::oneshot::channel::<()>();
+	let (a_waiting_c_tx, a_waiting_c_rx) = tokio::sync::oneshot::channel::<()>();
+	let (c_entered_b_tx, c_entered_b_rx) = tokio::sync::oneshot::channel::<()>();
+	let (b_release_tx, b_release_rx) = tokio::sync::oneshot::channel::<()>();
+
+	let c_led_tx = Arc::new(std::sync::Mutex::new(Some(c_led_tx)));
+	let a_waiting_c_rx = Arc::new(std::sync::Mutex::new(Some(a_waiting_c_rx)));
+	let a_waiting_c_tx = Arc::new(std::sync::Mutex::new(Some(a_waiting_c_tx)));
+	let c_entered_b_tx = Arc::new(std::sync::Mutex::new(Some(c_entered_b_tx)));
+	let b_release_rx = Arc::new(std::sync::Mutex::new(Some(b_release_rx)));
+
+	let registry = Arc::new(DependencyRegistry::new());
+	let b_count = Arc::clone(&b_constructions);
+	let b_rx_slot = Arc::clone(&b_release_rx);
+	registry.register_async::<LeafB, _, _>(DependencyScope::Request, move |_ctx| {
+		let b_count = Arc::clone(&b_count);
+		let rx = b_rx_slot.lock().unwrap().take();
+		async move {
+			if let Some(rx) = rx {
+				let _ = rx.await;
+			}
+			let id = b_count.fetch_add(1, Ordering::SeqCst) + 1;
+			Ok(LeafB(id))
+		}
+	});
+
+	let c_led_slot = Arc::clone(&c_led_tx);
+	let a_wait_rx_slot = Arc::clone(&a_waiting_c_rx);
+	let c_entered_b_slot = Arc::clone(&c_entered_b_tx);
+	registry.register_async::<MidC, _, _>(DependencyScope::Request, move |ctx| {
+		let led_tx = c_led_slot.lock().unwrap().take();
+		let wait_rx = a_wait_rx_slot.lock().unwrap().take();
+		let entered_b_tx = c_entered_b_slot.lock().unwrap().take();
+		async move {
+			if let Some(tx) = led_tx {
+				let _ = tx.send(());
+			}
+			if let Some(rx) = wait_rx {
+				let _ = rx.await;
+			}
+			// Begin `resolve::<LeafB>()` and signal after `begin_or_wait` has
+			// registered `C -> B` (without rejecting as a false cycle) and is
+			// awaiting `B`'s singleflight completion.
+			let mut b_fut = std::pin::pin!(ctx.resolve::<LeafB>());
+			let mut signaled = entered_b_tx;
+			let b = std::future::poll_fn(|cx| {
+				let poll = b_fut.as_mut().poll(cx);
+				if poll.is_pending()
+					&& let Some(tx) = signaled.take()
+				{
+					let _ = tx.send(());
+				}
+				poll
+			})
+			.await?;
+			Ok(MidC(b))
+		}
+	});
+
+	let a_wait_tx_slot = Arc::clone(&a_waiting_c_tx);
+	registry.register_async::<TopA, _, _>(DependencyScope::Request, move |ctx| {
+		let wait_tx = a_wait_tx_slot.lock().unwrap().take();
+		async move {
+			let mut wait_tx = wait_tx;
+			let b_branch = ctx.resolve::<LeafB>();
+			let c_branch = async {
+				let mut c_fut = std::pin::pin!(ctx.resolve::<MidC>());
+				std::future::poll_fn(|cx| {
+					let poll = c_fut.as_mut().poll(cx);
+					if poll.is_pending()
+						&& let Some(tx) = wait_tx.take()
+					{
+						let _ = tx.send(());
+					}
+					poll
+				})
+				.await
+			};
+			let (b_res, c_res) = tokio::join!(b_branch, c_branch);
+			Ok(TopA {
+				b: b_res?,
+				c: c_res?,
+			})
+		}
+	});
+
+	let singleton = Arc::new(SingletonScope::new());
+	let req_ctx = Arc::new(
+		InjectionContext::builder(singleton)
+			.with_registry(registry)
+			.build(),
+	);
+
+	// Act — T2 leads `MidC` first; once led, T1 resolves `TopA` (`join!(B, C)`),
+	// and `LeafB` is released only after `MidC` has entered `resolve::<LeafB>()`.
+	let ctx_t2 = Arc::clone(&req_ctx);
+	let t2 = tokio::spawn(async move { ctx_t2.resolve::<MidC>().await });
+	c_led_rx.await.unwrap();
+
+	let ctx_t1 = Arc::clone(&req_ctx);
+	let t1 = tokio::spawn(async move { ctx_t1.resolve::<TopA>().await });
+
+	tokio::time::timeout(std::time::Duration::from_secs(2), async {
+		c_entered_b_rx.await.unwrap();
+		let _ = b_release_tx.send(());
+	})
+	.await
+	.expect("MidC must enter LeafB wait without failing on a false cycle");
+
+	let (a, c) = tokio::time::timeout(std::time::Duration::from_secs(2), async {
+		(t1.await.unwrap().unwrap(), t2.await.unwrap().unwrap())
+	})
+	.await
+	.expect("acyclic sibling join! DAG must complete cleanly");
+
+	// Assert — single LeafB construction shared across TopA and MidC.
+	assert_eq!(b_constructions.load(Ordering::SeqCst), 1);
+	assert_eq!(a.b.0, 1);
+	assert!(Arc::ptr_eq(&a.b, &c.0));
+	assert!(Arc::ptr_eq(&a.c, &c));
+}

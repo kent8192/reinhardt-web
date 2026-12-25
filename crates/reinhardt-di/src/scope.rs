@@ -12,24 +12,38 @@ static NEXT_SCOPE_ID: AtomicU64 = AtomicU64::new(1);
 static NEXT_IN_FLIGHT_ID: AtomicU64 = AtomicU64::new(1);
 
 tokio::task_local! {
-	/// Stack of `(scope_id, type_id, type_name)` request-scoped constructions
-	/// currently led by the running Tokio task.
-	static ACTIVE_REQUEST_LEADERS: RefCell<Vec<(u64, TypeId, &'static str)>>;
+	/// Per-poll stack of `(entry_id, scope_id, type_id, type_name)` request-scoped
+	/// constructions actively being polled on the running Tokio task.
+	///
+	/// Entries are pushed only for the synchronous duration of each `Future::poll`
+	/// frame and removed by `entry_id` before `poll` yields, preventing
+	/// concurrently polled sibling futures (e.g. `tokio::join!`) on the same task
+	/// from inheriting each other's leader identity.
+	static ACTIVE_REQUEST_LEADERS: RefCell<Vec<(u64, u64, TypeId, &'static str)>>;
 }
 
-struct LeaderStackPopGuard;
+struct ActiveLeaderPollGuard {
+	entry_id: u64,
+}
 
-impl Drop for LeaderStackPopGuard {
+impl Drop for ActiveLeaderPollGuard {
 	fn drop(&mut self) {
 		let _ = ACTIVE_REQUEST_LEADERS.try_with(|stack| {
-			stack.borrow_mut().pop();
+			let mut stack = stack.borrow_mut();
+			if let Some(pos) = stack
+				.iter()
+				.rposition(|(eid, _, _, _)| *eid == self.entry_id)
+			{
+				stack.remove(pos);
+			}
 		});
 	}
 }
 
 /// Runs `fut` while recording `(scope_id, type_id, type_name)` as the active
-/// request-scoped leader on the current task so cross-task wait cycles can be
-/// detected deterministically before awaiting.
+/// request-scoped leader strictly during each `poll` of `fut`, so cross-task
+/// wait cycles are detected deterministically without misattributing sibling
+/// futures polled via `tokio::join!` / `select!`.
 pub(crate) async fn with_request_leader_scope<F>(
 	scope_id: u64,
 	type_id: TypeId,
@@ -39,17 +53,22 @@ pub(crate) async fn with_request_leader_scope<F>(
 where
 	F: Future,
 {
-	let already_scoped = ACTIVE_REQUEST_LEADERS
-		.try_with(|stack| {
-			stack.borrow_mut().push((scope_id, type_id, type_name));
-		})
-		.is_ok();
-	if already_scoped {
-		let _pop = LeaderStackPopGuard;
-		fut.await
+	let entry_id = NEXT_IN_FLIGHT_ID.fetch_add(1, Ordering::Relaxed);
+	let mut fut = std::pin::pin!(fut);
+	let poll_scoped = std::future::poll_fn(|cx| {
+		ACTIVE_REQUEST_LEADERS.with(|stack| {
+			stack
+				.borrow_mut()
+				.push((entry_id, scope_id, type_id, type_name));
+		});
+		let _guard = ActiveLeaderPollGuard { entry_id };
+		fut.as_mut().poll(cx)
+	});
+	if ACTIVE_REQUEST_LEADERS.try_with(|_| ()).is_ok() {
+		poll_scoped.await
 	} else {
 		ACTIVE_REQUEST_LEADERS
-			.scope(RefCell::new(vec![(scope_id, type_id, type_name)]), fut)
+			.scope(RefCell::new(Vec::new()), poll_scoped)
 			.await
 	}
 }
@@ -61,8 +80,8 @@ fn current_task_leader_for_scope(scope_id: u64) -> Option<(TypeId, &'static str)
 				.borrow()
 				.iter()
 				.rev()
-				.find(|(sid, _, _)| *sid == scope_id)
-				.map(|(_, tid, name)| (*tid, *name))
+				.find(|(_, sid, _, _)| *sid == scope_id)
+				.map(|(_, _, tid, name)| (*tid, *name))
 		})
 		.ok()
 		.flatten()
