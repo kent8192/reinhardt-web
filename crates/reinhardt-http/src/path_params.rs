@@ -179,6 +179,22 @@ impl ExactSizeIterator for PathParamsIter<'_> {}
 /// Preserves insertion order so that tuple extractors like `Path<(T1, T2)>`
 /// can rely on URL pattern declaration order when populating tuple fields.
 ///
+/// # Storage Representation and Trade-offs
+///
+/// Values up to 38 UTF-8 bytes (covering 36-byte canonical UUIDs and typical
+/// numeric/slug identifiers) are stored inline inside a 40-byte enum with zero
+/// heap allocation on insert or clone. Values longer than 38 UTF-8 bytes are
+/// stored as `Arc<str>`, turning clones across extractor setup,
+/// `Request::clone_for_di`, and `InjectionContext::fork_for_request` into O(1)
+/// atomic reference count increments.
+///
+/// Trade-off: consuming an uncloned long (`>= 39`-byte) value via
+/// [`PathParams::into_vec`] or `IntoIterator` allocates and copies into an
+/// owned `String` (because `Arc<str>` cannot transfer its allocation into
+/// `String` even with a single owner), whereas the previous `SmallVec<[u8; 32]>`
+/// transferred its spilled `Vec<u8>` buffer directly. Short (`<= 38`-byte)
+/// values allocate once on conversion to `String` under both layouts.
+///
 /// # Example
 ///
 /// ```
@@ -520,6 +536,61 @@ mod tests {
 			vec![
 				("short".to_string(), inline_jp),
 				("long".to_string(), shared_jp),
+			]
+		);
+	}
+
+	#[rstest]
+	fn clone_and_update_remain_independent_for_inline_and_shared_values() {
+		// Arrange
+		let inline_orig = "550e8400-e29b-41d4-a716-446655440000"; // 36 bytes (inline)
+		let shared_orig = format!("prefix-{}", "あ".repeat(15)); // 52 bytes UTF-8 (shared)
+		assert!(inline_orig.len() <= INLINE_VALUE_CAPACITY);
+		assert!(shared_orig.len() > INLINE_VALUE_CAPACITY);
+
+		let names: Arc<[String]> = Arc::from([String::from("id"), String::from("slug")]);
+		let mut original =
+			PathParams::from_shared_names(Arc::clone(&names), [inline_orig, shared_orig.as_str()]);
+		let mut cloned = original.clone();
+
+		// Act: overwrite both inline and shared entries on the clone, and update original differently
+		cloned.insert("id", "replacement-short-id");
+		cloned.insert("slug", "x".repeat(64));
+		cloned.insert("extra", "added-on-clone");
+		original.insert("id", "original-updated-id");
+
+		// Assert: mutations never leak across clones on either representation
+		assert_eq!(original.get("id"), Some("original-updated-id"));
+		assert_eq!(original.get("slug"), Some(shared_orig.as_str()));
+		assert_eq!(original.get("extra"), None);
+
+		assert_eq!(cloned.get("id"), Some("replacement-short-id"));
+		assert_eq!(cloned.get("slug"), Some("x".repeat(64).as_str()));
+		assert_eq!(cloned.get("extra"), Some("added-on-clone"));
+	}
+
+	#[rstest]
+	fn no_clone_consuming_long_utf8_values_preserves_order_and_content() {
+		// Arrange — exercises the consuming no-clone `into_vec` / `IntoIterator` path
+		// with multiple >= 39-byte UTF-8 values.
+		let long_a = format!("tenant-{}-{}", "α".repeat(20), "end");
+		let long_b = format!("resource-{}-{}", "日本語".repeat(10), "tail");
+		assert!(long_a.len() > INLINE_VALUE_CAPACITY);
+		assert!(long_b.len() > INLINE_VALUE_CAPACITY);
+
+		let mut params = PathParams::new();
+		params.insert("tenant", long_a.as_str());
+		params.insert("resource", long_b.as_str());
+
+		// Act
+		let consumed: Vec<(String, String)> = params.into_iter().collect();
+
+		// Assert
+		assert_eq!(
+			consumed,
+			vec![
+				("tenant".to_string(), long_a),
+				("resource".to_string(), long_b),
 			]
 		);
 	}
