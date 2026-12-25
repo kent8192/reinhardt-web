@@ -919,13 +919,31 @@ impl InjectionContext {
 				Ok(instance)
 			}
 			DependencyScope::Request => {
-				// Create new instance
-				let instance = registry.create::<T>(self).await?;
+				use crate::scope::RequestResolveSlot;
 
-				// Cache the Arc directly in request scope without unwrapping.
-				// This avoids panics when the factory retains an Arc clone.
-				self.set_request_arc(Arc::clone(&instance));
-				Ok(instance)
+				loop {
+					match self.request_scope.begin_or_wait::<T>() {
+						RequestResolveSlot::Cached(cached) => return Ok(cached),
+						RequestResolveSlot::Wait(mut rx) => {
+							let _ = rx.wait_for(|done| *done).await;
+						}
+						RequestResolveSlot::Leader(guard) => {
+							// Create new instance; if creation fails or is cancelled,
+							// `guard` drops without caching and wakes waiters so the
+							// next task can retry cleanly without cache poisoning.
+							let instance = registry.create::<T>(self).await?;
+
+							// Cache the Arc before releasing the in-flight guard so
+							// woken waiters observe the cache hit immediately.
+							self.set_request_arc(Arc::clone(&instance));
+							drop(guard);
+							return Ok(instance);
+						}
+						RequestResolveSlot::Unowned => {
+							return registry.create::<T>(self).await;
+						}
+					}
+				}
 			}
 			DependencyScope::Transient => {
 				// Never cache, always create new

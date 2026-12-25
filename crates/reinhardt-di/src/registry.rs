@@ -99,8 +99,10 @@ where
 			current: Arc::clone(&ctx_arc),
 		};
 
+		// Wrap the closure call inside a lazy async block so `RESOLVE_CTX` is
+		// installed before any synchronous prologue in `self.factory` runs.
 		let instance = crate::resolve_context::RESOLVE_CTX
-			.scope(resolve_ctx, (self.factory)(ctx_arc))
+			.scope(resolve_ctx, async { (self.factory)(ctx_arc).await })
 			.await?;
 		Ok(Arc::new(instance))
 	}
@@ -143,8 +145,10 @@ impl<T: Injectable + Any + Send + Sync + 'static> FactoryTrait for InjectableFac
 			current: Arc::clone(&ctx_arc),
 		};
 
+		// Wrap `T::inject(ctx)` inside a lazy async block so `RESOLVE_CTX` is
+		// installed before any synchronous prologue in manual `Injectable` impls.
 		let value = crate::resolve_context::RESOLVE_CTX
-			.scope(resolve_ctx, T::inject(ctx))
+			.scope(resolve_ctx, async { T::inject(ctx).await })
 			.await?;
 		Ok(Arc::new(value))
 	}

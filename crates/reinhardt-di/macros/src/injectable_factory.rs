@@ -338,9 +338,10 @@ pub(crate) fn injectable_factory_impl(args: TokenStream, input: ItemFn) -> Resul
 #[cfg(test)]
 mod tests {
 	use super::*;
+	use rstest::rstest;
 	use syn::parse_quote;
 
-	#[test]
+	#[rstest]
 	fn injectable_factory_emits_false_when_cache_disabled() {
 		// Arrange
 		let input: ItemFn = parse_quote! {
@@ -373,7 +374,7 @@ mod tests {
 		);
 	}
 
-	#[test]
+	#[rstest]
 	fn injectable_factory_defaults_cache_to_true() {
 		// Arrange
 		let input: ItemFn = parse_quote! {
@@ -406,54 +407,51 @@ mod tests {
 		);
 	}
 
-	#[test]
-	fn injectable_factory_rejects_invalid_inject_options() {
-		// Arrange
-		let cases: [(ItemFn, &str); 4] = [
-			(
-				parse_quote! {
-					async fn provide_service(#[inject(cache = "yes")] db: Database) -> MyService {
-						MyService { db }
-					}
-				},
-				"`cache` option expects a boolean value",
-			),
-			(
-				parse_quote! {
-					async fn provide_service(#[inject(foo = true)] db: Database) -> MyService {
-						MyService { db }
-					}
-				},
-				"unrecognized `inject` option `foo`. Valid options: `cache`",
-			),
-			(
-				parse_quote! {
-					async fn provide_service(#[inject = true] db: Database) -> MyService {
-						MyService { db }
-					}
-				},
-				"invalid `#[inject]` syntax",
-			),
-			(
-				parse_quote! {
-					async fn provide_service(#[inject(scope = Singleton)] db: Database) -> MyService {
-						MyService { db }
-					}
-				},
-				"unrecognized `inject` option `scope`. Valid options: `cache`",
-			),
-		];
+	#[rstest]
+	#[case::wrong_cache_type(
+		parse_quote! {
+			async fn provide_service(#[inject(cache = "yes")] db: Database) -> MyService {
+				MyService { db }
+			}
+		},
+		"`cache` option expects a boolean value"
+	)]
+	#[case::unknown_option(
+		parse_quote! {
+			async fn provide_service(#[inject(foo = true)] db: Database) -> MyService {
+				MyService { db }
+			}
+		},
+		"unrecognized `inject` option `foo`. Valid options: `cache`"
+	)]
+	#[case::non_list_syntax(
+		parse_quote! {
+			async fn provide_service(#[inject = true] db: Database) -> MyService {
+				MyService { db }
+			}
+		},
+		"invalid `#[inject]` syntax"
+	)]
+	#[case::unsupported_scope(
+		parse_quote! {
+			async fn provide_service(#[inject(scope = Singleton)] db: Database) -> MyService {
+				MyService { db }
+			}
+		},
+		"unrecognized `inject` option `scope`. Valid options: `cache`"
+	)]
+	fn injectable_factory_rejects_invalid_inject_options(
+		#[case] input: ItemFn,
+		#[case] expected: &str,
+	) {
+		// Act
+		let err = injectable_factory_impl(TokenStream::new(), input)
+			.expect_err("invalid #[inject] option must fail expansion");
 
-		for (input, expected) in cases {
-			// Act
-			let err = injectable_factory_impl(TokenStream::new(), input)
-				.expect_err("invalid #[inject] option must fail expansion");
-
-			// Assert
-			assert!(
-				err.to_string().contains(expected),
-				"expected `{expected}`, got `{err}`"
-			);
-		}
+		// Assert
+		assert!(
+			err.to_string().contains(expected),
+			"expected `{expected}`, got `{err}`"
+		);
 	}
 }

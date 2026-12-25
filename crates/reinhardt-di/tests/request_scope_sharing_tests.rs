@@ -577,3 +577,234 @@ async fn fork_for_request_http_route_shares_request_scope_and_drops_request_clea
 	assert_eq!(leaf_constructions.load(Ordering::SeqCst), 1);
 	assert_eq!(req_ext_drops.load(Ordering::SeqCst), 1);
 }
+
+#[rstest]
+#[tokio::test]
+async fn async_factory_installs_resolve_ctx_before_synchronous_prologue() {
+	// Arrange — both top-level and nested factories read `get_di_context(Current)`
+	// synchronously BEFORE returning their `async move` future.
+	struct InnerPrologue {
+		matched_current: bool,
+		matched_root: bool,
+	}
+	struct OuterPrologue {
+		outer_matched_current: bool,
+		inner: Arc<InnerPrologue>,
+	}
+	struct FailingPrologue;
+
+	let registry = Arc::new(DependencyRegistry::new());
+	registry.register_async::<InnerPrologue, _, _>(DependencyScope::Request, |ctx| {
+		// Synchronous prologue — must see `Current == ctx` and outer `Root`.
+		let current = reinhardt_di::get_di_context(reinhardt_di::ContextLevel::Current);
+		let root = reinhardt_di::get_di_context(reinhardt_di::ContextLevel::Root);
+		let matched_current = Arc::ptr_eq(&current, &ctx);
+		let matched_root = !Arc::ptr_eq(&root, &ctx);
+		async move {
+			Ok(InnerPrologue {
+				matched_current,
+				matched_root,
+			})
+		}
+	});
+	registry.register_async::<OuterPrologue, _, _>(DependencyScope::Request, |ctx| {
+		// Synchronous prologue at top-level — must not panic and must see `ctx`.
+		let current = reinhardt_di::get_di_context(reinhardt_di::ContextLevel::Current);
+		let outer_matched_current = Arc::ptr_eq(&current, &ctx);
+		async move {
+			let inner = ctx.resolve::<InnerPrologue>().await?;
+			// Current context must be restored to outer after nested factory completes.
+			let restored = reinhardt_di::get_di_context(reinhardt_di::ContextLevel::Current);
+			assert!(Arc::ptr_eq(&restored, &ctx));
+			Ok(OuterPrologue {
+				outer_matched_current,
+				inner,
+			})
+		}
+	});
+	registry.register_async::<FailingPrologue, _, _>(DependencyScope::Request, |ctx| {
+		let current = reinhardt_di::get_di_context(reinhardt_di::ContextLevel::Current);
+		assert!(Arc::ptr_eq(&current, &ctx));
+		async move {
+			Err(reinhardt_di::DiError::Internal {
+				message: "boom".to_string(),
+			})
+		}
+	});
+
+	let singleton = Arc::new(SingletonScope::new());
+	let req = InjectionContext::builder(singleton)
+		.with_registry(registry)
+		.build();
+
+	// Act
+	let outer = req.resolve::<OuterPrologue>().await.unwrap();
+	let err = req.resolve::<FailingPrologue>().await;
+
+	// Assert
+	assert!(outer.outer_matched_current);
+	assert!(outer.inner.matched_current);
+	assert!(outer.inner.matched_root);
+	assert!(err.is_err());
+	assert!(
+		reinhardt_di::try_get_di_context(reinhardt_di::ContextLevel::Current).is_none(),
+		"task-local context must be restored after both success and error"
+	);
+}
+
+#[rstest]
+#[tokio::test]
+async fn replacing_cached_value_that_reads_request_scope_in_drop_does_not_deadlock() {
+	// Arrange — a cached value retaining the factory's `Arc<InjectionContext>`
+	// reads `get_request` inside `Drop`. Replacing it via `set_request` must
+	// drop the displaced value outside the write lock.
+	struct DropReadsScope {
+		ctx: Arc<InjectionContext>,
+		marker: usize,
+		drop_saw_value: Arc<AtomicUsize>,
+	}
+
+	impl Drop for DropReadsScope {
+		fn drop(&mut self) {
+			if let Some(v) = self.ctx.get_request::<usize>() {
+				self.drop_saw_value.store(*v, Ordering::SeqCst);
+			}
+		}
+	}
+
+	let drop_saw_value = Arc::new(AtomicUsize::new(0));
+	let registry = Arc::new(DependencyRegistry::new());
+	let saw_clone = Arc::clone(&drop_saw_value);
+	registry.register_async::<DropReadsScope, _, _>(DependencyScope::Request, move |ctx| {
+		let saw = Arc::clone(&saw_clone);
+		async move {
+			ctx.set_request(99_usize);
+			Ok(DropReadsScope {
+				ctx,
+				marker: 1,
+				drop_saw_value: saw,
+			})
+		}
+	});
+
+	let singleton = Arc::new(SingletonScope::new());
+	let req = InjectionContext::builder(singleton)
+		.with_registry(registry)
+		.build();
+
+	// Act — populate via factory, then displace the cached entry via `set_request`
+	// and `set_request_arc` under a strict timeout.
+	let initial = req.resolve::<DropReadsScope>().await.unwrap();
+	assert_eq!(initial.marker, 1);
+	drop(initial);
+
+	let replacement = DropReadsScope {
+		ctx: Arc::new(InjectionContext::builder(Arc::new(SingletonScope::new())).build()),
+		marker: 2,
+		drop_saw_value: Arc::new(AtomicUsize::new(0)),
+	};
+	tokio::time::timeout(std::time::Duration::from_secs(2), async {
+		req.set_request(replacement);
+	})
+	.await
+	.expect("set_request must drop displaced value outside write lock without deadlocking");
+
+	// Assert
+	assert_eq!(drop_saw_value.load(Ordering::SeqCst), 99);
+	assert_eq!(req.get_request::<DropReadsScope>().unwrap().marker, 2);
+}
+
+#[rstest]
+#[tokio::test]
+async fn concurrent_sibling_tasks_construct_request_dependency_once_without_cache_poisoning() {
+	// Arrange — deterministic gate inside `SharedLeaf` factory:
+	// attempt 1 fails, attempt 2 is cancelled mid-flight, attempt 3 succeeds and
+	// must be shared by two concurrent `tokio::spawn` sibling tasks.
+	let constructions = Arc::new(AtomicUsize::new(0));
+	let entered_gate = Arc::new(tokio::sync::Notify::new());
+	let release_gate = Arc::new(tokio::sync::Notify::new());
+	let mode = Arc::new(AtomicUsize::new(0)); // 0=fail, 1=block-for-cancel, 2=block-then-ok, 3=fast-ok
+
+	let registry = Arc::new(DependencyRegistry::new());
+	let c_constructions = Arc::clone(&constructions);
+	let c_entered = Arc::clone(&entered_gate);
+	let c_release = Arc::clone(&release_gate);
+	let c_mode = Arc::clone(&mode);
+	registry.register_async::<SharedLeaf, _, _>(DependencyScope::Request, move |_ctx| {
+		let constructions = Arc::clone(&c_constructions);
+		let entered = Arc::clone(&c_entered);
+		let release = Arc::clone(&c_release);
+		let mode = Arc::clone(&c_mode);
+		async move {
+			let attempt = constructions.fetch_add(1, Ordering::SeqCst) + 1;
+			match mode.load(Ordering::SeqCst) {
+				0 => Err(reinhardt_di::DiError::Internal {
+					message: "transient failure".to_string(),
+				}),
+				1 => {
+					entered.notify_one();
+					release.notified().await;
+					Ok(SharedLeaf { id: attempt })
+				}
+				2 => {
+					entered.notify_one();
+					release.notified().await;
+					Ok(SharedLeaf { id: attempt })
+				}
+				_ => Ok(SharedLeaf { id: attempt }),
+			}
+		}
+	});
+
+	let singleton = Arc::new(SingletonScope::new());
+	let req1 = Arc::new(
+		InjectionContext::builder(Arc::clone(&singleton))
+			.with_registry(Arc::clone(&registry))
+			.build(),
+	);
+
+	// Act 1: failing attempt does NOT poison the cache.
+	assert!(req1.resolve::<SharedLeaf>().await.is_err());
+	assert_eq!(constructions.load(Ordering::SeqCst), 1);
+
+	// Act 2: cancelled leader does NOT poison the cache or strand waiters.
+	mode.store(1, Ordering::SeqCst);
+	let r_cancel = Arc::clone(&req1);
+	let cancel_task = tokio::spawn(async move { r_cancel.resolve::<SharedLeaf>().await });
+	entered_gate.notified().await;
+	cancel_task.abort();
+	let _ = cancel_task.await;
+	assert_eq!(constructions.load(Ordering::SeqCst), 2);
+
+	// Act 3: two concurrent sibling tasks share the same owning `Arc<InjectionContext>`.
+	mode.store(2, Ordering::SeqCst);
+	let r_t1 = Arc::clone(&req1);
+	let r_t2 = Arc::clone(&req1);
+	let t1 = tokio::spawn(async move { r_t1.resolve::<SharedLeaf>().await.unwrap() });
+	entered_gate.notified().await;
+	// Task 1 is now the active in-flight leader; spawn Task 2 while Task 1 is blocked.
+	let t2 = tokio::spawn(async move { r_t2.resolve::<SharedLeaf>().await.unwrap() });
+	tokio::task::yield_now().await;
+	release_gate.notify_waiters();
+
+	let (leaf1, leaf2) = tokio::time::timeout(std::time::Duration::from_secs(2), async {
+		(t1.await.unwrap(), t2.await.unwrap())
+	})
+	.await
+	.expect("concurrent resolution must complete without deadlock");
+
+	// Assert 1: single construction during concurrent pair and identical Arc identity.
+	assert!(Arc::ptr_eq(&leaf1, &leaf2));
+	assert_eq!(leaf1.id, 3);
+	assert_eq!(constructions.load(Ordering::SeqCst), 3);
+
+	// Act 4: fresh second request constructs a fresh instance.
+	mode.store(3, Ordering::SeqCst);
+	let req2 = InjectionContext::builder(Arc::clone(&singleton))
+		.with_registry(Arc::clone(&registry))
+		.build();
+	let leaf_req2 = req2.resolve::<SharedLeaf>().await.unwrap();
+	assert!(!Arc::ptr_eq(&leaf1, &leaf_req2));
+	assert_eq!(leaf_req2.id, 4);
+	assert_eq!(constructions.load(Ordering::SeqCst), 4);
+}
