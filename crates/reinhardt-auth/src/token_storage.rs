@@ -655,15 +655,34 @@ mod database_storage {
 						.iter()
 						.filter(|(_, _, _, _, _, pk)| *pk > 0)
 						.count();
+					let token_col = columns.iter().find(|(_, name, _, _, _, _)| name == "token");
 					let token_is_not_null_single_pk = pk_column_count == 1
-						&& columns
-							.iter()
-							.find(|(_, name, _, _, _, _)| name == "token")
+						&& token_col
 							.is_some_and(|(_, _, _, notnull, _, pk)| *notnull != 0 && *pk == 1);
 					if !token_is_not_null_single_pk {
 						return Err(TokenStorageError::StorageError(
 							"existing SQLite auth_tokens.token column must be declared as the sole \
 							 `VARCHAR(255) NOT NULL PRIMARY KEY`; recreate or migrate auth_tokens"
+								.to_string(),
+						));
+					}
+					// SQLite type affinity rules (§3.1): `INT` takes precedence over
+					// `CHAR`/`CLOB`/`TEXT`, and `NUMERIC`/`REAL`/`BLOB`/untyped columns
+					// coerce or reject decimal-looking tokens like `'01'`, `'1'`, `'1.0'`.
+					// Require explicit TEXT affinity on `auth_tokens.token`.
+					let token_has_text_affinity = token_col.is_some_and(|(_, _, col_type, _, _, _)| {
+						let upper = col_type.to_ascii_uppercase();
+						!upper.contains("INT")
+							&& (upper.contains("CHAR")
+								|| upper.contains("CLOB")
+								|| upper.contains("TEXT"))
+					});
+					if !token_has_text_affinity {
+						return Err(TokenStorageError::StorageError(
+							"existing SQLite auth_tokens.token column does not have TEXT affinity \
+							 (NUMERIC/INTEGER/REAL/BLOB affinities coerce opaque tokens such as \
+							 '01' vs '1'); recreate or migrate auth_tokens with \
+							 `token VARCHAR(255) NOT NULL PRIMARY KEY`"
 								.to_string(),
 						));
 					}
@@ -747,10 +766,17 @@ mod database_storage {
 								.to_string(),
 						));
 					}
+					// Reject NULL, empty, or non-TEXT-storage-class rows (in SQLite's
+					// storage-class sort order §4.1: NULL < INTEGER/REAL < '' <= non-empty TEXT < X'').
 					let null_check_stmt = Query::select()
 						.expr(Func::count(Expr::asterisk().into_simple_expr()))
 						.from("auth_tokens")
-						.and_where(Expr::col("token").is_null())
+						.and_where(
+							Expr::col("token")
+								.is_null()
+								.or(Expr::col("token").lte(""))
+								.or(Expr::col("token").gte(Expr::val(Vec::<u8>::new()))),
+						)
 						.to_owned();
 					let (null_check_sql, null_check_args) =
 						crate::database_query::prepare_sqlite(null_check_stmt)
@@ -761,7 +787,7 @@ mod database_storage {
 						.map_err(|e| TokenStorageError::StorageError(e.to_string()))?;
 					if null_count > 0 {
 						return Err(TokenStorageError::StorageError(format!(
-							"existing SQLite auth_tokens table contains {null_count} row(s) with NULL token"
+							"existing SQLite auth_tokens table contains {null_count} row(s) with NULL, empty, or non-TEXT token storage class"
 						)));
 					}
 
@@ -1625,6 +1651,46 @@ mod database_storage {
 						created_at BIGINT NOT NULL DEFAULT 0
 					)",
 				),
+				(
+					"NUMERIC affinity PK",
+					"CREATE TABLE auth_tokens (
+						token NUMERIC NOT NULL PRIMARY KEY,
+						user_id BIGINT NOT NULL,
+						expires_at BIGINT,
+						metadata TEXT NOT NULL DEFAULT '{}',
+						created_at BIGINT NOT NULL DEFAULT 0
+					)",
+				),
+				(
+					"REAL affinity PK",
+					"CREATE TABLE auth_tokens (
+						token REAL NOT NULL PRIMARY KEY,
+						user_id BIGINT NOT NULL,
+						expires_at BIGINT,
+						metadata TEXT NOT NULL DEFAULT '{}',
+						created_at BIGINT NOT NULL DEFAULT 0
+					)",
+				),
+				(
+					"non-rowid INT affinity PK",
+					"CREATE TABLE auth_tokens (
+						token INT NOT NULL PRIMARY KEY,
+						user_id BIGINT NOT NULL,
+						expires_at BIGINT,
+						metadata TEXT NOT NULL DEFAULT '{}',
+						created_at BIGINT NOT NULL DEFAULT 0
+					)",
+				),
+				(
+					"BLOB affinity PK",
+					"CREATE TABLE auth_tokens (
+						token BLOB NOT NULL PRIMARY KEY,
+						user_id BIGINT NOT NULL,
+						expires_at BIGINT,
+						metadata TEXT NOT NULL DEFAULT '{}',
+						created_at BIGINT NOT NULL DEFAULT 0
+					)",
+				),
 			] {
 				let bad_pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
 				sqlx::query(bad_ddl).execute(&bad_pool).await.unwrap();
@@ -1634,27 +1700,78 @@ mod database_storage {
 				));
 				assert!(
 					bad_err.to_string().contains("BINARY")
-						|| bad_err.to_string().contains("PRIMARY KEY"),
+						|| bad_err.to_string().contains("PRIMARY KEY")
+						|| bad_err.to_string().contains("TEXT affinity"),
 					"unexpected error for {label}: {bad_err}"
 				);
 			}
 
-			// Act & Assert 5: fresh BINARY PK positive controls across case variants, trailing
-			// spaces, get/delete/upsert, and reopen/restart (`initialize()` on populated DB).
+			// Also reject an existing TEXT-affinity table holding a non-TEXT (BLOB) row.
+			let blob_row_pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
+			sqlx::query(
+				"CREATE TABLE auth_tokens (
+					token VARCHAR(255) NOT NULL PRIMARY KEY,
+					user_id BIGINT NOT NULL,
+					expires_at BIGINT,
+					metadata TEXT NOT NULL DEFAULT '{}',
+					created_at BIGINT NOT NULL DEFAULT 0
+				)",
+			)
+			.execute(&blob_row_pool)
+			.await
+			.unwrap();
+			sqlx::query("INSERT INTO auth_tokens (token, user_id) VALUES (X'3031', 1)")
+				.execute(&blob_row_pool)
+				.await
+				.unwrap();
+			let blob_row_storage = DatabaseTokenStorage::from_sqlite_pool(blob_row_pool);
+			assert!(blob_row_storage.initialize().await.is_err());
+
+			// Act & Assert 5: fresh BINARY TEXT PK positive controls across case variants,
+			// trailing spaces, decimal-looking tokens (`01`, `1`, `1.0`, `1e0`),
+			// get/delete/upsert, and reopen/restart (`initialize()` on populated DB).
 			let tok_aa_upper = StoredToken::new("Aa", 101).with_metadata("v", "1");
 			let tok_aa_lower = StoredToken::new("aA", 202).with_metadata("v", "2");
 			let tok_plain = StoredToken::new("tok", 303);
 			let tok_space = StoredToken::new("tok ", 404);
-			for tok in [&tok_aa_upper, &tok_aa_lower, &tok_plain, &tok_space] {
+			let tok_dec_01 = StoredToken::new("01", 501).with_metadata("d", "01");
+			let tok_dec_1 = StoredToken::new("1", 502).with_metadata("d", "1");
+			let tok_dec_1_0 = StoredToken::new("1.0", 503).with_metadata("d", "1.0");
+			let tok_dec_1e0 = StoredToken::new("1e0", 504).with_metadata("d", "1e0");
+			for tok in [
+				&tok_aa_upper,
+				&tok_aa_lower,
+				&tok_plain,
+				&tok_space,
+				&tok_dec_01,
+				&tok_dec_1,
+				&tok_dec_1_0,
+				&tok_dec_1e0,
+			] {
 				storage.store(tok.clone()).await.unwrap();
 			}
-			// Re-run initialize() simulating service restart on populated BINARY schema.
+			// Re-run initialize() simulating service restart on populated BINARY TEXT schema.
 			storage.initialize().await.unwrap();
 			assert_eq!(storage.get("Aa").await.unwrap(), tok_aa_upper);
 			assert_eq!(storage.get("aA").await.unwrap(), tok_aa_lower);
 			assert_eq!(storage.get("AA").await, Err(TokenStorageError::NotFound));
 			assert_eq!(storage.get("tok").await.unwrap(), tok_plain);
 			assert_eq!(storage.get("tok ").await.unwrap(), tok_space);
+			assert_eq!(storage.get("01").await.unwrap(), tok_dec_01);
+			assert_eq!(storage.get("1").await.unwrap(), tok_dec_1);
+			assert_eq!(storage.get("1.0").await.unwrap(), tok_dec_1_0);
+			assert_eq!(storage.get("1e0").await.unwrap(), tok_dec_1e0);
+
+			let tok_dec_01_updated = StoredToken::new("01", 501).with_metadata("d", "01-updated");
+			storage.store(tok_dec_01_updated.clone()).await.unwrap();
+			assert_eq!(storage.get("01").await.unwrap(), tok_dec_01_updated);
+			assert_eq!(storage.get("1").await.unwrap(), tok_dec_1);
+			assert_eq!(storage.get("1.0").await.unwrap(), tok_dec_1_0);
+			assert_eq!(storage.get("1e0").await.unwrap(), tok_dec_1e0);
+
+			storage.delete("01").await.unwrap();
+			assert_eq!(storage.get("01").await, Err(TokenStorageError::NotFound));
+			assert_eq!(storage.get("1").await.unwrap(), tok_dec_1);
 
 			let tok_aa_updated = StoredToken::new("Aa", 101).with_metadata("v", "updated");
 			storage.store(tok_aa_updated.clone()).await.unwrap();
