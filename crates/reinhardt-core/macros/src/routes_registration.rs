@@ -554,7 +554,7 @@ mod tests {
 		assert_eq!(message.lines().count(), 1);
 	}
 
-	#[test]
+	#[rstest]
 	fn async_inject_cache_false_emits_false_in_resolver_call() {
 		// Arrange
 		let input: ItemFn = parse_quote! {
@@ -584,7 +584,7 @@ mod tests {
 		);
 	}
 
-	#[test]
+	#[rstest]
 	fn async_inject_defaults_cache_to_true() {
 		// Arrange
 		let input: ItemFn = parse_quote! {

@@ -669,7 +669,7 @@ mod tests {
 		);
 	}
 
-	#[test]
+	#[rstest]
 	fn test_injectable_struct_with_cache_false_and_singleton_scope() {
 		// Arrange
 		let args = quote! {};

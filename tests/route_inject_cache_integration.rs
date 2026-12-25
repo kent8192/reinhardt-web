@@ -220,3 +220,138 @@ async fn injectable_struct_and_fn_honor_cache_false_and_singleton_across_request
 	assert_eq!(f2.singleton_dep, 1);
 	assert_eq!(singleton_counter.load(Ordering::SeqCst), 1);
 }
+
+#[derive(Clone, Debug)]
+struct UnregisteredCounterState(Arc<AtomicU32>);
+
+#[derive(Clone, Debug, PartialEq)]
+struct HandWrittenUncachedDep {
+	id: u32,
+}
+
+#[async_trait::async_trait]
+impl Injectable for HandWrittenUncachedDep {
+	async fn inject(ctx: &InjectionContext) -> DiResult<Self> {
+		if let Some(existing) = ctx.get_request::<Self>() {
+			return Ok((*existing).clone());
+		}
+		if let Some(existing) = ctx.get_singleton::<Self>() {
+			return Ok((*existing).clone());
+		}
+		let fresh = Self::inject_uncached(ctx).await?;
+		ctx.set_request(fresh.clone());
+		Ok(fresh)
+	}
+
+	async fn inject_uncached(ctx: &InjectionContext) -> DiResult<Self> {
+		let state = ctx
+			.get_singleton::<UnregisteredCounterState>()
+			.expect("counter state singleton must be seeded");
+		let id = state.0.fetch_add(1, Ordering::SeqCst) + 101;
+		Ok(Self { id })
+	}
+}
+
+#[reinhardt_macros::injectable]
+#[derive(Clone, Debug)]
+struct HandWrittenUncachedConsumerStruct {
+	#[inject]
+	cached: HandWrittenUncachedDep,
+	#[inject(cache = false)]
+	uncached_first: HandWrittenUncachedDep,
+	#[inject(cache = false)]
+	uncached_second: HandWrittenUncachedDep,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct HandWrittenUncachedConsumerFnOut {
+	cached: u32,
+	uncached: u32,
+}
+
+#[reinhardt_macros::injectable]
+fn hand_written_uncached_consumer_fn(
+	#[inject] cached: HandWrittenUncachedDep,
+	#[inject(cache = false)] uncached: HandWrittenUncachedDep,
+) -> HandWrittenUncachedConsumerFnOut {
+	HandWrittenUncachedConsumerFnOut {
+		cached: cached.id,
+		uncached: uncached.id,
+	}
+}
+
+#[get("/unregistered-preseeded-probe", name = "unregistered-preseeded-probe")]
+async fn route_with_unregistered_preseeded_dep(
+	#[inject] cached: HandWrittenUncachedDep,
+	#[inject(cache = false)] uncached_a: HandWrittenUncachedDep,
+	#[inject(cache = false)] uncached_b: HandWrittenUncachedDep,
+) -> ViewResult<Response> {
+	Ok(Response::ok().with_body(format!("{}:{}:{}", cached.id, uncached_a.id, uncached_b.id)))
+}
+
+#[rstest]
+#[tokio::test]
+async fn unregistered_hand_written_injectable_invokes_inject_uncached_despite_preseeded_value() {
+	// Arrange — isolated empty registry (NO registered factory for HandWrittenUncachedDep),
+	// with a pre-seeded instance (`id: 1`) for cached consumers and a custom
+	// `inject_uncached` override that allocates fresh IDs starting at 101.
+	let uncached_calls = Arc::new(AtomicU32::new(0));
+	let registry = Arc::new(DependencyRegistry::new());
+	let singleton = Arc::new(SingletonScope::new());
+	singleton.set(UnregisteredCounterState(Arc::clone(&uncached_calls)));
+
+	// Case 1: Request-scope pre-seeded value on `#[injectable]` struct and fn.
+	let req_ctx = InjectionContext::builder(Arc::clone(&singleton))
+		.with_registry(Arc::clone(&registry))
+		.build();
+	req_ctx.set_request(HandWrittenUncachedDep { id: 1 });
+
+	// Act
+	let s = HandWrittenUncachedConsumerStruct::inject(&req_ctx)
+		.await
+		.unwrap();
+	let f = HandWrittenUncachedConsumerFnOut::inject(&req_ctx)
+		.await
+		.unwrap();
+
+	// Assert — cached consumer receives pre-seeded id=1 without mutation;
+	// every `cache = false` consumer invokes `inject_uncached` directly.
+	assert_eq!(s.cached.id, 1);
+	assert_eq!(s.uncached_first.id, 101);
+	assert_eq!(s.uncached_second.id, 102);
+	assert_eq!(f.cached, 1);
+	assert_eq!(f.uncached, 103);
+	assert_eq!(
+		req_ctx.get_request::<HandWrittenUncachedDep>().unwrap().id,
+		1
+	);
+	assert_eq!(uncached_calls.load(Ordering::SeqCst), 3);
+
+	// Case 2: Singleton-scope pre-seeded value through a registered `dyn Handler` route.
+	singleton.set(HandWrittenUncachedDep { id: 7 });
+	let root_ctx = Arc::new(
+		InjectionContext::builder(Arc::clone(&singleton))
+			.with_registry(registry)
+			.build(),
+	);
+	let router: Arc<dyn Handler> = Arc::new(
+		ServerRouter::new()
+			.with_di_context(root_ctx)
+			.endpoint(route_with_unregistered_preseeded_dep),
+	);
+	let resp = router
+		.handle(
+			Request::builder()
+				.method(Method::GET)
+				.uri("/unregistered-preseeded-probe")
+				.build()
+				.unwrap(),
+		)
+		.await
+		.unwrap();
+
+	assert_eq!(resp.status, StatusCode::OK);
+	assert_eq!(resp.body, Bytes::from_static(b"7:104:105"));
+	assert_eq!(singleton.get::<HandWrittenUncachedDep>().unwrap().id, 7);
+	assert_eq!(uncached_calls.load(Ordering::SeqCst), 5);
+}

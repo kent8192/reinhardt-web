@@ -348,9 +348,10 @@ pub(crate) fn expand_graphql_handler(input: ItemFn) -> Result<TokenStream> {
 #[cfg(test)]
 mod tests {
 	use super::*;
+	use rstest::rstest;
 	use syn::parse_quote;
 
-	#[test]
+	#[rstest]
 	fn parse_inject_options_handles_default_and_boolean_cache() {
 		// Arrange
 		let bare: syn::Attribute = parse_quote!(#[inject]);
@@ -368,7 +369,7 @@ mod tests {
 		assert!(enabled_opts.use_cache);
 	}
 
-	#[test]
+	#[rstest]
 	fn detect_inject_params_preserves_cache_false() {
 		// Arrange
 		let input: ItemFn = parse_quote! {
@@ -391,70 +392,67 @@ mod tests {
 		assert!(params[1].use_cache);
 	}
 
-	#[test]
-	fn graphql_handler_rejects_invalid_inject_options() {
-		// Arrange
-		let cases: [(ItemFn, &str); 4] = [
-			(
-				parse_quote! {
-					async fn resolve(
-						ctx: &async_graphql::Context<'_>,
-						#[inject(cache = "yes")] db: Database,
-					) -> async_graphql::Result<String> {
-						let _ = (ctx, db);
-						Ok(String::new())
-					}
-				},
-				"`cache` option expects a boolean value",
-			),
-			(
-				parse_quote! {
-					async fn resolve(
-						ctx: &async_graphql::Context<'_>,
-						#[inject(foo = true)] db: Database,
-					) -> async_graphql::Result<String> {
-						let _ = (ctx, db);
-						Ok(String::new())
-					}
-				},
-				"unrecognized `inject` option `foo`. Valid options: `cache`",
-			),
-			(
-				parse_quote! {
-					async fn resolve(
-						ctx: &async_graphql::Context<'_>,
-						#[inject = true] db: Database,
-					) -> async_graphql::Result<String> {
-						let _ = (ctx, db);
-						Ok(String::new())
-					}
-				},
-				"invalid `#[inject]` syntax",
-			),
-			(
-				parse_quote! {
-					async fn resolve(
-						ctx: &async_graphql::Context<'_>,
-						#[inject(scope = Singleton)] db: Database,
-					) -> async_graphql::Result<String> {
-						let _ = (ctx, db);
-						Ok(String::new())
-					}
-				},
-				"unrecognized `inject` option `scope`. Valid options: `cache`",
-			),
-		];
+	#[rstest]
+	#[case::wrong_cache_type(
+		parse_quote! {
+			async fn resolve(
+				ctx: &async_graphql::Context<'_>,
+				#[inject(cache = "yes")] db: Database,
+			) -> async_graphql::Result<String> {
+				let _ = (ctx, db);
+				Ok(String::new())
+			}
+		},
+		"`cache` option expects a boolean value"
+	)]
+	#[case::unknown_option(
+		parse_quote! {
+			async fn resolve(
+				ctx: &async_graphql::Context<'_>,
+				#[inject(foo = true)] db: Database,
+			) -> async_graphql::Result<String> {
+				let _ = (ctx, db);
+				Ok(String::new())
+			}
+		},
+		"unrecognized `inject` option `foo`. Valid options: `cache`"
+	)]
+	#[case::non_list_syntax(
+		parse_quote! {
+			async fn resolve(
+				ctx: &async_graphql::Context<'_>,
+				#[inject = true] db: Database,
+			) -> async_graphql::Result<String> {
+				let _ = (ctx, db);
+				Ok(String::new())
+			}
+		},
+		"invalid `#[inject]` syntax"
+	)]
+	#[case::unsupported_scope(
+		parse_quote! {
+			async fn resolve(
+				ctx: &async_graphql::Context<'_>,
+				#[inject(scope = Singleton)] db: Database,
+			) -> async_graphql::Result<String> {
+				let _ = (ctx, db);
+				Ok(String::new())
+			}
+		},
+		"unrecognized `inject` option `scope`. Valid options: `cache`"
+	)]
+	fn graphql_handler_rejects_invalid_inject_options(
+		#[case] input: ItemFn,
+		#[case] expected: &str,
+	) {
+		// Act
+		let err = expand_graphql_handler(input)
+			.expect_err("invalid #[inject] option must fail expansion");
 
-		for (input, expected) in cases {
-			// Act
-			let err = expand_graphql_handler(input)
-				.expect_err("invalid #[inject] option must fail expansion");
-
-			// Assert
-			assert!(
-				err.to_string().contains(expected),
-				"expected `{expected}`, got `{err}`"
-			);
-		}
+		// Assert
+		assert!(
+			err.to_string().contains(expected),
+			"expected `{expected}`, got `{err}`"
+		);
 	}
 }

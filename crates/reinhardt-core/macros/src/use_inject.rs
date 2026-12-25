@@ -402,7 +402,7 @@ mod tests {
 		);
 	}
 
-	#[test]
+	#[rstest]
 	fn use_inject_cache_false_emits_false_in_resolver_call() {
 		// Arrange
 		let input: ItemFn = parse_quote! {

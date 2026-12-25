@@ -19,4 +19,5 @@ proc-macro-crate = "3.1"
 toml_edit = "0.25.10"
 
 [dev-dependencies]
+rstest = { workspace = true }
 trybuild = { workspace = true }

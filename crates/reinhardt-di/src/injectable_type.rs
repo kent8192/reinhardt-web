@@ -228,6 +228,12 @@ where
 		T: 'a,
 	{
 		Box::pin(async move {
+			// When `cache = false` and no factory is registered for `T`, invoke
+			// `T::inject_uncached` directly even if an instance was pre-seeded
+			// via `set_request` / `set_singleton` for cached consumers.
+			if !use_cache && !ctx.has_registered_factory::<T>() {
+				return T::inject_uncached(ctx).await;
+			}
 			match ctx.resolve_with_cache::<T>(use_cache).await {
 				Ok(value) => Ok(value.as_ref().clone()),
 				Err(crate::DiError::DependencyNotRegistered { .. }) => {
