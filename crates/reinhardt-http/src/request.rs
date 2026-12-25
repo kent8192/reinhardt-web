@@ -44,8 +44,9 @@ pub struct Request {
 	/// Cached parsed data (lazy parsing)
 	#[cfg(feature = "parsers")]
 	parsed_data: Mutex<Option<ParsedData>>,
-	/// Whether the body has been consumed
-	body_consumed: AtomicBool,
+	/// Whether the body has been consumed (shared across `clone_for_di` views of
+	/// the same inbound request; independent for `clone_for_exception` snapshots).
+	body_consumed: Arc<AtomicBool>,
 	/// Extensions for storing arbitrary typed data
 	pub extensions: Extensions,
 	/// Whether routing should publish a shared path-parameter snapshot for an
@@ -428,7 +429,7 @@ impl RequestBuilder {
 			parsers: self.parsers,
 			#[cfg(feature = "parsers")]
 			parsed_data: Mutex::new(None),
-			body_consumed: AtomicBool::new(false),
+			body_consumed: Arc::new(AtomicBool::new(false)),
 			extensions: Extensions::new(),
 			exception_handler_installed: false,
 		})
@@ -486,7 +487,7 @@ impl Request {
 			parsers: Vec::new(),
 			#[cfg(feature = "parsers")]
 			parsed_data: Mutex::new(None),
-			body_consumed: AtomicBool::new(false),
+			body_consumed: Arc::new(AtomicBool::new(false)),
 			extensions: Extensions::new(),
 			exception_handler_installed: false,
 		}
@@ -1061,7 +1062,12 @@ impl Request {
 	}
 
 	/// Shared helper for creating lightweight request copies with a chosen body.
-	fn clone_with_body(&self, body: Bytes) -> Self {
+	fn clone_with_body(&self, body: Bytes, share_body_consumed: bool) -> Self {
+		let body_consumed = if share_body_consumed {
+			Arc::clone(&self.body_consumed)
+		} else {
+			Arc::new(AtomicBool::new(false))
+		};
 		Request {
 			method: self.method.clone(),
 			uri: self.uri.clone(),
@@ -1076,36 +1082,41 @@ impl Request {
 			parsers: Vec::new(),
 			#[cfg(feature = "parsers")]
 			parsed_data: Mutex::new(None),
-			body_consumed: AtomicBool::new(false),
+			body_consumed,
 			extensions: self.extensions.clone_if_initialized(),
 			exception_handler_installed: self.exception_handler_installed,
 		}
 	}
 
 	/// Creates a lightweight DI request view preserving metadata, shared
-	/// initialized extensions, and a zero-copy handle to the inbound body.
+	/// initialized extensions, shared one-shot body consumption state, and a
+	/// zero-copy handle to the inbound body.
 	///
 	/// The view clones the body via O(1) zero-copy [`Bytes::clone`] so
 	/// body-reading `Injectable` types (such as `Json<T>` and `ServerFnBody`)
 	/// observe the real request payload. It shares the same initialized
-	/// extensions store (via internal `Arc`), so `AuthState` and other
-	/// extensions set on the original request are accessible in the clone;
-	/// empty extension stores stay uninitialized until either request writes an
-	/// extension. Parsers are not copied because parser implementations are not
-	/// clonable.
+	/// extensions store (via internal `Arc`) and the same atomic
+	/// `body_consumed` flag with the original request, so a direct
+	/// [`Request::read_body`] on either view marks the inbound body consumed for
+	/// both, while repeated cached extraction flows exclusively through the
+	/// shared `ParamContext`. Empty extension stores stay uninitialized until
+	/// either request writes an extension. Parsers are not copied because parser
+	/// implementations are not clonable.
 	pub fn clone_for_di(&self) -> Self {
-		self.clone_with_body(self.body.clone())
+		self.clone_with_body(self.body.clone(), true)
 	}
 
 	/// Creates a bodyless snapshot of this request for exception handling.
 	///
 	/// Preserves metadata, path and query parameters, and any initialized
 	/// extensions store (via internal `Arc`), while replacing the body with an
-	/// empty [`Bytes`] so error paths (`ExceptionHandler`, `MiddlewareChain`,
-	/// `ServerRouter`) do not retain large request payloads. Empty extension
-	/// stores stay uninitialized until either request writes an extension.
+	/// empty [`Bytes`] and an independent consumption flag so error paths
+	/// (`ExceptionHandler`, `MiddlewareChain`, `ServerRouter`) do not retain
+	/// large request payloads or interfere with the original request's body
+	/// state. Empty extension stores stay uninitialized until either request
+	/// writes an extension.
 	pub fn clone_for_exception(&self) -> Self {
-		self.clone_with_body(Bytes::new())
+		self.clone_with_body(Bytes::new(), false)
 	}
 
 	/// Clone the request state needed by response middleware.

@@ -137,12 +137,11 @@ impl Request {
 	/// ```
 	pub fn read_body(&self) -> crate::Result<Bytes> {
 		use crate::Error;
-		if self.body_consumed.load(Ordering::SeqCst) {
+		if self.body_consumed.swap(true, Ordering::AcqRel) {
 			return Err(Error::Http(
 				"Request body has already been consumed".to_string(),
 			));
 		}
-		self.body_consumed.store(true, Ordering::SeqCst);
 		Ok(self.body.clone())
 	}
 

@@ -2170,17 +2170,11 @@ mod url_resolver_tests {
 		let input: ItemFn = syn::parse_quote! {
 			async fn handler(#[inject] service: Service) -> String { String::new() }
 		};
-		let extractors = detect_extractors(&input.sig.inputs);
-		let inject_params = detect_inject_params(&input.sig.inputs);
 
 		// Act
-		let (_, wrapper) = generate_wrapper_with_both(
-			&input,
-			&extractors,
-			&inject_params,
-			&RouteOptions::default(),
-		);
-		let generated = wrapper.to_string();
+		let generated = route_impl("POST", quote! { "/inject-only" }, input)
+			.expect("inject-only route should expand")
+			.to_string();
 
 		// Assert
 		assert!(!generated.contains("ParamContext"), "{generated}");
@@ -2193,17 +2187,11 @@ mod url_resolver_tests {
 		let input: ItemFn = syn::parse_quote! {
 			async fn handler(Json(payload): Json<Payload>) -> String { String::new() }
 		};
-		let extractors = detect_extractors(&input.sig.inputs);
-		let inject_params = detect_inject_params(&input.sig.inputs);
 
 		// Act
-		let (_, wrapper) = generate_wrapper_with_both(
-			&input,
-			&extractors,
-			&inject_params,
-			&RouteOptions::default(),
-		);
-		let generated = wrapper.to_string();
+		let generated = route_impl("POST", quote! { "/extractor-only" }, input)
+			.expect("extractor-only route should expand")
+			.to_string();
 
 		// Assert
 		assert!(
@@ -2219,17 +2207,11 @@ mod url_resolver_tests {
 		let input: ItemFn = syn::parse_quote! {
 			async fn handler(#[inject] audit: Json<Audit>, Json(payload): Json<Payload>) -> String { String::new() }
 		};
-		let extractors = detect_extractors(&input.sig.inputs);
-		let inject_params = detect_inject_params(&input.sig.inputs);
 
 		// Act
-		let (_, wrapper) = generate_wrapper_with_both(
-			&input,
-			&extractors,
-			&inject_params,
-			&RouteOptions::default(),
-		);
-		let generated = wrapper.to_string();
+		let generated = route_impl("POST", quote! { "/combined" }, input)
+			.expect("combined inject and extractor route should expand")
+			.to_string();
 
 		// Assert
 		assert!(
@@ -2553,7 +2535,10 @@ mod route_option_tests {
 		.expect("trailing comma on header entry parses");
 
 		// Assert
-		assert_eq!(options.responses[0].headers, vec![("ETag".to_string(), None)]);
+		assert_eq!(
+			options.responses[0].headers,
+			vec![("ETag".to_string(), None)]
+		);
 	}
 
 	#[rstest]

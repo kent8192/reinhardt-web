@@ -9,11 +9,15 @@ use bytes::Bytes;
 use hyper::{Method, StatusCode, header};
 use reinhardt::di::params::{Body, Json, ParamError, Path};
 use reinhardt::di::{DiError, DiResult, Injectable, InjectionContext, SingletonScope};
-use reinhardt::http::{Handler, Request, Response, ViewResult};
-use reinhardt::{ServerRouter, post};
+use reinhardt::http::{
+	Error, ExceptionHandler, Handler, Middleware, MiddlewareChain, Request, Response, ViewResult,
+};
+use reinhardt::{ServerRouter, get, post};
 use rstest::rstest;
 use serde::Deserialize;
 use std::sync::Arc;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 struct AuditEnvelope {
@@ -100,10 +104,25 @@ async fn create_with_injected_json_extracted_json_and_raw_request(
 	req: Request,
 ) -> ViewResult<Response> {
 	let content_type = req.get_header("content-type").unwrap_or_default();
+	let direct_read_rejected = req.read_body().is_err();
 	Ok(Response::ok().with_body(format!(
-		"{}:{}:{}:{content_type}",
+		"{}:{}:{}:{content_type}:direct_rejected={direct_read_rejected}",
 		audit.actor, payload.name, payload.count
 	)))
+}
+
+struct DirectBodyConsumingMiddleware;
+
+#[async_trait::async_trait]
+impl Middleware for DirectBodyConsumingMiddleware {
+	async fn process(
+		&self,
+		request: Request,
+		next: Arc<dyn Handler>,
+	) -> reinhardt::http::Result<Response> {
+		let _ = request.read_body()?;
+		next.handle(request).await
+	}
 }
 
 fn router_with_di() -> ServerRouter {
@@ -195,24 +214,213 @@ async fn post_route_preserves_path_and_cached_body_after_optional_body_probe_mis
 
 #[rstest]
 #[tokio::test]
-async fn post_route_supports_injected_json_extracted_json_and_raw_request() {
+async fn post_route_supports_injected_json_extracted_json_and_blocks_raw_direct_read() {
 	// Arrange
 	let router = router_with_di();
-	let request = json_post_request(
+	let first_request = json_post_request(
 		"/di-body-cache/json-and-raw-request",
 		br#"{"actor":"carol","name":"bolt","count":8}"#,
 	);
+	let second_request = json_post_request(
+		"/di-body-cache/json-and-raw-request",
+		br#"{"actor":"dave","name":"nut","count":12}"#,
+	);
 
 	// Act
-	let response = router
-		.handle(request)
+	let first_response = router
+		.handle(first_request)
 		.await
 		.expect("route combining #[inject] Json, handler Json, and raw Request must succeed");
+	let second_response = router
+		.handle(second_request)
+		.await
+		.expect("subsequent request must have an independent fresh body consumption state");
 
 	// Assert
-	assert_eq!(response.status, StatusCode::OK);
+	assert_eq!(first_response.status, StatusCode::OK);
 	assert_eq!(
-		response.body,
-		Bytes::from_static(b"carol:bolt:8:application/json")
+		first_response.body,
+		Bytes::from_static(b"carol:bolt:8:application/json:direct_rejected=true")
 	);
+	assert_eq!(second_response.status, StatusCode::OK);
+	assert_eq!(
+		second_response.body,
+		Bytes::from_static(b"dave:nut:12:application/json:direct_rejected=true")
+	);
+}
+
+#[rstest]
+#[tokio::test]
+async fn middleware_direct_body_read_prevents_di_clone_from_rereading_body() {
+	// Arrange
+	let router = router_with_di().with_middleware(DirectBodyConsumingMiddleware);
+	let request = json_post_request(
+		"/di-body-cache/json-and-json",
+		br#"{"actor":"eve","name":"washer","count":2}"#,
+	);
+
+	// Act
+	let result = router.handle(request).await;
+
+	// Assert — `DirectBodyConsumingMiddleware` consumed the inbound body outside
+	// `ParamContext`; `clone_for_di()` shares `body_consumed`, so `Json::inject`
+	// must reject instead of silently reading a reset copy.
+	match result {
+		Ok(response) => assert_ne!(
+			response.status,
+			StatusCode::OK,
+			"DI Json extraction must not succeed after middleware directly consumed the body"
+		),
+		Err(_) => {}
+	}
+}
+
+#[derive(Debug)]
+struct SnapshotRecord {
+	body_len: usize,
+	header_value: Option<String>,
+	uri_path: String,
+	path_param_id: Option<String>,
+}
+
+struct RecordingExceptionHandler {
+	calls: Arc<AtomicUsize>,
+	records: Arc<Mutex<Vec<SnapshotRecord>>>,
+}
+
+#[async_trait::async_trait]
+impl ExceptionHandler for RecordingExceptionHandler {
+	async fn handle_exception(&self, request: &Request, _error: Error) -> Response {
+		self.calls.fetch_add(1, Ordering::SeqCst);
+		self.records.lock().unwrap().push(SnapshotRecord {
+			body_len: request.body().len(),
+			header_value: request.get_header("x-trace-id"),
+			uri_path: request.uri.path().to_string(),
+			path_param_id: request.path_params.get("item_id").map(str::to_string),
+		});
+		Response::new(StatusCode::IM_A_TEAPOT).with_body("handled-by-exception-handler")
+	}
+}
+
+struct PassthroughMiddleware;
+
+#[async_trait::async_trait]
+impl Middleware for PassthroughMiddleware {
+	async fn process(
+		&self,
+		request: Request,
+		next: Arc<dyn Handler>,
+	) -> reinhardt::http::Result<Response> {
+		next.handle(request).await
+	}
+}
+
+#[get("/exception-probe/{item_id}", name = "exception-probe")]
+async fn failing_exception_probe(Path(_item_id): Path<i64>) -> ViewResult<Response> {
+	Err(Error::Internal("boom".to_string()))
+}
+
+#[rstest]
+#[tokio::test]
+async fn bare_chain_late_installed_exception_handler_gets_bodyless_snapshot() {
+	// Arrange — insert ExceptionHandler via retained Extensions clone AFTER
+	// `chain.handle(request)` returns its future but BEFORE polling.
+	let calls = Arc::new(AtomicUsize::new(0));
+	let records = Arc::new(Mutex::new(Vec::new()));
+	let chain = MiddlewareChain::new(Arc::new(failing_exception_probe()));
+	let mut request = Request::builder()
+		.method(Method::GET)
+		.uri("/exception-probe/77")
+		.header("x-trace-id", "trace-bare-late")
+		.body(Bytes::from_static(b"sensitive-nonempty-payload"))
+		.build()
+		.unwrap();
+	request.set_path_param("item_id", "77");
+	let shared_extensions = request.extensions.clone();
+
+	// Act
+	let future = chain.handle(request);
+	shared_extensions.insert::<Arc<dyn ExceptionHandler>>(Arc::new(RecordingExceptionHandler {
+		calls: Arc::clone(&calls),
+		records: Arc::clone(&records),
+	}));
+	let response = future
+		.await
+		.expect("late-installed exception handler must convert error");
+
+	// Assert
+	assert_eq!(response.status, StatusCode::IM_A_TEAPOT);
+	assert_eq!(calls.load(Ordering::SeqCst), 1);
+	let recs = records.lock().unwrap();
+	assert_eq!(recs.len(), 1);
+	assert_eq!(recs[0].body_len, 0, "exception snapshot must omit body");
+	assert_eq!(recs[0].header_value.as_deref(), Some("trace-bare-late"));
+	assert_eq!(recs[0].uri_path, "/exception-probe/77");
+	assert_eq!(recs[0].path_param_id.as_deref(), Some("77"));
+}
+
+#[rstest]
+#[tokio::test]
+async fn middleware_chain_and_unmatched_route_exception_snapshots_omit_body() {
+	// Arrange — (1) middleware-backed failing route, (2) unmatched route on ServerRouter.
+	let mw_calls = Arc::new(AtomicUsize::new(0));
+	let mw_records = Arc::new(Mutex::new(Vec::new()));
+	let mw_router = ServerRouter::new()
+		.with_middleware(PassthroughMiddleware)
+		.endpoint(failing_exception_probe);
+	let mw_req = Request::builder()
+		.method(Method::GET)
+		.uri("/exception-probe/88")
+		.header("x-trace-id", "trace-mw")
+		.body(Bytes::from_static(b"middleware-secret-body"))
+		.build()
+		.unwrap();
+	mw_req
+		.extensions
+		.insert::<Arc<dyn ExceptionHandler>>(Arc::new(RecordingExceptionHandler {
+			calls: Arc::clone(&mw_calls),
+			records: Arc::clone(&mw_records),
+		}));
+
+	let unmatched_calls = Arc::new(AtomicUsize::new(0));
+	let unmatched_records = Arc::new(Mutex::new(Vec::new()));
+	let unmatched_router = ServerRouter::new().endpoint(failing_exception_probe);
+	let unmatched_req = Request::builder()
+		.method(Method::POST)
+		.uri("/no-such-route")
+		.header("x-trace-id", "trace-unmatched")
+		.body(Bytes::from_static(b"unmatched-secret-body"))
+		.build()
+		.unwrap();
+	unmatched_req
+		.extensions
+		.insert::<Arc<dyn ExceptionHandler>>(Arc::new(RecordingExceptionHandler {
+			calls: Arc::clone(&unmatched_calls),
+			records: Arc::clone(&unmatched_records),
+		}));
+
+	// Act
+	let mw_resp = mw_router.handle(mw_req).await.unwrap();
+	let unmatched_resp = unmatched_router.handle(unmatched_req).await.unwrap();
+
+	// Assert
+	assert_eq!(mw_resp.status, StatusCode::IM_A_TEAPOT);
+	assert_eq!(mw_calls.load(Ordering::SeqCst), 1);
+	{
+		let recs = mw_records.lock().unwrap();
+		assert_eq!(recs[0].body_len, 0);
+		assert_eq!(recs[0].header_value.as_deref(), Some("trace-mw"));
+		assert_eq!(recs[0].uri_path, "/exception-probe/88");
+		assert_eq!(recs[0].path_param_id.as_deref(), Some("88"));
+	}
+
+	assert_eq!(unmatched_resp.status, StatusCode::IM_A_TEAPOT);
+	assert_eq!(unmatched_calls.load(Ordering::SeqCst), 1);
+	{
+		let recs = unmatched_records.lock().unwrap();
+		assert_eq!(recs[0].body_len, 0);
+		assert_eq!(recs[0].header_value.as_deref(), Some("trace-unmatched"));
+		assert_eq!(recs[0].uri_path, "/no-such-route");
+		assert_eq!(recs[0].path_param_id, None);
+	}
 }
