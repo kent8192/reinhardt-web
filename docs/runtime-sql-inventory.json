@@ -2869,10 +2869,10 @@
       "path": "crates/reinhardt-auth/src/database_query.rs",
       "symbol": "schema_operation",
       "kind": "possible-inline-render",
-      "line": 19,
+      "line": 22,
       "fingerprint": "e9d90d85606b04776c4debf0343bb5374a54a7ad405584697d463feb738d9d57",
       "conditions": [
-        "# [cfg (feature = \"oauth\")]"
+        "# [cfg (all (feature = \"oauth\" , feature = \"postgres\"))]"
       ],
       "test_only": false,
       "category": "review-required",
@@ -2882,7 +2882,7 @@
       "representation": "typed-query",
       "feature_reachability": [
         "database and oauth (oidc-op for OIDC state)",
-        "native PostgreSQL executor"
+        "postgres feature; native PostgreSQL executor"
       ],
       "rationale": "Private authentication statements consume exact rendered Values; JSON operators are typed. Built-in schema/reverse statements preserve migration identities and constant/default semantics.",
       "backends": [
@@ -2899,10 +2899,10 @@
       "path": "crates/reinhardt-auth/src/database_query.rs",
       "symbol": "schema_operation",
       "kind": "possible-inline-render",
-      "line": 20,
+      "line": 23,
       "fingerprint": "3a48ca6bee8c774787348ab61774507cd6f134207186c6002c1b7d39028389b9",
       "conditions": [
-        "# [cfg (feature = \"oauth\")]"
+        "# [cfg (all (feature = \"oauth\" , feature = \"postgres\"))]"
       ],
       "test_only": false,
       "category": "review-required",
@@ -2912,7 +2912,7 @@
       "representation": "typed-query",
       "feature_reachability": [
         "database and oauth (oidc-op for OIDC state)",
-        "native PostgreSQL executor"
+        "postgres feature; native PostgreSQL executor"
       ],
       "rationale": "Private authentication statements consume exact rendered Values; JSON operators are typed. Built-in schema/reverse statements preserve migration identities and constant/default semantics.",
       "backends": [
@@ -8450,7 +8450,7 @@
       "line": 599,
       "fingerprint": "c646e3c799a592debd89c4e735094f8f8ab425cb35c16ed64cd3057303a1f7a9",
       "conditions": [
-        "# [cfg (feature = \"database\")]"
+        "# [cfg (all (feature = \"database\" , feature = \"postgres\"))]"
       ],
       "test_only": false,
       "category": "review-required",
@@ -8460,7 +8460,7 @@
       "representation": "typed-query",
       "feature_reachability": [
         "database and (token or jwt)",
-        "native PostgreSQL executor"
+        "postgres feature; native PostgreSQL executor"
       ],
       "rationale": "Private authentication statements consume exact rendered Values; JSON operators are typed. Built-in schema/reverse statements preserve migration identities and constant/default semantics.",
       "backends": [
@@ -8480,7 +8480,7 @@
       "line": 599,
       "fingerprint": "9d26b23cf98706687f87ca1dbfe4a98cd42da9409775ecbe6972b22e3612d5ab",
       "conditions": [
-        "# [cfg (feature = \"database\")]"
+        "# [cfg (all (feature = \"database\" , feature = \"postgres\"))]"
       ],
       "test_only": false,
       "category": "review-required",
@@ -8490,7 +8490,7 @@
       "representation": "typed-query",
       "feature_reachability": [
         "database and (token or jwt)",
-        "native PostgreSQL executor"
+        "postgres feature; native PostgreSQL executor"
       ],
       "rationale": "Private authentication statements consume exact rendered Values; JSON operators are typed. Built-in schema/reverse statements preserve migration identities and constant/default semantics.",
       "backends": [
@@ -8510,7 +8510,7 @@
       "line": 560,
       "fingerprint": "be39e1a414357ac882110907d5453bbf87393ecf2c41b602010f4faf764faffa",
       "conditions": [
-        "# [cfg (feature = \"database\")]"
+        "# [cfg (all (feature = \"database\" , feature = \"postgres\"))]"
       ],
       "test_only": false,
       "category": "review-required",
@@ -8520,7 +8520,7 @@
       "representation": "typed-query",
       "feature_reachability": [
         "database and (token or jwt)",
-        "native PostgreSQL executor"
+        "postgres feature; native PostgreSQL executor"
       ],
       "rationale": "Private authentication statements consume exact rendered Values; JSON operators are typed. Built-in schema/reverse statements preserve migration identities and constant/default semantics.",
       "backends": [
@@ -8540,7 +8540,7 @@
       "line": 560,
       "fingerprint": "07991563aec2ca253d9e60e5baee3ac2b814b8d82c75706bed464732518f7948",
       "conditions": [
-        "# [cfg (feature = \"database\")]"
+        "# [cfg (all (feature = \"database\" , feature = \"postgres\"))]"
       ],
       "test_only": false,
       "category": "review-required",
@@ -8550,7 +8550,7 @@
       "representation": "typed-query",
       "feature_reachability": [
         "database and (token or jwt)",
-        "native PostgreSQL executor"
+        "postgres feature; native PostgreSQL executor"
       ],
       "rationale": "Private authentication statements consume exact rendered Values; JSON operators are typed. Built-in schema/reverse statements preserve migration identities and constant/default semantics.",
       "backends": [
@@ -8570,7 +8570,7 @@
       "line": 581,
       "fingerprint": "b4dccc5268cde53bda8d1b3ebd9f3f994fdfdf9a8e5ae2fcfa9d9447d47fcda9",
       "conditions": [
-        "# [cfg (feature = \"database\")]"
+        "# [cfg (all (feature = \"database\" , feature = \"postgres\"))]"
       ],
       "test_only": false,
       "category": "review-required",
@@ -8580,7 +8580,7 @@
       "representation": "typed-query",
       "feature_reachability": [
         "database and (token or jwt)",
-        "native PostgreSQL executor"
+        "postgres feature; native PostgreSQL executor"
       ],
       "rationale": "Private authentication statements consume exact rendered Values; JSON operators are typed. Built-in schema/reverse statements preserve migration identities and constant/default semantics.",
       "backends": [
@@ -8600,7 +8600,7 @@
       "line": 581,
       "fingerprint": "34f12bae2600ac7965cdfe1d19ee53c453deb170771c0f3f607a4afccd8341c3",
       "conditions": [
-        "# [cfg (feature = \"database\")]"
+        "# [cfg (all (feature = \"database\" , feature = \"postgres\"))]"
       ],
       "test_only": false,
       "category": "review-required",
@@ -8610,7 +8610,7 @@
       "representation": "typed-query",
       "feature_reachability": [
         "database and (token or jwt)",
-        "native PostgreSQL executor"
+        "postgres feature; native PostgreSQL executor"
       ],
       "rationale": "Private authentication statements consume exact rendered Values; JSON operators are typed. Built-in schema/reverse statements preserve migration identities and constant/default semantics.",
       "backends": [
@@ -8630,7 +8630,7 @@
       "line": 493,
       "fingerprint": "3b0e9da181c16c82fa6efa56c54f5b227efca815325cbd4ae94f46a4d9044440",
       "conditions": [
-        "# [cfg (feature = \"database\")]"
+        "# [cfg (all (feature = \"database\" , feature = \"postgres\"))]"
       ],
       "test_only": false,
       "category": "review-required",
@@ -8640,7 +8640,7 @@
       "representation": "typed-query",
       "feature_reachability": [
         "database and (token or jwt)",
-        "native PostgreSQL executor"
+        "postgres feature; native PostgreSQL executor"
       ],
       "rationale": "Private authentication statements consume exact rendered Values; JSON operators are typed. Built-in schema/reverse statements preserve migration identities and constant/default semantics.",
       "backends": [
@@ -8660,7 +8660,7 @@
       "line": 493,
       "fingerprint": "7203c5ba27eb3bc4442ba1883fd1cc1adb5dcfdd3595fcea4dde3a19e977cb95",
       "conditions": [
-        "# [cfg (feature = \"database\")]"
+        "# [cfg (all (feature = \"database\" , feature = \"postgres\"))]"
       ],
       "test_only": false,
       "category": "review-required",
@@ -8670,7 +8670,7 @@
       "representation": "typed-query",
       "feature_reachability": [
         "database and (token or jwt)",
-        "native PostgreSQL executor"
+        "postgres feature; native PostgreSQL executor"
       ],
       "rationale": "Private authentication statements consume exact rendered Values; JSON operators are typed. Built-in schema/reverse statements preserve migration identities and constant/default semantics.",
       "backends": [
@@ -8690,7 +8690,7 @@
       "line": 529,
       "fingerprint": "3b0f1e4caaf587ab003a5f17305c05626e46030c95c895245b3c053b0a864509",
       "conditions": [
-        "# [cfg (feature = \"database\")]"
+        "# [cfg (all (feature = \"database\" , feature = \"postgres\"))]"
       ],
       "test_only": false,
       "category": "review-required",
@@ -8700,7 +8700,7 @@
       "representation": "typed-query",
       "feature_reachability": [
         "database and (token or jwt)",
-        "native PostgreSQL executor"
+        "postgres feature; native PostgreSQL executor"
       ],
       "rationale": "Private authentication statements consume exact rendered Values; JSON operators are typed. Built-in schema/reverse statements preserve migration identities and constant/default semantics.",
       "backends": [
@@ -8720,7 +8720,7 @@
       "line": 529,
       "fingerprint": "a9bbc6ff79b84a69b302b5aff82d06f9692175eb08b94d821f70740be16a5682",
       "conditions": [
-        "# [cfg (feature = \"database\")]"
+        "# [cfg (all (feature = \"database\" , feature = \"postgres\"))]"
       ],
       "test_only": false,
       "category": "review-required",
@@ -8730,7 +8730,7 @@
       "representation": "typed-query",
       "feature_reachability": [
         "database and (token or jwt)",
-        "native PostgreSQL executor"
+        "postgres feature; native PostgreSQL executor"
       ],
       "rationale": "Private authentication statements consume exact rendered Values; JSON operators are typed. Built-in schema/reverse statements preserve migration identities and constant/default semantics.",
       "backends": [
@@ -8750,7 +8750,7 @@
       "line": 469,
       "fingerprint": "b816a6af9e9856bb6ab4edee024145b56940e203ae2bf0048b0ce710600103b5",
       "conditions": [
-        "# [cfg (feature = \"database\")]"
+        "# [cfg (all (feature = \"database\" , feature = \"postgres\"))]"
       ],
       "test_only": false,
       "category": "review-required",
@@ -8760,7 +8760,7 @@
       "representation": "typed-query",
       "feature_reachability": [
         "database and (token or jwt)",
-        "native PostgreSQL executor"
+        "postgres feature; native PostgreSQL executor"
       ],
       "rationale": "Private authentication statements consume exact rendered Values; JSON operators are typed. Built-in schema/reverse statements preserve migration identities and constant/default semantics.",
       "backends": [
@@ -8780,7 +8780,7 @@
       "line": 469,
       "fingerprint": "9d8fc2eb6ab2ae587ffc81ea4e616bb987bda0c32f894d88e9565b7df58a6670",
       "conditions": [
-        "# [cfg (feature = \"database\")]"
+        "# [cfg (all (feature = \"database\" , feature = \"postgres\"))]"
       ],
       "test_only": false,
       "category": "review-required",
@@ -8790,7 +8790,7 @@
       "representation": "typed-query",
       "feature_reachability": [
         "database and (token or jwt)",
-        "native PostgreSQL executor"
+        "postgres feature; native PostgreSQL executor"
       ],
       "rationale": "Private authentication statements consume exact rendered Values; JSON operators are typed. Built-in schema/reverse statements preserve migration identities and constant/default semantics.",
       "backends": [
@@ -8810,7 +8810,7 @@
       "line": 403,
       "fingerprint": "d93ad9d390ca3b0ba306845923b6ee31aa74672aed7a7fed2f89743cf3dcc412",
       "conditions": [
-        "# [cfg (feature = \"database\")]"
+        "# [cfg (all (feature = \"database\" , feature = \"postgres\"))]"
       ],
       "test_only": false,
       "category": "review-required",
@@ -8820,7 +8820,7 @@
       "representation": "typed-query",
       "feature_reachability": [
         "database and (token or jwt)",
-        "native PostgreSQL executor"
+        "postgres feature; native PostgreSQL executor"
       ],
       "rationale": "Private authentication statements consume exact rendered Values; JSON operators are typed. Built-in schema/reverse statements preserve migration identities and constant/default semantics.",
       "backends": [
@@ -8840,7 +8840,7 @@
       "line": 417,
       "fingerprint": "47fc9202bcf80345ae8a22e2a29861c79ce5084d65e3fc2e6f471c3b5a8fe931",
       "conditions": [
-        "# [cfg (feature = \"database\")]"
+        "# [cfg (all (feature = \"database\" , feature = \"postgres\"))]"
       ],
       "test_only": false,
       "category": "review-required",
@@ -8850,7 +8850,7 @@
       "representation": "typed-query",
       "feature_reachability": [
         "database and (token or jwt)",
-        "native PostgreSQL executor"
+        "postgres feature; native PostgreSQL executor"
       ],
       "rationale": "Private authentication statements consume exact rendered Values; JSON operators are typed. Built-in schema/reverse statements preserve migration identities and constant/default semantics.",
       "backends": [
@@ -8870,7 +8870,7 @@
       "line": 430,
       "fingerprint": "7822f58af2ad34219bbddd5c3a398097c4d05cc99c81eba24f601cb080a6436c",
       "conditions": [
-        "# [cfg (feature = \"database\")]"
+        "# [cfg (all (feature = \"database\" , feature = \"postgres\"))]"
       ],
       "test_only": false,
       "category": "review-required",
@@ -8880,7 +8880,7 @@
       "representation": "typed-query",
       "feature_reachability": [
         "database and (token or jwt)",
-        "native PostgreSQL executor"
+        "postgres feature; native PostgreSQL executor"
       ],
       "rationale": "Private authentication statements consume exact rendered Values; JSON operators are typed. Built-in schema/reverse statements preserve migration identities and constant/default semantics.",
       "backends": [
@@ -8900,7 +8900,7 @@
       "line": 403,
       "fingerprint": "794106ab60a8bb01de506007cdf5c70c3aea8e288743295c1d628112345d884b",
       "conditions": [
-        "# [cfg (feature = \"database\")]"
+        "# [cfg (all (feature = \"database\" , feature = \"postgres\"))]"
       ],
       "test_only": false,
       "category": "review-required",
@@ -8910,7 +8910,7 @@
       "representation": "typed-query",
       "feature_reachability": [
         "database and (token or jwt)",
-        "native PostgreSQL executor"
+        "postgres feature; native PostgreSQL executor"
       ],
       "rationale": "Private authentication statements consume exact rendered Values; JSON operators are typed. Built-in schema/reverse statements preserve migration identities and constant/default semantics.",
       "backends": [
@@ -8930,7 +8930,7 @@
       "line": 417,
       "fingerprint": "8d78fc5fe19a3c22d98bfe98fed53879794360d1ca11ca998b50dbe3032be76d",
       "conditions": [
-        "# [cfg (feature = \"database\")]"
+        "# [cfg (all (feature = \"database\" , feature = \"postgres\"))]"
       ],
       "test_only": false,
       "category": "review-required",
@@ -8940,7 +8940,7 @@
       "representation": "typed-query",
       "feature_reachability": [
         "database and (token or jwt)",
-        "native PostgreSQL executor"
+        "postgres feature; native PostgreSQL executor"
       ],
       "rationale": "Private authentication statements consume exact rendered Values; JSON operators are typed. Built-in schema/reverse statements preserve migration identities and constant/default semantics.",
       "backends": [
@@ -8960,7 +8960,7 @@
       "line": 430,
       "fingerprint": "b77aebb19b6396bd6bda30116f554a81a0679ee4cfdc580373276c09591ffe65",
       "conditions": [
-        "# [cfg (feature = \"database\")]"
+        "# [cfg (all (feature = \"database\" , feature = \"postgres\"))]"
       ],
       "test_only": false,
       "category": "review-required",
@@ -8970,7 +8970,7 @@
       "representation": "typed-query",
       "feature_reachability": [
         "database and (token or jwt)",
-        "native PostgreSQL executor"
+        "postgres feature; native PostgreSQL executor"
       ],
       "rationale": "Private authentication statements consume exact rendered Values; JSON operators are typed. Built-in schema/reverse statements preserve migration identities and constant/default semantics.",
       "backends": [
@@ -8990,7 +8990,7 @@
       "line": 380,
       "fingerprint": "19fada4f714795dc67fa5e91f00d683dd5866179635c170b66f743a0dd4a7464",
       "conditions": [
-        "# [cfg (feature = \"database\")]"
+        "# [cfg (all (feature = \"database\" , feature = \"postgres\"))]"
       ],
       "test_only": false,
       "category": "review-required",
@@ -9000,7 +9000,7 @@
       "representation": "typed-query",
       "feature_reachability": [
         "database and (token or jwt)",
-        "native PostgreSQL executor"
+        "postgres feature; native PostgreSQL executor"
       ],
       "rationale": "Private authentication statements consume exact rendered Values; JSON operators are typed. Built-in schema/reverse statements preserve migration identities and constant/default semantics.",
       "backends": [
@@ -9020,7 +9020,7 @@
       "line": 416,
       "fingerprint": "41b33088ac9f31cb4e394008643f50c353ed47fa8eb1653d592269d22b573c6a",
       "conditions": [
-        "# [cfg (feature = \"database\")]"
+        "# [cfg (all (feature = \"database\" , feature = \"postgres\"))]"
       ],
       "test_only": false,
       "category": "review-required",
@@ -9030,7 +9030,7 @@
       "representation": "typed-query",
       "feature_reachability": [
         "database and (token or jwt)",
-        "native PostgreSQL executor"
+        "postgres feature; native PostgreSQL executor"
       ],
       "rationale": "Private authentication statements consume exact rendered Values; JSON operators are typed. Built-in schema/reverse statements preserve migration identities and constant/default semantics.",
       "backends": [
@@ -9050,7 +9050,7 @@
       "line": 429,
       "fingerprint": "5ec799fe5e2e5583b31b2d941ca64a996cea854663ff103a15f61dc43099919a",
       "conditions": [
-        "# [cfg (feature = \"database\")]"
+        "# [cfg (all (feature = \"database\" , feature = \"postgres\"))]"
       ],
       "test_only": false,
       "category": "review-required",
@@ -9060,7 +9060,7 @@
       "representation": "typed-query",
       "feature_reachability": [
         "database and (token or jwt)",
-        "native PostgreSQL executor"
+        "postgres feature; native PostgreSQL executor"
       ],
       "rationale": "Private authentication statements consume exact rendered Values; JSON operators are typed. Built-in schema/reverse statements preserve migration identities and constant/default semantics.",
       "backends": [
@@ -11709,8 +11709,8 @@
       "path": "crates/reinhardt-conf/src/settings/database_index.rs",
       "symbol": "create_index",
       "kind": "execution-wrapper",
-      "line": 10,
-      "fingerprint": "ad8ffa6b3a2812f372fd31e278223bf8a6cbadd5d87f055e0d54f51b3fc76c02",
+      "line": 12,
+      "fingerprint": "2fe02dcda7ca6c88838c62750eb0cf8d77dc844f68a53b7889d8c18b851ac95c",
       "conditions": [],
       "test_only": false,
       "category": "review-required",
@@ -11721,7 +11721,7 @@
       "feature_reachability": [
         "reinhardt-conf/dynamic-database"
       ],
-      "rationale": "Private index-execution helper receives typed CreateIndexStatement SQL from settings/audit initialization; it only narrows MySQL duplicate-index-name errors.",
+      "rationale": "Private index-execution helper receives typed CreateIndexStatement SQL from settings/audit initialization; it only narrows MySQL duplicate-index-name errors when the mysql feature is enabled.",
       "backends": [
         "postgres",
         "mysql",
@@ -11736,8 +11736,8 @@
       "path": "crates/reinhardt-conf/src/settings/database_index.rs",
       "symbol": "create_index",
       "kind": "executor",
-      "line": 10,
-      "fingerprint": "e505f8b1da5388e694328210c79e487eedb0b5ae9896a3a90673342385bf3465",
+      "line": 12,
+      "fingerprint": "cab55315b04baf0e09411670c83c1e34a26310425de3f1c668de0b89492ad354",
       "conditions": [],
       "test_only": false,
       "category": "review-required",
@@ -11748,7 +11748,7 @@
       "feature_reachability": [
         "reinhardt-conf/dynamic-database"
       ],
-      "rationale": "Private index-execution helper receives typed CreateIndexStatement SQL from settings/audit initialization; it only narrows MySQL duplicate-index-name errors.",
+      "rationale": "Private index-execution helper receives typed CreateIndexStatement SQL from settings/audit initialization; it only narrows MySQL duplicate-index-name errors when the mysql feature is enabled.",
       "backends": [
         "postgres",
         "mysql",
@@ -36066,9 +36066,11 @@
       "path": "crates/reinhardt-db/src/migrations/operations.rs",
       "symbol": "OperationStatement::execute",
       "kind": "execution-wrapper",
-      "line": 7160,
+      "line": 7228,
       "fingerprint": "40d5e9080ee089f720c335c649599c42e488dc756673495b492485fb963959ba",
-      "conditions": [],
+      "conditions": [
+        "# [cfg (feature = \"postgres\")]"
+      ],
       "test_only": false,
       "category": "review-required",
       "ownership": "framework",
@@ -36076,6 +36078,7 @@
       "operation": "review-required",
       "representation": "review-required",
       "feature_reachability": [
+        "reinhardt-db/postgres; native PostgreSQL executor",
         "review-required"
       ],
       "rationale": "Conservative runtime candidate; caller ownership, inherited feature reachability and SQL representation require slice review.",
@@ -36089,9 +36092,11 @@
       "path": "crates/reinhardt-db/src/migrations/operations.rs",
       "symbol": "OperationStatement::execute",
       "kind": "executor",
-      "line": 7160,
+      "line": 7228,
       "fingerprint": "11588dc9657dad074bbfbd744327fd7867e9c11a6c3ed796056acfff223734b9",
-      "conditions": [],
+      "conditions": [
+        "# [cfg (feature = \"postgres\")]"
+      ],
       "test_only": false,
       "category": "review-required",
       "ownership": "framework",
@@ -36099,6 +36104,7 @@
       "operation": "review-required",
       "representation": "review-required",
       "feature_reachability": [
+        "reinhardt-db/postgres; native PostgreSQL executor",
         "review-required"
       ],
       "rationale": "Conservative runtime candidate; caller ownership, inherited feature reachability and SQL representation require slice review.",
