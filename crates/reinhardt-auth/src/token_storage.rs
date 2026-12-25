@@ -335,15 +335,15 @@ mod database_storage {
 	use crate::database_query::prepare_sqlite;
 	use reinhardt_db::backends::{DatabaseConnection, DatabaseType};
 	#[cfg(feature = "mysql")]
-	use reinhardt_query::prelude::MySqlQueryBuilder;
+	use reinhardt_query::prelude::{MySqlQueryBuilder, SimpleExpr};
 	#[cfg(feature = "sqlite")]
 	use reinhardt_query::prelude::SqliteQueryBuilder;
 	use reinhardt_query::prelude::{
-		Alias, ColumnDef, DeleteStatement, Expr, ExprTrait, Iden, InsertStatement, IntoIden,
+		Alias, ColumnDef, DeleteStatement, Expr, ExprTrait, Func, Iden, InsertStatement, IntoIden,
 		IntoValue, OnConflict, Query, QueryBuilder, QueryStatementBuilder, SelectStatement,
 	};
 	#[cfg(feature = "postgres")]
-	use reinhardt_query::prelude::{Func, PostgresQueryBuilder};
+	use reinhardt_query::prelude::PostgresQueryBuilder;
 	#[cfg(feature = "mysql")]
 	use sqlx::MySqlPool;
 	#[cfg(feature = "postgres")]
@@ -565,18 +565,38 @@ mod database_storage {
 					// Validate that a pre-existing `auth_tokens.token` column is
 					// non-null and strictly byte-exact NO PAD (not a case-insensitive
 					// or PAD-SPACE collation inherited from the database default).
-					let column_info: Option<(String, Option<String>, String)> = sqlx::query_as(
-						"SELECT LOWER(CAST(DATA_TYPE AS CHAR)), \
-						        CAST(COLLATION_NAME AS CHAR), \
-						        UPPER(CAST(IS_NULLABLE AS CHAR)) \
-						 FROM INFORMATION_SCHEMA.COLUMNS \
-						 WHERE TABLE_SCHEMA = DATABASE() \
-						   AND TABLE_NAME = 'auth_tokens' \
-						   AND COLUMN_NAME = 'token'",
-					)
-					.fetch_optional(pool)
-					.await
-					.map_err(|e| TokenStorageError::StorageError(e.to_string()))?;
+					let column_check_stmt = Query::select()
+						.expr(SimpleExpr::FunctionCall(
+							"LOWER".into_iden(),
+							vec![SimpleExpr::TextCast(Box::new(
+								Expr::col("DATA_TYPE").into_simple_expr(),
+							))],
+						))
+						.expr(SimpleExpr::TextCast(Box::new(
+							Expr::col("COLLATION_NAME").into_simple_expr(),
+						)))
+						.expr(SimpleExpr::FunctionCall(
+							"UPPER".into_iden(),
+							vec![SimpleExpr::TextCast(Box::new(
+								Expr::col("IS_NULLABLE").into_simple_expr(),
+							))],
+						))
+						.from(("INFORMATION_SCHEMA", "COLUMNS"))
+						.and_where(
+							Expr::col("TABLE_SCHEMA")
+								.eq(SimpleExpr::FunctionCall("DATABASE".into_iden(), vec![])),
+						)
+						.and_where(Expr::col("TABLE_NAME").eq("auth_tokens"))
+						.and_where(Expr::col("COLUMN_NAME").eq("token"))
+						.to_owned();
+					let (column_check_sql, column_check_args) =
+						crate::database_query::prepare_mysql(column_check_stmt)
+							.map_err(TokenStorageError::StorageError)?;
+					let column_info: Option<(String, Option<String>, String)> =
+						sqlx::query_as_with(&column_check_sql, column_check_args)
+							.fetch_optional(pool)
+							.await
+							.map_err(|e| TokenStorageError::StorageError(e.to_string()))?;
 
 					let Some((data_type, collation, is_nullable)) = column_info else {
 						return Err(TokenStorageError::StorageError(
@@ -623,6 +643,8 @@ mod database_storage {
 					// Validate that a pre-existing SQLite `auth_tokens.token` column
 					// explicitly enforces NOT NULL (SQLite non-INTEGER PRIMARY KEYs
 					// allow NULL unless NOT NULL is declared) and holds no NULL keys.
+					// Vendor-operational SQLite PRAGMA inspection (#5895 item 5): SQLite
+					// exposes structured column nullability flags (`notnull`) via PRAGMA.
 					let columns: Vec<(i64, String, String, i64, Option<String>, i64)> =
 						sqlx::query_as("PRAGMA table_info('auth_tokens')")
 							.fetch_all(pool)
@@ -639,11 +661,18 @@ mod database_storage {
 								.to_string(),
 						));
 					}
-					let null_count: i64 =
-						sqlx::query_scalar("SELECT COUNT(*) FROM auth_tokens WHERE token IS NULL")
-							.fetch_one(pool)
-							.await
-							.map_err(|e| TokenStorageError::StorageError(e.to_string()))?;
+					let null_check_stmt = Query::select()
+						.expr(Func::count(Expr::asterisk().into_simple_expr()))
+						.from("auth_tokens")
+						.and_where(Expr::col("token").is_null())
+						.to_owned();
+					let (null_check_sql, null_check_args) =
+						crate::database_query::prepare_sqlite(null_check_stmt)
+							.map_err(TokenStorageError::StorageError)?;
+					let null_count: i64 = sqlx::query_scalar_with(&null_check_sql, null_check_args)
+						.fetch_one(pool)
+						.await
+						.map_err(|e| TokenStorageError::StorageError(e.to_string()))?;
 					if null_count > 0 {
 						return Err(TokenStorageError::StorageError(format!(
 							"existing SQLite auth_tokens table contains {null_count} row(s) with NULL token"
@@ -699,7 +728,7 @@ mod database_storage {
 
 	#[cfg(feature = "mysql")]
 	fn build_create_table_sql_mysql() -> String {
-		Query::create_table()
+		let stmt = Query::create_table()
 			.if_not_exists()
 			.table("auth_tokens")
 			// VARBINARY(255) NOT NULL PRIMARY KEY guarantees byte-exact NO PAD
@@ -718,20 +747,24 @@ mod database_storage {
 				ColumnDef::new("metadata")
 					.json()
 					.not_null(true)
-					.default(Expr::cust("(JSON_OBJECT())").into_simple_expr()),
+					.default(Func::empty_json_object()),
 			)
 			.col(
 				ColumnDef::new("created_at")
 					.big_integer()
 					.not_null(true)
-					.default(Expr::cust("(UNIX_TIMESTAMP())").into_simple_expr()),
+					.default(Func::current_unix_timestamp()),
 			)
-			.to_string(MySqlQueryBuilder)
+			.to_owned();
+		MySqlQueryBuilder
+			.build_create_table_checked(&stmt)
+			.expect("MySQL auth_tokens table DDL must pass checked validation")
+			.0
 	}
 
 	#[cfg(feature = "sqlite")]
 	fn build_create_table_sql_sqlite() -> String {
-		Query::create_table()
+		let stmt = Query::create_table()
 			.if_not_exists()
 			.table("auth_tokens")
 			// Explicit NOT NULL is required in SQLite because non-INTEGER
@@ -748,17 +781,19 @@ mod database_storage {
 				ColumnDef::new("metadata")
 					.text()
 					.not_null(true)
-					.default(Expr::val("{}").into_simple_expr()),
+					.default(Func::empty_json_object()),
 			)
 			.col(
 				ColumnDef::new("created_at")
 					.big_integer()
 					.not_null(true)
-					.default(
-						Expr::cust("(CAST(strftime('%s', 'now') AS INTEGER))").into_simple_expr(),
-					),
+					.default(Func::current_unix_timestamp()),
 			)
-			.to_string(SqliteQueryBuilder)
+			.to_owned();
+		SqliteQueryBuilder
+			.build_create_table_checked(&stmt)
+			.expect("SQLite auth_tokens table DDL must pass checked validation")
+			.0
 	}
 
 	fn build_create_index_sqls<B: QueryBuilder>(builder: &B) -> [String; 2] {
@@ -1285,23 +1320,30 @@ mod database_storage {
 				.sqlite_pool()
 				.expect("SQLite storage must expose sqlite_pool");
 
-			// Act
+			// Act — insert omitting both `metadata` and `created_at` to exercise DDL defaults.
 			sqlx::query(
-				"INSERT INTO auth_tokens (token, user_id) VALUES ('schema-default-probe', -1)",
+				"INSERT INTO auth_tokens (token, user_id) VALUES ('schema-default-probe', 77)",
 			)
 			.execute(pool)
 			.await
 			.unwrap();
-			let (created_at, expected, metadata): (i64, i64, String) = sqlx::query_as(
-				"SELECT created_at, CAST(strftime('%s', 'now') AS INTEGER), metadata FROM auth_tokens WHERE token = 'schema-default-probe'",
+			let (created_at, expected, raw_metadata): (i64, i64, String) = sqlx::query_as(
+				"SELECT created_at, CAST(strftime('%s', 'now') AS INTEGER), metadata \
+				 FROM auth_tokens WHERE token = 'schema-default-probe'",
 			)
 			.fetch_one(pool)
 			.await
 			.unwrap();
+			let fetched = storage.get("schema-default-probe").await.unwrap();
 
 			// Assert
-			assert!((expected - created_at).abs() <= 5);
-			assert_eq!(metadata, "{}");
+			assert_eq!(raw_metadata, "{}");
+			assert!(
+				(expected - created_at).abs() <= 2,
+				"expected epoch ~{expected}, got {created_at}"
+			);
+			assert!(fetched.metadata.is_empty());
+			assert_eq!(fetched.user_id(), 77);
 		}
 
 		#[rstest]
@@ -1603,6 +1645,34 @@ mod database_storage {
 
 			// User token list decodes VARBINARY back to UTF-8 accurately
 			assert_eq!(storage.get_user_tokens(505).await.unwrap(), vec![tok_utf8]);
+
+			// Omitted `metadata` and `created_at` exercise typed MySQL DDL defaults
+			// (`DEFAULT (JSON_OBJECT())` and `DEFAULT (UNIX_TIMESTAMP())`).
+			sqlx::query(
+				"INSERT INTO auth_tokens (token, user_id) VALUES ('schema-default-probe', 606)",
+			)
+			.execute(
+				storage
+					.mysql_pool()
+					.expect("MySQL storage must expose mysql_pool"),
+			)
+			.await
+			.unwrap();
+			let (created_at, expected, metadata): (i64, i64, serde_json::Value) = sqlx::query_as(
+				"SELECT created_at, CAST(UNIX_TIMESTAMP() AS SIGNED), metadata \
+				 FROM auth_tokens WHERE token = 'schema-default-probe'",
+			)
+			.fetch_one(storage.mysql_pool().unwrap())
+			.await
+			.unwrap();
+			let fetched_default = storage.get("schema-default-probe").await.unwrap();
+			assert_eq!(metadata, serde_json::json!({}));
+			assert!(
+				(expected - created_at).abs() <= 2,
+				"expected MySQL UNIX_TIMESTAMP ~{expected}, got {created_at}"
+			);
+			assert!(fetched_default.metadata.is_empty());
+			assert_eq!(fetched_default.user_id(), 606);
 		}
 	}
 

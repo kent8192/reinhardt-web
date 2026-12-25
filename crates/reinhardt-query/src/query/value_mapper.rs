@@ -193,6 +193,8 @@ impl<E> ValueMapper<'_, E> {
 			| SimpleExpr::Custom(_)
 			| SimpleExpr::Constant(_)
 			| SimpleExpr::Asterisk
+			| SimpleExpr::EmptyJsonObject
+			| SimpleExpr::CurrentUnixTimestamp
 			| SimpleExpr::MySqlLastInsertId(None) => {}
 		}
 		Ok(())

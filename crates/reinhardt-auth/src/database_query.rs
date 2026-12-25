@@ -1,10 +1,17 @@
 //! Database query argument preparation for native database-backed authentication state.
-#[cfg(feature = "mysql")]
+#[cfg(all(feature = "mysql", any(feature = "token", feature = "jwt")))]
 use reinhardt_query::MySqlQueryBuilder;
 #[cfg(feature = "postgres")]
 use reinhardt_query::PostgresQueryBuilder;
+#[cfg(any(
+	feature = "postgres",
+	all(
+		any(feature = "mysql", feature = "sqlite"),
+		any(feature = "token", feature = "jwt")
+	)
+))]
 use reinhardt_query::QueryStatementBuilder;
-#[cfg(feature = "sqlite")]
+#[cfg(all(feature = "sqlite", any(feature = "token", feature = "jwt")))]
 use reinhardt_query::SqliteQueryBuilder;
 
 #[cfg(feature = "postgres")]
@@ -17,7 +24,7 @@ pub(crate) fn prepare(statement: impl QueryStatementBuilder) -> Result<Prepared,
 		.map_err(|error| error.to_string())
 }
 
-#[cfg(feature = "mysql")]
+#[cfg(all(feature = "mysql", any(feature = "token", feature = "jwt")))]
 pub(crate) fn prepare_mysql(
 	statement: impl QueryStatementBuilder,
 ) -> Result<(String, sqlx::mysql::MySqlArguments), String> {
@@ -26,7 +33,7 @@ pub(crate) fn prepare_mysql(
 		.map_err(|error| error.to_string())
 }
 
-#[cfg(feature = "sqlite")]
+#[cfg(all(feature = "sqlite", any(feature = "token", feature = "jwt")))]
 pub(crate) fn prepare_sqlite(
 	statement: impl QueryStatementBuilder,
 ) -> Result<(String, sqlx::sqlite::SqliteArguments<'static>), String> {
@@ -48,7 +55,7 @@ pub(crate) fn schema_operation(
 }
 
 /// Extract a JSONB text field using typed PostgreSQL operators and bound keys.
-#[cfg(feature = "oauth")]
+#[cfg(all(feature = "oauth", feature = "postgres"))]
 pub(crate) fn json_text_path(keys: &[&str]) -> reinhardt_query::SimpleExpr {
 	use reinhardt_query::types::PgBinOper;
 	use reinhardt_query::{BinOper, Expr, SimpleExpr};

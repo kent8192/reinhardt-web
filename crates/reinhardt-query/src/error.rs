@@ -503,6 +503,8 @@ fn contains_aggregate(expr: &SimpleExpr) -> bool {
 		| SimpleExpr::Custom(_)
 		| SimpleExpr::Constant(_)
 		| SimpleExpr::Asterisk
+		| SimpleExpr::EmptyJsonObject
+		| SimpleExpr::CurrentUnixTimestamp
 		| SimpleExpr::SubQuery(_, _) => false,
 	}
 }
@@ -560,6 +562,8 @@ fn contains_window(expr: &SimpleExpr) -> bool {
 		| SimpleExpr::Custom(_)
 		| SimpleExpr::Constant(_)
 		| SimpleExpr::Asterisk
+		| SimpleExpr::EmptyJsonObject
+		| SimpleExpr::CurrentUnixTimestamp
 		| SimpleExpr::SubQuery(_, _) => false,
 	}
 }
@@ -717,7 +721,9 @@ fn validate_simple_expr_lock(
 		| SimpleExpr::Value(_)
 		| SimpleExpr::Custom(_)
 		| SimpleExpr::Constant(_)
-		| SimpleExpr::Asterisk => Ok(()),
+		| SimpleExpr::Asterisk
+		| SimpleExpr::EmptyJsonObject
+		| SimpleExpr::CurrentUnixTimestamp => Ok(()),
 		SimpleExpr::Unary(_, expression)
 		| SimpleExpr::AsEnum(_, expression)
 		| SimpleExpr::ExprAlias(expression, _)
@@ -1196,7 +1202,9 @@ fn contains_direct_window_expr(expr: &SimpleExpr) -> bool {
 		| SimpleExpr::Value(_)
 		| SimpleExpr::Custom(_)
 		| SimpleExpr::Constant(_)
-		| SimpleExpr::Asterisk => false,
+		| SimpleExpr::Asterisk
+		| SimpleExpr::EmptyJsonObject
+		| SimpleExpr::CurrentUnixTimestamp => false,
 		SimpleExpr::MySqlLastInsertId(value) => {
 			value.as_deref().is_some_and(contains_direct_window_expr)
 		}
@@ -1424,7 +1432,9 @@ fn validate_simple_expr(expr: &SimpleExpr, backend: &'static str) -> Result<(), 
 		| SimpleExpr::TableColumn(_, _)
 		| SimpleExpr::Custom(_)
 		| SimpleExpr::Constant(_)
-		| SimpleExpr::Asterisk => Ok(()),
+		| SimpleExpr::Asterisk
+		| SimpleExpr::EmptyJsonObject
+		| SimpleExpr::CurrentUnixTimestamp => Ok(()),
 		SimpleExpr::Value(value) => validate_value(value, backend),
 		SimpleExpr::Unary(_, expression)
 		| SimpleExpr::AsEnum(_, expression)
@@ -1769,7 +1779,9 @@ fn collect_simple_expr_pgvector_features_with_values(
 		| SimpleExpr::TableColumn(_, _)
 		| SimpleExpr::Custom(_)
 		| SimpleExpr::Constant(_)
-		| SimpleExpr::Asterisk => {}
+		| SimpleExpr::Asterisk
+		| SimpleExpr::EmptyJsonObject
+		| SimpleExpr::CurrentUnixTimestamp => {}
 		SimpleExpr::Value(value) => {
 			if collect_vector_values {
 				collect_value_pgvector_features(value, features);

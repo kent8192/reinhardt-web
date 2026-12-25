@@ -99,6 +99,25 @@ impl Func {
 		SimpleExpr::PgExtractEpoch(Box::new(expr))
 	}
 
+	/// Build a backend-aware empty JSON object expression suitable for column
+	/// `DEFAULT` clauses and scalar expressions without custom SQL text:
+	/// - PostgreSQL / CockroachDB: `'{}'::jsonb`
+	/// - MySQL: `(JSON_OBJECT())`
+	/// - SQLite: `'{}'`
+	pub fn empty_json_object() -> SimpleExpr {
+		SimpleExpr::EmptyJsonObject
+	}
+
+	/// Build a backend-aware current Unix timestamp (integer seconds since
+	/// `1970-01-01T00:00:00Z`) suitable for column `DEFAULT` clauses and scalar
+	/// expressions without custom SQL text:
+	/// - PostgreSQL / CockroachDB: `CAST(EXTRACT(EPOCH FROM CURRENT_TIMESTAMP) AS BIGINT)`
+	/// - MySQL: `(UNIX_TIMESTAMP())`
+	/// - SQLite: `(CAST(strftime('%s', 'now') AS INTEGER))`
+	pub fn current_unix_timestamp() -> SimpleExpr {
+		SimpleExpr::CurrentUnixTimestamp
+	}
+
 	/// Take a transaction-level exclusive advisory lock, waiting until it is
 	/// granted (P2).
 	///
