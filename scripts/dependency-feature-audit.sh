@@ -86,9 +86,17 @@ for combo in "${combos[@]}"; do
   if [[ -n "${forbidden_crates[$name]:-}" ]]; then
     # shellcheck disable=SC2086
     cargo tree -p "${pkg}" ${flags} -e normal,build --prefix none > "${normal_build_file}"
-    if sort -u "${normal_build_file}" | rg -q "^(${forbidden_crates[$name]}) v"; then
-      found="$(sort -u "${normal_build_file}" | rg "^(${forbidden_crates[$name]}) v" | cut -d' ' -f1 | paste -sd ',' -)"
+    # Scan the file directly: an early match must not break an upstream
+    # sort pipe and turn a successful match into a nonzero pipeline status.
+    if rg -q "^(${forbidden_crates[$name]}) v" "${normal_build_file}"; then
+      found="$(rg "^(${forbidden_crates[$name]}) v" "${normal_build_file}" | cut -d' ' -f1 | sort -u | paste -sd ',' -)"
       failures+=("${name}: forbidden crate(s) present in normal+build graph: ${found}")
+    else
+      status=$?
+      if [[ "${status}" -ne 1 ]]; then
+        echo "forbidden dependency scan failed for ${name} (rg exit ${status})" >&2
+        exit "${status}"
+      fi
     fi
   fi
 
