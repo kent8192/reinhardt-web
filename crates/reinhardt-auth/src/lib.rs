@@ -265,7 +265,11 @@ pub use settings::{JwtSessionSettings, create_jwt_session_backend_from_settings}
 
 #[cfg(feature = "token")]
 pub use settings::{TokenRotationSettings, create_token_rotation_manager_from_settings};
-#[cfg(all(feature = "database", any(feature = "jwt", feature = "token")))]
+#[cfg(all(
+	feature = "database",
+	any(feature = "postgres", feature = "mysql", feature = "sqlite"),
+	any(feature = "jwt", feature = "token")
+))]
 pub use token_storage::DatabaseTokenStorage;
 #[cfg(any(feature = "jwt", feature = "token"))]
 pub use token_storage::{

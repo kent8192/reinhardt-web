@@ -1,16 +1,42 @@
-//! PostgreSQL arguments for native database-backed authentication state (P0).
-use reinhardt_query::{PostgresQueryBuilder, QueryStatementBuilder};
+//! Database query argument preparation for native database-backed authentication state.
+#[cfg(feature = "mysql")]
+use reinhardt_query::MySqlQueryBuilder;
+#[cfg(feature = "postgres")]
+use reinhardt_query::PostgresQueryBuilder;
+use reinhardt_query::QueryStatementBuilder;
+#[cfg(feature = "sqlite")]
+use reinhardt_query::SqliteQueryBuilder;
 
+#[cfg(feature = "postgres")]
 pub(crate) type Prepared = (String, sqlx::postgres::PgArguments);
 
+#[cfg(feature = "postgres")]
 pub(crate) fn prepare(statement: impl QueryStatementBuilder) -> Result<Prepared, String> {
 	reinhardt_query_sqlx::prepare_postgres(statement.build_any(&PostgresQueryBuilder))
 		.map(|prepared| prepared.into_parts())
 		.map_err(|error| error.to_string())
 }
 
+#[cfg(feature = "mysql")]
+pub(crate) fn prepare_mysql(
+	statement: impl QueryStatementBuilder,
+) -> Result<(String, sqlx::mysql::MySqlArguments), String> {
+	reinhardt_query_sqlx::prepare_mysql(statement.build_any(&MySqlQueryBuilder))
+		.map(|prepared| prepared.into_parts())
+		.map_err(|error| error.to_string())
+}
+
+#[cfg(feature = "sqlite")]
+pub(crate) fn prepare_sqlite(
+	statement: impl QueryStatementBuilder,
+) -> Result<(String, sqlx::sqlite::SqliteArguments<'static>), String> {
+	reinhardt_query_sqlx::prepare_sqlite(statement.build_any(&SqliteQueryBuilder))
+		.map(|prepared| prepared.into_parts())
+		.map_err(|error| error.to_string())
+}
+
 /// Render a built-in schema operation while preserving its migration boundary.
-#[cfg(feature = "oauth")]
+#[cfg(all(feature = "oauth", feature = "postgres"))]
 pub(crate) fn schema_operation(
 	forward: impl QueryStatementBuilder,
 	reverse: impl QueryStatementBuilder,
