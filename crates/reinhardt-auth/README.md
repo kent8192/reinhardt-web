@@ -1366,10 +1366,14 @@ let new_token = rotation_manager.rotate_token("old_refresh_token", "user123").aw
 
 ### Token Storage
 
-`DatabaseTokenStorage` persists `StoredToken` values in PostgreSQL when `database`
-and either `token` or `jwt` are enabled. Call `initialize()` before storing tokens.
-Tokens support an optional expiration timestamp and string metadata, stored as
-JSONB, including an empty metadata map.
+`DatabaseTokenStorage` persists `StoredToken` values in PostgreSQL, MySQL, or
+SQLite when `database`, at least one backend feature (`postgres`, `mysql`, or
+`sqlite`), and either `token` or `jwt` are enabled. Construct it from a backend
+pool (`new` / `from_postgres_pool`, `from_mysql_pool`, `from_sqlite_pool`) or
+automatically from a `DatabaseConnection` via `from_connection`, and call
+`initialize()` before storing tokens. Tokens support an optional expiration
+timestamp and string metadata (stored as `JSONB` in PostgreSQL, `JSON` in
+MySQL, and JSON `TEXT` in SQLite), including an empty metadata map.
 
 Storing an existing token replaces its expiration and metadata while preserving
 its user association. Setting `expires_at` to `None` removes an existing expiration.
