@@ -280,6 +280,15 @@ enum ScannerState {
 	LineComment,
 }
 
+/// PostgreSQL §4.1.2.1 / §4.1.2.2 newline string-continuation state after
+/// closing an `E'...'` escape string segment.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PgEscapeCont {
+	None,
+	AwaitNewline,
+	Ready,
+}
+
 /// Incremental linear-time SQL lexical state machine for tracking quotes and
 /// comments across custom SQL fragments and parameterized templates.
 #[derive(Clone, Debug)]
@@ -288,6 +297,7 @@ pub(super) struct SqlCommentScanner {
 	state: ScannerState,
 	cursor: usize,
 	line_comment_epoch: usize,
+	pg_escape_cont: PgEscapeCont,
 }
 
 impl SqlCommentScanner {
@@ -297,6 +307,7 @@ impl SqlCommentScanner {
 			state: ScannerState::Normal { ident_len: 0 },
 			cursor: 0,
 			line_comment_epoch: 0,
+			pg_escape_cont: PgEscapeCont::None,
 		}
 	}
 
@@ -306,6 +317,7 @@ impl SqlCommentScanner {
 			state: self.state.clone(),
 			cursor: 0,
 			line_comment_epoch: self.line_comment_epoch,
+			pg_escape_cont: self.pg_escape_cont,
 		}
 	}
 
@@ -410,6 +422,7 @@ impl SqlCommentScanner {
 				{
 					use std::io::Write;
 					let _ = write!(out, "${}", n + offset);
+					self.pg_escape_cont = PgEscapeCont::None;
 					self.cursor = end;
 					continue;
 				}
@@ -432,13 +445,16 @@ impl SqlCommentScanner {
 			ScannerState::Normal { ident_len } => {
 				if b == b'\'' {
 					let is_pg_escape_str = matches!(self.dialect, SqlCommentDialect::Postgres)
-						&& ident_len == 1 && matches!(bytes[i - 1], b'E' | b'e');
+						&& ((ident_len == 1 && matches!(bytes[i - 1], b'E' | b'e'))
+							|| matches!(self.pg_escape_cont, PgEscapeCont::Ready));
+					self.pg_escape_cont = PgEscapeCont::None;
 					self.state = ScannerState::SingleQuote {
 						backslash_escapes: matches!(self.dialect, SqlCommentDialect::MySql)
 							|| is_pg_escape_str,
 					};
 					i += 1;
 				} else if b == b'"' {
+					self.pg_escape_cont = PgEscapeCont::None;
 					self.state = ScannerState::DoubleQuote {
 						backslash_escapes: matches!(self.dialect, SqlCommentDialect::MySql),
 					};
@@ -448,9 +464,11 @@ impl SqlCommentScanner {
 					SqlCommentDialect::MySql | SqlCommentDialect::Sqlite
 				) && b == b'`'
 				{
+					self.pg_escape_cont = PgEscapeCont::None;
 					self.state = ScannerState::BacktickQuote;
 					i += 1;
 				} else if matches!(self.dialect, SqlCommentDialect::Sqlite) && b == b'[' {
+					self.pg_escape_cont = PgEscapeCont::None;
 					self.state = ScannerState::BracketIdent;
 					i += 1;
 				} else if matches!(self.dialect, SqlCommentDialect::Postgres)
@@ -461,10 +479,12 @@ impl SqlCommentScanner {
 					match bytes.get(i + 1) {
 						None if !at_expression_end => return true,
 						None => {
+							self.pg_escape_cont = PgEscapeCont::None;
 							self.state = ScannerState::Normal { ident_len: 0 };
 							i += 1;
 						}
 						Some(&b'$') => {
+							self.pg_escape_cont = PgEscapeCont::None;
 							self.state = ScannerState::DollarQuote {
 								tag: Box::from(*b"$$"),
 								matched: 0,
@@ -474,12 +494,14 @@ impl SqlCommentScanner {
 						Some(&first)
 							if first.is_ascii_alphabetic() || first == b'_' || first >= 0x80 =>
 						{
+							self.pg_escape_cont = PgEscapeCont::None;
 							self.state = ScannerState::PgDollarTagCandidate {
 								tag_buf: vec![b'$', first],
 							};
 							i += 2;
 						}
 						Some(_) => {
+							self.pg_escape_cont = PgEscapeCont::None;
 							self.state = ScannerState::Normal { ident_len: 0 };
 							i += 1;
 						}
@@ -488,10 +510,12 @@ impl SqlCommentScanner {
 					match bytes.get(i + 1) {
 						None if !at_expression_end => return true,
 						Some(&b'*') => {
+							self.pg_escape_cont = PgEscapeCont::None;
 							self.state = ScannerState::BlockComment(1);
 							i += 2;
 						}
 						_ => {
+							self.pg_escape_cont = PgEscapeCont::None;
 							self.state = ScannerState::Normal { ident_len: 0 };
 							i += 1;
 						}
@@ -501,19 +525,26 @@ impl SqlCommentScanner {
 						if !at_expression_end {
 							return true;
 						}
+						self.pg_escape_cont = PgEscapeCont::None;
 						self.state = ScannerState::Normal { ident_len: 0 };
 						i += 1;
 						self.cursor = i;
 						return false;
 					};
 					if next != b'-' {
+						self.pg_escape_cont = PgEscapeCont::None;
 						self.state = ScannerState::Normal { ident_len: 0 };
 						i += 1;
 						self.cursor = i;
 						return false;
 					}
 					match self.dialect {
-						SqlCommentDialect::Postgres | SqlCommentDialect::Sqlite => {
+						SqlCommentDialect::Postgres => {
+							self.enter_line_comment();
+							i += 2;
+						}
+						SqlCommentDialect::Sqlite => {
+							self.pg_escape_cont = PgEscapeCont::None;
 							self.enter_line_comment();
 							i += 2;
 						}
@@ -521,24 +552,41 @@ impl SqlCommentScanner {
 							Some(third)
 								if third.is_ascii_whitespace() || third.is_ascii_control() =>
 							{
+								self.pg_escape_cont = PgEscapeCont::None;
 								self.enter_line_comment();
 								i += 2;
 							}
 							Some(_) => {
+								self.pg_escape_cont = PgEscapeCont::None;
 								self.state = ScannerState::Normal { ident_len: 0 };
 								i += 1;
 							}
 							None if !at_expression_end => return true,
 							None => {
+								self.pg_escape_cont = PgEscapeCont::None;
 								self.enter_line_comment();
 								i += 2;
 							}
 						},
 					}
 				} else if matches!(self.dialect, SqlCommentDialect::MySql) && b == b'#' {
+					self.pg_escape_cont = PgEscapeCont::None;
 					self.enter_line_comment();
 					i += 1;
 				} else {
+					if matches!(self.dialect, SqlCommentDialect::Postgres) {
+						match b {
+							b' ' | b'\t' | 0x0b | 0x0c => {}
+							b'\n' | b'\r' => {
+								if matches!(self.pg_escape_cont, PgEscapeCont::AwaitNewline) {
+									self.pg_escape_cont = PgEscapeCont::Ready;
+								}
+							}
+							_ => {
+								self.pg_escape_cont = PgEscapeCont::None;
+							}
+						}
+					}
 					let next_ident_len = if ident_len == 0 {
 						let is_start = b.is_ascii_alphabetic()
 							|| b == b'_' || b >= 0x80
@@ -581,6 +629,14 @@ impl SqlCommentScanner {
 						Some(&b'\'') => i += 2,
 						_ => {
 							self.state = ScannerState::Normal { ident_len: 0 };
+							self.pg_escape_cont =
+								if matches!(self.dialect, SqlCommentDialect::Postgres)
+									&& backslash_escapes
+								{
+									PgEscapeCont::AwaitNewline
+								} else {
+									PgEscapeCont::None
+								};
 							i += 1;
 						}
 					}
@@ -690,6 +746,11 @@ impl SqlCommentScanner {
 				};
 				if terminates {
 					self.state = ScannerState::Normal { ident_len: 0 };
+					if matches!(self.dialect, SqlCommentDialect::Postgres)
+						&& matches!(self.pg_escape_cont, PgEscapeCont::AwaitNewline)
+					{
+						self.pg_escape_cont = PgEscapeCont::Ready;
+					}
 				}
 				i += 1;
 			}
@@ -1076,6 +1137,9 @@ mod custom_sql_scanner_tests {
 		let samples = [
 			"E'a''b\\'x' -- trailing",
 			"E'a''b\\'x'",
+			"E'prefix'\n'quote\\' -- inside'",
+			"E'prefix' -- mid\n'quote\\' -- inside' -- trailing",
+			"E'prefix' ||\n'ordinary\\' -- trailing",
 			"'a''b' -- trailing",
 			"\"a\"\"b\" -- trailing",
 			"`a``b` -- trailing",

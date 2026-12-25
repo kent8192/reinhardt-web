@@ -1176,6 +1176,72 @@ async fn postgres_composed_custom_comment_in_case_policy_and_select_preserves_se
 		.expect("PostgreSQL scalar subquery with E'...' escapes and literal $1 must execute");
 	assert_eq!((esc_outer, esc_inner), (10, 20));
 
+	// PostgreSQL §4.1.2.2 newline-continued escape string + non-continuation ordinary string
+	// live execution controls:
+	let pg_continued_escape_stmt = Query::select()
+		.expr(Expr::val(10_i32))
+		.expr(Expr::subquery(
+			Query::select()
+				.expr(Expr::val(20_i32))
+				.and_where(Expr::cust("E'prefix'\n'quote\\' $1 end'").eq("prefixquote' $1 end"))
+				.to_owned(),
+		))
+		.to_owned();
+	let (pg_cont_esc_sql, pg_cont_esc_vals) = builder.build_select(&pg_continued_escape_stmt);
+	assert_eq!(
+		pg_cont_esc_sql,
+		"SELECT $1, (SELECT $2 WHERE E'prefix'\n'quote\\' $1 end' = $3)"
+	);
+	assert_eq!(
+		pg_cont_esc_vals.0,
+		vec![
+			reinhardt_query::Value::Int(Some(10)),
+			reinhardt_query::Value::Int(Some(20)),
+			reinhardt_query::Value::String(Some(Box::new("prefixquote' $1 end".to_owned()))),
+		]
+	);
+	let (cont_outer, cont_inner): (i32, i32) = sqlx::query_as(&pg_cont_esc_sql)
+		.bind(10_i32)
+		.bind(20_i32)
+		.bind("prefixquote' $1 end")
+		.fetch_one(&mut *conn)
+		.await
+		.expect(
+			"PostgreSQL scalar subquery with newline-continued E'...' escape string must execute",
+		);
+	assert_eq!((cont_outer, cont_inner), (10, 20));
+
+	let pg_non_continued_ordinary_stmt = Query::select()
+		.expr(Expr::val(10_i32))
+		.expr(Expr::subquery(
+			Query::select()
+				.expr(Expr::val(20_i32))
+				.and_where(Expr::cust("E'prefix' ||\n'ordinary\\'").eq("prefixordinary\\"))
+				.to_owned(),
+		))
+		.to_owned();
+	let (pg_non_cont_sql, pg_non_cont_vals) = builder.build_select(&pg_non_continued_ordinary_stmt);
+	assert_eq!(
+		pg_non_cont_sql,
+		"SELECT $1, (SELECT $2 WHERE E'prefix' ||\n'ordinary\\' = $3)"
+	);
+	assert_eq!(
+		pg_non_cont_vals.0,
+		vec![
+			reinhardt_query::Value::Int(Some(10)),
+			reinhardt_query::Value::Int(Some(20)),
+			reinhardt_query::Value::String(Some(Box::new("prefixordinary\\".to_owned()))),
+		]
+	);
+	let (ord_outer, ord_inner): (i32, i32) = sqlx::query_as(&pg_non_cont_sql)
+		.bind(10_i32)
+		.bind(20_i32)
+		.bind("prefixordinary\\")
+		.fetch_one(&mut *conn)
+		.await
+		.expect("PostgreSQL scalar subquery with non-continued ordinary string must execute");
+	assert_eq!((ord_outer, ord_inner), (10, 20));
+
 	let pg_comment_quote_subquery_stmt = Query::select()
 		.expr(Expr::val(10_i32))
 		.expr(Expr::subquery(

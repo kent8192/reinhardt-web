@@ -11844,6 +11844,39 @@ mod tests {
 				Value::Int(Some(1)),
 			]
 		);
+
+		// PostgreSQL §4.1.2.2 continued escape strings (`E'prefix'\n'quote\' $1 end'`,
+		// including intervening `--` line comments) retain escape-string mode across
+		// newline-separated segments, while non-continuation ordinary strings (`||\n'ordinary\'`)
+		// and same-line non-continued quotes use standard non-escaping mode.
+		let continued_escape_stmt = Query::select()
+			.expr(Expr::val(10_i32))
+			.expr(Expr::subquery(
+				Query::select()
+					.expr(Expr::val(20_i32))
+					.and_where(Expr::cust("E'prefix'\n'quote\\' $1 end'").eq("prefixquote' $1 end"))
+					.and_where(
+						Expr::cust("E'seg1' -- mid comment\n  'seg2\\' $1'").eq("seg1seg2' $1"),
+					)
+					.and_where(Expr::cust("E'prefix' ||\n'ordinary\\'").eq("prefixordinary\\"))
+					.to_owned(),
+			))
+			.to_owned();
+		let (cont_sql, cont_vals) = builder.build_select(&continued_escape_stmt);
+		assert_eq!(
+			cont_sql,
+			"SELECT $1, (SELECT $2 WHERE E'prefix'\n'quote\\' $1 end' = $3 AND E'seg1' -- mid comment\n  'seg2\\' $1' = $4 AND E'prefix' ||\n'ordinary\\' = $5)"
+		);
+		assert_eq!(
+			cont_vals.0,
+			vec![
+				Value::Int(Some(10)),
+				Value::Int(Some(20)),
+				Value::String(Some(Box::new("prefixquote' $1 end".to_owned()))),
+				Value::String(Some(Box::new("seg1seg2' $1".to_owned()))),
+				Value::String(Some(Box::new("prefixordinary\\".to_owned()))),
+			]
+		);
 	}
 
 	#[rstest]
