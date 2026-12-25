@@ -334,6 +334,8 @@ mod database_storage {
 	#[cfg(feature = "sqlite")]
 	use crate::database_query::prepare_sqlite;
 	use reinhardt_db::backends::{DatabaseConnection, DatabaseType};
+	#[cfg(feature = "mysql")]
+	use reinhardt_query::prelude::MySqlQueryBuilder;
 	#[cfg(feature = "postgres")]
 	use reinhardt_query::prelude::PostgresQueryBuilder;
 	#[cfg(feature = "sqlite")]
@@ -341,9 +343,8 @@ mod database_storage {
 	use reinhardt_query::prelude::{
 		Alias, ColumnDef, DeleteStatement, Expr, ExprTrait, Func, Iden, InsertStatement, IntoIden,
 		IntoValue, OnConflict, Query, QueryBuilder, QueryStatementBuilder, SelectStatement,
+		SimpleExpr,
 	};
-	#[cfg(feature = "mysql")]
-	use reinhardt_query::prelude::{MySqlQueryBuilder, SimpleExpr};
 	#[cfg(feature = "mysql")]
 	use sqlx::MySqlPool;
 	#[cfg(feature = "postgres")]
@@ -535,7 +536,9 @@ mod database_storage {
 		}
 
 		/// Initialize the `auth_tokens` table and indexes idempotently for the
-		/// active database backend.
+		/// active database backend, validating that any pre-existing schema and
+		/// stored token keys conform to the non-empty `1..=255` UTF-8 byte key
+		/// contract enforced by [`TokenStorage::store`].
 		pub async fn initialize(&self) -> TokenStorageResult<()> {
 			match &self.backend {
 				#[cfg(feature = "postgres")]
@@ -545,6 +548,36 @@ mod database_storage {
 						.execute(pool)
 						.await
 						.map_err(|e| TokenStorageError::StorageError(e.to_string()))?;
+
+					// Validate that any pre-existing rows satisfy the non-empty
+					// 1..=255 UTF-8 byte key contract (PostgreSQL VARCHAR(255) counts
+					// characters rather than UTF-8 bytes and permits empty strings).
+					let key_len_expr = SimpleExpr::FunctionCall(
+						"OCTET_LENGTH".into_iden(),
+						vec![Expr::col("token").into_simple_expr()],
+					);
+					let invalid_key_stmt = Query::select()
+						.expr(Func::count(Expr::asterisk().into_simple_expr()))
+						.from("auth_tokens")
+						.and_where(
+							Expr::col("token")
+								.eq("")
+								.or(key_len_expr.gt(MAX_TOKEN_BYTES as i32)),
+						)
+						.to_owned();
+					let (invalid_key_sql, invalid_key_args) =
+						crate::database_query::prepare(invalid_key_stmt)
+							.map_err(TokenStorageError::StorageError)?;
+					let invalid_count: i64 =
+						sqlx::query_scalar_with(&invalid_key_sql, invalid_key_args)
+							.fetch_one(pool)
+							.await
+							.map_err(|e| TokenStorageError::StorageError(e.to_string()))?;
+					if invalid_count > 0 {
+						return Err(TokenStorageError::StorageError(format!(
+							"existing PostgreSQL auth_tokens table contains {invalid_count} row(s) with empty or >{MAX_TOKEN_BYTES}-byte UTF-8 token keys; migrate or delete nonconforming legacy rows"
+						)));
+					}
 
 					for index_sql in build_create_index_sqls(&PostgresQueryBuilder) {
 						sqlx::query(&index_sql)
@@ -612,6 +645,38 @@ mod database_storage {
 							"existing MySQL auth_tokens.token column (type={data_type}, collation={}, nullable={is_nullable}) \
 							 is not byte-exact NO PAD NOT NULL; migrate to VARBINARY(255) NOT NULL PRIMARY KEY",
 							collation.as_deref().unwrap_or("none")
+						)));
+					}
+
+					// Validate that any pre-existing rows satisfy the non-empty
+					// 1..=255 UTF-8 byte key contract (e.g. if a legacy table used a
+					// wider VARBINARY or VARCHAR(255) COLLATE utf8mb4_0900_bin).
+					let mysql_octet_len = || {
+						SimpleExpr::FunctionCall(
+							"OCTET_LENGTH".into_iden(),
+							vec![Expr::col("token").into_simple_expr()],
+						)
+					};
+					let invalid_key_stmt = Query::select()
+						.expr(Func::count(Expr::asterisk().into_simple_expr()))
+						.from("auth_tokens")
+						.and_where(
+							mysql_octet_len()
+								.eq(0_i32)
+								.or(mysql_octet_len().gt(MAX_TOKEN_BYTES as i32)),
+						)
+						.to_owned();
+					let (invalid_key_sql, invalid_key_args) =
+						crate::database_query::prepare_mysql(invalid_key_stmt)
+							.map_err(TokenStorageError::StorageError)?;
+					let invalid_count: i64 =
+						sqlx::query_scalar_with(&invalid_key_sql, invalid_key_args)
+							.fetch_one(pool)
+							.await
+							.map_err(|e| TokenStorageError::StorageError(e.to_string()))?;
+					if invalid_count > 0 {
+						return Err(TokenStorageError::StorageError(format!(
+							"existing MySQL auth_tokens table contains {invalid_count} row(s) with empty or >{MAX_TOKEN_BYTES}-byte token keys; migrate or delete nonconforming legacy rows"
 						)));
 					}
 
@@ -763,8 +828,14 @@ mod database_storage {
 								.to_string(),
 						));
 					}
-					// Reject NULL, empty, or non-TEXT-storage-class rows (in SQLite's
-					// storage-class sort order §4.1: NULL < INTEGER/REAL < '' <= non-empty TEXT < X'').
+					// Reject NULL, empty, non-TEXT-storage-class, or >255-UTF-8-byte rows
+					// (SQLite §4.1: NULL < INTEGER/REAL < '' <= non-empty TEXT < X'', and
+					// `LENGTH(CAST(token AS BLOB))` measures exact UTF-8 byte length rather
+					// than Unicode scalar count on all SQLite versions).
+					let sqlite_byte_len = SimpleExpr::FunctionCall(
+						"LENGTH".into_iden(),
+						vec![Expr::col("token").cast_as(Alias::new("BLOB"))],
+					);
 					let null_check_stmt = Query::select()
 						.expr(Func::count(Expr::asterisk().into_simple_expr()))
 						.from("auth_tokens")
@@ -772,7 +843,8 @@ mod database_storage {
 							Expr::col("token")
 								.is_null()
 								.or(Expr::col("token").lte(""))
-								.or(Expr::col("token").gte(Expr::val(Vec::<u8>::new()))),
+								.or(Expr::col("token").gte(Expr::val(Vec::<u8>::new())))
+								.or(sqlite_byte_len.gt(MAX_TOKEN_BYTES as i32)),
 						)
 						.to_owned();
 					let (null_check_sql, null_check_args) =
@@ -784,7 +856,7 @@ mod database_storage {
 						.map_err(|e| TokenStorageError::StorageError(e.to_string()))?;
 					if null_count > 0 {
 						return Err(TokenStorageError::StorageError(format!(
-							"existing SQLite auth_tokens table contains {null_count} row(s) with NULL, empty, or non-TEXT token storage class"
+							"existing SQLite auth_tokens table contains {null_count} row(s) with NULL, empty, >{MAX_TOKEN_BYTES}-byte UTF-8, or non-TEXT token keys; migrate or delete nonconforming legacy rows"
 						)));
 					}
 
@@ -1703,10 +1775,17 @@ mod database_storage {
 				);
 			}
 
-			// Also reject an existing TEXT-affinity table holding a non-TEXT (BLOB) or empty row.
-			for bad_seed_sql in [
-				"INSERT INTO auth_tokens (token, user_id) VALUES (X'3031', 1)",
-				"INSERT INTO auth_tokens (token, user_id) VALUES ('', 1)",
+			// Also reject an existing TEXT-affinity table holding a non-TEXT (BLOB), empty,
+			// 256-byte ASCII, or 258-byte multibyte UTF-8 (86 Japanese scalars <= 255 chars) row.
+			let oversized_ascii_256 = "a".repeat(MAX_TOKEN_BYTES + 1);
+			let oversized_utf8_258 = "あ".repeat(86);
+			assert_eq!(oversized_utf8_258.chars().count(), 86);
+			assert_eq!(oversized_utf8_258.len(), 258);
+			for bad_seed in [
+				None,
+				Some(""),
+				Some(oversized_ascii_256.as_str()),
+				Some(oversized_utf8_258.as_str()),
 			] {
 				let bad_row_pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
 				sqlx::query(
@@ -1721,23 +1800,93 @@ mod database_storage {
 				.execute(&bad_row_pool)
 				.await
 				.unwrap();
-				sqlx::query(bad_seed_sql)
-					.execute(&bad_row_pool)
-					.await
-					.unwrap();
+				if let Some(str_key) = bad_seed {
+					sqlx::query("INSERT INTO auth_tokens (token, user_id) VALUES (?, 1)")
+						.bind(str_key)
+						.execute(&bad_row_pool)
+						.await
+						.unwrap();
+				} else {
+					sqlx::query("INSERT INTO auth_tokens (token, user_id) VALUES (X'3031', 1)")
+						.execute(&bad_row_pool)
+						.await
+						.unwrap();
+				}
 				let bad_row_storage = DatabaseTokenStorage::from_sqlite_pool(bad_row_pool);
-				assert!(bad_row_storage.initialize().await.is_err());
+				assert!(
+					bad_row_storage.initialize().await.is_err(),
+					"initialize() must reject pre-existing nonconforming SQLite row: {bad_seed:?}"
+				);
 			}
 
-			// Reject empty and over-255-byte token keys on store() with InvalidFormat
-			// before writing to SQLite so subsequent initialize() restarts stay valid.
+			// Exact 255-byte boundary controls (both 255-byte ASCII and 255-byte multibyte
+			// UTF-8 = 85 Japanese chars) survive pre-existing DB reopen (`initialize()`),
+			// `get()`, and `store()` upsert updates, while 256-byte ASCII and 258-byte UTF-8
+			// are rejected on `store()` with `InvalidFormat`.
+			let exact_ascii_255 = "b".repeat(MAX_TOKEN_BYTES);
+			let exact_utf8_255 = "あ".repeat(85);
+			assert_eq!(exact_utf8_255.len(), MAX_TOKEN_BYTES);
+			let reopen_pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
+			sqlx::query(
+				"CREATE TABLE auth_tokens (
+					token VARCHAR(255) NOT NULL PRIMARY KEY,
+					user_id BIGINT NOT NULL,
+					expires_at BIGINT,
+					metadata TEXT NOT NULL DEFAULT '{}',
+					created_at BIGINT NOT NULL DEFAULT 0
+				)",
+			)
+			.execute(&reopen_pool)
+			.await
+			.unwrap();
+			for (seed_key, uid) in [(&exact_ascii_255, 701_i64), (&exact_utf8_255, 702_i64)] {
+				sqlx::query("INSERT INTO auth_tokens (token, user_id) VALUES (?, ?)")
+					.bind(seed_key)
+					.bind(uid)
+					.execute(&reopen_pool)
+					.await
+					.unwrap();
+			}
+			let reopen_storage = DatabaseTokenStorage::from_sqlite_pool(reopen_pool);
+			reopen_storage.initialize().await.unwrap();
+			assert_eq!(
+				reopen_storage
+					.get(&exact_ascii_255)
+					.await
+					.unwrap()
+					.user_id(),
+				701
+			);
+			assert_eq!(
+				reopen_storage.get(&exact_utf8_255).await.unwrap().user_id(),
+				702
+			);
+			let updated_utf8_255 =
+				StoredToken::new(&exact_utf8_255, 702).with_metadata("reopen", "updated");
+			reopen_storage
+				.store(updated_utf8_255.clone())
+				.await
+				.unwrap();
+			assert_eq!(
+				reopen_storage.get(&exact_utf8_255).await.unwrap(),
+				updated_utf8_255
+			);
+
+			// Reject empty, 256-byte ASCII, and 258-byte UTF-8 token keys on store()
+			// with InvalidFormat before writing so subsequent initialize() restarts stay valid.
 			assert_eq!(
 				storage.store(StoredToken::new("", 1)).await,
 				Err(TokenStorageError::InvalidFormat)
 			);
 			assert_eq!(
 				storage
-					.store(StoredToken::new("x".repeat(MAX_TOKEN_BYTES + 1), 1))
+					.store(StoredToken::new(&oversized_ascii_256, 1))
+					.await,
+				Err(TokenStorageError::InvalidFormat)
+			);
+			assert_eq!(
+				storage
+					.store(StoredToken::new(&oversized_utf8_258, 1))
 					.await,
 				Err(TokenStorageError::InvalidFormat)
 			);
@@ -2019,6 +2168,42 @@ mod database_storage {
 			// Assert
 			assert_eq!(created_at, expected);
 			assert_eq!(metadata, serde_json::json!({}));
+
+			// 255-UTF-8-byte multibyte key (85 Japanese chars = 255 bytes) survives
+			// reopen (`initialize()`) and `store()` upsert update on PostgreSQL, whereas
+			// pre-existing 258-UTF-8-byte (86 Japanese chars <= VARCHAR(255)) or empty
+			// rows are rejected by `initialize()`.
+			let exact_utf8_255 = "あ".repeat(85);
+			let oversized_utf8_258 = "あ".repeat(86);
+			sqlx::query("INSERT INTO auth_tokens (token, user_id) VALUES ($1, 801)")
+				.bind(&exact_utf8_255)
+				.execute(pool)
+				.await
+				.unwrap();
+			storage.initialize().await.unwrap();
+			let updated_255 =
+				StoredToken::new(&exact_utf8_255, 801).with_metadata("pg", "reopen-updated");
+			storage.store(updated_255.clone()).await.unwrap();
+			assert_eq!(storage.get(&exact_utf8_255).await.unwrap(), updated_255);
+
+			for bad_pg_key in ["", oversized_utf8_258.as_str()] {
+				sqlx::query("INSERT INTO auth_tokens (token, user_id) VALUES ($1, 802)")
+					.bind(bad_pg_key)
+					.execute(pool)
+					.await
+					.unwrap();
+				assert!(
+					storage.initialize().await.is_err(),
+					"PostgreSQL initialize() must reject legacy nonconforming key len={}",
+					bad_pg_key.len()
+				);
+				sqlx::query("DELETE FROM auth_tokens WHERE token = $1")
+					.bind(bad_pg_key)
+					.execute(pool)
+					.await
+					.unwrap();
+			}
+			storage.initialize().await.unwrap();
 		}
 
 		#[rstest]
