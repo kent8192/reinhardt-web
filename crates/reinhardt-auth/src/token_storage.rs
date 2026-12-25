@@ -641,23 +641,109 @@ mod database_storage {
 						.map_err(|e| TokenStorageError::StorageError(e.to_string()))?;
 
 					// Validate that a pre-existing SQLite `auth_tokens.token` column
-					// explicitly enforces NOT NULL (SQLite non-INTEGER PRIMARY KEYs
-					// allow NULL unless NOT NULL is declared) and holds no NULL keys.
-					// Vendor-operational SQLite PRAGMA inspection (#5895 item 5): SQLite
-					// exposes structured column nullability flags (`notnull`) via PRAGMA.
+					// explicitly enforces NOT NULL, is the sole single-column PRIMARY KEY
+					// backed by a byte-exact BINARY unique index (rejecting INTEGER rowid
+					// aliases, composite PKs, and NOCASE/RTRIM collations), uses BINARY
+					// column comparison semantics, and holds no NULL keys.
+					// Vendor-operational SQLite PRAGMA inspections (#5895 item 5).
 					let columns: Vec<(i64, String, String, i64, Option<String>, i64)> =
 						sqlx::query_as("PRAGMA table_info('auth_tokens')")
 							.fetch_all(pool)
 							.await
 							.map_err(|e| TokenStorageError::StorageError(e.to_string()))?;
-					let token_not_null = columns
+					let pk_column_count = columns
 						.iter()
-						.find(|(_, name, _, _, _, _)| name == "token")
-						.is_some_and(|(_, _, _, notnull, _, _)| *notnull != 0);
-					if !token_not_null {
+						.filter(|(_, _, _, _, _, pk)| *pk > 0)
+						.count();
+					let token_is_not_null_single_pk = pk_column_count == 1
+						&& columns
+							.iter()
+							.find(|(_, name, _, _, _, _)| name == "token")
+							.is_some_and(|(_, _, _, notnull, _, pk)| *notnull != 0 && *pk == 1);
+					if !token_is_not_null_single_pk {
 						return Err(TokenStorageError::StorageError(
-							"existing SQLite auth_tokens.token column does not declare NOT NULL; \
+							"existing SQLite auth_tokens.token column must be declared as the sole \
+							 `VARCHAR(255) NOT NULL PRIMARY KEY`; recreate or migrate auth_tokens"
+								.to_string(),
+						));
+					}
+
+					let index_list: Vec<(i64, String, i64, String, i64)> =
+						sqlx::query_as("PRAGMA index_list('auth_tokens')")
+							.fetch_all(pool)
+							.await
+							.map_err(|e| TokenStorageError::StorageError(e.to_string()))?;
+					let mut has_binary_token_pk_index = false;
+					for (_, index_name, is_unique, origin, is_partial) in &index_list {
+						let escaped_index = index_name.replace('\'', "''");
+						let xinfo_sql = format!("PRAGMA index_xinfo('{escaped_index}')");
+						let xinfo_rows: Vec<(i64, i64, Option<String>, i64, String, i64)> =
+							sqlx::query_as(&xinfo_sql)
+								.fetch_all(pool)
+								.await
+								.map_err(|e| TokenStorageError::StorageError(e.to_string()))?;
+						let key_cols: Vec<(&str, &str)> = xinfo_rows
+							.iter()
+							.filter(|(_, _, _, _, _, is_key)| *is_key != 0)
+							.map(|(_, _, col_name, _, coll, _)| {
+								(col_name.as_deref().unwrap_or(""), coll.as_str())
+							})
+							.collect();
+						for &(col_name, coll) in &key_cols {
+							if col_name == "token" && !coll.eq_ignore_ascii_case("BINARY") {
+								return Err(TokenStorageError::StorageError(format!(
+									"existing SQLite auth_tokens index '{index_name}' on token uses \
+									 non-byte-exact collation '{coll}'; recreate or migrate auth_tokens \
+									 with BINARY collation"
+								)));
+							}
+						}
+						if origin == "pk"
+							&& *is_unique != 0
+							&& *is_partial == 0
+							&& key_cols.len() == 1
+							&& key_cols[0].0 == "token"
+							&& key_cols[0].1.eq_ignore_ascii_case("BINARY")
+						{
+							has_binary_token_pk_index = true;
+						}
+					}
+					if !has_binary_token_pk_index {
+						return Err(TokenStorageError::StorageError(
+							"existing SQLite auth_tokens.token primary key is missing a byte-exact \
+							 BINARY unique index (e.g. INTEGER PRIMARY KEY alias or non-BINARY PK); \
 							 recreate or migrate auth_tokens with `token VARCHAR(255) NOT NULL PRIMARY KEY`"
+								.to_string(),
+						));
+					}
+
+					// Verify effective column-level collation via a zero-row compound
+					// UNION inheriting `auth_tokens.token`'s collating sequence, catching
+					// definitions like `token TEXT COLLATE NOCASE, PRIMARY KEY (token COLLATE BINARY)`.
+					let mut collation_union = Query::select()
+						.column("token")
+						.from("auth_tokens")
+						.and_where(Expr::val(1_i32).eq(0_i32))
+						.to_owned();
+					for probe in ["Aa", "aA", "tok", "tok "] {
+						collation_union.union(Query::select().expr(Expr::val(probe)).to_owned());
+					}
+					let collation_check_stmt = Query::select()
+						.expr(Func::count(Expr::asterisk().into_simple_expr()))
+						.from_subquery(collation_union, "collation_probe")
+						.to_owned();
+					let (collation_sql, collation_args) =
+						crate::database_query::prepare_sqlite(collation_check_stmt)
+							.map_err(TokenStorageError::StorageError)?;
+					let distinct_probes: i64 =
+						sqlx::query_scalar_with(&collation_sql, collation_args)
+							.fetch_one(pool)
+							.await
+							.map_err(|e| TokenStorageError::StorageError(e.to_string()))?;
+					if distinct_probes != 4 {
+						return Err(TokenStorageError::StorageError(
+							"existing SQLite auth_tokens.token column collation collapses case or \
+							 trailing-space variants; recreate or migrate auth_tokens with BINARY collation"
 								.to_string(),
 						));
 					}
@@ -1494,6 +1580,93 @@ mod database_storage {
 				err.to_string().contains("NOT NULL"),
 				"expected NOT NULL migration error, got: {err}"
 			);
+
+			// Act & Assert 4: pre-existing NOCASE, RTRIM, column-NOCASE+PK-BINARY, and INTEGER PK
+			// schemas must all be rejected by initialize() before any token operation.
+			for (label, bad_ddl) in [
+				(
+					"NOCASE PK",
+					"CREATE TABLE auth_tokens (
+						token VARCHAR(255) COLLATE NOCASE NOT NULL PRIMARY KEY,
+						user_id BIGINT NOT NULL,
+						expires_at BIGINT,
+						metadata TEXT NOT NULL DEFAULT '{}',
+						created_at BIGINT NOT NULL DEFAULT 0
+					)",
+				),
+				(
+					"RTRIM PK",
+					"CREATE TABLE auth_tokens (
+						token VARCHAR(255) COLLATE RTRIM NOT NULL PRIMARY KEY,
+						user_id BIGINT NOT NULL,
+						expires_at BIGINT,
+						metadata TEXT NOT NULL DEFAULT '{}',
+						created_at BIGINT NOT NULL DEFAULT 0
+					)",
+				),
+				(
+					"NOCASE column with BINARY PK",
+					"CREATE TABLE auth_tokens (
+						token VARCHAR(255) COLLATE NOCASE NOT NULL,
+						user_id BIGINT NOT NULL,
+						expires_at BIGINT,
+						metadata TEXT NOT NULL DEFAULT '{}',
+						created_at BIGINT NOT NULL DEFAULT 0,
+						PRIMARY KEY (token COLLATE BINARY)
+					)",
+				),
+				(
+					"INTEGER rowid PK",
+					"CREATE TABLE auth_tokens (
+						token INTEGER NOT NULL PRIMARY KEY,
+						user_id BIGINT NOT NULL,
+						expires_at BIGINT,
+						metadata TEXT NOT NULL DEFAULT '{}',
+						created_at BIGINT NOT NULL DEFAULT 0
+					)",
+				),
+			] {
+				let bad_pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
+				sqlx::query(bad_ddl).execute(&bad_pool).await.unwrap();
+				let bad_storage = DatabaseTokenStorage::from_sqlite_pool(bad_pool);
+				let bad_err = bad_storage.initialize().await.expect_err(&format!(
+					"initialize() must reject unsafe pre-existing SQLite schema: {label}"
+				));
+				assert!(
+					bad_err.to_string().contains("BINARY")
+						|| bad_err.to_string().contains("PRIMARY KEY"),
+					"unexpected error for {label}: {bad_err}"
+				);
+			}
+
+			// Act & Assert 5: fresh BINARY PK positive controls across case variants, trailing
+			// spaces, get/delete/upsert, and reopen/restart (`initialize()` on populated DB).
+			let tok_aa_upper = StoredToken::new("Aa", 101).with_metadata("v", "1");
+			let tok_aa_lower = StoredToken::new("aA", 202).with_metadata("v", "2");
+			let tok_plain = StoredToken::new("tok", 303);
+			let tok_space = StoredToken::new("tok ", 404);
+			for tok in [&tok_aa_upper, &tok_aa_lower, &tok_plain, &tok_space] {
+				storage.store(tok.clone()).await.unwrap();
+			}
+			// Re-run initialize() simulating service restart on populated BINARY schema.
+			storage.initialize().await.unwrap();
+			assert_eq!(storage.get("Aa").await.unwrap(), tok_aa_upper);
+			assert_eq!(storage.get("aA").await.unwrap(), tok_aa_lower);
+			assert_eq!(storage.get("AA").await, Err(TokenStorageError::NotFound));
+			assert_eq!(storage.get("tok").await.unwrap(), tok_plain);
+			assert_eq!(storage.get("tok ").await.unwrap(), tok_space);
+
+			let tok_aa_updated = StoredToken::new("Aa", 101).with_metadata("v", "updated");
+			storage.store(tok_aa_updated.clone()).await.unwrap();
+			assert_eq!(storage.get("Aa").await.unwrap(), tok_aa_updated);
+			assert_eq!(storage.get("aA").await.unwrap(), tok_aa_lower);
+
+			storage.delete("Aa").await.unwrap();
+			assert_eq!(storage.get("Aa").await, Err(TokenStorageError::NotFound));
+			assert_eq!(storage.get("aA").await.unwrap(), tok_aa_lower);
+			storage.delete("tok").await.unwrap();
+			assert_eq!(storage.get("tok").await, Err(TokenStorageError::NotFound));
+			assert_eq!(storage.get("tok ").await.unwrap(), tok_space);
 		}
 	}
 
