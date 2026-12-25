@@ -549,30 +549,53 @@ mod database_storage {
 						.await
 						.map_err(|e| TokenStorageError::StorageError(e.to_string()))?;
 
-					// Validate that any pre-existing rows satisfy the non-empty
-					// 1..=255 UTF-8 byte key contract (PostgreSQL VARCHAR(255) counts
-					// characters rather than UTF-8 bytes and permits empty strings).
-					let key_len_expr = SimpleExpr::FunctionCall(
+					// Validate that the PostgreSQL server encoding is convertible to UTF-8
+					// (rejecting SQL_ASCII, where CONVERT_TO(..., 'UTF8') performs no UTF-8
+					// validation or conversion) and that any pre-existing rows satisfy the
+					// non-empty 1..=255 UTF-8 byte key contract independent of server_encoding
+					// (e.g. LATIN1 or UTF8) via OCTET_LENGTH(CONVERT_TO(token, 'UTF8')).
+					let utf8_octet_len = SimpleExpr::FunctionCall(
 						"OCTET_LENGTH".into_iden(),
-						vec![Expr::col("token").into_simple_expr()],
+						vec![SimpleExpr::FunctionCall(
+							"CONVERT_TO".into_iden(),
+							vec![
+								Expr::col("token").into_simple_expr(),
+								Expr::val("UTF8").into_simple_expr(),
+							],
+						)],
 					);
-					let invalid_key_stmt = Query::select()
+					let server_encoding_expr = SimpleExpr::FunctionCall(
+						"CURRENT_SETTING".into_iden(),
+						vec![Expr::val("server_encoding").into_simple_expr()],
+					);
+					let invalid_count_subquery = Query::select()
 						.expr(Func::count(Expr::asterisk().into_simple_expr()))
 						.from("auth_tokens")
 						.and_where(
 							Expr::col("token")
 								.eq("")
-								.or(key_len_expr.gt(MAX_TOKEN_BYTES as i32)),
+								.or(utf8_octet_len.gt(MAX_TOKEN_BYTES as i32)),
 						)
+						.to_owned();
+					let invalid_key_stmt = Query::select()
+						.expr(server_encoding_expr)
+						.expr(Expr::subquery(invalid_count_subquery))
 						.to_owned();
 					let (invalid_key_sql, invalid_key_args) =
 						crate::database_query::prepare(invalid_key_stmt)
 							.map_err(TokenStorageError::StorageError)?;
-					let invalid_count: i64 =
-						sqlx::query_scalar_with(&invalid_key_sql, invalid_key_args)
+					let (server_encoding, invalid_count): (String, i64) =
+						sqlx::query_as_with(&invalid_key_sql, invalid_key_args)
 							.fetch_one(pool)
 							.await
 							.map_err(|e| TokenStorageError::StorageError(e.to_string()))?;
+					if server_encoding.eq_ignore_ascii_case("SQL_ASCII") {
+						return Err(TokenStorageError::StorageError(
+							"PostgreSQL server_encoding SQL_ASCII does not enforce or convert UTF-8 \
+							 token keys; use UTF8 or a UTF-8-convertible server encoding"
+								.to_string(),
+						));
+					}
 					if invalid_count > 0 {
 						return Err(TokenStorageError::StorageError(format!(
 							"existing PostgreSQL auth_tokens table contains {invalid_count} row(s) with empty or >{MAX_TOKEN_BYTES}-byte UTF-8 token keys; migrate or delete nonconforming legacy rows"
@@ -829,31 +852,51 @@ mod database_storage {
 						));
 					}
 					// Reject NULL, empty, non-TEXT-storage-class, or >255-UTF-8-byte rows
-					// (SQLite §4.1: NULL < INTEGER/REAL < '' <= non-empty TEXT < X'', and
-					// `LENGTH(CAST(token AS BLOB))` measures exact UTF-8 byte length rather
-					// than Unicode scalar count on all SQLite versions).
-					let sqlite_byte_len = SimpleExpr::FunctionCall(
+					// independently of SQLite `PRAGMA encoding` (`UTF-8`, `UTF-16le`, `UTF-16be`).
+					// Because the minimum UTF-16-to-UTF-8 byte ratio across all Unicode
+					// codepoints is 2/3 (3-byte UTF-8 BMP scalars occupy 2 UTF-16 bytes),
+					// every string exceeding 255 UTF-8 bytes (>= 256 UTF-8 bytes) has
+					// `LENGTH(CAST(token AS BLOB)) >= ceil(256 * 2 / 3) = 171 > 170` in
+					// UTF-8, UTF-16LE, and UTF-16BE (even if it contains embedded NULs).
+					// Decoding candidate rows via SQLx (`sqlite3_value_text`) transcodes
+					// any UTF-16 database representation to UTF-8 so `s.len()` measures
+					// exact UTF-8 byte length.
+					const MIN_STORED_BYTES_FOR_UTF8_OVERFLOW: i32 = 170;
+					let sqlite_stored_byte_len = SimpleExpr::FunctionCall(
 						"LENGTH".into_iden(),
 						vec![Expr::col("token").cast_as(Alias::new("BLOB"))],
 					);
+					let definitely_invalid_storage_class = Expr::col("token")
+						.is_null()
+						.or(Expr::col("token").lte(""))
+						.or(Expr::col("token").gte(Expr::val(Vec::<u8>::new())));
 					let null_check_stmt = Query::select()
-						.expr(Func::count(Expr::asterisk().into_simple_expr()))
+						.expr(SimpleExpr::Case(Box::new(
+							reinhardt_query::expr::CaseStatement::new()
+								.when(
+									definitely_invalid_storage_class.clone(),
+									Expr::val("").into_simple_expr(),
+								)
+								.else_result(Expr::col("token").into_simple_expr()),
+						)))
 						.from("auth_tokens")
 						.and_where(
-							Expr::col("token")
-								.is_null()
-								.or(Expr::col("token").lte(""))
-								.or(Expr::col("token").gte(Expr::val(Vec::<u8>::new())))
-								.or(sqlite_byte_len.gt(MAX_TOKEN_BYTES as i32)),
+							definitely_invalid_storage_class
+								.or(sqlite_stored_byte_len.gt(MIN_STORED_BYTES_FOR_UTF8_OVERFLOW)),
 						)
 						.to_owned();
 					let (null_check_sql, null_check_args) =
 						crate::database_query::prepare_sqlite(null_check_stmt)
 							.map_err(TokenStorageError::StorageError)?;
-					let null_count: i64 = sqlx::query_scalar_with(&null_check_sql, null_check_args)
-						.fetch_one(pool)
-						.await
-						.map_err(|e| TokenStorageError::StorageError(e.to_string()))?;
+					let candidate_tokens: Vec<String> =
+						sqlx::query_scalar_with(&null_check_sql, null_check_args)
+							.fetch_all(pool)
+							.await
+							.map_err(|e| TokenStorageError::StorageError(e.to_string()))?;
+					let null_count = candidate_tokens
+						.iter()
+						.filter(|s| s.is_empty() || s.len() > MAX_TOKEN_BYTES)
+						.count();
 					if null_count > 0 {
 						return Err(TokenStorageError::StorageError(format!(
 							"existing SQLite auth_tokens table contains {null_count} row(s) with NULL, empty, >{MAX_TOKEN_BYTES}-byte UTF-8, or non-TEXT token keys; migrate or delete nonconforming legacy rows"
@@ -1872,6 +1915,76 @@ mod database_storage {
 				updated_utf8_255
 			);
 
+			// Real UTF-16LE and UTF-16BE SQLite database encoding controls:
+			// 128-byte ASCII (256 UTF-16 bytes), 255-byte ASCII (510 UTF-16 bytes),
+			// and 255-byte Japanese (85 chars = 170 UTF-16 bytes) all pass reopen
+			// (`initialize()`) and `store()` upsert updates, whereas pre-seeded
+			// 256-byte ASCII and 258-byte Japanese (86 chars = 172 UTF-16 bytes <= 255!)
+			// are rejected by `initialize()`.
+			let ascii_128 = "c".repeat(128);
+			for pragma_enc in ["UTF-16le", "UTF-16be"] {
+				let utf16_pool = sqlx::sqlite::SqlitePoolOptions::new()
+					.max_connections(1)
+					.connect("sqlite::memory:")
+					.await
+					.unwrap();
+				sqlx::query(&format!("PRAGMA encoding = '{pragma_enc}'"))
+					.execute(&utf16_pool)
+					.await
+					.unwrap();
+				let utf16_storage = DatabaseTokenStorage::from_sqlite_pool(utf16_pool.clone());
+				utf16_storage.initialize().await.unwrap();
+				let active_enc: String = sqlx::query_scalar("PRAGMA encoding")
+					.fetch_one(&utf16_pool)
+					.await
+					.unwrap();
+				assert!(
+					active_enc.eq_ignore_ascii_case(pragma_enc),
+					"expected active SQLite encoding {pragma_enc}, got {active_enc}"
+				);
+
+				for (tok_str, uid) in [
+					(ascii_128.as_str(), 901_i64),
+					(exact_ascii_255.as_str(), 902_i64),
+					(exact_utf8_255.as_str(), 903_i64),
+				] {
+					utf16_storage
+						.store(StoredToken::new(tok_str, uid))
+						.await
+						.unwrap();
+				}
+				// Reopen (`initialize()`) on populated UTF-16LE/BE database succeeds!
+				utf16_storage.initialize().await.unwrap();
+				let updated_utf16_255 =
+					StoredToken::new(&exact_ascii_255, 902).with_metadata("enc", pragma_enc);
+				utf16_storage
+					.store(updated_utf16_255.clone())
+					.await
+					.unwrap();
+				assert_eq!(
+					utf16_storage.get(&exact_ascii_255).await.unwrap(),
+					updated_utf16_255
+				);
+
+				for bad_utf16_key in [oversized_ascii_256.as_str(), oversized_utf8_258.as_str()] {
+					sqlx::query("INSERT INTO auth_tokens (token, user_id) VALUES (?, 999)")
+						.bind(bad_utf16_key)
+						.execute(&utf16_pool)
+						.await
+						.unwrap();
+					assert!(
+						utf16_storage.initialize().await.is_err(),
+						"SQLite {pragma_enc} initialize() must reject >255-UTF-8-byte key (utf8_len={})",
+						bad_utf16_key.len()
+					);
+					sqlx::query("DELETE FROM auth_tokens WHERE user_id = 999")
+						.execute(&utf16_pool)
+						.await
+						.unwrap();
+				}
+				utf16_storage.initialize().await.unwrap();
+			}
+
 			// Reject empty, 256-byte ASCII, and 258-byte UTF-8 token keys on store()
 			// with InvalidFormat before writing so subsequent initialize() restarts stay valid.
 			assert_eq!(
@@ -2204,6 +2317,73 @@ mod database_storage {
 					.unwrap();
 			}
 			storage.initialize().await.unwrap();
+
+			// Non-UTF8 PostgreSQL server_encoding (`LATIN1`) control:
+			// `'é'` is 1 byte in LATIN1 but 2 bytes in UTF-8. 127 `'é'` chars
+			// (254 UTF-8 bytes) pass reopen + `store()`, whereas 128 `'é'` chars
+			// (128 LATIN1 bytes <= 255, 256 UTF-8 bytes > 255!) are rejected by
+			// `OCTET_LENGTH(CONVERT_TO(token, 'UTF8'))` during `initialize()`, and
+			// `SQL_ASCII` databases are rejected outright.
+			sqlx::query(
+				"CREATE DATABASE test_latin1 ENCODING 'LATIN1' LC_COLLATE 'C' LC_CTYPE 'C' TEMPLATE template0",
+			)
+			.execute(pool)
+			.await
+			.unwrap();
+			let latin1_opts = pool
+				.connect_options()
+				.as_ref()
+				.clone()
+				.database("test_latin1");
+			let latin1_pool = sqlx::postgres::PgPoolOptions::new()
+				.max_connections(2)
+				.connect_with(latin1_opts)
+				.await
+				.unwrap();
+			let latin1_storage = DatabaseTokenStorage::new(latin1_pool.clone());
+			latin1_storage.initialize().await.unwrap();
+			let latin1_ok_254_utf8 = "é".repeat(127);
+			let latin1_bad_256_utf8 = "é".repeat(128);
+			assert_eq!(latin1_ok_254_utf8.len(), 254);
+			assert_eq!(latin1_bad_256_utf8.len(), 256);
+			latin1_storage
+				.store(StoredToken::new(&latin1_ok_254_utf8, 811))
+				.await
+				.unwrap();
+			latin1_storage.initialize().await.unwrap();
+			sqlx::query("INSERT INTO auth_tokens (token, user_id) VALUES ($1, 812)")
+				.bind(&latin1_bad_256_utf8)
+				.execute(&latin1_pool)
+				.await
+				.unwrap();
+			assert!(
+				latin1_storage.initialize().await.is_err(),
+				"LATIN1 PostgreSQL initialize() must reject 128-LATIN1-byte / 256-UTF-8-byte key"
+			);
+			latin1_pool.close().await;
+
+			sqlx::query(
+				"CREATE DATABASE test_sql_ascii ENCODING 'SQL_ASCII' LC_COLLATE 'C' LC_CTYPE 'C' TEMPLATE template0",
+			)
+			.execute(pool)
+			.await
+			.unwrap();
+			let ascii_opts = pool
+				.connect_options()
+				.as_ref()
+				.clone()
+				.database("test_sql_ascii");
+			let ascii_pool = sqlx::postgres::PgPoolOptions::new()
+				.max_connections(1)
+				.connect_with(ascii_opts)
+				.await
+				.unwrap();
+			let ascii_storage = DatabaseTokenStorage::new(ascii_pool.clone());
+			assert!(
+				ascii_storage.initialize().await.is_err(),
+				"PostgreSQL SQL_ASCII server_encoding must be rejected by initialize()"
+			);
+			ascii_pool.close().await;
 		}
 
 		#[rstest]
