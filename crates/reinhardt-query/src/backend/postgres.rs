@@ -891,41 +891,41 @@ impl PostgresQueryBuilder {
 		if parenthesized {
 			writer.push("(");
 		}
-		let expression_start = writer.len();
-		if unquoted {
+		if Self::expr_contains_custom(expr) {
+			let mut guard = writer.enter_custom_scan(super::SqlCommentDialect::Postgres);
+			if unquoted {
+				self.write_simple_expr_unquoted(&mut guard, expr);
+			} else {
+				self.write_simple_expr(&mut guard, expr);
+			}
+			if parenthesized {
+				let at_end = guard.is_top_level_custom_scan();
+				guard.advance_and_fence_custom(at_end);
+			}
+		} else if unquoted {
 			self.write_simple_expr_unquoted(writer, expr);
 		} else {
 			self.write_simple_expr(writer, expr);
 		}
 		if parenthesized {
-			if !writer.in_custom_non_code_context()
-				&& Self::expr_contains_custom(expr)
-				&& super::ends_with_unterminated_sql_line_comment(
-					&writer.sql()[expression_start..],
-					super::SqlCommentDialect::Postgres,
-					true,
-				) {
-				writer.push("\n");
-			}
 			writer.push(")");
 		}
 	}
 
 	fn write_case_branch_expr(&self, writer: &mut SqlWriter, expr: &SimpleExpr, unquoted: bool) {
-		let branch_start = writer.sql().len();
-		if unquoted {
+		if Self::expr_contains_custom(expr) {
+			let mut guard = writer.enter_custom_scan(super::SqlCommentDialect::Postgres);
+			if unquoted {
+				self.write_simple_expr_unquoted(&mut guard, expr);
+			} else {
+				self.write_simple_expr(&mut guard, expr);
+			}
+			let at_end = guard.is_top_level_custom_scan();
+			guard.advance_and_fence_custom(at_end);
+		} else if unquoted {
 			self.write_simple_expr_unquoted(writer, expr);
 		} else {
 			self.write_simple_expr(writer, expr);
-		}
-		if !writer.in_custom_non_code_context()
-			&& Self::expr_contains_custom(expr)
-			&& super::ends_with_unterminated_sql_line_comment(
-				&writer.sql()[branch_start..],
-				super::SqlCommentDialect::Postgres,
-				true,
-			) {
-			writer.push("\n");
 		}
 	}
 

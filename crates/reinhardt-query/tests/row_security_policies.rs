@@ -832,11 +832,11 @@ fn checked_policy_rejects_window_expr_nested_in_case_else_and_accepts_valid_case
 	let (valid_sql, valid_values) = builder
 		.build_create_policy_checked(&valid_create)
 		.expect("scalar CASE ELSE policy expression must be accepted");
-	assert!(valid_values.is_empty());
-	assert!(
-		valid_sql.contains("CASE WHEN \"active\" = TRUE THEN TRUE ELSE FALSE END"),
-		"{valid_sql}"
+	assert_eq!(
+		valid_sql,
+		"CREATE POLICY \"valid_case_policy\" ON \"documents\" USING ( CASE WHEN \"active\" = TRUE THEN TRUE ELSE FALSE END) WITH CHECK ( CASE WHEN \"active\" = TRUE THEN TRUE ELSE FALSE END)"
 	);
+	assert_eq!(valid_values.0, Vec::<reinhardt_query::Value>::new());
 }
 
 #[rstest]
@@ -844,6 +844,8 @@ fn checked_policy_rejects_window_expr_nested_in_case_else_and_accepts_valid_case
 async fn postgres_composed_custom_comment_in_case_policy_and_select_preserves_semantics(
 	#[future] postgres_ddl: (PgContainer, Arc<sqlx::PgPool>, u16, String),
 ) {
+	use reinhardt_query::dcl::{Privilege, RoleTarget};
+
 	// Arrange — use the shared `postgres_ddl` fixture (common.rs) to verify both
 	// RLS non-owner row visibility (negative vs positive control) and quoted
 	// `Query::select()` execution when a custom fragment with a trailing `--`
@@ -852,11 +854,10 @@ async fn postgres_composed_custom_comment_in_case_policy_and_select_preserves_se
 	let mut conn = pool.acquire().await.unwrap();
 	let table = unique_table_name("rls_comment_docs");
 	let reader_role = unique_table_name("rls_reader");
-	let owner_role = unique_table_name("rls_owner");
 
 	let builder = PostgresQueryBuilder::new();
-	execute(&mut conn, &format!(r#"CREATE ROLE "{reader_role}""#)).await;
-	execute(&mut conn, &format!(r#"CREATE ROLE "{owner_role}""#)).await;
+	let create_reader_role = Query::create_role().role(&reader_role);
+	execute(&mut conn, &builder.build_create_role(&create_reader_role).0).await;
 
 	let create_table = Query::create_table()
 		.table(Alias::new(&table))
@@ -884,18 +885,17 @@ async fn postgres_composed_custom_comment_in_case_policy_and_select_preserves_se
 		.values(vec![1_i32.into(), 1_i32.into()])
 		.unwrap()
 		.to_owned();
-	execute(&mut conn, &insert_row.to_string(PostgresQueryBuilder::new())).await;
+	execute(
+		&mut conn,
+		&insert_row.to_string(PostgresQueryBuilder::new()),
+	)
+	.await;
 
-	execute(
-		&mut conn,
-		&format!(r#"ALTER TABLE "{table}" OWNER TO "{owner_role}""#),
-	)
-	.await;
-	execute(
-		&mut conn,
-		&format!(r#"GRANT SELECT ON "{table}" TO "{reader_role}""#),
-	)
-	.await;
+	let grant_select = Query::grant()
+		.privilege(Privilege::Select)
+		.on_table(Alias::new(&table))
+		.to(&reader_role);
+	execute(&mut conn, &builder.build_grant(&grant_select).0).await;
 
 	let mut enable_rls = Query::alter_table();
 	enable_rls.table(table.clone()).enable_row_level_security();
@@ -944,12 +944,16 @@ async fn postgres_composed_custom_comment_in_case_policy_and_select_preserves_se
 		.to_owned();
 	let (count_sql, count_vals) = builder.build_select(&count_stmt);
 	assert!(count_vals.is_empty());
-	execute(&mut conn, &format!(r#"SET ROLE "{reader_role}""#)).await;
+	let set_reader_role = Query::set_role().role(RoleTarget::Named(reader_role.clone()));
+	let set_reader_sql = builder.build_set_role(&set_reader_role).0;
+	let reset_role_sql = builder.build_reset_role(&Query::reset_role()).0;
+
+	execute(&mut conn, &set_reader_sql).await;
 	let denied_rows: i64 = sqlx::query_scalar(&count_sql)
 		.fetch_one(&mut *conn)
 		.await
 		.unwrap();
-	execute(&mut conn, "RESET ROLE").await;
+	execute(&mut conn, &reset_role_sql).await;
 
 	// Assert negative control: non-owner sees ZERO rows.
 	assert_eq!(denied_rows, 0);
@@ -973,12 +977,12 @@ async fn postgres_composed_custom_comment_in_case_policy_and_select_preserves_se
 	assert!(alter_allow_vals.is_empty());
 	execute(&mut conn, &alter_allow_sql).await;
 
-	execute(&mut conn, &format!(r#"SET ROLE "{reader_role}""#)).await;
+	execute(&mut conn, &set_reader_sql).await;
 	let allowed_rows: i64 = sqlx::query_scalar(&count_sql)
 		.fetch_one(&mut *conn)
 		.await
 		.unwrap();
-	execute(&mut conn, "RESET ROLE").await;
+	execute(&mut conn, &reset_role_sql).await;
 	assert_eq!(allowed_rows, 1);
 
 	// Live PostgreSQL identifier `$tag$` (`foo$tag$`) and dollar-quoted string controls:
@@ -1027,6 +1031,33 @@ async fn postgres_composed_custom_comment_in_case_policy_and_select_preserves_se
 		.await
 		.expect("PostgreSQL dollar-quoted literal with `--` must remain intact");
 	assert_eq!(pg_dollar_rows, vec![(1,)]);
+
+	// PostgreSQL E'...' doubled-quote chunk-boundary predicate controls:
+	let pg_escape_neg = Query::select()
+		.column(Alias::new("id"))
+		.from(Alias::new(&table))
+		.and_where(Expr::cust_with_values("E'a'?' -- trailing", [Expr::cust("'b\\'x")]).eq("wrong"))
+		.to_owned();
+	let pg_escape_neg_sql = pg_escape_neg.to_string(builder.clone());
+	let pg_escape_neg_rows: Vec<(i32,)> = sqlx::query_as(&pg_escape_neg_sql)
+		.fetch_all(&mut *conn)
+		.await
+		.expect("PostgreSQL E'...' doubled-quote chunk-boundary negative control must execute");
+	assert!(
+		pg_escape_neg_rows.is_empty(),
+		"expected 0 rows for E'a''b\\'x' = 'wrong', SQL was: {pg_escape_neg_sql}"
+	);
+
+	let pg_escape_pos = Query::select()
+		.column(Alias::new("id"))
+		.from(Alias::new(&table))
+		.and_where(Expr::cust_with_values("E'a'?' -- trailing", [Expr::cust("'b\\'x")]).eq("a'b'x"))
+		.to_owned();
+	let pg_escape_pos_rows: Vec<(i32,)> = sqlx::query_as(&pg_escape_pos.to_string(builder.clone()))
+		.fetch_all(&mut *conn)
+		.await
+		.expect("PostgreSQL E'...' doubled-quote chunk-boundary positive control must execute");
+	assert_eq!(pg_escape_pos_rows, vec![(1,)]);
 
 	// Quoted SELECT execution: comparison, arithmetic, function args, and CASE branches.
 	let mut select = Query::select();
@@ -1176,7 +1207,10 @@ async fn sqlite_and_mysql_custom_comment_and_double_minus_composition_controls(
 	let mysql_double_minus = Query::select()
 		.expr(Expr::cust_with_values("1--?", [7_i32]))
 		.to_owned();
-	assert_eq!(mysql_double_minus.to_string(MySqlQueryBuilder), "SELECT 1--7");
+	assert_eq!(
+		mysql_double_minus.to_string(MySqlQueryBuilder),
+		"SELECT 1--7"
+	);
 
 	let mysql_eof_dash = Query::select()
 		.expr(Expr::cust("TRUE --").eq(false))
@@ -1201,4 +1235,26 @@ async fn sqlite_and_mysql_custom_comment_and_double_minus_composition_controls(
 		mysql_bare_cr.to_string(MySqlQueryBuilder),
 		"SELECT TRUE -- trailing\r\n = FALSE"
 	);
+
+	// Act & Assert 5 (SQLite live execution when a nested template closes an outer quote
+	// and enters executable SQL containing a trailing line comment):
+	let sqlite_quote_crossing = Query::select()
+		.expr(Expr::cust_with_values(
+			"'?'",
+			[Expr::cust_with_values(
+				"x' || ? || 'y",
+				[Expr::cust("1 -- trailing")],
+			)],
+		))
+		.to_owned();
+	let sqlite_quote_crossing_sql = sqlite_quote_crossing.to_string(SqliteQueryBuilder);
+	assert_eq!(
+		sqlite_quote_crossing_sql,
+		"SELECT 'x' || 1 -- trailing\n || 'y'"
+	);
+	let (concat_val,): (String,) = sqlx::query_as(&sqlite_quote_crossing_sql)
+		.fetch_one(sqlite_pool.as_ref())
+		.await
+		.expect("SQLite quote-crossing nested custom expression must execute cleanly");
+	assert_eq!(concat_val, "x1y");
 }
