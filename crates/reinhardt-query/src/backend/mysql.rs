@@ -663,7 +663,7 @@ impl MySqlQueryBuilder {
 				writer.push_keyword("END");
 			}
 			SimpleExpr::Custom(sql) => {
-				super::push_custom_sql_fragment(writer, sql, true, false);
+				super::push_custom_sql_fragment(writer, sql, super::SqlCommentDialect::MySql);
 			}
 			SimpleExpr::LikeWithEscape(expr, pattern) => {
 				self.write_binary_operand(writer, expr, BinOper::Like, false);
@@ -685,18 +685,13 @@ impl MySqlQueryBuilder {
 				} else {
 					template
 				};
-				// Replace `?` placeholders with the rendered expressions
-				let mut parts = template.split('?');
-				if let Some(first) = parts.next() {
-					super::push_custom_sql_fragment(writer, first, true, false);
-				}
-				let mut expr_iter = exprs.iter();
-				for part in parts {
-					if let Some(expr) = expr_iter.next() {
-						self.write_simple_expr(writer, expr);
-					}
-					super::push_custom_sql_fragment(writer, part, true, false);
-				}
+				super::write_custom_with_expr(
+					writer,
+					template,
+					exprs,
+					super::SqlCommentDialect::MySql,
+					|w, expr| self.write_simple_expr(w, expr),
+				);
 			}
 			SimpleExpr::Asterisk => {
 				writer.push("*");

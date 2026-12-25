@@ -637,7 +637,7 @@ impl SqliteQueryBuilder {
 				writer.push_keyword("END");
 			}
 			SimpleExpr::Custom(sql) => {
-				super::push_custom_sql_fragment(writer, sql, false, false);
+				super::push_custom_sql_fragment(writer, sql, super::SqlCommentDialect::Sqlite);
 			}
 			SimpleExpr::LikeWithEscape(expr, pattern) => {
 				self.write_binary_operand(writer, expr, BinOper::Like, false);
@@ -653,18 +653,13 @@ impl SqliteQueryBuilder {
 				writer.push(") ESCAPE '\\')");
 			}
 			SimpleExpr::CustomWithExpr(template, exprs) => {
-				// Replace `?` placeholders with the rendered expressions
-				let mut parts = template.split('?');
-				if let Some(first) = parts.next() {
-					super::push_custom_sql_fragment(writer, first, false, false);
-				}
-				let mut expr_iter = exprs.iter();
-				for part in parts {
-					if let Some(expr) = expr_iter.next() {
-						self.write_simple_expr(writer, expr);
-					}
-					super::push_custom_sql_fragment(writer, part, false, false);
-				}
+				super::write_custom_with_expr(
+					writer,
+					template,
+					exprs,
+					super::SqlCommentDialect::Sqlite,
+					|w, expr| self.write_simple_expr(w, expr),
+				);
 			}
 			SimpleExpr::Asterisk => {
 				writer.push("*");

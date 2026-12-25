@@ -279,54 +279,80 @@ fn parse_pg_dollar_quote_tag(bytes: &[u8]) -> Option<&[u8]> {
 	None
 }
 
-/// Return `true` when `fragment` ends inside an unterminated SQL line comment
-/// (`--` on all dialects, plus `#` when `allow_hash_comment` is enabled for MySQL).
+/// Dialect lexical profile used when scanning custom SQL fragments for
+/// trailing unterminated line comments.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum SqlCommentDialect {
+	Postgres,
+	MySql,
+	Sqlite,
+}
+
+/// Return `true` when `fragment` ends inside an unterminated SQL line comment.
 ///
-/// Line-comment markers inside single-quoted string literals, double-quoted or
-/// backtick-quoted identifiers, PostgreSQL dollar-quoted strings, or `/* ... */`
-/// block comments are ignored.
+/// Honors dialect-specific quoting and comment syntax:
+/// - **PostgreSQL**: `'...'` (with `E'...'` backslash escapes only at a standalone
+///   `E`/`e` prefix), `"..."`, `$tag$...$tag$` (only outside unquoted identifiers
+///   and integer prefixes so identifiers like `foo$tag$` do not start dollar
+///   quotes), nested `/* ... */`, and `--`.
+/// - **MySQL**: `'...'` and `"..."` (with default backslash escapes), `` `...` ``,
+///   non-nested `/* ... */`, `#`, and `--` followed by whitespace/control (or
+///   end-of-expression when `at_expression_end` is `true`, preserving internal
+///   `1--?` double-minus template splits when `at_expression_end` is `false`).
+/// - **SQLite**: `'...'`, `"..."`, `` `...` ``, `[...]` bracket-quoted identifiers
+///   (so `[x'y] -- comment` does not enter a string literal on `'`), non-nested
+///   `/* ... */`, and `--`.
 pub(super) fn ends_with_unterminated_sql_line_comment(
 	fragment: &str,
-	allow_hash_comment: bool,
-	nested_block_comments: bool,
+	dialect: SqlCommentDialect,
+	at_expression_end: bool,
 ) -> bool {
 	enum State<'a> {
-		Normal,
+		Normal { ident_len: usize },
 		SingleQuote { backslash_escapes: bool },
 		DoubleQuote { backslash_escapes: bool },
 		BacktickQuote,
+		BracketIdent,
 		DollarQuote(&'a [u8]),
 		BlockComment(usize),
 		LineComment,
 	}
 
 	let bytes = fragment.as_bytes();
-	let mut state = State::Normal;
+	let mut state = State::Normal { ident_len: 0 };
 	let mut i = 0;
 
 	while i < bytes.len() {
 		let b = bytes[i];
 		match state {
-			State::Normal => {
+			State::Normal { ident_len } => {
 				if b == b'\'' {
-					let is_pg_escape_str = !allow_hash_comment
-						&& i > 0 && matches!(bytes[i - 1], b'E' | b'e')
-						&& (i == 1
-							|| !(bytes[i - 2].is_ascii_alphanumeric()
-								|| bytes[i - 2] == b'_' || bytes[i - 2] >= 0x80));
+					let is_pg_escape_str = matches!(dialect, SqlCommentDialect::Postgres)
+						&& ident_len == 1
+						&& matches!(bytes[i - 1], b'E' | b'e');
 					state = State::SingleQuote {
-						backslash_escapes: allow_hash_comment || is_pg_escape_str,
+						backslash_escapes: matches!(dialect, SqlCommentDialect::MySql)
+							|| is_pg_escape_str,
 					};
 					i += 1;
 				} else if b == b'"' {
 					state = State::DoubleQuote {
-						backslash_escapes: allow_hash_comment,
+						backslash_escapes: matches!(dialect, SqlCommentDialect::MySql),
 					};
 					i += 1;
-				} else if allow_hash_comment && b == b'`' {
+				} else if matches!(
+					dialect,
+					SqlCommentDialect::MySql | SqlCommentDialect::Sqlite
+				) && b == b'`'
+				{
 					state = State::BacktickQuote;
 					i += 1;
-				} else if !allow_hash_comment
+				} else if matches!(dialect, SqlCommentDialect::Sqlite) && b == b'[' {
+					state = State::BracketIdent;
+					i += 1;
+				} else if matches!(dialect, SqlCommentDialect::Postgres)
+					&& ident_len == 0
+					&& !(i > 0 && bytes[i - 1].is_ascii_digit())
 					&& b == b'$' && let Some(tag) = parse_pg_dollar_quote_tag(&bytes[i..])
 				{
 					state = State::DollarQuote(tag);
@@ -335,23 +361,39 @@ pub(super) fn ends_with_unterminated_sql_line_comment(
 					state = State::BlockComment(1);
 					i += 2;
 				} else if b == b'-' && bytes.get(i + 1) == Some(&b'-') {
-					// In MySQL `--` starts a comment when followed by whitespace,
-					// control character, or end-of-fragment; terminating at EOF is
-					// also safe if another token would immediately follow.
-					let starts_comment = !allow_hash_comment
-						|| i + 2 == bytes.len()
-						|| bytes[i + 2].is_ascii_whitespace()
-						|| bytes[i + 2].is_ascii_control();
+					let starts_comment = match dialect {
+						SqlCommentDialect::Postgres | SqlCommentDialect::Sqlite => true,
+						SqlCommentDialect::MySql => {
+							(at_expression_end && i + 2 == bytes.len())
+								|| bytes.get(i + 2).is_some_and(|next| {
+									next.is_ascii_whitespace() || next.is_ascii_control()
+								})
+						}
+					};
 					if starts_comment {
 						state = State::LineComment;
 						i += 2;
 					} else {
+						state = State::Normal { ident_len: 0 };
 						i += 1;
 					}
-				} else if allow_hash_comment && b == b'#' {
+				} else if matches!(dialect, SqlCommentDialect::MySql) && b == b'#' {
 					state = State::LineComment;
 					i += 1;
 				} else {
+					let next_ident_len = if ident_len == 0 {
+						let is_start = b.is_ascii_alphabetic()
+							|| b == b'_' || b >= 0x80
+							|| (matches!(dialect, SqlCommentDialect::MySql) && b == b'$');
+						usize::from(is_start)
+					} else {
+						let is_cont =
+							b.is_ascii_alphanumeric() || matches!(b, b'_' | b'$') || b >= 0x80;
+						if is_cont { ident_len + 1 } else { 0 }
+					};
+					state = State::Normal {
+						ident_len: next_ident_len,
+					};
 					i += 1;
 				}
 			}
@@ -362,7 +404,7 @@ pub(super) fn ends_with_unterminated_sql_line_comment(
 					if bytes.get(i + 1) == Some(&b'\'') {
 						i += 2;
 					} else {
-						state = State::Normal;
+						state = State::Normal { ident_len: 0 };
 						i += 1;
 					}
 				} else {
@@ -376,7 +418,7 @@ pub(super) fn ends_with_unterminated_sql_line_comment(
 					if bytes.get(i + 1) == Some(&b'"') {
 						i += 2;
 					} else {
-						state = State::Normal;
+						state = State::Normal { ident_len: 0 };
 						i += 1;
 					}
 				} else {
@@ -388,28 +430,35 @@ pub(super) fn ends_with_unterminated_sql_line_comment(
 					if bytes.get(i + 1) == Some(&b'`') {
 						i += 2;
 					} else {
-						state = State::Normal;
+						state = State::Normal { ident_len: 0 };
 						i += 1;
 					}
 				} else {
 					i += 1;
 				}
 			}
+			State::BracketIdent => {
+				if b == b']' {
+					state = State::Normal { ident_len: 0 };
+				}
+				i += 1;
+			}
 			State::DollarQuote(tag) => {
 				if bytes[i..].starts_with(tag) {
-					state = State::Normal;
+					state = State::Normal { ident_len: 0 };
 					i += tag.len();
 				} else {
 					i += 1;
 				}
 			}
 			State::BlockComment(depth) => {
-				if nested_block_comments && b == b'/' && bytes.get(i + 1) == Some(&b'*') {
+				let nested = matches!(dialect, SqlCommentDialect::Postgres);
+				if nested && b == b'/' && bytes.get(i + 1) == Some(&b'*') {
 					state = State::BlockComment(depth + 1);
 					i += 2;
 				} else if b == b'*' && bytes.get(i + 1) == Some(&b'/') {
 					state = if depth <= 1 {
-						State::Normal
+						State::Normal { ident_len: 0 }
 					} else {
 						State::BlockComment(depth - 1)
 					};
@@ -420,7 +469,7 @@ pub(super) fn ends_with_unterminated_sql_line_comment(
 			}
 			State::LineComment => {
 				if b == b'\n' || b == b'\r' {
-					state = State::Normal;
+					state = State::Normal { ident_len: 0 };
 				}
 				i += 1;
 			}
@@ -436,12 +485,45 @@ pub(super) fn ends_with_unterminated_sql_line_comment(
 pub(super) fn push_custom_sql_fragment(
 	writer: &mut SqlWriter,
 	fragment: &str,
-	allow_hash_comment: bool,
-	nested_block_comments: bool,
+	dialect: SqlCommentDialect,
 ) {
 	writer.push(fragment);
-	if ends_with_unterminated_sql_line_comment(fragment, allow_hash_comment, nested_block_comments)
-	{
+	if ends_with_unterminated_sql_line_comment(fragment, dialect, true) {
+		writer.push("\n");
+	}
+}
+
+/// Render a `?`-parameterized `SimpleExpr::CustomWithExpr` template while
+/// tracking quote and comment state across the accumulated expression buffer,
+/// preserving internal operator splits such as MySQL `1--?` while fencing
+/// genuine unterminated line comments before substituted expressions and at the
+/// end of the custom expression.
+pub(super) fn write_custom_with_expr<E, F>(
+	writer: &mut SqlWriter,
+	template: &str,
+	exprs: &[E],
+	dialect: SqlCommentDialect,
+	mut write_expr: F,
+) where
+	F: FnMut(&mut SqlWriter, &E),
+{
+	let custom_start = writer.len();
+	let mut parts = template.split('?');
+	if let Some(first) = parts.next() {
+		writer.push(first);
+	}
+	let mut expr_iter = exprs.iter();
+	for part in parts {
+		if let Some(expr) = expr_iter.next() {
+			if ends_with_unterminated_sql_line_comment(&writer.sql()[custom_start..], dialect, false)
+			{
+				writer.push("\n");
+			}
+			write_expr(writer, expr);
+		}
+		writer.push(part);
+	}
+	if ends_with_unterminated_sql_line_comment(&writer.sql()[custom_start..], dialect, true) {
 		writer.push("\n");
 	}
 }

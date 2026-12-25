@@ -901,7 +901,7 @@ impl PostgresQueryBuilder {
 			if Self::expr_contains_custom(expr)
 				&& super::ends_with_unterminated_sql_line_comment(
 					&writer.sql()[expression_start..],
-					false,
+					super::SqlCommentDialect::Postgres,
 					true,
 				) {
 				writer.push("\n");
@@ -920,7 +920,7 @@ impl PostgresQueryBuilder {
 		if Self::expr_contains_custom(expr)
 			&& super::ends_with_unterminated_sql_line_comment(
 				&writer.sql()[branch_start..],
-				false,
+				super::SqlCommentDialect::Postgres,
 				true,
 			) {
 			writer.push("\n");
@@ -1186,7 +1186,7 @@ impl PostgresQueryBuilder {
 				writer.push_keyword("END");
 			}
 			SimpleExpr::Custom(sql) => {
-				super::push_custom_sql_fragment(writer, sql, false, true);
+				super::push_custom_sql_fragment(writer, sql, super::SqlCommentDialect::Postgres);
 			}
 			SimpleExpr::LikeWithEscape(expr, pattern) => {
 				self.write_binary_operand(writer, expr, BinOper::Like, false, false);
@@ -1202,18 +1202,13 @@ impl PostgresQueryBuilder {
 				writer.push(" ESCAPE '\\')");
 			}
 			SimpleExpr::CustomWithExpr(template, exprs) => {
-				// Replace `?` placeholders with the rendered expressions
-				let mut parts = template.split('?');
-				if let Some(first) = parts.next() {
-					super::push_custom_sql_fragment(writer, first, false, true);
-				}
-				let mut expr_iter = exprs.iter();
-				for part in parts {
-					if let Some(expr) = expr_iter.next() {
-						self.write_simple_expr(writer, expr);
-					}
-					super::push_custom_sql_fragment(writer, part, false, true);
-				}
+				super::write_custom_with_expr(
+					writer,
+					template,
+					exprs,
+					super::SqlCommentDialect::Postgres,
+					|w, expr| self.write_simple_expr(w, expr),
+				);
 			}
 			SimpleExpr::Asterisk => {
 				writer.push("*");
@@ -1726,20 +1721,16 @@ impl PostgresQueryBuilder {
 				writer.push("(TRUE)");
 			}
 			SimpleExpr::Custom(sql) => {
-				super::push_custom_sql_fragment(writer, sql, false, true);
+				super::push_custom_sql_fragment(writer, sql, super::SqlCommentDialect::Postgres);
 			}
 			SimpleExpr::CustomWithExpr(template, exprs) => {
-				let mut parts = template.split('?');
-				if let Some(first) = parts.next() {
-					super::push_custom_sql_fragment(writer, first, false, true);
-				}
-				let mut expr_iter = exprs.iter();
-				for part in parts {
-					if let Some(expr) = expr_iter.next() {
-						self.write_simple_expr_unquoted(writer, expr);
-					}
-					super::push_custom_sql_fragment(writer, part, false, true);
-				}
+				super::write_custom_with_expr(
+					writer,
+					template,
+					exprs,
+					super::SqlCommentDialect::Postgres,
+					|w, expr| self.write_simple_expr_unquoted(w, expr),
+				);
 			}
 			SimpleExpr::Asterisk => {
 				writer.push("*");

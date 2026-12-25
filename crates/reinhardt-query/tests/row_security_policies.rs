@@ -854,14 +854,38 @@ async fn postgres_composed_custom_comment_in_case_policy_and_select_preserves_se
 	let reader_role = unique_table_name("rls_reader");
 	let owner_role = unique_table_name("rls_owner");
 
+	let builder = PostgresQueryBuilder::new();
 	execute(&mut conn, &format!(r#"CREATE ROLE "{reader_role}""#)).await;
 	execute(&mut conn, &format!(r#"CREATE ROLE "{owner_role}""#)).await;
+
+	let create_table = Query::create_table()
+		.table(Alias::new(&table))
+		.col(
+			ColumnDef::new(Alias::new("id"))
+				.integer()
+				.not_null(true)
+				.primary_key(true),
+		)
+		.col(
+			ColumnDef::new(Alias::new("foo$tag$"))
+				.integer()
+				.not_null(true),
+		)
+		.to_owned();
 	execute(
 		&mut conn,
-		&format!(r#"CREATE TABLE "{table}" (id integer PRIMARY KEY)"#),
+		&builder.build_create_table_checked(&create_table).unwrap().0,
 	)
 	.await;
-	execute(&mut conn, &format!(r#"INSERT INTO "{table}" VALUES (1)"#)).await;
+
+	let insert_row = Query::insert()
+		.into_table(Alias::new(&table))
+		.columns([Alias::new("id"), Alias::new("foo$tag$")])
+		.values(vec![1_i32.into(), 1_i32.into()])
+		.unwrap()
+		.to_owned();
+	execute(&mut conn, &insert_row.to_string(PostgresQueryBuilder::new())).await;
+
 	execute(
 		&mut conn,
 		&format!(r#"ALTER TABLE "{table}" OWNER TO "{owner_role}""#),
@@ -873,7 +897,6 @@ async fn postgres_composed_custom_comment_in_case_policy_and_select_preserves_se
 	)
 	.await;
 
-	let builder = PostgresQueryBuilder::new();
 	let mut enable_rls = Query::alter_table();
 	enable_rls.table(table.clone()).enable_row_level_security();
 	execute(
@@ -914,8 +937,13 @@ async fn postgres_composed_custom_comment_in_case_policy_and_select_preserves_se
 		recorded_deny.qual
 	);
 
-	// Act (negative control as non-owner role)
-	let count_sql = format!(r#"SELECT count(*) FROM "{table}""#);
+	// Act (negative control as non-owner role using Query::select() count builder)
+	let count_stmt = Query::select()
+		.expr(Func::count(Expr::asterisk().into_simple_expr()))
+		.from(Alias::new(&table))
+		.to_owned();
+	let (count_sql, count_vals) = builder.build_select(&count_stmt);
+	assert!(count_vals.is_empty());
 	execute(&mut conn, &format!(r#"SET ROLE "{reader_role}""#)).await;
 	let denied_rows: i64 = sqlx::query_scalar(&count_sql)
 		.fetch_one(&mut *conn)
@@ -953,6 +981,53 @@ async fn postgres_composed_custom_comment_in_case_policy_and_select_preserves_se
 	execute(&mut conn, "RESET ROLE").await;
 	assert_eq!(allowed_rows, 1);
 
+	// Live PostgreSQL identifier `$tag$` (`foo$tag$`) and dollar-quoted string controls:
+	// `foo$tag$` is a valid unquoted PostgreSQL identifier containing `$tag$`, so a
+	// trailing `--` comment must still be fenced rather than swallowed into DollarQuote.
+	let pg_ident_neg = Query::select()
+		.column(Alias::new("foo$tag$"))
+		.from(Alias::new(&table))
+		.and_where(Expr::cust("foo$tag$ -- trailing").eq(Expr::cust("0")))
+		.to_owned();
+	let pg_ident_neg_rows: Vec<(i32,)> = sqlx::query_as(&pg_ident_neg.to_string(builder.clone()))
+		.fetch_all(&mut *conn)
+		.await
+		.expect("PostgreSQL unquoted foo$tag$ negative control must execute");
+	assert!(pg_ident_neg_rows.is_empty());
+
+	let pg_ident_pos = Query::select()
+		.column(Alias::new("foo$tag$"))
+		.from(Alias::new(&table))
+		.and_where(Expr::cust("foo$tag$ -- trailing").eq(Expr::cust("1")))
+		.to_owned();
+	let pg_ident_pos_rows: Vec<(i32,)> = sqlx::query_as(&pg_ident_pos.to_string(builder.clone()))
+		.fetch_all(&mut *conn)
+		.await
+		.expect("PostgreSQL unquoted foo$tag$ positive control must execute");
+	assert_eq!(pg_ident_pos_rows, vec![(1,)]);
+
+	let pg_ident_not = Query::select()
+		.column(Alias::new("foo$tag$"))
+		.from(Alias::new(&table))
+		.and_where(Expr::cust("(foo$tag$ = 1) -- note").not())
+		.to_owned();
+	let pg_ident_not_rows: Vec<(i32,)> = sqlx::query_as(&pg_ident_not.to_string(builder.clone()))
+		.fetch_all(&mut *conn)
+		.await
+		.expect("PostgreSQL NOT(foo$tag$ ... -- note) must execute with closing paren intact");
+	assert!(pg_ident_not_rows.is_empty());
+
+	let pg_dollar_str = Query::select()
+		.column(Alias::new("id"))
+		.from(Alias::new(&table))
+		.and_where(Expr::cust("$$not -- a comment$$").eq("not -- a comment"))
+		.to_owned();
+	let pg_dollar_rows: Vec<(i32,)> = sqlx::query_as(&pg_dollar_str.to_string(builder.clone()))
+		.fetch_all(&mut *conn)
+		.await
+		.expect("PostgreSQL dollar-quoted literal with `--` must remain intact");
+	assert_eq!(pg_dollar_rows, vec![(1,)]);
+
 	// Quoted SELECT execution: comparison, arithmetic, function args, and CASE branches.
 	let mut select = Query::select();
 	select
@@ -982,4 +1057,103 @@ async fn postgres_composed_custom_comment_in_case_policy_and_select_preserves_se
 	assert!(!cmp_result);
 	assert_eq!(sum_result, 15);
 	assert_eq!(coalesce_result, 42);
+}
+
+#[rstest]
+#[tokio::test]
+async fn sqlite_and_mysql_custom_comment_and_double_minus_composition_controls() {
+	// Arrange — live in-memory SQLite database with column named `x'y` = 1.
+	let sqlite_pool = sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();
+	let create_t = Query::create_table()
+		.table(Alias::new("t"))
+		.col(ColumnDef::new(Alias::new("x'y")).integer().not_null(true))
+		.to_owned();
+	sqlx::query(&create_t.to_string(SqliteQueryBuilder))
+		.execute(&sqlite_pool)
+		.await
+		.unwrap();
+
+	let insert_t = Query::insert()
+		.into_table(Alias::new("t"))
+		.columns([Alias::new("x'y")])
+		.values(vec![1_i32.into()])
+		.unwrap()
+		.to_owned();
+	sqlx::query(&insert_t.to_string(SqliteQueryBuilder))
+		.execute(&sqlite_pool)
+		.await
+		.unwrap();
+
+	// Act & Assert 1 (SQLite bracket-quoted `[x'y] -- trailing` negative & positive controls):
+	let sqlite_bracket_neg = Query::select()
+		.column(Alias::new("x'y"))
+		.from(Alias::new("t"))
+		.and_where(Expr::cust("[x'y] -- trailing").eq(Expr::cust("0")))
+		.to_owned();
+	let sqlite_bracket_neg_sql = sqlite_bracket_neg.to_string(SqliteQueryBuilder);
+	let neg_rows: Vec<(i64,)> = sqlx::query_as(&sqlite_bracket_neg_sql)
+		.fetch_all(&sqlite_pool)
+		.await
+		.unwrap();
+	assert!(
+		neg_rows.is_empty(),
+		"SQLite `[x'y] -- trailing = 0` must evaluate `1 = 0` -> 0 rows, SQL was: {sqlite_bracket_neg_sql}"
+	);
+
+	let sqlite_bracket_pos = Query::select()
+		.column(Alias::new("x'y"))
+		.from(Alias::new("t"))
+		.and_where(Expr::cust("[x'y] -- trailing").eq(Expr::cust("1")))
+		.to_owned();
+	let pos_rows: Vec<(i64,)> = sqlx::query_as(&sqlite_bracket_pos.to_string(SqliteQueryBuilder))
+		.fetch_all(&sqlite_pool)
+		.await
+		.unwrap();
+	assert_eq!(pos_rows, vec![(1,)]);
+
+	// Act & Assert 2 (SQLite backtick-quoted `` `x'y` -- trailing `` negative & positive controls):
+	let sqlite_bt_neg = Query::select()
+		.column(Alias::new("x'y"))
+		.from(Alias::new("t"))
+		.and_where(Expr::cust("`x'y` -- trailing").eq(Expr::cust("0")))
+		.to_owned();
+	let bt_neg_rows: Vec<(i64,)> = sqlx::query_as(&sqlite_bt_neg.to_string(SqliteQueryBuilder))
+		.fetch_all(&sqlite_pool)
+		.await
+		.unwrap();
+	assert!(bt_neg_rows.is_empty());
+
+	let sqlite_bt_pos = Query::select()
+		.column(Alias::new("x'y"))
+		.from(Alias::new("t"))
+		.and_where(Expr::cust("`x'y` -- trailing").eq(Expr::cust("1")))
+		.to_owned();
+	let bt_pos_rows: Vec<(i64,)> = sqlx::query_as(&sqlite_bt_pos.to_string(SqliteQueryBuilder))
+		.fetch_all(&sqlite_pool)
+		.await
+		.unwrap();
+	assert_eq!(bt_pos_rows, vec![(1,)]);
+
+	// Act & Assert 3 (MySQL `Expr::cust_with_values("1--?", [7])` preserves `1--7`
+	// double-minus arithmetic while fencing trailing `--` / `#` comments):
+	let mysql_double_minus = Query::select()
+		.expr(Expr::cust_with_values("1--?", [7_i32]))
+		.to_owned();
+	assert_eq!(mysql_double_minus.to_string(MySqlQueryBuilder), "SELECT 1--7");
+
+	let mysql_eof_dash = Query::select()
+		.expr(Expr::cust("TRUE --").eq(false))
+		.to_owned();
+	assert_eq!(
+		mysql_eof_dash.to_string(MySqlQueryBuilder),
+		"SELECT TRUE --\n = FALSE"
+	);
+
+	let mysql_hash_comment = Query::select()
+		.expr(Expr::cust("TRUE # trailing").eq(false))
+		.to_owned();
+	assert_eq!(
+		mysql_hash_comment.to_string(MySqlQueryBuilder),
+		"SELECT TRUE # trailing\n = FALSE"
+	);
 }
