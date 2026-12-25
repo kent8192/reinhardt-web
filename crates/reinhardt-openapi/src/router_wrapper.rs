@@ -24,7 +24,6 @@
 //! # }
 //! ```
 
-use async_trait::async_trait;
 use reinhardt_http::Handler;
 use reinhardt_http::{Request, Response, Result};
 use reinhardt_rest::openapi::{RedocUI, SchemaError, SchemaGenerator, SwaggerUI};
@@ -305,23 +304,41 @@ impl<H> OpenApiRouter<H> {
 	}
 }
 
-#[async_trait]
 impl<H: Handler> Handler for OpenApiRouter<H> {
 	/// Handle requests, intercepting OpenAPI documentation paths
 	///
 	/// Requests to `/api/openapi.json`, `/api/docs`, or `/api/redoc`
 	/// are served from memory if access control checks pass. All other
-	/// requests are delegated to the wrapped handler.
+	/// requests are delegated directly to the wrapped handler without adding
+	/// an extra boxed future layer.
 	///
 	/// Access control is enforced via the `enabled` flag and optional
 	/// auth guard. Disabled endpoints return 404, unauthorized requests
 	/// return 403.
-	async fn handle(&self, request: Request) -> Result<Response> {
-		// Fixes #831: Use shared OpenAPI serving logic
-		if let Some(response) = self.try_serve_openapi(&request) {
-			return response;
+	#[allow(clippy::needless_lifetimes, clippy::type_complexity)] // Matches async_trait's expanded Handler::handle signature to avoid double-boxing passthrough requests.
+	fn handle<'life0, 'async_trait>(
+		&'life0 self,
+		request: Request,
+	) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<Response>> + Send + 'async_trait>>
+	where
+		'life0: 'async_trait,
+		Self: 'async_trait,
+	{
+		// Fixes #831: Use shared OpenAPI serving logic. Match the static
+		// documentation paths eagerly (pure string comparison) so non-OpenAPI
+		// requests forward directly to `self.inner.handle(request)` with a
+		// single Box::pin and no outer coroutine, while OpenAPI paths keep
+		// lazy auth_guard evaluation inside the boxed future.
+		if matches!(
+			request.uri.path(),
+			"/api/openapi.json" | "/api/docs" | "/api/redoc"
+		) {
+			return Box::pin(async move {
+				self.try_serve_openapi(&request)
+					.expect("matched OpenAPI documentation path must produce a response")
+			});
 		}
-		self.inner.handle(request).await
+		self.inner.handle(request)
 	}
 }
 
@@ -382,6 +399,7 @@ where
 #[cfg(test)]
 mod tests {
 	use super::*;
+	use async_trait::async_trait;
 	use hyper::StatusCode;
 	use rstest::rstest;
 
