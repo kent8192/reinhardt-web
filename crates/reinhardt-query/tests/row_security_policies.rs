@@ -12,7 +12,7 @@ use reinhardt_query::QueryBuildError;
 use reinhardt_query::prelude::*;
 
 mod common;
-use common::{PgContainer, postgres_ddl, unique_table_name};
+use common::{PgContainer, postgres_ddl, sqlite_ddl, unique_table_name};
 
 fn invalid(reason: &str) -> QueryBuildError {
 	QueryBuildError::InvalidPolicyStatement {
@@ -1061,15 +1061,17 @@ async fn postgres_composed_custom_comment_in_case_policy_and_select_preserves_se
 
 #[rstest]
 #[tokio::test]
-async fn sqlite_and_mysql_custom_comment_and_double_minus_composition_controls() {
-	// Arrange — live in-memory SQLite database with column named `x'y` = 1.
-	let sqlite_pool = sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();
+async fn sqlite_and_mysql_custom_comment_and_double_minus_composition_controls(
+	#[future] sqlite_ddl: Arc<sqlx::SqlitePool>,
+) {
+	// Arrange — shared `sqlite_ddl` fixture (`common.rs`) with column named `x'y` = 1.
+	let sqlite_pool = sqlite_ddl.await;
 	let create_t = Query::create_table()
 		.table(Alias::new("t"))
 		.col(ColumnDef::new(Alias::new("x'y")).integer().not_null(true))
 		.to_owned();
 	sqlx::query(&create_t.to_string(SqliteQueryBuilder))
-		.execute(&sqlite_pool)
+		.execute(sqlite_pool.as_ref())
 		.await
 		.unwrap();
 
@@ -1080,7 +1082,7 @@ async fn sqlite_and_mysql_custom_comment_and_double_minus_composition_controls()
 		.unwrap()
 		.to_owned();
 	sqlx::query(&insert_t.to_string(SqliteQueryBuilder))
-		.execute(&sqlite_pool)
+		.execute(sqlite_pool.as_ref())
 		.await
 		.unwrap();
 
@@ -1092,7 +1094,7 @@ async fn sqlite_and_mysql_custom_comment_and_double_minus_composition_controls()
 		.to_owned();
 	let sqlite_bracket_neg_sql = sqlite_bracket_neg.to_string(SqliteQueryBuilder);
 	let neg_rows: Vec<(i64,)> = sqlx::query_as(&sqlite_bracket_neg_sql)
-		.fetch_all(&sqlite_pool)
+		.fetch_all(sqlite_pool.as_ref())
 		.await
 		.unwrap();
 	assert!(
@@ -1106,7 +1108,7 @@ async fn sqlite_and_mysql_custom_comment_and_double_minus_composition_controls()
 		.and_where(Expr::cust("[x'y] -- trailing").eq(Expr::cust("1")))
 		.to_owned();
 	let pos_rows: Vec<(i64,)> = sqlx::query_as(&sqlite_bracket_pos.to_string(SqliteQueryBuilder))
-		.fetch_all(&sqlite_pool)
+		.fetch_all(sqlite_pool.as_ref())
 		.await
 		.unwrap();
 	assert_eq!(pos_rows, vec![(1,)]);
@@ -1118,7 +1120,7 @@ async fn sqlite_and_mysql_custom_comment_and_double_minus_composition_controls()
 		.and_where(Expr::cust("`x'y` -- trailing").eq(Expr::cust("0")))
 		.to_owned();
 	let bt_neg_rows: Vec<(i64,)> = sqlx::query_as(&sqlite_bt_neg.to_string(SqliteQueryBuilder))
-		.fetch_all(&sqlite_pool)
+		.fetch_all(sqlite_pool.as_ref())
 		.await
 		.unwrap();
 	assert!(bt_neg_rows.is_empty());
@@ -1129,13 +1131,48 @@ async fn sqlite_and_mysql_custom_comment_and_double_minus_composition_controls()
 		.and_where(Expr::cust("`x'y` -- trailing").eq(Expr::cust("1")))
 		.to_owned();
 	let bt_pos_rows: Vec<(i64,)> = sqlx::query_as(&sqlite_bt_pos.to_string(SqliteQueryBuilder))
-		.fetch_all(&sqlite_pool)
+		.fetch_all(sqlite_pool.as_ref())
 		.await
 		.unwrap();
 	assert_eq!(bt_pos_rows, vec![(1,)]);
 
-	// Act & Assert 3 (MySQL `Expr::cust_with_values("1--?", [7])` preserves `1--7`
-	// double-minus arithmetic while fencing trailing `--` / `#` comments):
+	// Act & Assert 3 (SQLite bare CR `\r` does NOT terminate `--`; negative & positive controls,
+	// plus CRLF `\r\n` and LF `\n` already-terminated controls):
+	for (frag, expected_neg, expected_pos) in [
+		("1 -- trailing\r", 0usize, 1usize),
+		("1 -- trailing\r\n", 0usize, 1usize),
+		("1 -- trailing\n", 0usize, 1usize),
+	] {
+		let cr_neg = Query::select()
+			.column(Alias::new("x'y"))
+			.from(Alias::new("t"))
+			.and_where(Expr::cust(frag).eq(Expr::cust("0")))
+			.to_owned();
+		let cr_neg_sql = cr_neg.to_string(SqliteQueryBuilder);
+		let cr_neg_rows: Vec<(i64,)> = sqlx::query_as(&cr_neg_sql)
+			.fetch_all(sqlite_pool.as_ref())
+			.await
+			.unwrap();
+		assert_eq!(
+			cr_neg_rows.len(),
+			expected_neg,
+			"SQLite negative control failed for {frag:?}: SQL={cr_neg_sql:?}"
+		);
+
+		let cr_pos = Query::select()
+			.column(Alias::new("x'y"))
+			.from(Alias::new("t"))
+			.and_where(Expr::cust(frag).eq(Expr::cust("1")))
+			.to_owned();
+		let cr_pos_rows: Vec<(i64,)> = sqlx::query_as(&cr_pos.to_string(SqliteQueryBuilder))
+			.fetch_all(sqlite_pool.as_ref())
+			.await
+			.unwrap();
+		assert_eq!(cr_pos_rows.len(), expected_pos);
+	}
+
+	// Act & Assert 4 (MySQL `Expr::cust_with_values("1--?", [7])` preserves `1--7`
+	// double-minus arithmetic while fencing trailing `--`, `#`, and bare-CR `-- ...\r` comments):
 	let mysql_double_minus = Query::select()
 		.expr(Expr::cust_with_values("1--?", [7_i32]))
 		.to_owned();
@@ -1155,5 +1192,13 @@ async fn sqlite_and_mysql_custom_comment_and_double_minus_composition_controls()
 	assert_eq!(
 		mysql_hash_comment.to_string(MySqlQueryBuilder),
 		"SELECT TRUE # trailing\n = FALSE"
+	);
+
+	let mysql_bare_cr = Query::select()
+		.expr(Expr::cust("TRUE -- trailing\r").eq(false))
+		.to_owned();
+	assert_eq!(
+		mysql_bare_cr.to_string(MySqlQueryBuilder),
+		"SELECT TRUE -- trailing\r\n = FALSE"
 	);
 }

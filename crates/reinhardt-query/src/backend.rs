@@ -468,7 +468,14 @@ pub(super) fn ends_with_unterminated_sql_line_comment(
 				}
 			}
 			State::LineComment => {
-				if b == b'\n' || b == b'\r' {
+				// PostgreSQL's lexer (`scan.l` `[^\n\r]*`) ends `--` comments on
+				// either LF or CR, whereas SQLite (`tokenize.c`) and MySQL
+				// (`sql_lex.cc`) terminate line comments only on LF (`\n`).
+				let terminates = match dialect {
+					SqlCommentDialect::Postgres => b == b'\n' || b == b'\r',
+					SqlCommentDialect::MySql | SqlCommentDialect::Sqlite => b == b'\n',
+				};
+				if terminates {
 					state = State::Normal { ident_len: 0 };
 				}
 				i += 1;
