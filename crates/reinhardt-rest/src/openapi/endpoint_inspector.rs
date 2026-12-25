@@ -416,10 +416,7 @@ fn parse_placeholder_inner(inner: &str) -> Option<Placeholder<'_>> {
 	}
 	if let Some(angled) = inner.strip_prefix('<').and_then(|s| s.strip_suffix('>')) {
 		let (converter, name) = angled.split_once(':')?;
-		if converter.is_empty()
-			|| name.is_empty()
-			|| converter.contains('>')
-			|| name.contains('>')
+		if converter.is_empty() || name.is_empty() || converter.contains('>') || name.contains('>')
 		{
 			return None;
 		}
@@ -1645,7 +1642,10 @@ mod tests {
 						AllOfBuilder::new()
 							.item(RefOr::T(Schema::Object(
 								ObjectBuilder::new()
-									.property("sort", ObjectBuilder::new().schema_type(Type::String))
+									.property(
+										"sort",
+										ObjectBuilder::new().schema_type(Type::String),
+									)
 									.required("sort")
 									.build(),
 							)))
@@ -1662,7 +1662,10 @@ mod tests {
 						AllOfBuilder::new()
 							.item(RefOr::T(Schema::Object(
 								ObjectBuilder::new()
-									.property("org", ObjectBuilder::new().schema_type(Type::Integer))
+									.property(
+										"org",
+										ObjectBuilder::new().schema_type(Type::Integer),
+									)
 									.build(),
 							)))
 							.item(RefOr::T(Schema::Object(
@@ -1716,8 +1719,9 @@ mod tests {
 		#[rstest]
 		fn escaped_braces_are_ignored_in_placeholders_and_normalize_path() {
 			// Arrange
-			static PARAMETERS: [ParameterDocs; 1] =
-				[ParameterDocs::path(crate::__reinhardt_endpoint_schema!(u64))];
+			static PARAMETERS: [ParameterDocs; 1] = [ParameterDocs::path(
+				crate::__reinhardt_endpoint_schema!(u64),
+			)];
 			let raw_path = "/items/{id}/{{literal}}/{{<int:not_a_param>}}/";
 
 			// Act

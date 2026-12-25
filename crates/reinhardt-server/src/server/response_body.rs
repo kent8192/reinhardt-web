@@ -444,11 +444,8 @@ mod tests {
 		let mut exact_log = entered_exact.access_log(hyper::Version::HTTP_11);
 		exact_log.set_status(hyper::StatusCode::OK);
 		let exact_inner = into_hyper_response(Response::ok().with_body("hello")).into_body();
-		let mut exact_logged = super::super::access_logged_body::AccessLoggedBody::new(
-			exact_inner,
-			exact_log,
-			false,
-		);
+		let mut exact_logged =
+			super::super::access_logged_body::AccessLoggedBody::new(exact_inner, exact_log, false);
 		let only = exact_logged
 			.frame()
 			.await

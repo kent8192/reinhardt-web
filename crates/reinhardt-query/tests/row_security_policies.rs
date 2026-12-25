@@ -710,12 +710,13 @@ fn checked_policy_rejects_unsupported_expr_window_and_invalid_table_targets() {
 		.on_table("documents")
 		.using(Func::mysql_last_insert_id(None));
 	let mut window_policy = Query::alter_policy();
-	window_policy.name("bad_win").on_table("documents").using(
-		SimpleExpr::WindowNamed {
+	window_policy
+		.name("bad_win")
+		.on_table("documents")
+		.using(SimpleExpr::WindowNamed {
 			func: Box::new(Expr::cust("row_number()").into_simple_expr()),
 			name: Alias::new("w").into_iden(),
-		},
-	);
+		});
 	let mut blank_table = Query::create_policy();
 	blank_table
 		.name("blank_tbl")

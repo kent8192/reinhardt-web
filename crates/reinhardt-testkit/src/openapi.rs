@@ -354,7 +354,8 @@ impl OpenApiContract {
 			.filter_map(|(template, item)| {
 				let resolved_item = resolve_local_ref(&self.document, item).ok()?.as_object()?;
 				let operation = resolved_item.get(&method)?.as_object()?;
-				let catchall_params = catchall_path_params(&self.document, resolved_item, operation);
+				let catchall_params =
+					catchall_path_params(&self.document, resolved_item, operation);
 				let priority = template_priority(template, path, &catchall_params)?;
 				Some((
 					priority,
@@ -458,7 +459,11 @@ impl jsonschema::Retrieve for NoExternalReferences {
 		&self,
 		uri: &jsonschema::Uri<&str>,
 	) -> Result<Value, Box<dyn std::error::Error + Send + Sync>> {
-		Err(format!("external schema reference `{}` is not allowed", uri.as_str()).into())
+		Err(format!(
+			"external schema reference `{}` is not allowed",
+			uri.as_str()
+		)
+		.into())
 	}
 }
 

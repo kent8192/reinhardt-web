@@ -750,7 +750,11 @@ mod tests {
 				Some(self.poisoned.clone())
 			}
 
-			async fn execute(&mut self, sql: &str, _params: Vec<QueryValue>) -> Result<QueryResult> {
+			async fn execute(
+				&mut self,
+				sql: &str,
+				_params: Vec<QueryValue>,
+			) -> Result<QueryResult> {
 				if sql == LOCK_SQL {
 					std::future::pending::<()>().await;
 				}
@@ -770,7 +774,11 @@ mod tests {
 				Ok(row)
 			}
 
-			async fn fetch_all(&mut self, _sql: &str, _params: Vec<QueryValue>) -> Result<Vec<Row>> {
+			async fn fetch_all(
+				&mut self,
+				_sql: &str,
+				_params: Vec<QueryValue>,
+			) -> Result<Vec<Row>> {
 				unreachable!()
 			}
 

@@ -5382,8 +5382,8 @@
       "path": "crates/reinhardt-auth/src/oauth2_server/postgres.rs",
       "symbol": "PostgresOAuthStore::purge_expired",
       "kind": "execution-wrapper",
-      "line": 566,
-      "fingerprint": "dd0148ffef6ae2643a10fa0470e33f39e16f59dfc57a1b0dce7e9b085ba6da76",
+      "line": 658,
+      "fingerprint": "32f5d500e3146fc33000933035314f3e16a7b894bcd0221b2129b2b29cb3a0a8",
       "conditions": [],
       "test_only": false,
       "category": "review-required",
@@ -5402,7 +5402,8 @@
       "evidence": [
         "16 native PostgreSQL OAuth/OIDC tests passed, including CAS, replay, transactional rollback, apply/reapply/rollback.",
         "4 database-filtered tests passed, including both token expiry cases, schema default equivalence, and JSON argument order.",
-        "Normal production library Clippy and rustdoc build passed; unrelated broad test/doc failures tracked in #6514/#6518."
+        "Normal production library Clippy and rustdoc build passed; unrelated broad test/doc failures tracked in #6514/#6518.",
+        "Re-reviewed at 22ed6e10: fixed table selection with typed deletion/subqueries preserving referenced families; source native expiry/purge tests. SQL is generated through prepare(QueryStatementBuilder) / typed update_flag and bound PgArguments, consumed directly by SQLx or local execute(Prepared). The noted test paths are present in source; not independently executed in this inventory-only repair."
       ]
     },
     {
@@ -5410,8 +5411,8 @@
       "path": "crates/reinhardt-auth/src/oauth2_server/postgres.rs",
       "symbol": "PostgresOAuthStore::purge_expired",
       "kind": "executor",
-      "line": 566,
-      "fingerprint": "3068b999e59e0c8930b9ef247c0fc53c7a27e854eb8acf1d8e8b8f83cccbb75d",
+      "line": 658,
+      "fingerprint": "36bb0d3103a7a982b2e64529ec33564891b50671ccd98a410601eb00c0c1aaa2",
       "conditions": [],
       "test_only": false,
       "category": "review-required",
@@ -5430,7 +5431,8 @@
       "evidence": [
         "16 native PostgreSQL OAuth/OIDC tests passed, including CAS, replay, transactional rollback, apply/reapply/rollback.",
         "4 database-filtered tests passed, including both token expiry cases, schema default equivalence, and JSON argument order.",
-        "Normal production library Clippy and rustdoc build passed; unrelated broad test/doc failures tracked in #6514/#6518."
+        "Normal production library Clippy and rustdoc build passed; unrelated broad test/doc failures tracked in #6514/#6518.",
+        "Re-reviewed at 22ed6e10: fixed table selection with typed deletion/subqueries preserving referenced families; source native expiry/purge tests. SQL is generated through prepare(QueryStatementBuilder) / typed update_flag and bound PgArguments, consumed directly by SQLx or local execute(Prepared). The noted test paths are present in source; not independently executed in this inventory-only repair."
       ]
     },
     {
@@ -35767,8 +35769,8 @@
       "path": "crates/reinhardt-db/src/migrations/operations.rs",
       "symbol": "Operation::to_statement",
       "kind": "macro-sql-literal",
-      "line": 7384,
-      "fingerprint": "f320c18e1b12d17cf74ec8c9ae75f13d5b8a238d12219e7ac4f62b60f6c57fcf",
+      "line": 7410,
+      "fingerprint": "5caf37aa6f664c18918327593db5471f8a2713ce8a3aabbec86aa6936bacca8c",
       "conditions": [],
       "test_only": false,
       "category": "schema",
@@ -35783,15 +35785,17 @@
       "backends": [
         "review-required"
       ],
-      "evidence": []
+      "evidence": [
+        "Re-reviewed at 22ed6e10: migration schema rendering and reverse rendering can flow to the executor; typed/raw provenance and backend execution remain pending."
+      ]
     },
     {
       "id": "crates/reinhardt-db/src/migrations/operations.rs::Operation::to_statement::macro-sql-literal#10",
       "path": "crates/reinhardt-db/src/migrations/operations.rs",
       "symbol": "Operation::to_statement",
       "kind": "macro-sql-literal",
-      "line": 7639,
-      "fingerprint": "93171e8f30e68169096ef7f1313c473b61bc8adb0cc92d2753067ce34d58a6f6",
+      "line": 7667,
+      "fingerprint": "edeefe07c515dbfe2f1b74fa7c91c9680443740a37690073f4bf23df20e6a35a",
       "conditions": [],
       "test_only": false,
       "category": "schema",
@@ -35806,15 +35810,17 @@
       "backends": [
         "review-required"
       ],
-      "evidence": []
+      "evidence": [
+        "Re-reviewed at 22ed6e10: migration schema rendering and reverse rendering can flow to the executor; typed/raw provenance and backend execution remain pending."
+      ]
     },
     {
       "id": "crates/reinhardt-db/src/migrations/operations.rs::Operation::to_statement::macro-sql-literal#11",
       "path": "crates/reinhardt-db/src/migrations/operations.rs",
       "symbol": "Operation::to_statement",
       "kind": "macro-sql-literal",
-      "line": 7674,
-      "fingerprint": "d0eb374d97bf6daed64f15a73d11f6ae4bbd3731c77cb15a36b1deffedfb79f6",
+      "line": 7702,
+      "fingerprint": "2ca5772d7009cbf6e3b7d60adf6e0da5df5ddc1c62b05b6ef61a2ebbd76f7bf7",
       "conditions": [],
       "test_only": false,
       "category": "dml",
@@ -35829,15 +35835,17 @@
       "backends": [
         "review-required"
       ],
-      "evidence": []
+      "evidence": [
+        "Re-reviewed at 22ed6e10: migration schema rendering and reverse rendering can flow to the executor; typed/raw provenance and backend execution remain pending."
+      ]
     },
     {
       "id": "crates/reinhardt-db/src/migrations/operations.rs::Operation::to_statement::macro-sql-literal#2",
       "path": "crates/reinhardt-db/src/migrations/operations.rs",
       "symbol": "Operation::to_statement",
       "kind": "macro-sql-literal",
-      "line": 7402,
-      "fingerprint": "b1763d25a169a66ab4102c04a04f6887f64ae6581cfcbf8df0a786ab9d28fac3",
+      "line": 7428,
+      "fingerprint": "980948b5a353d0d0f301141a7eae263631100f023eb95b8cf9d3523d09e9c947",
       "conditions": [],
       "test_only": false,
       "category": "schema",
@@ -35852,15 +35860,17 @@
       "backends": [
         "review-required"
       ],
-      "evidence": []
+      "evidence": [
+        "Re-reviewed at 22ed6e10: migration schema rendering and reverse rendering can flow to the executor; typed/raw provenance and backend execution remain pending."
+      ]
     },
     {
       "id": "crates/reinhardt-db/src/migrations/operations.rs::Operation::to_statement::macro-sql-literal#3",
       "path": "crates/reinhardt-db/src/migrations/operations.rs",
       "symbol": "Operation::to_statement",
       "kind": "macro-sql-literal",
-      "line": 7418,
-      "fingerprint": "787bca0a2acd36a082d748331e69561a4c9b8908d3d90fe4398dc00ddcd75820",
+      "line": 7444,
+      "fingerprint": "c9e6eb947cde3621d16f254d55dc4d0a6f21245b559b8953d96d35f6ee3f6813",
       "conditions": [],
       "test_only": false,
       "category": "schema",
@@ -35875,15 +35885,17 @@
       "backends": [
         "review-required"
       ],
-      "evidence": []
+      "evidence": [
+        "Re-reviewed at 22ed6e10: migration schema rendering and reverse rendering can flow to the executor; typed/raw provenance and backend execution remain pending."
+      ]
     },
     {
       "id": "crates/reinhardt-db/src/migrations/operations.rs::Operation::to_statement::macro-sql-literal#4",
       "path": "crates/reinhardt-db/src/migrations/operations.rs",
       "symbol": "Operation::to_statement",
       "kind": "macro-sql-literal",
-      "line": 7503,
-      "fingerprint": "04172179251c9eaaf4873d1643d776f803e246f523ff420858636b0e0d88df52",
+      "line": 7531,
+      "fingerprint": "a434e477c784a1092b94c2e6a06baa1ca68d4dcda407db3a762b89417c3e9ee5",
       "conditions": [],
       "test_only": false,
       "category": "schema",
@@ -35898,15 +35910,17 @@
       "backends": [
         "review-required"
       ],
-      "evidence": []
+      "evidence": [
+        "Re-reviewed at 22ed6e10: migration schema rendering and reverse rendering can flow to the executor; typed/raw provenance and backend execution remain pending."
+      ]
     },
     {
       "id": "crates/reinhardt-db/src/migrations/operations.rs::Operation::to_statement::macro-sql-literal#5",
       "path": "crates/reinhardt-db/src/migrations/operations.rs",
       "symbol": "Operation::to_statement",
       "kind": "macro-sql-literal",
-      "line": 7508,
-      "fingerprint": "dfa1a42a6f39b2c48ba6c1f16ea259ea987af9b5a8de627ff6db4b8925767ee3",
+      "line": 7536,
+      "fingerprint": "5b77f04493be3e7f30c68e0c394b901afd2211d96c9db32e0b2a6859e253443f",
       "conditions": [],
       "test_only": false,
       "category": "schema",
@@ -35921,15 +35935,17 @@
       "backends": [
         "review-required"
       ],
-      "evidence": []
+      "evidence": [
+        "Re-reviewed at 22ed6e10: migration schema rendering and reverse rendering can flow to the executor; typed/raw provenance and backend execution remain pending."
+      ]
     },
     {
       "id": "crates/reinhardt-db/src/migrations/operations.rs::Operation::to_statement::macro-sql-literal#6",
       "path": "crates/reinhardt-db/src/migrations/operations.rs",
       "symbol": "Operation::to_statement",
       "kind": "macro-sql-literal",
-      "line": 7523,
-      "fingerprint": "7cc9cdc9dcade32603f1018a80a2931cfd654b425a622921e929e0ed41be4005",
+      "line": 7551,
+      "fingerprint": "c0c41bdb47a3d65afb952fc48722f9fe57453a883f2d91583efb8424498a7790",
       "conditions": [],
       "test_only": false,
       "category": "schema",
@@ -35944,15 +35960,17 @@
       "backends": [
         "review-required"
       ],
-      "evidence": []
+      "evidence": [
+        "Re-reviewed at 22ed6e10: migration schema rendering and reverse rendering can flow to the executor; typed/raw provenance and backend execution remain pending."
+      ]
     },
     {
       "id": "crates/reinhardt-db/src/migrations/operations.rs::Operation::to_statement::macro-sql-literal#7",
       "path": "crates/reinhardt-db/src/migrations/operations.rs",
       "symbol": "Operation::to_statement",
       "kind": "macro-sql-literal",
-      "line": 7604,
-      "fingerprint": "40a0356a6e8564fc7a0ed2228c55b8f6ac50ec08617e5f250c3e15ac8e70dcf8",
+      "line": 7632,
+      "fingerprint": "d46f28db835419552f2b1d6e4ced3daeb6ec6e8e6dca1d207de126e4ae0b1a24",
       "conditions": [],
       "test_only": false,
       "category": "schema",
@@ -35967,15 +35985,17 @@
       "backends": [
         "review-required"
       ],
-      "evidence": []
+      "evidence": [
+        "Re-reviewed at 22ed6e10: migration schema rendering and reverse rendering can flow to the executor; typed/raw provenance and backend execution remain pending."
+      ]
     },
     {
       "id": "crates/reinhardt-db/src/migrations/operations.rs::Operation::to_statement::macro-sql-literal#8",
       "path": "crates/reinhardt-db/src/migrations/operations.rs",
       "symbol": "Operation::to_statement",
       "kind": "macro-sql-literal",
-      "line": 7606,
-      "fingerprint": "e9b7353783433128151695786eeef2114ba9f3616b376d89c50219983ab3945f",
+      "line": 7634,
+      "fingerprint": "31c1b74a688b668fb733ff78c1612f79d758daa254d0c6b064bbe58f61fc300d",
       "conditions": [],
       "test_only": false,
       "category": "schema",
@@ -35990,15 +36010,17 @@
       "backends": [
         "review-required"
       ],
-      "evidence": []
+      "evidence": [
+        "Re-reviewed at 22ed6e10: migration schema rendering and reverse rendering can flow to the executor; typed/raw provenance and backend execution remain pending."
+      ]
     },
     {
       "id": "crates/reinhardt-db/src/migrations/operations.rs::Operation::to_statement::macro-sql-literal#9",
       "path": "crates/reinhardt-db/src/migrations/operations.rs",
       "symbol": "Operation::to_statement",
       "kind": "macro-sql-literal",
-      "line": 7619,
-      "fingerprint": "4dbca6c48282bf855c5620dbf2d60ad4e2ed454341ea8ee22deb7adcc4fd64e3",
+      "line": 7647,
+      "fingerprint": "35f35ebbd9871396076ede0ce8514052bc5d9a0151d23c6f52f521b73ae15c96",
       "conditions": [],
       "test_only": false,
       "category": "schema",
@@ -36013,15 +36035,17 @@
       "backends": [
         "review-required"
       ],
-      "evidence": []
+      "evidence": [
+        "Re-reviewed at 22ed6e10: migration schema rendering and reverse rendering can flow to the executor; typed/raw provenance and backend execution remain pending."
+      ]
     },
     {
       "id": "crates/reinhardt-db/src/migrations/operations.rs::Operation::to_statement::possible-inline-render#1",
       "path": "crates/reinhardt-db/src/migrations/operations.rs",
       "symbol": "Operation::to_statement",
       "kind": "possible-inline-render",
-      "line": 7647,
-      "fingerprint": "bb71c6af152511980ca232ed766462254ebba522911c8a1f8986ef4afb493874",
+      "line": 7675,
+      "fingerprint": "edf6a1f2548d57bf086b2a6dceb2d797bb982818ed52bd7f8594acd15067fdba",
       "conditions": [],
       "test_only": false,
       "category": "review-required",
@@ -36036,7 +36060,9 @@
       "backends": [
         "review-required"
       ],
-      "evidence": []
+      "evidence": [
+        "Re-reviewed at 22ed6e10: migration schema rendering and reverse rendering can flow to the executor; typed/raw provenance and backend execution remain pending."
+      ]
     },
     {
       "id": "crates/reinhardt-db/src/migrations/operations.rs::Operation::try_to_sql::possible-inline-render#1",
@@ -62180,8 +62206,8 @@
       "path": "crates/reinhardt-query/src/error.rs",
       "symbol": "validate_privilege_backend",
       "kind": "sql-literal",
-      "line": 1944,
-      "fingerprint": "a3885d4f3c6be40bb3a57236ee1cbd539a40859745fc21a3756f4235f6c64c2b",
+      "line": 1963,
+      "fingerprint": "757275f5deedfc1578f60ddd3231419fced7372f3a1e79c58f5de2de6a072203",
       "conditions": [],
       "test_only": false,
       "category": "vendor-administration",
@@ -62192,13 +62218,14 @@
       "feature_reachability": [
         "reinhardt-query native and WASM"
       ],
-      "rationale": "ANALYZE VERBOSE appears as a capability label returned in QueryBuildError; this validator never constructs or executes SQL.",
+      "rationale": "Privilege and grantee capability validation returns an error/unsupported-feature label; the literal is not executed SQL and this function does not construct a runtime statement.",
       "backends": [
         "not-applicable"
       ],
       "evidence": [
         "Complete capability-validation body reviewed; explicit UnsupportedBackendFeature regression assertions pass for MySQL/SQLite/CockroachDB options.",
-        "Classified for #6994 with the reviewed entries of the same component: new privilege renderer, validator, or parser code that renders or labels SQL without executing it."
+        "Classified for #6994 with the reviewed entries of the same component: new privilege renderer, validator, or parser code that renders or labels SQL without executing it.",
+        "Re-reviewed at 22ed6e10: validation matches typed privilege/grantee values and returns Result; the detected GRANT/REVOKE string appears in an error message or capability label."
       ]
     },
     {
@@ -62206,8 +62233,8 @@
       "path": "crates/reinhardt-query/src/error.rs",
       "symbol": "validate_privilege_backend",
       "kind": "sql-literal",
-      "line": 1947,
-      "fingerprint": "33c46864801a377c32153d11c7454fdb8b33aa583b444e6874c3eba542ce0b83",
+      "line": 1969,
+      "fingerprint": "888d30704a43a883f365deaafabee7ba9f3cd9a79448f83c7fc9bd723f1e336b",
       "conditions": [],
       "test_only": false,
       "category": "vendor-administration",
@@ -62218,13 +62245,39 @@
       "feature_reachability": [
         "reinhardt-query native and WASM"
       ],
-      "rationale": "ANALYZE VERBOSE appears as a capability label returned in QueryBuildError; this validator never constructs or executes SQL.",
+      "rationale": "Privilege and grantee capability validation returns an error/unsupported-feature label; the literal is not executed SQL and this function does not construct a runtime statement.",
       "backends": [
         "not-applicable"
       ],
       "evidence": [
         "Complete capability-validation body reviewed; explicit UnsupportedBackendFeature regression assertions pass for MySQL/SQLite/CockroachDB options.",
-        "Classified for #6994 with the reviewed entries of the same component: new privilege renderer, validator, or parser code that renders or labels SQL without executing it."
+        "Classified for #6994 with the reviewed entries of the same component: new privilege renderer, validator, or parser code that renders or labels SQL without executing it.",
+        "Re-reviewed at 22ed6e10: validation matches typed privilege/grantee values and returns Result; the detected GRANT/REVOKE string appears in an error message or capability label."
+      ]
+    },
+    {
+      "id": "crates/reinhardt-query/src/error.rs::validate_privilege_backend::sql-literal#3",
+      "path": "crates/reinhardt-query/src/error.rs",
+      "symbol": "validate_privilege_backend",
+      "kind": "sql-literal",
+      "line": 1972,
+      "fingerprint": "7138ec914cec4b230f7223c8b195951b4e84aa63ec8c6d3a62625ea4947ef13c",
+      "conditions": [],
+      "test_only": false,
+      "category": "vendor-administration",
+      "ownership": "non-sql",
+      "status": "excluded",
+      "operation": "not-executed",
+      "representation": "not-executed",
+      "feature_reachability": [
+        "reinhardt-query native and WASM"
+      ],
+      "rationale": "Privilege and grantee capability validation returns an error/unsupported-feature label; the literal is not executed SQL and this function does not construct a runtime statement.",
+      "backends": [
+        "not-applicable"
+      ],
+      "evidence": [
+        "Re-reviewed at 22ed6e10: validation matches typed privilege/grantee values and returns Result; the detected GRANT/REVOKE string appears in an error message or capability label."
       ]
     },
     {
