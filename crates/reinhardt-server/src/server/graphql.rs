@@ -79,13 +79,22 @@ where
 }
 
 #[cfg(feature = "graphql")]
-#[async_trait::async_trait]
-impl<Query, Mutation> Handler for GraphQLHandler<Query, Mutation>
+#[allow(clippy::type_complexity)] // Erased 'static future type matches Handler::handle's return type while isolating coroutine obligation checks from lifetime bounds.
+fn execute_graphql_request<Query, Mutation>(
+	schema: Schema<Query, Mutation, EmptySubscription>,
+	request: Request,
+) -> std::pin::Pin<
+	Box<
+		dyn std::future::Future<Output = reinhardt_core::exception::Result<Response>>
+			+ Send
+			+ 'static,
+	>,
+>
 where
 	Query: async_graphql::ObjectType + Send + Sync + 'static,
 	Mutation: async_graphql::ObjectType + Send + Sync + 'static,
 {
-	async fn handle(&self, request: Request) -> reinhardt_core::exception::Result<Response> {
+	Box::pin(async move {
 		// Only accept POST requests for GraphQL queries
 		if request.method != Method::POST {
 			return Ok(Response::new(StatusCode::METHOD_NOT_ALLOWED)
@@ -103,7 +112,7 @@ where
 			.map_err(|e| reinhardt_core::exception::Error::Serialization(e.to_string()))?;
 
 		// Execute the query
-		let response = self.schema.execute(graphql_request).await;
+		let response = schema.execute(graphql_request).await;
 
 		// Serialize the response
 		let response_json = serde_json::to_string(&response)
@@ -112,6 +121,32 @@ where
 		Ok(Response::ok()
 			.with_header("content-type", "application/json")
 			.with_body(response_json))
+	})
+}
+
+#[cfg(feature = "graphql")]
+impl<Query, Mutation> Handler for GraphQLHandler<Query, Mutation>
+where
+	Query: async_graphql::ObjectType + Send + Sync + 'static,
+	Mutation: async_graphql::ObjectType + Send + Sync + 'static,
+{
+	#[allow(clippy::needless_lifetimes, clippy::type_complexity)] // Matches async_trait's expanded Handler::handle signature while isolating coroutine obligation checks in a 'static helper.
+	fn handle<'life0, 'async_trait>(
+		&'life0 self,
+		request: Request,
+	) -> std::pin::Pin<
+		Box<
+			dyn std::future::Future<Output = reinhardt_core::exception::Result<Response>>
+				+ Send
+				+ 'async_trait,
+		>,
+	>
+	where
+		'life0: 'async_trait,
+		Self: 'async_trait,
+	{
+		// `async_graphql::Schema::clone` is an O(1) Arc refcount bump.
+		execute_graphql_request(self.schema.clone(), request)
 	}
 }
 
