@@ -11,11 +11,127 @@ pub use params::QueryParams;
 #[cfg(feature = "parsers")]
 use reinhardt_core::parsers::parser::{ParsedData, Parser};
 use std::net::SocketAddr;
-use std::sync::atomic::AtomicBool;
+use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
 
 #[derive(Clone)]
 struct ResolvedPathParams(PathParams);
+
+const BODY_UNCONSUMED_INLINE: u8 = 0;
+const BODY_CONSUMED_INLINE: u8 = 1;
+const BODY_PROMOTING: u8 = 2;
+const BODY_SHARED: u8 = 3;
+
+/// Zero-allocation inline one-shot body consumption state that promotes lazily
+/// to a shared `Arc<AtomicBool>` only when [`Request::clone_for_di`] is called.
+///
+/// Ordinary requests (`RequestBuilder::build`, `Request::from_hyper_parts`) and
+/// bodyless exception snapshots (`Request::clone_for_exception`) perform zero
+/// heap allocations for consumption tracking.
+pub(crate) struct BodyConsumedState {
+	state: AtomicU8,
+	shared: OnceLock<Arc<AtomicBool>>,
+}
+
+impl BodyConsumedState {
+	#[inline]
+	pub(crate) const fn new() -> Self {
+		Self {
+			state: AtomicU8::new(BODY_UNCONSUMED_INLINE),
+			shared: OnceLock::new(),
+		}
+	}
+
+	/// Atomically marks the body consumed, returning `true` if it was already
+	/// consumed prior to this call.
+	pub(crate) fn mark_consumed(&self) -> bool {
+		loop {
+			match self.state.load(Ordering::Acquire) {
+				BODY_UNCONSUMED_INLINE => {
+					if self
+						.state
+						.compare_exchange(
+							BODY_UNCONSUMED_INLINE,
+							BODY_CONSUMED_INLINE,
+							Ordering::AcqRel,
+							Ordering::Acquire,
+						)
+						.is_ok()
+					{
+						return false;
+					}
+				}
+				BODY_CONSUMED_INLINE => return true,
+				BODY_SHARED => {
+					let shared = self
+						.shared
+						.get()
+						.expect("shared AtomicBool initialized before BODY_SHARED transition");
+					return shared.swap(true, Ordering::AcqRel);
+				}
+				BODY_PROMOTING => std::hint::spin_loop(),
+				_ => unreachable!("invalid BodyConsumedState tag"),
+			}
+		}
+	}
+
+	/// Non-consuming check of whether the body has already been consumed.
+	pub(crate) fn is_consumed(&self) -> bool {
+		loop {
+			match self.state.load(Ordering::Acquire) {
+				BODY_UNCONSUMED_INLINE => return false,
+				BODY_CONSUMED_INLINE => return true,
+				BODY_SHARED => {
+					let shared = self
+						.shared
+						.get()
+						.expect("shared AtomicBool initialized before BODY_SHARED transition");
+					return shared.load(Ordering::Acquire);
+				}
+				BODY_PROMOTING => std::hint::spin_loop(),
+				_ => unreachable!("invalid BodyConsumedState tag"),
+			}
+		}
+	}
+
+	/// Promotes inline state to a shared `Arc<AtomicBool>` (if not already
+	/// shared) and returns a sibling handle referencing the same flag.
+	fn clone_shared(&self) -> Self {
+		let arc = loop {
+			match self.state.load(Ordering::Acquire) {
+				BODY_SHARED => {
+					break Arc::clone(
+						self.shared
+							.get()
+							.expect("shared AtomicBool initialized before BODY_SHARED transition"),
+					);
+				}
+				cur @ (BODY_UNCONSUMED_INLINE | BODY_CONSUMED_INLINE) => {
+					if self
+						.state
+						.compare_exchange(cur, BODY_PROMOTING, Ordering::AcqRel, Ordering::Acquire)
+						.is_ok()
+					{
+						let initial = cur == BODY_CONSUMED_INLINE;
+						let created = Arc::new(AtomicBool::new(initial));
+						let _ = self.shared.set(Arc::clone(&created));
+						self.state.store(BODY_SHARED, Ordering::Release);
+						break created;
+					}
+				}
+				BODY_PROMOTING => std::hint::spin_loop(),
+				_ => unreachable!("invalid BodyConsumedState tag"),
+			}
+		};
+		let shared = OnceLock::new();
+		let _ = shared.set(arc);
+		Self {
+			state: AtomicU8::new(BODY_SHARED),
+			shared,
+		}
+	}
+}
 
 /// HTTP Request representation
 pub struct Request {
@@ -44,9 +160,10 @@ pub struct Request {
 	/// Cached parsed data (lazy parsing)
 	#[cfg(feature = "parsers")]
 	parsed_data: Mutex<Option<ParsedData>>,
-	/// Whether the body has been consumed (shared across `clone_for_di` views of
-	/// the same inbound request; independent for `clone_for_exception` snapshots).
-	body_consumed: Arc<AtomicBool>,
+	/// Whether the body has been consumed (inline and zero-alloc by default;
+	/// promoted lazily to a shared atomic flag across `clone_for_di` views;
+	/// independent and zero-alloc for `clone_for_exception` snapshots).
+	body_consumed: BodyConsumedState,
 	/// Extensions for storing arbitrary typed data
 	pub extensions: Extensions,
 	/// Whether routing should publish a shared path-parameter snapshot for an
@@ -429,7 +546,7 @@ impl RequestBuilder {
 			parsers: self.parsers,
 			#[cfg(feature = "parsers")]
 			parsed_data: Mutex::new(None),
-			body_consumed: Arc::new(AtomicBool::new(false)),
+			body_consumed: BodyConsumedState::new(),
 			extensions: Extensions::new(),
 			exception_handler_installed: false,
 		})
@@ -487,7 +604,7 @@ impl Request {
 			parsers: Vec::new(),
 			#[cfg(feature = "parsers")]
 			parsed_data: Mutex::new(None),
-			body_consumed: Arc::new(AtomicBool::new(false)),
+			body_consumed: BodyConsumedState::new(),
 			extensions: Extensions::new(),
 			exception_handler_installed: false,
 		}
@@ -1064,9 +1181,9 @@ impl Request {
 	/// Shared helper for creating lightweight request copies with a chosen body.
 	fn clone_with_body(&self, body: Bytes, share_body_consumed: bool) -> Self {
 		let body_consumed = if share_body_consumed {
-			Arc::clone(&self.body_consumed)
+			self.body_consumed.clone_shared()
 		} else {
-			Arc::new(AtomicBool::new(false))
+			BodyConsumedState::new()
 		};
 		Request {
 			method: self.method.clone(),

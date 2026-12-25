@@ -265,13 +265,12 @@ async fn middleware_direct_body_read_prevents_di_clone_from_rereading_body() {
 	// Assert — `DirectBodyConsumingMiddleware` consumed the inbound body outside
 	// `ParamContext`; `clone_for_di()` shares `body_consumed`, so `Json::inject`
 	// must reject instead of silently reading a reset copy.
-	match result {
-		Ok(response) => assert_ne!(
+	if let Ok(response) = result {
+		assert_ne!(
 			response.status,
 			StatusCode::OK,
 			"DI Json extraction must not succeed after middleware directly consumed the body"
-		),
-		Err(_) => {}
+		);
 	}
 }
 
@@ -422,5 +421,375 @@ async fn middleware_chain_and_unmatched_route_exception_snapshots_omit_body() {
 		assert_eq!(recs[0].header_value.as_deref(), Some("trace-unmatched"));
 		assert_eq!(recs[0].uri_path, "/no-such-route");
 		assert_eq!(recs[0].path_param_id, None);
+	}
+}
+
+mod alloc_probe {
+	use std::alloc::{GlobalAlloc, Layout, System};
+	use std::cell::Cell;
+
+	pub(super) struct ThreadCountingAlloc;
+
+	thread_local! {
+		static STATE: Cell<(bool, usize, usize)> = const { Cell::new((false, 0, 0)) };
+	}
+
+	// SAFETY: Delegates directly to `std::alloc::System`, updating only `const`
+	// thread-local `Cell` counters when the current thread explicitly enables
+	// measurement (without re-entering the allocator or sharing across threads).
+	unsafe impl GlobalAlloc for ThreadCountingAlloc {
+		unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+			let _ = STATE.try_with(|s| {
+				let (enabled, allocs, bytes) = s.get();
+				if enabled {
+					s.set((true, allocs + 1, bytes + layout.size()));
+				}
+			});
+			// SAFETY: Forwarded unchanged to the system allocator.
+			unsafe { System.alloc(layout) }
+		}
+
+		unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+			// SAFETY: Forwarded unchanged to the system allocator.
+			unsafe { System.dealloc(ptr, layout) }
+		}
+
+		unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
+			let _ = STATE.try_with(|s| {
+				let (enabled, allocs, bytes) = s.get();
+				if enabled {
+					s.set((true, allocs + 1, bytes + new_size));
+				}
+			});
+			// SAFETY: Forwarded unchanged to the system allocator.
+			unsafe { System.realloc(ptr, layout, new_size) }
+		}
+	}
+
+	pub(super) fn measure<F, R>(f: F) -> (R, usize, usize)
+	where
+		F: FnOnce() -> R,
+	{
+		STATE.with(|s| s.set((true, 0, 0)));
+		let out = f();
+		let (_, allocs, bytes) = STATE.with(|s| {
+			let cur = s.get();
+			s.set((false, 0, 0));
+			cur
+		});
+		(out, allocs, bytes)
+	}
+}
+
+#[global_allocator]
+static GLOBAL_COUNTING_ALLOC: alloc_probe::ThreadCountingAlloc = alloc_probe::ThreadCountingAlloc;
+
+#[rstest]
+fn request_construction_and_exception_snapshot_avoid_shared_flag_heap_allocation() {
+	// Arrange — pre-build parts so `from_hyper_parts` measures only `Request`
+	// assembly (not URI parsing), and pre-build an empty request for snapshot
+	// and DI-clone comparison.
+	let uri: hyper::Uri = "/raw/empty".parse().unwrap();
+	let headers = hyper::HeaderMap::new();
+	let body = Bytes::new();
+
+	// Act 1: `Request::from_hyper_parts` (raw request construction).
+	// Pre-clone `uri` outside `measure` so `bytes::Bytes`'s one-time 24-byte
+	// `Shared` refcount promotion on the first `Uri::clone()` is not counted
+	// against `Request::from_hyper_parts` itself.
+	let uri_for_build = uri.clone();
+	let headers_for_build = headers.clone();
+	let body_for_build = body.clone();
+	let (raw_req, build_allocs, build_bytes) = alloc_probe::measure(|| {
+		Request::from_hyper_parts(
+			Method::GET,
+			uri_for_build,
+			hyper::Version::HTTP_11,
+			headers_for_build,
+			body_for_build,
+			false,
+			None,
+		)
+	});
+
+	// Act 2: `read_body()` on an inline (non-DI) request.
+	let (read_res, inline_read_allocs, inline_read_bytes) =
+		alloc_probe::measure(|| raw_req.read_body());
+
+	// Act 3: `clone_for_exception()` on an empty-header, empty-param request.
+	let base_for_exc = Request::from_hyper_parts(
+		Method::GET,
+		uri.clone(),
+		hyper::Version::HTTP_11,
+		hyper::HeaderMap::new(),
+		Bytes::from_static(b"secret"),
+		false,
+		None,
+	);
+	let (exc_snapshot, exc_allocs, exc_bytes) =
+		alloc_probe::measure(|| base_for_exc.clone_for_exception());
+
+	// Act 4: first `clone_for_di()` promotes inline state to 1 shared `Arc<AtomicBool>`,
+	// and a second `clone_for_di()` bumps the existing `Arc` refcount with 0 allocations.
+	let base_for_di = Request::from_hyper_parts(
+		Method::POST,
+		uri,
+		hyper::Version::HTTP_11,
+		hyper::HeaderMap::new(),
+		Bytes::from_static(b"payload"),
+		false,
+		None,
+	);
+	let (di_first, di_first_allocs, _di_first_bytes) =
+		alloc_probe::measure(|| base_for_di.clone_for_di());
+	let (di_second, di_second_allocs, di_second_bytes) =
+		alloc_probe::measure(|| base_for_di.clone_for_di());
+
+	// Assert
+	assert!(read_res.is_ok());
+	assert!(raw_req.read_body().is_err());
+	assert_eq!(
+		build_allocs, 0,
+		"Request::from_hyper_parts must perform 0 heap allocations (bytes={build_bytes})"
+	);
+	assert_eq!(inline_read_allocs, 0, "bytes={inline_read_bytes}");
+	assert_eq!(
+		exc_allocs, 0,
+		"clone_for_exception on empty headers/params must perform 0 heap allocations (bytes={exc_bytes})"
+	);
+	assert!(exc_snapshot.body().is_empty());
+	assert_eq!(
+		di_first_allocs, 1,
+		"first clone_for_di allocates only the single shared Arc<AtomicBool>"
+	);
+	assert_eq!(
+		di_second_allocs, 0,
+		"subsequent clone_for_di shares the existing Arc with 0 allocations (bytes={di_second_bytes})"
+	);
+	assert!(di_first.read_body().is_ok());
+	assert!(
+		di_second.read_body().is_err(),
+		"second DI clone must observe consumption"
+	);
+	assert!(
+		base_for_di.read_body().is_err(),
+		"original request must observe consumption"
+	);
+}
+
+#[derive(Clone, Debug)]
+struct MatrixLightweightDep(u32);
+
+#[async_trait::async_trait]
+impl Injectable for MatrixLightweightDep {
+	async fn inject(_ctx: &InjectionContext) -> DiResult<Self> {
+		Ok(Self(7))
+	}
+}
+
+#[get("/matrix/raw-empty", name = "matrix-raw-empty")]
+async fn matrix_raw_empty(_req: Request) -> ViewResult<Response> {
+	Ok(Response::ok())
+}
+
+#[get("/matrix/raw/{org}/{id}", name = "matrix-raw-populated")]
+async fn matrix_raw_populated(req: Request) -> ViewResult<Response> {
+	let ok = req.path_params.get("org").is_some() && req.path_params.get("id").is_some();
+	assert!(ok);
+	Ok(Response::ok())
+}
+
+#[get("/matrix/typed/{org}/{id}", name = "matrix-typed-populated")]
+async fn matrix_typed_populated(Path((_org, _id)): Path<(String, String)>) -> ViewResult<Response> {
+	Ok(Response::ok())
+}
+
+#[get("/matrix/di-empty", name = "matrix-di-empty")]
+async fn matrix_di_empty(#[inject] dep: MatrixLightweightDep) -> ViewResult<Response> {
+	assert_eq!(dep.0, 7);
+	Ok(Response::ok())
+}
+
+#[get("/matrix/di/{org}/{id}", name = "matrix-di-populated")]
+async fn matrix_di_populated(#[inject] dep: MatrixLightweightDep) -> ViewResult<Response> {
+	assert_eq!(dep.0, 7);
+	Ok(Response::ok())
+}
+
+#[get("/matrix/fail/{id}", name = "matrix-fail-populated")]
+async fn matrix_fail_populated(_req: Request) -> ViewResult<Response> {
+	Err(Error::Internal("simulated failure".to_string()))
+}
+
+struct SilentMatrixExceptionHandler;
+
+#[async_trait::async_trait]
+impl ExceptionHandler for SilentMatrixExceptionHandler {
+	async fn handle_exception(&self, snapshot: &Request, _err: Error) -> Response {
+		assert!(snapshot.body().is_empty());
+		Response::new(StatusCode::INTERNAL_SERVER_ERROR)
+	}
+}
+
+#[rstest]
+#[tokio::test(flavor = "current_thread")]
+async fn item6_route_allocation_and_request_size_matrix_probe() {
+	// Arrange — single-threaded runtime ensures `router.handle(req).await` stays
+	// on the counting thread, measuring `Request::from_hyper_parts` + full route
+	// dispatch across raw, typed, DI-only, empty/populated paths, and failures.
+	let di_ctx = Arc::new(InjectionContext::builder(Arc::new(SingletonScope::new())).build());
+	let plain_router = ServerRouter::new()
+		.with_di_context(Arc::clone(&di_ctx))
+		.endpoint(matrix_raw_empty)
+		.endpoint(matrix_raw_populated)
+		.endpoint(matrix_typed_populated)
+		.endpoint(matrix_di_empty)
+		.endpoint(matrix_di_populated)
+		.endpoint(matrix_fail_populated);
+	let exc_router = ServerRouter::new()
+		.with_di_context(di_ctx)
+		.with_exception_handler(Arc::new(SilentMatrixExceptionHandler))
+		.endpoint(matrix_fail_populated);
+
+	let uri_raw_empty: hyper::Uri = "/matrix/raw-empty".parse().unwrap();
+	let uri_raw_pop: hyper::Uri = "/matrix/raw/acme/550e8400-e29b-41d4-a716-446655440000"
+		.parse()
+		.unwrap();
+	let uri_typed_pop: hyper::Uri = "/matrix/typed/acme/550e8400-e29b-41d4-a716-446655440000"
+		.parse()
+		.unwrap();
+	let uri_di_empty: hyper::Uri = "/matrix/di-empty".parse().unwrap();
+	let uri_di_pop: hyper::Uri = "/matrix/di/acme/550e8400-e29b-41d4-a716-446655440000"
+		.parse()
+		.unwrap();
+	let uri_fail_pop: hyper::Uri = "/matrix/fail/550e8400-e29b-41d4-a716-446655440000"
+		.parse()
+		.unwrap();
+
+	let cases: [(&str, &ServerRouter, &hyper::Uri, Option<StatusCode>); 7] = [
+		(
+			"raw_empty",
+			&plain_router,
+			&uri_raw_empty,
+			Some(StatusCode::OK),
+		),
+		(
+			"raw_populated",
+			&plain_router,
+			&uri_raw_pop,
+			Some(StatusCode::OK),
+		),
+		(
+			"typed_populated",
+			&plain_router,
+			&uri_typed_pop,
+			Some(StatusCode::OK),
+		),
+		(
+			"di_empty",
+			&plain_router,
+			&uri_di_empty,
+			Some(StatusCode::OK),
+		),
+		(
+			"di_populated",
+			&plain_router,
+			&uri_di_pop,
+			Some(StatusCode::OK),
+		),
+		("fail_no_exc_handler", &plain_router, &uri_fail_pop, None),
+		(
+			"fail_with_exc_snapshot",
+			&exc_router,
+			&uri_fail_pop,
+			Some(StatusCode::INTERNAL_SERVER_ERROR),
+		),
+	];
+
+	println!(
+		"ITEM6_MATRIX size_of::<Request>() = {} bytes",
+		std::mem::size_of::<Request>()
+	);
+
+	// Warm up once per route so one-time lazy statics do not pollute steady-state counts.
+	for (_label, router, uri, expected_status) in cases {
+		let req = Request::from_hyper_parts(
+			Method::GET,
+			uri.clone(),
+			hyper::Version::HTTP_11,
+			hyper::HeaderMap::new(),
+			Bytes::new(),
+			false,
+			None,
+		);
+		let outcome = router.handle(req).await;
+		match expected_status {
+			Some(status) => assert_eq!(outcome.unwrap().status, status),
+			None => assert!(outcome.is_err()),
+		}
+	}
+
+	for (label, router, uri, expected_status) in cases {
+		let mut samples_ns = Vec::with_capacity(31);
+		let mut last_allocs = 0;
+		let mut last_bytes = 0;
+		for _ in 0..31 {
+			let uri_cloned = uri.clone();
+			let t0 = std::time::Instant::now();
+			let fut = async {
+				let req = Request::from_hyper_parts(
+					Method::GET,
+					uri_cloned,
+					hyper::Version::HTTP_11,
+					hyper::HeaderMap::new(),
+					Bytes::new(),
+					false,
+					None,
+				);
+				router.handle(req).await
+			};
+			let ((outcome, allocs, bytes), elapsed) = {
+				struct CountingFuture<F> {
+					inner: std::pin::Pin<Box<F>>,
+					allocs: usize,
+					bytes: usize,
+				}
+				impl<F: std::future::Future> std::future::Future for CountingFuture<F> {
+					type Output = (F::Output, usize, usize);
+					fn poll(
+						mut self: std::pin::Pin<&mut Self>,
+						cx: &mut std::task::Context<'_>,
+					) -> std::task::Poll<Self::Output> {
+						let (res, a, b) = alloc_probe::measure(|| self.inner.as_mut().poll(cx));
+						self.allocs += a;
+						self.bytes += b;
+						match res {
+							std::task::Poll::Ready(out) => {
+								std::task::Poll::Ready((out, self.allocs, self.bytes))
+							}
+							std::task::Poll::Pending => std::task::Poll::Pending,
+						}
+					}
+				}
+				let counted = CountingFuture {
+					inner: Box::pin(fut),
+					allocs: 0,
+					bytes: 0,
+				};
+				(counted.await, t0.elapsed())
+			};
+			match expected_status {
+				Some(status) => assert_eq!(outcome.unwrap().status, status),
+				None => assert!(outcome.is_err()),
+			}
+			last_allocs = allocs;
+			last_bytes = bytes;
+			samples_ns.push(elapsed.as_nanos());
+		}
+		samples_ns.sort_unstable();
+		let median_ns = samples_ns[samples_ns.len() / 2];
+		println!(
+			"ITEM6_MATRIX {label}: allocs={last_allocs} bytes={last_bytes} median_ns={median_ns}"
+		);
 	}
 }

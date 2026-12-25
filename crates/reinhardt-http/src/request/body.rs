@@ -4,7 +4,6 @@ use bytes::Bytes;
 use reinhardt_core::parsers::parser::{ParsedData, Parser};
 #[cfg(feature = "parsers")]
 use std::collections::HashMap;
-use std::sync::atomic::Ordering;
 
 impl Request {
 	/// Get a reference to the request body
@@ -137,7 +136,7 @@ impl Request {
 	/// ```
 	pub fn read_body(&self) -> crate::Result<Bytes> {
 		use crate::Error;
-		if self.body_consumed.swap(true, Ordering::AcqRel) {
+		if self.body_consumed.mark_consumed() {
 			return Err(Error::Http(
 				"Request body has already been consumed".to_string(),
 			));
@@ -169,7 +168,7 @@ impl Request {
 	#[cfg(feature = "parsers")]
 	pub async fn post(&self) -> crate::Result<HashMap<String, Vec<String>>> {
 		use crate::Error;
-		if self.body_consumed.load(Ordering::SeqCst) {
+		if self.body_consumed.is_consumed() {
 			return Err(Error::Http(
 				"Request body has already been consumed".to_string(),
 			));
@@ -226,7 +225,7 @@ impl Request {
 	#[cfg(feature = "parsers")]
 	pub async fn data(&self) -> crate::Result<ParsedData> {
 		use crate::Error;
-		if self.body_consumed.load(Ordering::SeqCst) {
+		if self.body_consumed.is_consumed() {
 			return Err(Error::Http(
 				"Request body has already been consumed".to_string(),
 			));

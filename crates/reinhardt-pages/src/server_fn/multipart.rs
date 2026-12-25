@@ -40,6 +40,18 @@ pub struct MultipartArguments {
 impl MultipartArguments {
 	/// Parses one multipart request using the core ordered-part parser.
 	pub async fn from_request(request: &Request) -> Result<Self, ServerFnError> {
+		let body = request.read_body().map_err(|error| {
+			tracing::warn!(error = %error, "Failed to read multipart request body");
+			invalid_request("unavailable_body", None)
+		})?;
+		Self::from_request_with_body(request, body).await
+	}
+
+	/// Parses one multipart request using pre-fetched (or cached) body bytes.
+	pub async fn from_request_with_body(
+		request: &Request,
+		body: bytes::Bytes,
+	) -> Result<Self, ServerFnError> {
 		let content_type = request
 			.headers
 			.get(header::CONTENT_TYPE)
@@ -57,10 +69,6 @@ impl MultipartArguments {
 			.get("boundary")
 			.ok_or_else(|| invalid_request("missing_boundary", None))?;
 		let boundary = normalize_boundary(boundary);
-		let body = request.read_body().map_err(|error| {
-			tracing::warn!(error = %error, "Failed to read multipart request body");
-			invalid_request("unavailable_body", None)
-		})?;
 		let parts = MultiPartParser::new()
 			.parse_parts(boundary, body)
 			.await
