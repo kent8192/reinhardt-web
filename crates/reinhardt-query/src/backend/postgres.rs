@@ -898,7 +898,8 @@ impl PostgresQueryBuilder {
 			self.write_simple_expr(writer, expr);
 		}
 		if parenthesized {
-			if Self::expr_contains_custom(expr)
+			if !writer.in_custom_non_code_context()
+				&& Self::expr_contains_custom(expr)
 				&& super::ends_with_unterminated_sql_line_comment(
 					&writer.sql()[expression_start..],
 					super::SqlCommentDialect::Postgres,
@@ -917,7 +918,8 @@ impl PostgresQueryBuilder {
 		} else {
 			self.write_simple_expr(writer, expr);
 		}
-		if Self::expr_contains_custom(expr)
+		if !writer.in_custom_non_code_context()
+			&& Self::expr_contains_custom(expr)
 			&& super::ends_with_unterminated_sql_line_comment(
 				&writer.sql()[branch_start..],
 				super::SqlCommentDialect::Postgres,
@@ -12043,16 +12045,19 @@ mod tests {
 
 		// Assert
 		assert!(PostgresQueryBuilder::expr_contains_custom(&select_case));
-		assert_eq!(select_values.len(), 2);
-		assert!(
-			select_sql.contains("ELSE 2 -- trailing comment\n END"),
-			"END must follow a newline after line comment: {select_sql}"
+		assert_eq!(
+			select_sql,
+			"SELECT CASE WHEN $1 THEN $2 ELSE 2 -- trailing comment\n END"
 		);
-		assert!(policy_values.is_empty());
-		assert!(
-			policy_sql.contains("ELSE FALSE -- trailing ddl comment\n END"),
-			"unquoted DDL CASE END must follow a newline after line comment: {policy_sql}"
+		assert_eq!(
+			select_values.0,
+			vec![Value::Bool(Some(false)), Value::Int(Some(1))]
 		);
+		assert_eq!(
+			policy_sql,
+			"CREATE POLICY \"case_comment_policy\" ON \"documents\" USING ( CASE WHEN TRUE THEN TRUE ELSE FALSE -- trailing ddl comment\n END)"
+		);
+		assert_eq!(policy_values.0, Vec::<Value>::new());
 	}
 
 	#[rstest::rstest]
@@ -12104,33 +12109,31 @@ mod tests {
 		// Assert — line comments are terminated at the custom-fragment boundary
 		// BEFORE `= $3` / `= FALSE`, `+ $4`, and `, $5`, while `'-- literal...'`
 		// inside string quotes receives no spurious newline.
-		assert_eq!(select_values.len(), 6);
-		assert!(
-			select_sql.contains("ELSE TRUE -- trailing comment\n = $3 END"),
-			"quoted SELECT comparison after custom comment must stay active: {select_sql}"
+		assert_eq!(
+			select_sql,
+			"SELECT CASE WHEN $1 THEN $2 ELSE TRUE -- trailing comment\n = $3 END, 10 -- arithmetic comment\n + $4, COALESCE(NULL -- arg comment\n, $5), '-- literal not a comment' = $6"
 		);
-		assert!(
-			select_sql.contains("10 -- arithmetic comment\n + $4"),
-			"arithmetic operator after custom comment must stay active: {select_sql}"
-		);
-		assert!(
-			select_sql.contains("COALESCE(NULL -- arg comment\n, $5)"),
-			"function argument separator after custom comment must stay active: {select_sql}"
-		);
-		assert!(
-			select_sql.contains("'-- literal not a comment' = $6"),
-			"quoted string containing `--` must not gain a newline: {select_sql}"
+		assert_eq!(
+			select_values.0,
+			vec![
+				Value::Bool(Some(false)),
+				Value::Bool(Some(false)),
+				Value::Bool(Some(false)),
+				Value::Int(Some(5)),
+				Value::Int(Some(42)),
+				Value::String(Some(Box::new("-- literal not a comment".to_owned()))),
+			]
 		);
 
-		assert!(create_values.is_empty());
-		assert!(
-			create_sql.contains("ELSE TRUE -- trailing comment\n = FALSE END"),
-			"CREATE POLICY comparison after custom comment must not be swallowed: {create_sql}"
+		assert_eq!(
+			create_sql,
+			"CREATE POLICY \"composed_comment_policy\" ON \"documents\" USING ( CASE WHEN FALSE THEN FALSE ELSE TRUE -- trailing comment\n = FALSE END)"
 		);
-		assert!(alter_values.is_empty());
-		assert!(
-			alter_sql.contains("ELSE TRUE -- trailing comment\n = FALSE END"),
-			"ALTER POLICY comparison after custom comment must not be swallowed: {alter_sql}"
+		assert_eq!(create_values.0, Vec::<Value>::new());
+		assert_eq!(
+			alter_sql,
+			"ALTER POLICY \"composed_comment_policy\" ON \"documents\" USING ( CASE WHEN FALSE THEN FALSE ELSE TRUE -- trailing comment\n = FALSE END)"
 		);
+		assert_eq!(alter_values.0, Vec::<Value>::new());
 	}
 }

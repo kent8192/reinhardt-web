@@ -36,6 +36,17 @@ pub struct SqlWriter {
 	param_index: usize,
 	/// Render managed values with the backend's literal syntax when supplied.
 	inline_value: Option<fn(&Value) -> String>,
+	/// Nesting depth inside non-code custom SQL lexical contexts (quotes or block
+	/// comments) where nested custom fragments must not inject comment-fencing newlines.
+	custom_non_code_depth: usize,
+}
+
+pub(super) struct CustomNonCodeGuard<'a>(&'a mut SqlWriter);
+
+impl Drop for CustomNonCodeGuard<'_> {
+	fn drop(&mut self) {
+		self.0.custom_non_code_depth -= 1;
+	}
 }
 
 impl SqlWriter {
@@ -46,6 +57,7 @@ impl SqlWriter {
 			values: Values::default(),
 			param_index: 1,
 			inline_value: None,
+			custom_non_code_depth: 0,
 		}
 	}
 
@@ -61,8 +73,19 @@ impl SqlWriter {
 	pub(crate) fn for_subquery(&self) -> Self {
 		Self {
 			inline_value: self.inline_value,
+			custom_non_code_depth: self.custom_non_code_depth,
 			..Self::new()
 		}
+	}
+
+	pub(super) fn in_custom_non_code_context(&self) -> bool {
+		self.custom_non_code_depth > 0
+	}
+
+	pub(super) fn with_custom_non_code_context<R>(&mut self, f: impl FnOnce(&mut Self) -> R) -> R {
+		self.custom_non_code_depth += 1;
+		let guard = CustomNonCodeGuard(self);
+		f(guard.0)
 	}
 
 	/// Push a string to SQL

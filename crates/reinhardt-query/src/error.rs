@@ -1982,23 +1982,21 @@ fn validate_privilege_backend(
 					backend,
 				));
 			}
-			let mysql_privilege_supported = |spec: &crate::dcl::PrivilegeSpec| match (
-				object_type,
-				spec.privilege(),
-			) {
-				(
-					ObjectType::Table,
-					Privilege::Select
-					| Privilege::Insert
-					| Privilege::Update
-					| Privilege::Delete
-					| Privilege::References
-					| Privilege::Trigger
-					| Privilege::All,
-				) => true,
-				(ObjectType::Function | ObjectType::Procedure, Privilege::Execute) => true,
-				_ => false,
-			};
+			let mysql_privilege_supported =
+				|spec: &crate::dcl::PrivilegeSpec| match (object_type, spec.privilege()) {
+					(
+						ObjectType::Table,
+						Privilege::Select
+						| Privilege::Insert
+						| Privilege::Update
+						| Privilege::Delete
+						| Privilege::References
+						| Privilege::Trigger
+						| Privilege::All,
+					) => true,
+					(ObjectType::Function | ObjectType::Procedure, Privilege::Execute) => true,
+					_ => false,
+				};
 			if !privileges.iter().all(mysql_privilege_supported) {
 				return Err(unsupported("PostgreSQL-only privileges", backend));
 			}
@@ -2095,8 +2093,8 @@ mod pgvector_feature_tests {
 	use rstest::rstest;
 
 	use super::{
-		PgvectorFeature, insert_pgvector_feature, insert_pgvector_features,
-		select_pgvector_feature, update_pgvector_feature,
+		PgvectorFeature, WindowStatement, contains_direct_window_expr, insert_pgvector_feature,
+		insert_pgvector_features, select_pgvector_feature, update_pgvector_feature,
 	};
 
 	fn vector_value(values: &[f32]) -> Value {
@@ -2226,7 +2224,7 @@ mod pgvector_feature_tests {
 		// Arrange
 		let window_expr = SimpleExpr::Window {
 			func: Box::new(SimpleExpr::Value(Value::Int(Some(1)))),
-			window: crate::expr::WindowStatement::new(),
+			window: WindowStatement::new(),
 		};
 		let case_expr = SimpleExpr::Case(Box::new(
 			crate::expr::CaseStatement::new()
