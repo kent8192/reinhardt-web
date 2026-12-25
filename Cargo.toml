@@ -42,6 +42,10 @@ required-features = ["minimal"]
 name = "rest_scaffold_settings"
 required-features = ["commands", "conf", "test"]
 
+[[test]]
+name = "route_static_handler_integration"
+required-features = ["minimal", "di"]
+
 [package.metadata.docs.rs]
 all-features = true
 rustdoc-args = ["--cfg", "docsrs"]

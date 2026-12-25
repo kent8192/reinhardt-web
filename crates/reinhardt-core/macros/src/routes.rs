@@ -2193,7 +2193,7 @@ mod url_resolver_tests {
 		assert!(generated.contains("Some (\"role=admin\")"), "{generated}");
 	}
 
-	#[test]
+	#[rstest::rstest]
 	fn generated_handler_omits_async_trait_and_uses_nested_static_helper() {
 		// Simple path (no extractors, no #[inject])
 		let simple_input: ItemFn = syn::parse_quote! {
@@ -2239,7 +2239,7 @@ mod url_resolver_tests {
 		);
 	}
 
-	#[test]
+	#[rstest::rstest]
 	fn route_named_like_internal_helper_does_not_collide_with_view_method() {
 		let input: ItemFn = syn::parse_quote! {
 			async fn __reinhardt_handle_future() -> String { String::new() }
