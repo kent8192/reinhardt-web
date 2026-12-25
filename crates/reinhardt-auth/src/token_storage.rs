@@ -554,8 +554,9 @@ mod database_storage {
 					// Validate that the PostgreSQL server encoding is convertible to UTF-8
 					// (rejecting SQL_ASCII, where CONVERT_TO(..., 'UTF8') performs no UTF-8
 					// validation or conversion), that `auth_tokens.token` is `NOT NULL` and
-					// backed by a valid, non-partial single-column unique/primary-key index
-					// (required by `ON CONFLICT ("token") DO UPDATE`), and that any
+					// backed by a valid, immediate (non-deferrable), default-opclass/collation,
+					// non-partial single-column unique/primary-key arbiter index (and no
+					// matching deferrable unique index on `auth_tokens`), and that any
 					// pre-existing rows satisfy the non-empty 1..=255 UTF-8 byte key contract
 					// independent of server_encoding (e.g. LATIN1 or UTF8).
 					let utf8_octet_len = SimpleExpr::FunctionCall(
@@ -585,6 +586,15 @@ mod database_storage {
 								.eq(Expr::col(("pg_class", "oid")))
 								.and(Expr::col(("pg_attribute", "attname")).eq("token")),
 						)
+						.inner_join(
+							("pg_catalog", "pg_opclass"),
+							SimpleExpr::TextCast(Box::new(
+								Expr::col(("pg_opclass", "oid")).into_simple_expr(),
+							))
+							.eq(SimpleExpr::TextCast(Box::new(
+								Expr::col(("pg_index", "indclass")).into_simple_expr(),
+							))),
+						)
 						.and_where(Expr::col(("pg_class", "oid")).eq(SimpleExpr::FunctionCall(
 							"to_regclass".into_iden(),
 							vec![Expr::val("\"auth_tokens\"").into_simple_expr()],
@@ -592,10 +602,21 @@ mod database_storage {
 						.and_where(Expr::col(("pg_attribute", "attnotnull")).eq(true))
 						.and_where(Expr::col(("pg_attribute", "attisdropped")).eq(false))
 						.and_where(Expr::col(("pg_index", "indisunique")).eq(true))
+						.and_where(Expr::col(("pg_index", "indimmediate")).eq(true))
 						.and_where(Expr::col(("pg_index", "indisvalid")).eq(true))
 						.and_where(Expr::col(("pg_index", "indisready")).eq(true))
+						.and_where(Expr::col(("pg_index", "indislive")).eq(true))
 						.and_where(Expr::col(("pg_index", "indpred")).is_null())
 						.and_where(Expr::col(("pg_index", "indnkeyatts")).eq(1_i32))
+						.and_where(Expr::col(("pg_opclass", "opcdefault")).eq(true))
+						.and_where(
+							SimpleExpr::TextCast(Box::new(
+								Expr::col(("pg_index", "indcollation")).into_simple_expr(),
+							))
+							.eq(SimpleExpr::TextCast(Box::new(
+								Expr::col(("pg_attribute", "attcollation")).into_simple_expr(),
+							))),
+						)
 						.and_where(
 							SimpleExpr::FunctionCall(
 								"pg_get_indexdef".into_iden(),
@@ -607,6 +628,18 @@ mod database_storage {
 							)
 							.eq("token"),
 						)
+						.to_owned();
+					let deferrable_unique_index_subquery = Query::select()
+						.expr(Func::count(Expr::asterisk().into_simple_expr()))
+						.from(("pg_catalog", "pg_index"))
+						.and_where(Expr::col(("pg_index", "indrelid")).eq(
+							SimpleExpr::FunctionCall(
+								"to_regclass".into_iden(),
+								vec![Expr::val("\"auth_tokens\"").into_simple_expr()],
+							),
+						))
+						.and_where(Expr::col(("pg_index", "indisunique")).eq(true))
+						.and_where(Expr::col(("pg_index", "indimmediate")).eq(false))
 						.to_owned();
 					let invalid_count_subquery = Query::select()
 						.expr(Func::count(Expr::asterisk().into_simple_expr()))
@@ -621,16 +654,21 @@ mod database_storage {
 					let invalid_key_stmt = Query::select()
 						.expr(server_encoding_expr)
 						.expr(Expr::subquery(unique_token_index_subquery))
+						.expr(Expr::subquery(deferrable_unique_index_subquery))
 						.expr(Expr::subquery(invalid_count_subquery))
 						.to_owned();
 					let (invalid_key_sql, invalid_key_args) =
 						crate::database_query::prepare(invalid_key_stmt)
 							.map_err(TokenStorageError::StorageError)?;
-					let (server_encoding, unique_index_count, invalid_count): (String, i64, i64) =
-						sqlx::query_as_with(&invalid_key_sql, invalid_key_args)
-							.fetch_one(pool)
-							.await
-							.map_err(|e| TokenStorageError::StorageError(e.to_string()))?;
+					let (
+						server_encoding,
+						unique_index_count,
+						deferrable_unique_index_count,
+						invalid_count,
+					): (String, i64, i64, i64) = sqlx::query_as_with(&invalid_key_sql, invalid_key_args)
+						.fetch_one(pool)
+						.await
+						.map_err(|e| TokenStorageError::StorageError(e.to_string()))?;
 					if server_encoding.eq_ignore_ascii_case("SQL_ASCII") {
 						return Err(TokenStorageError::StorageError(
 							"PostgreSQL server_encoding SQL_ASCII does not enforce or convert UTF-8 \
@@ -638,13 +676,12 @@ mod database_storage {
 								.to_string(),
 						));
 					}
-					if unique_index_count == 0 {
-						return Err(TokenStorageError::StorageError(
-							"existing PostgreSQL auth_tokens.token column must be NOT NULL and \
-							 backed by a non-partial single-column PRIMARY KEY or UNIQUE index; \
+					if unique_index_count == 0 || deferrable_unique_index_count > 0 {
+						return Err(TokenStorageError::StorageError(format!(
+							"existing PostgreSQL auth_tokens.token column (immediate_token_arbiters={unique_index_count}, deferrable_unique_indexes={deferrable_unique_index_count}) \
+							 must be NOT NULL, backed by an immediate (NOT DEFERRABLE) default-opclass non-partial single-column PRIMARY KEY or UNIQUE index, and have no deferrable unique indexes; \
 							 migrate to `token VARCHAR(255) NOT NULL PRIMARY KEY`"
-								.to_string(),
-						));
+						)));
 					}
 					if invalid_count > 0 {
 						return Err(TokenStorageError::StorageError(format!(
@@ -670,10 +707,12 @@ mod database_storage {
 
 					// Validate that a pre-existing `auth_tokens.token` column is
 					// non-null, strictly byte-exact NO PAD (not a case-insensitive or
-					// PAD-SPACE collation inherited from the database default), and backed
-					// by a full-length single-column PRIMARY KEY or UNIQUE index on `token`
-					// (so `ON DUPLICATE KEY UPDATE` updates in place rather than inserting
-					// duplicate token rows or colliding on a prefix index).
+					// PAD-SPACE collation inherited from the database default), backed
+					// by a full-length single-column PRIMARY KEY or UNIQUE index on `token`,
+					// and free of any other unique indexes (such as `UNIQUE(user_id)`,
+					// prefix `UNIQUE(token(16))`, or functional unique indexes) that would
+					// cause MySQL's targetless `ON DUPLICATE KEY UPDATE` to overwrite a
+					// different bearer-token row.
 					let single_col_unique_index_subquery = Query::select()
 						.column("INDEX_NAME")
 						.from(("INFORMATION_SCHEMA", "STATISTICS"))
@@ -706,6 +745,21 @@ mod database_storage {
 						.expr(Func::count(Expr::asterisk().into_simple_expr()))
 						.from_subquery(single_col_unique_index_subquery, "single_token_unique_idx")
 						.to_owned();
+					let all_unique_indexes_subquery = Query::select()
+						.column("INDEX_NAME")
+						.from(("INFORMATION_SCHEMA", "STATISTICS"))
+						.and_where(
+							Expr::col("TABLE_SCHEMA")
+								.eq(SimpleExpr::FunctionCall("DATABASE".into_iden(), vec![])),
+						)
+						.and_where(Expr::col("TABLE_NAME").eq("auth_tokens"))
+						.and_where(Expr::col("NON_UNIQUE").eq(0_i32))
+						.group_by("INDEX_NAME")
+						.to_owned();
+					let total_unique_index_count_subquery = Query::select()
+						.expr(Func::count(Expr::asterisk().into_simple_expr()))
+						.from_subquery(all_unique_indexes_subquery, "all_unique_idx")
+						.to_owned();
 					let column_check_stmt = Query::select()
 						.expr(SimpleExpr::FunctionCall(
 							"LOWER".into_iden(),
@@ -723,6 +777,7 @@ mod database_storage {
 							))],
 						))
 						.expr(Expr::subquery(unique_index_count_subquery))
+						.expr(Expr::subquery(total_unique_index_count_subquery))
 						.from(("INFORMATION_SCHEMA", "COLUMNS"))
 						.and_where(
 							Expr::col("TABLE_SCHEMA")
@@ -734,13 +789,19 @@ mod database_storage {
 					let (column_check_sql, column_check_args) =
 						crate::database_query::prepare_mysql(column_check_stmt)
 							.map_err(TokenStorageError::StorageError)?;
-					let column_info: Option<(String, Option<String>, String, i64)> =
+					let column_info: Option<(String, Option<String>, String, i64, i64)> =
 						sqlx::query_as_with(&column_check_sql, column_check_args)
 							.fetch_optional(pool)
 							.await
 							.map_err(|e| TokenStorageError::StorageError(e.to_string()))?;
 
-					let Some((data_type, collation, is_nullable, unique_index_count)) = column_info
+					let Some((
+						data_type,
+						collation,
+						is_nullable,
+						unique_index_count,
+						total_unique_index_count,
+					)) = column_info
 					else {
 						return Err(TokenStorageError::StorageError(
 							"auth_tokens.token column missing after initialization".to_string(),
@@ -750,10 +811,16 @@ mod database_storage {
 						|| collation
 							.as_deref()
 							.is_some_and(|c| c.to_ascii_lowercase().ends_with("_0900_bin"));
-					if is_nullable != "NO" || !is_byte_exact_no_pad || unique_index_count == 0 {
+					let incompatible_unique_index_count =
+						total_unique_index_count - unique_index_count;
+					if is_nullable != "NO"
+						|| !is_byte_exact_no_pad
+						|| unique_index_count == 0
+						|| incompatible_unique_index_count > 0
+					{
 						return Err(TokenStorageError::StorageError(format!(
-							"existing MySQL auth_tokens.token column (type={data_type}, collation={}, nullable={is_nullable}, single_column_unique_indexes={unique_index_count}) \
-							 must be byte-exact NO PAD, NOT NULL, and backed by a full-length single-column PRIMARY KEY or UNIQUE index; migrate to VARBINARY(255) NOT NULL PRIMARY KEY",
+							"existing MySQL auth_tokens.token column (type={data_type}, collation={}, nullable={is_nullable}, single_column_token_unique_indexes={unique_index_count}, incompatible_unique_indexes={incompatible_unique_index_count}) \
+							 must be byte-exact NO PAD, NOT NULL, backed by a full-length single-column PRIMARY KEY or UNIQUE index on token, and have no secondary/prefix/expression unique indexes; migrate to VARBINARY(255) NOT NULL PRIMARY KEY",
 							collation.as_deref().unwrap_or("none")
 						)));
 					}
@@ -2419,6 +2486,38 @@ mod database_storage {
 						UNIQUE KEY uq_token_prefix (token(16))
 					)",
 				),
+				(
+					"full token PK plus secondary UNIQUE(user_id)",
+					"CREATE TABLE auth_tokens (
+						token VARBINARY(255) NOT NULL PRIMARY KEY,
+						user_id BIGINT NOT NULL UNIQUE,
+						expires_at BIGINT,
+						metadata JSON NOT NULL DEFAULT (JSON_OBJECT()),
+						created_at BIGINT NOT NULL DEFAULT (UNIX_TIMESTAMP())
+					)",
+				),
+				(
+					"full token PK plus additional prefix UNIQUE(token(16))",
+					"CREATE TABLE auth_tokens (
+						token VARBINARY(255) NOT NULL PRIMARY KEY,
+						user_id BIGINT NOT NULL,
+						expires_at BIGINT,
+						metadata JSON NOT NULL DEFAULT (JSON_OBJECT()),
+						created_at BIGINT NOT NULL DEFAULT (UNIX_TIMESTAMP()),
+						UNIQUE KEY uq_extra_prefix (token(16))
+					)",
+				),
+				(
+					"full token PK plus functional expression UNIQUE",
+					"CREATE TABLE auth_tokens (
+						token VARBINARY(255) NOT NULL PRIMARY KEY,
+						user_id BIGINT NOT NULL,
+						expires_at BIGINT,
+						metadata JSON NOT NULL DEFAULT (JSON_OBJECT()),
+						created_at BIGINT NOT NULL DEFAULT (UNIX_TIMESTAMP()),
+						UNIQUE KEY uq_expr ((OCTET_LENGTH(token)))
+					)",
+				),
 			] {
 				sqlx::query("DROP TABLE IF EXISTS auth_tokens")
 					.execute(pool.as_ref())
@@ -2436,7 +2535,8 @@ mod database_storage {
 
 			// Accept a pre-existing MySQL table backed by a full-length single-column
 			// `UNIQUE KEY (token)` (not just `PRIMARY KEY`), verifying `ON DUPLICATE KEY UPDATE`
-			// updates in place rather than inserting duplicate rows.
+			// updates in place rather than inserting duplicate rows, while multiple distinct
+			// tokens for the same user (even sharing a 16-byte prefix) stay completely separate.
 			sqlx::query("DROP TABLE IF EXISTS auth_tokens")
 				.execute(pool.as_ref())
 				.await
@@ -2456,18 +2556,25 @@ mod database_storage {
 			.unwrap();
 			storage.initialize().await.unwrap();
 			storage
-				.store(StoredToken::new("uniq-upsert", 77).with_metadata("v", "1"))
+				.store(StoredToken::new("shared-prefix-16-A", 77).with_metadata("v", "1"))
 				.await
 				.unwrap();
-			let uniq_updated = StoredToken::new("uniq-upsert", 77)
+			let second_same_user =
+				StoredToken::new("shared-prefix-16-B", 77).with_metadata("v", "sibling");
+			storage.store(second_same_user.clone()).await.unwrap();
+			let uniq_updated = StoredToken::new("shared-prefix-16-A", 77)
 				.with_expiration(1_950_000_000)
 				.with_metadata("v", "2");
 			storage.store(uniq_updated.clone()).await.unwrap();
-			assert_eq!(storage.get("uniq-upsert").await.unwrap(), uniq_updated);
 			assert_eq!(
-				storage.get_user_tokens(77).await.unwrap(),
-				vec![uniq_updated]
+				storage.get("shared-prefix-16-A").await.unwrap(),
+				uniq_updated
 			);
+			assert_eq!(
+				storage.get("shared-prefix-16-B").await.unwrap(),
+				second_same_user
+			);
+			assert_eq!(storage.get_user_tokens(77).await.unwrap().len(), 2);
 
 			// Reject pre-existing MySQL `VARBINARY(255)` rows containing malformed UTF-8
 			// bytes (short 1-byte `0x80` and long 200-byte invalid UTF-8), while accepting
@@ -2757,39 +2864,139 @@ mod database_storage {
 				.await
 				.unwrap();
 			let bad_pg_storage = DatabaseTokenStorage::new(bad_pg_pool.clone());
-			for bad_pg_ddl in [
-				"CREATE TABLE auth_tokens (
-					token VARCHAR(255) NOT NULL,
-					user_id BIGINT NOT NULL,
-					expires_at BIGINT,
-					metadata JSONB NOT NULL DEFAULT '{}'::jsonb,
-					created_at BIGINT NOT NULL DEFAULT 0
-				)",
-				"CREATE TABLE auth_tokens (
-					token VARCHAR(255) NOT NULL,
-					user_id BIGINT NOT NULL,
-					expires_at BIGINT,
-					metadata JSONB NOT NULL DEFAULT '{}'::jsonb,
-					created_at BIGINT NOT NULL DEFAULT 0,
-					PRIMARY KEY (token, user_id)
-				)",
-				"CREATE TABLE auth_tokens (
-					token VARCHAR(255) UNIQUE,
-					user_id BIGINT NOT NULL,
-					expires_at BIGINT,
-					metadata JSONB NOT NULL DEFAULT '{}'::jsonb,
-					created_at BIGINT NOT NULL DEFAULT 0
-				)",
+			for (bad_pg_label, bad_pg_ddl) in [
+				(
+					"no unique index",
+					"CREATE TABLE auth_tokens (
+						token VARCHAR(255) NOT NULL,
+						user_id BIGINT NOT NULL,
+						expires_at BIGINT,
+						metadata JSONB NOT NULL DEFAULT '{}'::jsonb,
+						created_at BIGINT NOT NULL DEFAULT 0
+					)",
+				),
+				(
+					"composite PRIMARY KEY (token, user_id)",
+					"CREATE TABLE auth_tokens (
+						token VARCHAR(255) NOT NULL,
+						user_id BIGINT NOT NULL,
+						expires_at BIGINT,
+						metadata JSONB NOT NULL DEFAULT '{}'::jsonb,
+						created_at BIGINT NOT NULL DEFAULT 0,
+						PRIMARY KEY (token, user_id)
+					)",
+				),
+				(
+					"nullable UNIQUE(token)",
+					"CREATE TABLE auth_tokens (
+						token VARCHAR(255) UNIQUE,
+						user_id BIGINT NOT NULL,
+						expires_at BIGINT,
+						metadata JSONB NOT NULL DEFAULT '{}'::jsonb,
+						created_at BIGINT NOT NULL DEFAULT 0
+					)",
+				),
+				(
+					"sole DEFERRABLE INITIALLY IMMEDIATE UNIQUE(token)",
+					"CREATE TABLE auth_tokens (
+						token VARCHAR(255) NOT NULL,
+						user_id BIGINT NOT NULL,
+						expires_at BIGINT,
+						metadata JSONB NOT NULL DEFAULT '{}'::jsonb,
+						created_at BIGINT NOT NULL DEFAULT 0,
+						CONSTRAINT uq_tok_deferrable UNIQUE (token) DEFERRABLE INITIALLY IMMEDIATE
+					)",
+				),
+				(
+					"sole DEFERRABLE INITIALLY IMMEDIATE PRIMARY KEY(token)",
+					"CREATE TABLE auth_tokens (
+						token VARCHAR(255) NOT NULL,
+						user_id BIGINT NOT NULL,
+						expires_at BIGINT,
+						metadata JSONB NOT NULL DEFAULT '{}'::jsonb,
+						created_at BIGINT NOT NULL DEFAULT 0,
+						CONSTRAINT pk_tok_deferrable PRIMARY KEY (token) DEFERRABLE INITIALLY IMMEDIATE
+					)",
+				),
+				(
+					"mixed immediate PK plus matching DEFERRABLE UNIQUE(token)",
+					"CREATE TABLE auth_tokens (
+						token VARCHAR(255) NOT NULL PRIMARY KEY,
+						user_id BIGINT NOT NULL,
+						expires_at BIGINT,
+						metadata JSONB NOT NULL DEFAULT '{}'::jsonb,
+						created_at BIGINT NOT NULL DEFAULT 0,
+						CONSTRAINT uq_tok_mixed_def UNIQUE (token) DEFERRABLE INITIALLY IMMEDIATE
+					)",
+				),
+				(
+					"non-default varchar_pattern_ops unique index",
+					"CREATE TABLE auth_tokens (
+						token VARCHAR(255) NOT NULL,
+						user_id BIGINT NOT NULL,
+						expires_at BIGINT,
+						metadata JSONB NOT NULL DEFAULT '{}'::jsonb,
+						created_at BIGINT NOT NULL DEFAULT 0
+					); CREATE UNIQUE INDEX uq_tok_pattern ON auth_tokens (token varchar_pattern_ops)",
+				),
 			] {
 				sqlx::query("DROP TABLE IF EXISTS auth_tokens")
 					.execute(&bad_pg_pool)
 					.await
 					.unwrap();
-				sqlx::query(bad_pg_ddl).execute(&bad_pg_pool).await.unwrap();
+				sqlx::raw_sql(bad_pg_ddl)
+					.execute(&bad_pg_pool)
+					.await
+					.unwrap();
 				assert!(
 					bad_pg_storage.initialize().await.is_err(),
-					"PostgreSQL initialize() must reject legacy table without NOT NULL single-column unique token index"
+					"PostgreSQL initialize() must reject legacy schema: {bad_pg_label}"
 				);
+			}
+
+			// Positive PostgreSQL 16 controls: both immediate `UNIQUE (token)` (non-PK)
+			// and immediate `PRIMARY KEY (token)` pass `initialize()` and arbitrate
+			// `store()` + upsert (`ON CONFLICT ("token") DO UPDATE`) cleanly.
+			for (good_pg_label, good_pg_ddl) in [
+				(
+					"immediate NOT NULL UNIQUE(token)",
+					"CREATE TABLE auth_tokens (
+						token VARCHAR(255) NOT NULL UNIQUE,
+						user_id BIGINT NOT NULL,
+						expires_at BIGINT,
+						metadata JSONB NOT NULL DEFAULT '{}'::jsonb,
+						created_at BIGINT NOT NULL DEFAULT 0
+					)",
+				),
+				(
+					"immediate NOT NULL PRIMARY KEY(token)",
+					"CREATE TABLE auth_tokens (
+						token VARCHAR(255) NOT NULL PRIMARY KEY,
+						user_id BIGINT NOT NULL,
+						expires_at BIGINT,
+						metadata JSONB NOT NULL DEFAULT '{}'::jsonb,
+						created_at BIGINT NOT NULL DEFAULT 0
+					)",
+				),
+			] {
+				sqlx::query("DROP TABLE IF EXISTS auth_tokens")
+					.execute(&bad_pg_pool)
+					.await
+					.unwrap();
+				sqlx::query(good_pg_ddl)
+					.execute(&bad_pg_pool)
+					.await
+					.unwrap();
+				bad_pg_storage.initialize().await.unwrap_or_else(|e| {
+					panic!("expected {good_pg_label} to pass initialize(): {e}")
+				});
+				let first = StoredToken::new("pg-arbiter-tok", 901).with_metadata("step", "1");
+				bad_pg_storage.store(first).await.unwrap();
+				let updated = StoredToken::new("pg-arbiter-tok", 901)
+					.with_expiration(2_100_000_000)
+					.with_metadata("step", "2");
+				bad_pg_storage.store(updated.clone()).await.unwrap();
+				assert_eq!(bad_pg_storage.get("pg-arbiter-tok").await.unwrap(), updated);
 			}
 			bad_pg_pool.close().await;
 		}
