@@ -1,8 +1,11 @@
-//! PostgreSQL arguments for native database-backed authentication state (P0).
+//! Database query argument preparation for native database-backed authentication state.
+#[cfg(feature = "postgres")]
 use reinhardt_query::{PostgresQueryBuilder, QueryStatementBuilder};
 
+#[cfg(feature = "postgres")]
 pub(crate) type Prepared = (String, sqlx::postgres::PgArguments);
 
+#[cfg(feature = "postgres")]
 pub(crate) fn prepare(statement: impl QueryStatementBuilder) -> Result<Prepared, String> {
 	reinhardt_query_sqlx::prepare_postgres(statement.build_any(&PostgresQueryBuilder))
 		.map(|prepared| prepared.into_parts())
@@ -10,7 +13,7 @@ pub(crate) fn prepare(statement: impl QueryStatementBuilder) -> Result<Prepared,
 }
 
 /// Render a built-in schema operation while preserving its migration boundary.
-#[cfg(feature = "oauth")]
+#[cfg(all(feature = "oauth", feature = "postgres"))]
 pub(crate) fn schema_operation(
 	forward: impl QueryStatementBuilder,
 	reverse: impl QueryStatementBuilder,
@@ -42,7 +45,7 @@ pub(crate) fn json_text_path(keys: &[&str]) -> reinhardt_query::SimpleExpr {
 	expression
 }
 
-#[cfg(all(test, feature = "oauth"))]
+#[cfg(all(test, feature = "oauth", feature = "postgres"))]
 mod tests {
 	use super::*;
 	use reinhardt_query::{ExprTrait, Query, Value, Values};
