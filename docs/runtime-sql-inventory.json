@@ -62180,8 +62180,8 @@
       "path": "crates/reinhardt-query/src/error.rs",
       "symbol": "validate_privilege_backend",
       "kind": "sql-literal",
-      "line": 1944,
-      "fingerprint": "a3885d4f3c6be40bb3a57236ee1cbd539a40859745fc21a3756f4235f6c64c2b",
+      "line": 1963,
+      "fingerprint": "00ac737c2c81f87c4aa1d9819091eea24b195fe864879573cc0bda52d2058056",
       "conditions": [],
       "test_only": false,
       "category": "vendor-administration",
@@ -62192,13 +62192,15 @@
       "feature_reachability": [
         "reinhardt-query native and WASM"
       ],
-      "rationale": "ANALYZE VERBOSE appears as a capability label returned in QueryBuildError; this validator never constructs or executes SQL.",
+      "rationale": "Privilege and grantee capability validation returns an error/unsupported-feature label; the literal is not executed SQL and this function does not construct a runtime statement.",
       "backends": [
         "not-applicable"
       ],
       "evidence": [
         "Complete capability-validation body reviewed; explicit UnsupportedBackendFeature regression assertions pass for MySQL/SQLite/CockroachDB options.",
-        "Classified for #6994 with the reviewed entries of the same component: new privilege renderer, validator, or parser code that renders or labels SQL without executing it."
+        "Classified for #6994 with the reviewed entries of the same component: new privilege renderer, validator, or parser code that renders or labels SQL without executing it.",
+        "Re-reviewed at 22ed6e10: validation matches typed privilege/grantee values and returns Result; the detected GRANT/REVOKE string appears in an error message or capability label.",
+        "Re-reviewed after behavior-preserving matches! rewrite: GRANT/REVOKE error labels unchanged; before/after predicate and iterator compared for 4,095 cases."
       ]
     },
     {
@@ -62206,8 +62208,8 @@
       "path": "crates/reinhardt-query/src/error.rs",
       "symbol": "validate_privilege_backend",
       "kind": "sql-literal",
-      "line": 1947,
-      "fingerprint": "33c46864801a377c32153d11c7454fdb8b33aa583b444e6874c3eba542ce0b83",
+      "line": 1969,
+      "fingerprint": "04742f60d53052d482bee0e18a93c25a282f34bbb836a7279bc6ae99e31f1b9d",
       "conditions": [],
       "test_only": false,
       "category": "vendor-administration",
@@ -62218,13 +62220,41 @@
       "feature_reachability": [
         "reinhardt-query native and WASM"
       ],
-      "rationale": "ANALYZE VERBOSE appears as a capability label returned in QueryBuildError; this validator never constructs or executes SQL.",
+      "rationale": "Privilege and grantee capability validation returns an error/unsupported-feature label; the literal is not executed SQL and this function does not construct a runtime statement.",
       "backends": [
         "not-applicable"
       ],
       "evidence": [
         "Complete capability-validation body reviewed; explicit UnsupportedBackendFeature regression assertions pass for MySQL/SQLite/CockroachDB options.",
-        "Classified for #6994 with the reviewed entries of the same component: new privilege renderer, validator, or parser code that renders or labels SQL without executing it."
+        "Classified for #6994 with the reviewed entries of the same component: new privilege renderer, validator, or parser code that renders or labels SQL without executing it.",
+        "Re-reviewed at 22ed6e10: validation matches typed privilege/grantee values and returns Result; the detected GRANT/REVOKE string appears in an error message or capability label.",
+        "Re-reviewed after behavior-preserving matches! rewrite: GRANT/REVOKE error labels unchanged; before/after predicate and iterator compared for 4,095 cases."
+      ]
+    },
+    {
+      "id": "crates/reinhardt-query/src/error.rs::validate_privilege_backend::sql-literal#3",
+      "path": "crates/reinhardt-query/src/error.rs",
+      "symbol": "validate_privilege_backend",
+      "kind": "sql-literal",
+      "line": 1972,
+      "fingerprint": "ed7c2f49ee87b17b76d2f06b128153039be8d428be56417fda6f611d5c69d198",
+      "conditions": [],
+      "test_only": false,
+      "category": "vendor-administration",
+      "ownership": "non-sql",
+      "status": "excluded",
+      "operation": "not-executed",
+      "representation": "not-executed",
+      "feature_reachability": [
+        "reinhardt-query native and WASM"
+      ],
+      "rationale": "Privilege and grantee capability validation returns an error/unsupported-feature label; the literal is not executed SQL and this function does not construct a runtime statement.",
+      "backends": [
+        "not-applicable"
+      ],
+      "evidence": [
+        "Re-reviewed at 22ed6e10: validation matches typed privilege/grantee values and returns Result; the detected GRANT/REVOKE string appears in an error message or capability label.",
+        "Re-reviewed after behavior-preserving matches! rewrite: GRANT/REVOKE error labels unchanged; before/after predicate and iterator compared for 4,095 cases."
       ]
     },
     {
