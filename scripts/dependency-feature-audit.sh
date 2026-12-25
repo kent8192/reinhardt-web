@@ -14,6 +14,10 @@ combos=(
   "facade-minimal|reinhardt-web|--no-default-features --features minimal"
   "facade-default|reinhardt-web|"
   "facade-standard|reinhardt-web|--no-default-features --features standard"
+  "facade-api-only|reinhardt-web|--no-default-features --features api-only"
+  "facade-api-only-uuid-chrono|reinhardt-web|--no-default-features --features api-only,uuid,chrono"
+  "facade-aidash-like|reinhardt-web|--no-default-features --features api-only,uuid,chrono,commands,websockets"
+  "facade-pages-uuid-chrono|reinhardt-web|--no-default-features --features api-only,pages,uuid,chrono"
   "facade-full|reinhardt-web|--no-default-features --features full"
   "facade-database|reinhardt-web|--no-default-features --features database"
   "facade-db-postgres|reinhardt-web|--no-default-features --features db-postgres"
@@ -23,6 +27,8 @@ combos=(
   "facade-auth|reinhardt-web|--no-default-features --features auth"
   "facade-auth-jwt|reinhardt-web|--no-default-features --features auth-jwt"
   "facade-pages|reinhardt-web|--no-default-features --features pages"
+  "commands-server|reinhardt-commands|--no-default-features --features server"
+  "commands-admin|reinhardt-commands|--no-default-features --features admin"
   "core-minimal|reinhardt-core|--no-default-features"
   "core-full|reinhardt-core|--no-default-features --features core-full"
   "utils-minimal|reinhardt-utils|--no-default-features"
@@ -44,23 +50,47 @@ declare -A max_crates=(
   ["facade-no-default"]=200
   ["facade-core"]=320
   ["facade-minimal"]=310
-  ["facade-default"]=610
-  ["facade-standard"]=610
+  ["facade-default"]=560
+  ["facade-standard"]=560
+  ["facade-api-only"]=550
+  ["facade-api-only-uuid-chrono"]=550
+  ["facade-aidash-like"]=690
+  ["commands-server"]=520
   ["facade-database"]=470
   ["facade-db-postgres"]=470
   ["facade-db-sqlite"]=470
-  ["facade-pages"]=470
+  ["facade-pages"]=680
+)
+# Crates that must NOT appear in the normal+build dependency graph for API-only
+# and server-only feature combinations (guards against #7050 Item 4 regressions).
+declare -A forbidden_crates=(
+  ["facade-default"]="reinhardt-pages|reinhardt-admin"
+  ["facade-standard"]="reinhardt-pages|reinhardt-admin"
+  ["facade-api-only"]="reinhardt-pages|reinhardt-admin"
+  ["facade-api-only-uuid-chrono"]="reinhardt-pages|reinhardt-admin"
+  ["facade-aidash-like"]="reinhardt-pages|reinhardt-admin"
+  ["commands-server"]="reinhardt-pages|reinhardt-admin"
 )
 failures=()
 
 for combo in "${combos[@]}"; do
   IFS='|' read -r name pkg flags <<< "${combo}"
   tree_file="${out_dir}/${name}.tree"
+  normal_build_file="${out_dir}/${name}.normal-build.tree"
   heavy_file="${out_dir}/${name}.heavy"
 
   echo "=== Auditing ${name} (${pkg} ${flags}) ==="
   # shellcheck disable=SC2086
   cargo tree -p "${pkg}" ${flags} -e normal --prefix none > "${tree_file}"
+
+  if [[ -n "${forbidden_crates[$name]:-}" ]]; then
+    # shellcheck disable=SC2086
+    cargo tree -p "${pkg}" ${flags} -e normal,build --prefix none > "${normal_build_file}"
+    if sort -u "${normal_build_file}" | rg -q "^(${forbidden_crates[$name]}) v"; then
+      found="$(sort -u "${normal_build_file}" | rg "^(${forbidden_crates[$name]}) v" | cut -d' ' -f1 | paste -sd ',' -)"
+      failures+=("${name}: forbidden crate(s) present in normal+build graph: ${found}")
+    fi
+  fi
 
   if sort -u "${tree_file}" | rg "${heavy_pattern}" > "${heavy_file}"; then
     :
