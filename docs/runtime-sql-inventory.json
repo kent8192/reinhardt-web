@@ -9508,7 +9508,7 @@
         "database and (token or jwt)",
         "postgres feature; native PostgreSQL executor"
       ],
-      "rationale": "Framework-owned auth_tokens initialization executes build_create_table_sql_postgres on its matching pool.",
+      "rationale": "Framework-owned PostgreSQL auth_tokens table creation through build_create_table_sql_postgres and its native pool.",
       "backends": [
         "postgres"
       ],
@@ -9539,12 +9539,12 @@
         "database and (token or jwt)",
         "sqlite feature; native SQLite executor"
       ],
-      "rationale": "SQLite auth_tokens schema and byte-exact BINARY collation verification in DatabaseTokenStorage::initialize (#5895 item 5 PRAGMA table_info/index_list/index_xinfo inspection and typed reinhardt-query zero-row UNION collation probe).",
+      "rationale": "Vendor-operational PRAGMA index_list('auth_tokens') enumerates indexes to identify a binary primary key (#5895 item 5).",
       "backends": [
         "sqlite"
       ],
       "evidence": [
-        "Verified in #7068 sqlite_tests against live SQLite (NOCASE, RTRIM, column-NOCASE+PK-BINARY, and INTEGER rowid PK rejection plus BINARY positive controls)."
+        "Exact source inspected; SQLite PRAGMA index-list and index-xinfo semantics are vendor-operational. Full latest pool initialization not independently executed."
       ]
     },
     {
@@ -9567,12 +9567,12 @@
         "database and (token or jwt)",
         "sqlite feature; native SQLite executor"
       ],
-      "rationale": "SQLite auth_tokens schema and byte-exact BINARY collation verification in DatabaseTokenStorage::initialize (#5895 item 5 PRAGMA table_info/index_list/index_xinfo inspection and typed reinhardt-query zero-row UNION collation probe).",
+      "rationale": "Vendor-operational PRAGMA index_xinfo executor inspects index key columns and collations (#5895 item 5).",
       "backends": [
         "sqlite"
       ],
       "evidence": [
-        "Verified in #7068 sqlite_tests against live SQLite (NOCASE, RTRIM, column-NOCASE+PK-BINARY, and INTEGER rowid PK rejection plus BINARY positive controls)."
+        "Exact source inspected: BINARY index collation check; full latest pool initialization not independently executed."
       ]
     },
     {
@@ -9590,17 +9590,17 @@
       "ownership": "framework",
       "status": "pending",
       "operation": "schema",
-      "representation": "review-required",
+      "representation": "typed-query",
       "feature_reachability": [
         "database and (token or jwt)",
         "sqlite feature; native SQLite executor"
       ],
-      "rationale": "SQLite auth_tokens schema and byte-exact BINARY collation verification in DatabaseTokenStorage::initialize (#5895 item 5 PRAGMA table_info/index_list/index_xinfo inspection and typed reinhardt-query zero-row UNION collation probe).",
+      "rationale": "Typed SQLite zero-row UNION plus COUNT checks effective column collation with distinct text probes.",
       "backends": [
         "sqlite"
       ],
       "evidence": [
-        "Verified in #7068 sqlite_tests against live SQLite (NOCASE, RTRIM, column-NOCASE+PK-BINARY, and INTEGER rowid PK rejection plus BINARY positive controls)."
+        "Independent source comparison confirms typed UNION probe; earlier SQLite engine controls verify BINARY identity and reject NOCASE/RTRIM. Latest end-to-end pool initialization not independently executed."
       ]
     },
     {
@@ -9616,22 +9616,19 @@
       "test_only": false,
       "category": "review-required",
       "ownership": "framework",
-      "status": "typed",
+      "status": "pending",
       "operation": "schema",
       "representation": "typed-query",
       "feature_reachability": [
         "database and (token or jwt)",
-        "postgres feature; native PostgreSQL executor"
+        "sqlite feature; native SQLite executor"
       ],
-      "rationale": "Framework-owned auth_tokens initialization executes build_create_table_sql_postgres on its matching pool.",
+      "rationale": "Typed SQLite SELECT COUNT checks NULL, empty, non-TEXT-storage-class and oversized token rows using LENGTH(CAST(token AS BLOB)); encoding-specific byte accounting remains a separate open finding.",
       "backends": [
-        "postgres"
+        "sqlite"
       ],
       "evidence": [
-        "Prior PostgreSQL migration slice: 16 native PostgreSQL OAuth/OIDC tests passed, including CAS, replay, transactional rollback, apply/reapply/rollback.",
-        "Prior PostgreSQL migration slice: 4 database-filtered tests passed, including both token expiry cases, schema default equivalence, and JSON argument order.",
-        "Prior PostgreSQL migration slice: Normal production library Clippy and rustdoc build passed; unrelated broad test/doc failures tracked in #6514/#6518.",
-        "Source comparison at #7068: the PostgreSQL typed statement and native SQLx execution path are preserved. Backend tests have not been rerun by this inventory review."
+        "Independent Rust 1.96 query builder plus actual SQLite execution at #7068 + #7053: UTF-8 database accepts 255-byte ASCII and multibyte controls and rejects 256/258-byte and empty keys. UTF-16LE/BE databases reject valid 255-byte ASCII and accept invalid 258-byte Japanese because CAST AS BLOB uses the database encoding; product correction is pending. Full SQLx storage integration not executed independently."
       ]
     },
     {
@@ -9647,22 +9644,19 @@
       "test_only": false,
       "category": "review-required",
       "ownership": "framework",
-      "status": "typed",
+      "status": "pending",
       "operation": "schema",
       "representation": "typed-query",
       "feature_reachability": [
         "database and (token or jwt)",
-        "postgres feature; native PostgreSQL executor"
+        "sqlite feature; native SQLite executor"
       ],
-      "rationale": "Framework-owned auth_tokens initialization executes build_create_table_sql_postgres on its matching pool.",
+      "rationale": "Framework-owned SQLite auth_tokens index statements from build_create_index_sqls on its native pool.",
       "backends": [
-        "postgres"
+        "sqlite"
       ],
       "evidence": [
-        "Prior PostgreSQL migration slice: 16 native PostgreSQL OAuth/OIDC tests passed, including CAS, replay, transactional rollback, apply/reapply/rollback.",
-        "Prior PostgreSQL migration slice: 4 database-filtered tests passed, including both token expiry cases, schema default equivalence, and JSON argument order.",
-        "Prior PostgreSQL migration slice: Normal production library Clippy and rustdoc build passed; unrelated broad test/doc failures tracked in #6514/#6518.",
-        "Source comparison at #7068: the PostgreSQL typed statement and native SQLx execution path are preserved. Backend tests have not been rerun by this inventory review."
+        "Exact source inspected at #7068; matching native backend execution and SQL/argument evidence not independently rerun for this candidate."
       ]
     },
     {
@@ -9678,22 +9672,19 @@
       "test_only": false,
       "category": "review-required",
       "ownership": "framework",
-      "status": "typed",
+      "status": "pending",
       "operation": "schema",
       "representation": "typed-query",
       "feature_reachability": [
         "database and (token or jwt)",
         "postgres feature; native PostgreSQL executor"
       ],
-      "rationale": "Framework-owned initialization renders both static auth_tokens indexes via build_create_index_sqls and the matching postgres query builder; no runtime Values are supplied.",
+      "rationale": "Typed PostgreSQL SELECT COUNT validates empty/oversize legacy token keys using OCTET_LENGTH and database_query::prepare.",
       "backends": [
         "postgres"
       ],
       "evidence": [
-        "Prior PostgreSQL migration slice: 16 native PostgreSQL OAuth/OIDC tests passed, including CAS, replay, transactional rollback, apply/reapply/rollback.",
-        "Prior PostgreSQL migration slice: 4 database-filtered tests passed, including both token expiry cases, schema default equivalence, and JSON argument order.",
-        "Prior PostgreSQL migration slice: Normal production library Clippy and rustdoc build passed; unrelated broad test/doc failures tracked in #6514/#6518.",
-        "Source comparison at #7068: the PostgreSQL typed statement and native SQLx execution path are preserved. Backend tests have not been rerun by this inventory review."
+        "Independent Rust 1.96 query-builder fixture at #7068 + #7053 rendered SELECT COUNT with OCTET_LENGTH(token), with empty-string and 255 bind values. Actual PostgreSQL execution and server-encoding controls remain unverified."
       ]
     },
     {
@@ -9709,19 +9700,22 @@
       "test_only": false,
       "category": "review-required",
       "ownership": "framework",
-      "status": "pending",
+      "status": "typed",
       "operation": "schema",
       "representation": "typed-query",
       "feature_reachability": [
         "database and (token or jwt)",
-        "mysql feature; native MySQL executor"
+        "postgres feature; native PostgreSQL executor"
       ],
-      "rationale": "Framework-owned auth_tokens initialization executes build_create_table_sql_mysql built via MySqlQueryBuilder::build_create_table_checked with typed Func::empty_json_object() and Func::current_unix_timestamp() defaults (no custom SQL fragments).",
+      "rationale": "Framework-owned PostgreSQL auth_tokens index statements from build_create_index_sqls on its native pool.",
       "backends": [
-        "mysql"
+        "postgres"
       ],
       "evidence": [
-        "Source provenance inspected at #7068; backend execution and exact SQL/argument evidence remain unverified in this inventory review."
+        "Prior PostgreSQL migration slice: 16 native PostgreSQL OAuth/OIDC tests passed, including CAS, replay, transactional rollback, apply/reapply/rollback.",
+        "Prior PostgreSQL migration slice: 4 database-filtered tests passed, including both token expiry cases, schema default equivalence, and JSON argument order.",
+        "Prior PostgreSQL migration slice: Normal production library Clippy and rustdoc build passed; unrelated broad test/doc failures tracked in #6514/#6518.",
+        "Source comparison at #7068: the PostgreSQL typed statement and native SQLx execution path are preserved. Backend tests have not been rerun by this inventory review."
       ]
     },
     {
@@ -9744,12 +9738,12 @@
         "database and (token or jwt)",
         "mysql feature; native MySQL executor"
       ],
-      "rationale": "Framework-owned MySQL auth_tokens initialization validates pre-existing token column type, collation, and nullability via typed Query::select() against INFORMATION_SCHEMA.COLUMNS compiled with database_query::prepare_mysql.",
+      "rationale": "Framework-owned MySQL auth_tokens table creation through build_create_table_sql_mysql and its native pool.",
       "backends": [
         "mysql"
       ],
       "evidence": [
-        "Source provenance inspected at #7068; backend execution and exact SQL/argument evidence remain unverified in this inventory review."
+        "Exact source inspected at #7068; matching native backend execution and SQL/argument evidence not independently rerun for this candidate."
       ]
     },
     {
@@ -9772,12 +9766,12 @@
         "database and (token or jwt)",
         "mysql feature; native MySQL executor"
       ],
-      "rationale": "Framework-owned initialization renders both static auth_tokens indexes via build_create_index_sqls and the matching mysql query builder; no runtime Values are supplied. Duplicate-index error 1061 handling and idempotent initialization require live backend evidence.",
+      "rationale": "Typed MySQL INFORMATION_SCHEMA.COLUMNS query verifies the existing token column type, collation and nullability.",
       "backends": [
         "mysql"
       ],
       "evidence": [
-        "Source provenance inspected at #7068; backend execution and exact SQL/argument evidence remain unverified in this inventory review."
+        "Exact source inspected at #7068; matching native backend execution and SQL/argument evidence not independently rerun for this candidate."
       ]
     },
     {
@@ -9798,14 +9792,14 @@
       "representation": "typed-query",
       "feature_reachability": [
         "database and (token or jwt)",
-        "sqlite feature; native SQLite executor"
+        "mysql feature; native MySQL executor"
       ],
-      "rationale": "Framework-owned auth_tokens initialization executes build_create_table_sql_sqlite built via SqliteQueryBuilder::build_create_table_checked with typed Func::empty_json_object() and Func::current_unix_timestamp() defaults (no custom SQL fragments).",
+      "rationale": "Typed MySQL SELECT COUNT validates empty/oversize legacy token keys using OCTET_LENGTH and prepare_mysql.",
       "backends": [
-        "sqlite"
+        "mysql"
       ],
       "evidence": [
-        "Source provenance inspected at #7068; backend execution and exact SQL/argument evidence remain unverified in this inventory review."
+        "Independent Rust 1.96 query-builder fixture at #7068 + #7053 rendered SELECT COUNT with OCTET_LENGTH(token), with 0 and 255 bind values. Actual MySQL execution remains unverified."
       ]
     },
     {
@@ -9823,17 +9817,17 @@
       "ownership": "framework",
       "status": "pending",
       "operation": "schema",
-      "representation": "review-required",
+      "representation": "typed-query",
       "feature_reachability": [
         "database and (token or jwt)",
-        "sqlite feature; native SQLite executor"
+        "mysql feature; native MySQL executor"
       ],
-      "rationale": "Vendor-operational SQLite PRAGMA table_info('auth_tokens') inspection (#5895 item 5) verifies pre-existing token column NOT NULL enforcement until a typed SQLite table-info primitive is added to reinhardt-query.",
+      "rationale": "Framework-owned MySQL auth_tokens index statements from build_create_index_sqls; ER_DUP_KEYNAME 1061 is handled for idempotency.",
       "backends": [
-        "sqlite"
+        "mysql"
       ],
       "evidence": [
-        "Source provenance inspected at #7068; backend execution and exact SQL/argument evidence remain unverified in this inventory review."
+        "Exact source inspected at #7068; matching native backend execution and SQL/argument evidence not independently rerun for this candidate."
       ]
     },
     {
@@ -9856,12 +9850,12 @@
         "database and (token or jwt)",
         "sqlite feature; native SQLite executor"
       ],
-      "rationale": "Framework-owned SQLite auth_tokens initialization checks for pre-existing NULL token rows via typed Query::select() + Func::count compiled with database_query::prepare_sqlite.",
+      "rationale": "Framework-owned SQLite auth_tokens table creation through build_create_table_sql_sqlite and its native pool.",
       "backends": [
         "sqlite"
       ],
       "evidence": [
-        "Source provenance inspected at #7068; backend execution and exact SQL/argument evidence remain unverified in this inventory review."
+        "Exact source inspected at #7068; matching native backend execution and SQL/argument evidence not independently rerun for this candidate."
       ]
     },
     {
@@ -9879,17 +9873,17 @@
       "ownership": "framework",
       "status": "pending",
       "operation": "schema",
-      "representation": "typed-query",
+      "representation": "review-required",
       "feature_reachability": [
         "database and (token or jwt)",
         "sqlite feature; native SQLite executor"
       ],
-      "rationale": "Framework-owned initialization renders both static auth_tokens indexes via build_create_index_sqls and the matching sqlite query builder; no runtime Values are supplied. Idempotent initialization requires live backend evidence.",
+      "rationale": "Vendor-operational PRAGMA table_info('auth_tokens') inspects existing primary key, nullability and declared TEXT affinity (#5895 item 5).",
       "backends": [
         "sqlite"
       ],
       "evidence": [
-        "Source provenance inspected at #7068; backend execution and exact SQL/argument evidence remain unverified in this inventory review."
+        "Exact source inspected: checks sole non-null primary key and SQLite declared TEXT affinity. Earlier native SQLite PRAGMA controls confirmed NUMERIC/REAL/INT/BLOB rejection logic; latest full SQLx initialization not independently executed."
       ]
     },
     {
@@ -9912,7 +9906,7 @@
         "database and (token or jwt)",
         "postgres feature; native PostgreSQL executor"
       ],
-      "rationale": "Framework-owned auth_tokens initialization executes build_create_table_sql_postgres on its matching pool.",
+      "rationale": "Framework-owned PostgreSQL auth_tokens table creation through build_create_table_sql_postgres and its native pool.",
       "backends": [
         "postgres"
       ],
@@ -9943,12 +9937,12 @@
         "database and (token or jwt)",
         "sqlite feature; native SQLite executor"
       ],
-      "rationale": "SQLite auth_tokens schema and byte-exact BINARY collation verification in DatabaseTokenStorage::initialize (#5895 item 5 PRAGMA table_info/index_list/index_xinfo inspection and typed reinhardt-query zero-row UNION collation probe).",
+      "rationale": "Vendor-operational PRAGMA index_list('auth_tokens') enumerates indexes to identify a binary primary key (#5895 item 5).",
       "backends": [
         "sqlite"
       ],
       "evidence": [
-        "Verified in #7068 sqlite_tests against live SQLite (NOCASE, RTRIM, column-NOCASE+PK-BINARY, and INTEGER rowid PK rejection plus BINARY positive controls)."
+        "Exact source inspected; SQLite PRAGMA index-list and index-xinfo semantics are vendor-operational. Full latest pool initialization not independently executed."
       ]
     },
     {
@@ -9971,12 +9965,12 @@
         "database and (token or jwt)",
         "sqlite feature; native SQLite executor"
       ],
-      "rationale": "SQLite auth_tokens schema and byte-exact BINARY collation verification in DatabaseTokenStorage::initialize (#5895 item 5 PRAGMA table_info/index_list/index_xinfo inspection and typed reinhardt-query zero-row UNION collation probe).",
+      "rationale": "Vendor-operational PRAGMA index_xinfo executor inspects index key columns and collations (#5895 item 5).",
       "backends": [
         "sqlite"
       ],
       "evidence": [
-        "Verified in #7068 sqlite_tests against live SQLite (NOCASE, RTRIM, column-NOCASE+PK-BINARY, and INTEGER rowid PK rejection plus BINARY positive controls)."
+        "Exact source inspected: BINARY index collation check; full latest pool initialization not independently executed."
       ]
     },
     {
@@ -9994,17 +9988,17 @@
       "ownership": "framework",
       "status": "pending",
       "operation": "schema",
-      "representation": "review-required",
+      "representation": "typed-query",
       "feature_reachability": [
         "database and (token or jwt)",
         "sqlite feature; native SQLite executor"
       ],
-      "rationale": "SQLite auth_tokens schema and byte-exact BINARY collation verification in DatabaseTokenStorage::initialize (#5895 item 5 PRAGMA table_info/index_list/index_xinfo inspection and typed reinhardt-query zero-row UNION collation probe).",
+      "rationale": "Typed SQLite zero-row UNION plus COUNT checks effective column collation with distinct text probes.",
       "backends": [
         "sqlite"
       ],
       "evidence": [
-        "Verified in #7068 sqlite_tests against live SQLite (NOCASE, RTRIM, column-NOCASE+PK-BINARY, and INTEGER rowid PK rejection plus BINARY positive controls)."
+        "Independent source comparison confirms typed UNION probe; earlier SQLite engine controls verify BINARY identity and reject NOCASE/RTRIM. Latest end-to-end pool initialization not independently executed."
       ]
     },
     {
@@ -10020,22 +10014,19 @@
       "test_only": false,
       "category": "review-required",
       "ownership": "framework",
-      "status": "typed",
+      "status": "pending",
       "operation": "schema",
       "representation": "typed-query",
       "feature_reachability": [
         "database and (token or jwt)",
-        "postgres feature; native PostgreSQL executor"
+        "sqlite feature; native SQLite executor"
       ],
-      "rationale": "Framework-owned auth_tokens initialization executes build_create_table_sql_postgres on its matching pool.",
+      "rationale": "Typed SQLite SELECT COUNT checks NULL, empty, non-TEXT-storage-class and oversized token rows using LENGTH(CAST(token AS BLOB)); encoding-specific byte accounting remains a separate open finding.",
       "backends": [
-        "postgres"
+        "sqlite"
       ],
       "evidence": [
-        "Prior PostgreSQL migration slice: 16 native PostgreSQL OAuth/OIDC tests passed, including CAS, replay, transactional rollback, apply/reapply/rollback.",
-        "Prior PostgreSQL migration slice: 4 database-filtered tests passed, including both token expiry cases, schema default equivalence, and JSON argument order.",
-        "Prior PostgreSQL migration slice: Normal production library Clippy and rustdoc build passed; unrelated broad test/doc failures tracked in #6514/#6518.",
-        "Source comparison at #7068: the PostgreSQL typed statement and native SQLx execution path are preserved. Backend tests have not been rerun by this inventory review."
+        "Independent Rust 1.96 query builder plus actual SQLite execution at #7068 + #7053: UTF-8 database accepts 255-byte ASCII and multibyte controls and rejects 256/258-byte and empty keys. UTF-16LE/BE databases reject valid 255-byte ASCII and accept invalid 258-byte Japanese because CAST AS BLOB uses the database encoding; product correction is pending. Full SQLx storage integration not executed independently."
       ]
     },
     {
@@ -10051,22 +10042,19 @@
       "test_only": false,
       "category": "review-required",
       "ownership": "framework",
-      "status": "typed",
+      "status": "pending",
       "operation": "schema",
       "representation": "typed-query",
       "feature_reachability": [
         "database and (token or jwt)",
-        "postgres feature; native PostgreSQL executor"
+        "sqlite feature; native SQLite executor"
       ],
-      "rationale": "Framework-owned auth_tokens initialization executes build_create_table_sql_postgres on its matching pool.",
+      "rationale": "Framework-owned SQLite auth_tokens index statements from build_create_index_sqls on its native pool.",
       "backends": [
-        "postgres"
+        "sqlite"
       ],
       "evidence": [
-        "Prior PostgreSQL migration slice: 16 native PostgreSQL OAuth/OIDC tests passed, including CAS, replay, transactional rollback, apply/reapply/rollback.",
-        "Prior PostgreSQL migration slice: 4 database-filtered tests passed, including both token expiry cases, schema default equivalence, and JSON argument order.",
-        "Prior PostgreSQL migration slice: Normal production library Clippy and rustdoc build passed; unrelated broad test/doc failures tracked in #6514/#6518.",
-        "Source comparison at #7068: the PostgreSQL typed statement and native SQLx execution path are preserved. Backend tests have not been rerun by this inventory review."
+        "Exact source inspected at #7068; matching native backend execution and SQL/argument evidence not independently rerun for this candidate."
       ]
     },
     {
@@ -10082,22 +10070,19 @@
       "test_only": false,
       "category": "review-required",
       "ownership": "framework",
-      "status": "typed",
+      "status": "pending",
       "operation": "schema",
       "representation": "typed-query",
       "feature_reachability": [
         "database and (token or jwt)",
         "postgres feature; native PostgreSQL executor"
       ],
-      "rationale": "Framework-owned initialization renders both static auth_tokens indexes via build_create_index_sqls and the matching postgres query builder; no runtime Values are supplied.",
+      "rationale": "Typed PostgreSQL SELECT COUNT validates empty/oversize legacy token keys using OCTET_LENGTH and database_query::prepare.",
       "backends": [
         "postgres"
       ],
       "evidence": [
-        "Prior PostgreSQL migration slice: 16 native PostgreSQL OAuth/OIDC tests passed, including CAS, replay, transactional rollback, apply/reapply/rollback.",
-        "Prior PostgreSQL migration slice: 4 database-filtered tests passed, including both token expiry cases, schema default equivalence, and JSON argument order.",
-        "Prior PostgreSQL migration slice: Normal production library Clippy and rustdoc build passed; unrelated broad test/doc failures tracked in #6514/#6518.",
-        "Source comparison at #7068: the PostgreSQL typed statement and native SQLx execution path are preserved. Backend tests have not been rerun by this inventory review."
+        "Independent Rust 1.96 query-builder fixture at #7068 + #7053 rendered SELECT COUNT with OCTET_LENGTH(token), with empty-string and 255 bind values. Actual PostgreSQL execution and server-encoding controls remain unverified."
       ]
     },
     {
@@ -10113,19 +10098,22 @@
       "test_only": false,
       "category": "review-required",
       "ownership": "framework",
-      "status": "pending",
+      "status": "typed",
       "operation": "schema",
       "representation": "typed-query",
       "feature_reachability": [
         "database and (token or jwt)",
-        "mysql feature; native MySQL executor"
+        "postgres feature; native PostgreSQL executor"
       ],
-      "rationale": "Framework-owned auth_tokens initialization executes build_create_table_sql_mysql built via MySqlQueryBuilder::build_create_table_checked with typed Func::empty_json_object() and Func::current_unix_timestamp() defaults (no custom SQL fragments).",
+      "rationale": "Framework-owned PostgreSQL auth_tokens index statements from build_create_index_sqls on its native pool.",
       "backends": [
-        "mysql"
+        "postgres"
       ],
       "evidence": [
-        "Source provenance inspected at #7068; backend execution and exact SQL/argument evidence remain unverified in this inventory review."
+        "Prior PostgreSQL migration slice: 16 native PostgreSQL OAuth/OIDC tests passed, including CAS, replay, transactional rollback, apply/reapply/rollback.",
+        "Prior PostgreSQL migration slice: 4 database-filtered tests passed, including both token expiry cases, schema default equivalence, and JSON argument order.",
+        "Prior PostgreSQL migration slice: Normal production library Clippy and rustdoc build passed; unrelated broad test/doc failures tracked in #6514/#6518.",
+        "Source comparison at #7068: the PostgreSQL typed statement and native SQLx execution path are preserved. Backend tests have not been rerun by this inventory review."
       ]
     },
     {
@@ -10148,12 +10136,12 @@
         "database and (token or jwt)",
         "mysql feature; native MySQL executor"
       ],
-      "rationale": "Framework-owned MySQL auth_tokens initialization validates pre-existing token column type, collation, and nullability via typed Query::select() against INFORMATION_SCHEMA.COLUMNS compiled with database_query::prepare_mysql.",
+      "rationale": "Framework-owned MySQL auth_tokens table creation through build_create_table_sql_mysql and its native pool.",
       "backends": [
         "mysql"
       ],
       "evidence": [
-        "Source provenance inspected at #7068; backend execution and exact SQL/argument evidence remain unverified in this inventory review."
+        "Exact source inspected at #7068; matching native backend execution and SQL/argument evidence not independently rerun for this candidate."
       ]
     },
     {
@@ -10176,12 +10164,12 @@
         "database and (token or jwt)",
         "mysql feature; native MySQL executor"
       ],
-      "rationale": "Framework-owned initialization renders both static auth_tokens indexes via build_create_index_sqls and the matching mysql query builder; no runtime Values are supplied. Duplicate-index error 1061 handling and idempotent initialization require live backend evidence.",
+      "rationale": "Typed MySQL INFORMATION_SCHEMA.COLUMNS query verifies the existing token column type, collation and nullability.",
       "backends": [
         "mysql"
       ],
       "evidence": [
-        "Source provenance inspected at #7068; backend execution and exact SQL/argument evidence remain unverified in this inventory review."
+        "Exact source inspected at #7068; matching native backend execution and SQL/argument evidence not independently rerun for this candidate."
       ]
     },
     {
@@ -10202,14 +10190,14 @@
       "representation": "typed-query",
       "feature_reachability": [
         "database and (token or jwt)",
-        "sqlite feature; native SQLite executor"
+        "mysql feature; native MySQL executor"
       ],
-      "rationale": "Framework-owned auth_tokens initialization executes build_create_table_sql_sqlite built via SqliteQueryBuilder::build_create_table_checked with typed Func::empty_json_object() and Func::current_unix_timestamp() defaults (no custom SQL fragments).",
+      "rationale": "Typed MySQL SELECT COUNT validates empty/oversize legacy token keys using OCTET_LENGTH and prepare_mysql.",
       "backends": [
-        "sqlite"
+        "mysql"
       ],
       "evidence": [
-        "Source provenance inspected at #7068; backend execution and exact SQL/argument evidence remain unverified in this inventory review."
+        "Independent Rust 1.96 query-builder fixture at #7068 + #7053 rendered SELECT COUNT with OCTET_LENGTH(token), with 0 and 255 bind values. Actual MySQL execution remains unverified."
       ]
     },
     {
@@ -10227,17 +10215,17 @@
       "ownership": "framework",
       "status": "pending",
       "operation": "schema",
-      "representation": "review-required",
+      "representation": "typed-query",
       "feature_reachability": [
         "database and (token or jwt)",
-        "sqlite feature; native SQLite executor"
+        "mysql feature; native MySQL executor"
       ],
-      "rationale": "Vendor-operational SQLite PRAGMA table_info('auth_tokens') inspection (#5895 item 5) verifies pre-existing token column NOT NULL enforcement until a typed SQLite table-info primitive is added to reinhardt-query.",
+      "rationale": "Framework-owned MySQL auth_tokens index statements from build_create_index_sqls; ER_DUP_KEYNAME 1061 is handled for idempotency.",
       "backends": [
-        "sqlite"
+        "mysql"
       ],
       "evidence": [
-        "Source provenance inspected at #7068; backend execution and exact SQL/argument evidence remain unverified in this inventory review."
+        "Exact source inspected at #7068; matching native backend execution and SQL/argument evidence not independently rerun for this candidate."
       ]
     },
     {
@@ -10260,12 +10248,12 @@
         "database and (token or jwt)",
         "sqlite feature; native SQLite executor"
       ],
-      "rationale": "Framework-owned SQLite auth_tokens initialization checks for pre-existing NULL token rows via typed Query::select() + Func::count compiled with database_query::prepare_sqlite.",
+      "rationale": "Framework-owned SQLite auth_tokens table creation through build_create_table_sql_sqlite and its native pool.",
       "backends": [
         "sqlite"
       ],
       "evidence": [
-        "Source provenance inspected at #7068; backend execution and exact SQL/argument evidence remain unverified in this inventory review."
+        "Exact source inspected at #7068; matching native backend execution and SQL/argument evidence not independently rerun for this candidate."
       ]
     },
     {
@@ -10283,17 +10271,17 @@
       "ownership": "framework",
       "status": "pending",
       "operation": "schema",
-      "representation": "typed-query",
+      "representation": "review-required",
       "feature_reachability": [
         "database and (token or jwt)",
         "sqlite feature; native SQLite executor"
       ],
-      "rationale": "Framework-owned initialization renders both static auth_tokens indexes via build_create_index_sqls and the matching sqlite query builder; no runtime Values are supplied. Idempotent initialization requires live backend evidence.",
+      "rationale": "Vendor-operational PRAGMA table_info('auth_tokens') inspects existing primary key, nullability and declared TEXT affinity (#5895 item 5).",
       "backends": [
         "sqlite"
       ],
       "evidence": [
-        "Source provenance inspected at #7068; backend execution and exact SQL/argument evidence remain unverified in this inventory review."
+        "Exact source inspected: checks sole non-null primary key and SQLite declared TEXT affinity. Earlier native SQLite PRAGMA controls confirmed NUMERIC/REAL/INT/BLOB rejection logic; latest full SQLx initialization not independently executed."
       ]
     },
     {
@@ -10316,12 +10304,12 @@
         "database and (token or jwt)",
         "sqlite feature; native SQLite executor"
       ],
-      "rationale": "SQLite auth_tokens schema and byte-exact BINARY collation verification in DatabaseTokenStorage::initialize (#5895 item 5 PRAGMA table_info/index_list/index_xinfo inspection and typed reinhardt-query zero-row UNION collation probe).",
+      "rationale": "Vendor-operational PRAGMA index_xinfo interpolation quotes the discovered index name to inspect key columns/collations (#5895 item 5).",
       "backends": [
         "sqlite"
       ],
       "evidence": [
-        "Verified in #7068 sqlite_tests against live SQLite (NOCASE, RTRIM, column-NOCASE+PK-BINARY, and INTEGER rowid PK rejection plus BINARY positive controls)."
+        "Exact source inspected: discovered index name is escaped before PRAGMA index_xinfo. Full latest pool initialization not independently executed."
       ]
     },
     {
@@ -10344,12 +10332,12 @@
         "database and (token or jwt)",
         "sqlite feature; native SQLite executor"
       ],
-      "rationale": "Vendor-operational SQLite PRAGMA table_info('auth_tokens') literal (#5895 item 5) used during initialization to verify pre-existing token column NOT NULL enforcement until a typed SQLite table-info primitive is added to reinhardt-query.",
+      "rationale": "Vendor-operational PRAGMA table_info('auth_tokens') inspects existing primary key, nullability and declared TEXT affinity (#5895 item 5).",
       "backends": [
         "sqlite"
       ],
       "evidence": [
-        "Source provenance inspected at #7068; backend execution and exact SQL/argument evidence remain unverified in this inventory review."
+        "Exact source inspected: checks sole non-null primary key and SQLite declared TEXT affinity. Earlier native SQLite PRAGMA controls confirmed NUMERIC/REAL/INT/BLOB rejection logic; latest full SQLx initialization not independently executed."
       ]
     },
     {
@@ -10372,12 +10360,12 @@
         "database and (token or jwt)",
         "sqlite feature; native SQLite executor"
       ],
-      "rationale": "SQLite auth_tokens schema and byte-exact BINARY collation verification in DatabaseTokenStorage::initialize (#5895 item 5 PRAGMA table_info/index_list/index_xinfo inspection and typed reinhardt-query zero-row UNION collation probe).",
+      "rationale": "Vendor-operational PRAGMA index_list('auth_tokens') enumerates indexes to identify a binary primary key (#5895 item 5).",
       "backends": [
         "sqlite"
       ],
       "evidence": [
-        "Verified in #7068 sqlite_tests against live SQLite (NOCASE, RTRIM, column-NOCASE+PK-BINARY, and INTEGER rowid PK rejection plus BINARY positive controls)."
+        "Exact source inspected; SQLite PRAGMA index-list and index-xinfo semantics are vendor-operational. Full latest pool initialization not independently executed."
       ]
     },
     {
