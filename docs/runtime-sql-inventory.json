@@ -2869,10 +2869,10 @@
       "path": "crates/reinhardt-auth/src/database_query.rs",
       "symbol": "schema_operation",
       "kind": "possible-inline-render",
-      "line": 19,
+      "line": 45,
       "fingerprint": "e9d90d85606b04776c4debf0343bb5374a54a7ad405584697d463feb738d9d57",
       "conditions": [
-        "# [cfg (feature = \"oauth\")]"
+        "# [cfg (all (feature = \"oauth\" , feature = \"postgres\"))]"
       ],
       "test_only": false,
       "category": "review-required",
@@ -2882,16 +2882,17 @@
       "representation": "typed-query",
       "feature_reachability": [
         "database and oauth (oidc-op for OIDC state)",
-        "native PostgreSQL executor"
+        "postgres feature; native PostgreSQL executor"
       ],
-      "rationale": "Private authentication statements consume exact rendered Values; JSON operators are typed. Built-in schema/reverse statements preserve migration identities and constant/default semantics.",
+      "rationale": "The built-in forward/reverse migration renderer is unchanged; the explicit postgres cfg now matches its native PostgreSQL implementation.",
       "backends": [
         "postgres"
       ],
       "evidence": [
-        "16 native PostgreSQL OAuth/OIDC tests passed, including CAS, replay, transactional rollback, apply/reapply/rollback.",
-        "4 database-filtered tests passed, including both token expiry cases, schema default equivalence, and JSON argument order.",
-        "Normal production library Clippy and rustdoc build passed; unrelated broad test/doc failures tracked in #6514/#6518."
+        "Prior PostgreSQL migration slice: 16 native PostgreSQL OAuth/OIDC tests passed, including CAS, replay, transactional rollback, apply/reapply/rollback.",
+        "Prior PostgreSQL migration slice: 4 database-filtered tests passed, including both token expiry cases, schema default equivalence, and JSON argument order.",
+        "Prior PostgreSQL migration slice: Normal production library Clippy and rustdoc build passed; unrelated broad test/doc failures tracked in #6514/#6518.",
+        "Source comparison at #7068: the PostgreSQL typed statement and native SQLx execution path are preserved. Backend tests have not been rerun by this inventory review."
       ]
     },
     {
@@ -2899,10 +2900,10 @@
       "path": "crates/reinhardt-auth/src/database_query.rs",
       "symbol": "schema_operation",
       "kind": "possible-inline-render",
-      "line": 20,
+      "line": 46,
       "fingerprint": "3a48ca6bee8c774787348ab61774507cd6f134207186c6002c1b7d39028389b9",
       "conditions": [
-        "# [cfg (feature = \"oauth\")]"
+        "# [cfg (all (feature = \"oauth\" , feature = \"postgres\"))]"
       ],
       "test_only": false,
       "category": "review-required",
@@ -2912,16 +2913,17 @@
       "representation": "typed-query",
       "feature_reachability": [
         "database and oauth (oidc-op for OIDC state)",
-        "native PostgreSQL executor"
+        "postgres feature; native PostgreSQL executor"
       ],
-      "rationale": "Private authentication statements consume exact rendered Values; JSON operators are typed. Built-in schema/reverse statements preserve migration identities and constant/default semantics.",
+      "rationale": "The built-in forward/reverse migration renderer is unchanged; the explicit postgres cfg now matches its native PostgreSQL implementation.",
       "backends": [
         "postgres"
       ],
       "evidence": [
-        "16 native PostgreSQL OAuth/OIDC tests passed, including CAS, replay, transactional rollback, apply/reapply/rollback.",
-        "4 database-filtered tests passed, including both token expiry cases, schema default equivalence, and JSON argument order.",
-        "Normal production library Clippy and rustdoc build passed; unrelated broad test/doc failures tracked in #6514/#6518."
+        "Prior PostgreSQL migration slice: 16 native PostgreSQL OAuth/OIDC tests passed, including CAS, replay, transactional rollback, apply/reapply/rollback.",
+        "Prior PostgreSQL migration slice: 4 database-filtered tests passed, including both token expiry cases, schema default equivalence, and JSON argument order.",
+        "Prior PostgreSQL migration slice: Normal production library Clippy and rustdoc build passed; unrelated broad test/doc failures tracked in #6514/#6518.",
+        "Source comparison at #7068: the PostgreSQL typed statement and native SQLx execution path are preserved. Backend tests have not been rerun by this inventory review."
       ]
     },
     {
@@ -8447,10 +8449,10 @@
       "path": "crates/reinhardt-auth/src/token_storage.rs",
       "symbol": "database_storage::DatabaseTokenStorage as TokenStorage::cleanup_expired",
       "kind": "execution-wrapper",
-      "line": 599,
-      "fingerprint": "c646e3c799a592debd89c4e735094f8f8ab425cb35c16ed64cd3057303a1f7a9",
+      "line": 1037,
+      "fingerprint": "61769acc3ac67e23ea9fad7e50fef2c70645ddc1a83f568ad6731d1c9c615a36",
       "conditions": [
-        "# [cfg (feature = \"database\")]"
+        "# [cfg (all (feature = \"database\" , any (feature = \"postgres\" , feature = \"mysql\" , feature = \"sqlite\")))]"
       ],
       "test_only": false,
       "category": "review-required",
@@ -8460,16 +8462,73 @@
       "representation": "typed-query",
       "feature_reachability": [
         "database and (token or jwt)",
-        "native PostgreSQL executor"
+        "postgres feature; native PostgreSQL executor"
       ],
-      "rationale": "Private authentication statements consume exact rendered Values; JSON operators are typed. Built-in schema/reverse statements preserve migration identities and constant/default semantics.",
+      "rationale": "Framework-owned cleanup_expired compiles build_cleanup_expired_statement via database_query::prepare for postgres and passes SQL with bound arguments to the matching SQLx pool.",
       "backends": [
         "postgres"
       ],
       "evidence": [
-        "16 native PostgreSQL OAuth/OIDC tests passed, including CAS, replay, transactional rollback, apply/reapply/rollback.",
-        "4 database-filtered tests passed, including both token expiry cases, schema default equivalence, and JSON argument order.",
-        "Normal production library Clippy and rustdoc build passed; unrelated broad test/doc failures tracked in #6514/#6518."
+        "Prior PostgreSQL migration slice: 16 native PostgreSQL OAuth/OIDC tests passed, including CAS, replay, transactional rollback, apply/reapply/rollback.",
+        "Prior PostgreSQL migration slice: 4 database-filtered tests passed, including both token expiry cases, schema default equivalence, and JSON argument order.",
+        "Prior PostgreSQL migration slice: Normal production library Clippy and rustdoc build passed; unrelated broad test/doc failures tracked in #6514/#6518.",
+        "Source comparison at #7068: the PostgreSQL typed statement and native SQLx execution path are preserved. Backend tests have not been rerun by this inventory review."
+      ]
+    },
+    {
+      "id": "crates/reinhardt-auth/src/token_storage.rs::database_storage::DatabaseTokenStorage as TokenStorage::cleanup_expired::execution-wrapper#2",
+      "path": "crates/reinhardt-auth/src/token_storage.rs",
+      "symbol": "database_storage::DatabaseTokenStorage as TokenStorage::cleanup_expired",
+      "kind": "execution-wrapper",
+      "line": 1047,
+      "fingerprint": "61769acc3ac67e23ea9fad7e50fef2c70645ddc1a83f568ad6731d1c9c615a36",
+      "conditions": [
+        "# [cfg (all (feature = \"database\" , any (feature = \"postgres\" , feature = \"mysql\" , feature = \"sqlite\")))]"
+      ],
+      "test_only": false,
+      "category": "review-required",
+      "ownership": "framework",
+      "status": "pending",
+      "operation": "dml",
+      "representation": "typed-query",
+      "feature_reachability": [
+        "database and (token or jwt)",
+        "mysql feature; native MySQL executor"
+      ],
+      "rationale": "Framework-owned cleanup_expired compiles build_cleanup_expired_statement via database_query::prepare_mysql for mysql and passes SQL with bound arguments to the matching SQLx pool. The newly introduced backend path needs exact SQL/arguments and live database evidence before completion under #5895.",
+      "backends": [
+        "mysql"
+      ],
+      "evidence": [
+        "Source provenance inspected at #7068; backend execution and exact SQL/argument evidence remain unverified in this inventory review."
+      ]
+    },
+    {
+      "id": "crates/reinhardt-auth/src/token_storage.rs::database_storage::DatabaseTokenStorage as TokenStorage::cleanup_expired::execution-wrapper#3",
+      "path": "crates/reinhardt-auth/src/token_storage.rs",
+      "symbol": "database_storage::DatabaseTokenStorage as TokenStorage::cleanup_expired",
+      "kind": "execution-wrapper",
+      "line": 1057,
+      "fingerprint": "61769acc3ac67e23ea9fad7e50fef2c70645ddc1a83f568ad6731d1c9c615a36",
+      "conditions": [
+        "# [cfg (all (feature = \"database\" , any (feature = \"postgres\" , feature = \"mysql\" , feature = \"sqlite\")))]"
+      ],
+      "test_only": false,
+      "category": "review-required",
+      "ownership": "framework",
+      "status": "pending",
+      "operation": "dml",
+      "representation": "typed-query",
+      "feature_reachability": [
+        "database and (token or jwt)",
+        "sqlite feature; native SQLite executor"
+      ],
+      "rationale": "Framework-owned cleanup_expired compiles build_cleanup_expired_statement via database_query::prepare_sqlite for sqlite and passes SQL with bound arguments to the matching SQLx pool. The newly introduced backend path needs exact SQL/arguments and live database evidence before completion under #5895.",
+      "backends": [
+        "sqlite"
+      ],
+      "evidence": [
+        "Source provenance inspected at #7068; backend execution and exact SQL/argument evidence remain unverified in this inventory review."
       ]
     },
     {
@@ -8477,10 +8536,10 @@
       "path": "crates/reinhardt-auth/src/token_storage.rs",
       "symbol": "database_storage::DatabaseTokenStorage as TokenStorage::cleanup_expired",
       "kind": "executor",
-      "line": 599,
-      "fingerprint": "9d26b23cf98706687f87ca1dbfe4a98cd42da9409775ecbe6972b22e3612d5ab",
+      "line": 1037,
+      "fingerprint": "e1306669c089487a5a815f9002e2202dc20ab4bbd35427b2b7d62617054adc62",
       "conditions": [
-        "# [cfg (feature = \"database\")]"
+        "# [cfg (all (feature = \"database\" , any (feature = \"postgres\" , feature = \"mysql\" , feature = \"sqlite\")))]"
       ],
       "test_only": false,
       "category": "review-required",
@@ -8490,16 +8549,73 @@
       "representation": "typed-query",
       "feature_reachability": [
         "database and (token or jwt)",
-        "native PostgreSQL executor"
+        "postgres feature; native PostgreSQL executor"
       ],
-      "rationale": "Private authentication statements consume exact rendered Values; JSON operators are typed. Built-in schema/reverse statements preserve migration identities and constant/default semantics.",
+      "rationale": "Framework-owned cleanup_expired compiles build_cleanup_expired_statement via database_query::prepare for postgres and passes SQL with bound arguments to the matching SQLx pool.",
       "backends": [
         "postgres"
       ],
       "evidence": [
-        "16 native PostgreSQL OAuth/OIDC tests passed, including CAS, replay, transactional rollback, apply/reapply/rollback.",
-        "4 database-filtered tests passed, including both token expiry cases, schema default equivalence, and JSON argument order.",
-        "Normal production library Clippy and rustdoc build passed; unrelated broad test/doc failures tracked in #6514/#6518."
+        "Prior PostgreSQL migration slice: 16 native PostgreSQL OAuth/OIDC tests passed, including CAS, replay, transactional rollback, apply/reapply/rollback.",
+        "Prior PostgreSQL migration slice: 4 database-filtered tests passed, including both token expiry cases, schema default equivalence, and JSON argument order.",
+        "Prior PostgreSQL migration slice: Normal production library Clippy and rustdoc build passed; unrelated broad test/doc failures tracked in #6514/#6518.",
+        "Source comparison at #7068: the PostgreSQL typed statement and native SQLx execution path are preserved. Backend tests have not been rerun by this inventory review."
+      ]
+    },
+    {
+      "id": "crates/reinhardt-auth/src/token_storage.rs::database_storage::DatabaseTokenStorage as TokenStorage::cleanup_expired::executor#2",
+      "path": "crates/reinhardt-auth/src/token_storage.rs",
+      "symbol": "database_storage::DatabaseTokenStorage as TokenStorage::cleanup_expired",
+      "kind": "executor",
+      "line": 1047,
+      "fingerprint": "e1306669c089487a5a815f9002e2202dc20ab4bbd35427b2b7d62617054adc62",
+      "conditions": [
+        "# [cfg (all (feature = \"database\" , any (feature = \"postgres\" , feature = \"mysql\" , feature = \"sqlite\")))]"
+      ],
+      "test_only": false,
+      "category": "review-required",
+      "ownership": "framework",
+      "status": "pending",
+      "operation": "dml",
+      "representation": "typed-query",
+      "feature_reachability": [
+        "database and (token or jwt)",
+        "mysql feature; native MySQL executor"
+      ],
+      "rationale": "Framework-owned cleanup_expired compiles build_cleanup_expired_statement via database_query::prepare_mysql for mysql and passes SQL with bound arguments to the matching SQLx pool. The newly introduced backend path needs exact SQL/arguments and live database evidence before completion under #5895.",
+      "backends": [
+        "mysql"
+      ],
+      "evidence": [
+        "Source provenance inspected at #7068; backend execution and exact SQL/argument evidence remain unverified in this inventory review."
+      ]
+    },
+    {
+      "id": "crates/reinhardt-auth/src/token_storage.rs::database_storage::DatabaseTokenStorage as TokenStorage::cleanup_expired::executor#3",
+      "path": "crates/reinhardt-auth/src/token_storage.rs",
+      "symbol": "database_storage::DatabaseTokenStorage as TokenStorage::cleanup_expired",
+      "kind": "executor",
+      "line": 1057,
+      "fingerprint": "e1306669c089487a5a815f9002e2202dc20ab4bbd35427b2b7d62617054adc62",
+      "conditions": [
+        "# [cfg (all (feature = \"database\" , any (feature = \"postgres\" , feature = \"mysql\" , feature = \"sqlite\")))]"
+      ],
+      "test_only": false,
+      "category": "review-required",
+      "ownership": "framework",
+      "status": "pending",
+      "operation": "dml",
+      "representation": "typed-query",
+      "feature_reachability": [
+        "database and (token or jwt)",
+        "sqlite feature; native SQLite executor"
+      ],
+      "rationale": "Framework-owned cleanup_expired compiles build_cleanup_expired_statement via database_query::prepare_sqlite for sqlite and passes SQL with bound arguments to the matching SQLx pool. The newly introduced backend path needs exact SQL/arguments and live database evidence before completion under #5895.",
+      "backends": [
+        "sqlite"
+      ],
+      "evidence": [
+        "Source provenance inspected at #7068; backend execution and exact SQL/argument evidence remain unverified in this inventory review."
       ]
     },
     {
@@ -8507,10 +8623,10 @@
       "path": "crates/reinhardt-auth/src/token_storage.rs",
       "symbol": "database_storage::DatabaseTokenStorage as TokenStorage::delete",
       "kind": "execution-wrapper",
-      "line": 560,
-      "fingerprint": "be39e1a414357ac882110907d5453bbf87393ecf2c41b602010f4faf764faffa",
+      "line": 962,
+      "fingerprint": "b2894f886d5836b01de3d99765fcea35e8dc6e96bf48240226af3bdc0de6f362",
       "conditions": [
-        "# [cfg (feature = \"database\")]"
+        "# [cfg (all (feature = \"database\" , any (feature = \"postgres\" , feature = \"mysql\" , feature = \"sqlite\")))]"
       ],
       "test_only": false,
       "category": "review-required",
@@ -8520,16 +8636,73 @@
       "representation": "typed-query",
       "feature_reachability": [
         "database and (token or jwt)",
-        "native PostgreSQL executor"
+        "postgres feature; native PostgreSQL executor"
       ],
-      "rationale": "Private authentication statements consume exact rendered Values; JSON operators are typed. Built-in schema/reverse statements preserve migration identities and constant/default semantics.",
+      "rationale": "Framework-owned delete compiles build_delete_by_token_statement via database_query::prepare for postgres and passes SQL with bound arguments to the matching SQLx pool.",
       "backends": [
         "postgres"
       ],
       "evidence": [
-        "16 native PostgreSQL OAuth/OIDC tests passed, including CAS, replay, transactional rollback, apply/reapply/rollback.",
-        "4 database-filtered tests passed, including both token expiry cases, schema default equivalence, and JSON argument order.",
-        "Normal production library Clippy and rustdoc build passed; unrelated broad test/doc failures tracked in #6514/#6518."
+        "Prior PostgreSQL migration slice: 16 native PostgreSQL OAuth/OIDC tests passed, including CAS, replay, transactional rollback, apply/reapply/rollback.",
+        "Prior PostgreSQL migration slice: 4 database-filtered tests passed, including both token expiry cases, schema default equivalence, and JSON argument order.",
+        "Prior PostgreSQL migration slice: Normal production library Clippy and rustdoc build passed; unrelated broad test/doc failures tracked in #6514/#6518.",
+        "Source comparison at #7068: the PostgreSQL typed statement and native SQLx execution path are preserved. Backend tests have not been rerun by this inventory review."
+      ]
+    },
+    {
+      "id": "crates/reinhardt-auth/src/token_storage.rs::database_storage::DatabaseTokenStorage as TokenStorage::delete::execution-wrapper#2",
+      "path": "crates/reinhardt-auth/src/token_storage.rs",
+      "symbol": "database_storage::DatabaseTokenStorage as TokenStorage::delete",
+      "kind": "execution-wrapper",
+      "line": 972,
+      "fingerprint": "b2894f886d5836b01de3d99765fcea35e8dc6e96bf48240226af3bdc0de6f362",
+      "conditions": [
+        "# [cfg (all (feature = \"database\" , any (feature = \"postgres\" , feature = \"mysql\" , feature = \"sqlite\")))]"
+      ],
+      "test_only": false,
+      "category": "review-required",
+      "ownership": "framework",
+      "status": "pending",
+      "operation": "dml",
+      "representation": "typed-query",
+      "feature_reachability": [
+        "database and (token or jwt)",
+        "mysql feature; native MySQL executor"
+      ],
+      "rationale": "Framework-owned delete compiles build_delete_by_token_statement via database_query::prepare_mysql for mysql and passes SQL with bound arguments to the matching SQLx pool. The newly introduced backend path needs exact SQL/arguments and live database evidence before completion under #5895.",
+      "backends": [
+        "mysql"
+      ],
+      "evidence": [
+        "Source provenance inspected at #7068; backend execution and exact SQL/argument evidence remain unverified in this inventory review."
+      ]
+    },
+    {
+      "id": "crates/reinhardt-auth/src/token_storage.rs::database_storage::DatabaseTokenStorage as TokenStorage::delete::execution-wrapper#3",
+      "path": "crates/reinhardt-auth/src/token_storage.rs",
+      "symbol": "database_storage::DatabaseTokenStorage as TokenStorage::delete",
+      "kind": "execution-wrapper",
+      "line": 982,
+      "fingerprint": "b2894f886d5836b01de3d99765fcea35e8dc6e96bf48240226af3bdc0de6f362",
+      "conditions": [
+        "# [cfg (all (feature = \"database\" , any (feature = \"postgres\" , feature = \"mysql\" , feature = \"sqlite\")))]"
+      ],
+      "test_only": false,
+      "category": "review-required",
+      "ownership": "framework",
+      "status": "pending",
+      "operation": "dml",
+      "representation": "typed-query",
+      "feature_reachability": [
+        "database and (token or jwt)",
+        "sqlite feature; native SQLite executor"
+      ],
+      "rationale": "Framework-owned delete compiles build_delete_by_token_statement via database_query::prepare_sqlite for sqlite and passes SQL with bound arguments to the matching SQLx pool. The newly introduced backend path needs exact SQL/arguments and live database evidence before completion under #5895.",
+      "backends": [
+        "sqlite"
+      ],
+      "evidence": [
+        "Source provenance inspected at #7068; backend execution and exact SQL/argument evidence remain unverified in this inventory review."
       ]
     },
     {
@@ -8537,10 +8710,10 @@
       "path": "crates/reinhardt-auth/src/token_storage.rs",
       "symbol": "database_storage::DatabaseTokenStorage as TokenStorage::delete",
       "kind": "executor",
-      "line": 560,
-      "fingerprint": "07991563aec2ca253d9e60e5baee3ac2b814b8d82c75706bed464732518f7948",
+      "line": 962,
+      "fingerprint": "b2e6feb51e7994fb44f9885fd01f63ceaa08c8666b6659f8895439ad71aed2d0",
       "conditions": [
-        "# [cfg (feature = \"database\")]"
+        "# [cfg (all (feature = \"database\" , any (feature = \"postgres\" , feature = \"mysql\" , feature = \"sqlite\")))]"
       ],
       "test_only": false,
       "category": "review-required",
@@ -8550,16 +8723,73 @@
       "representation": "typed-query",
       "feature_reachability": [
         "database and (token or jwt)",
-        "native PostgreSQL executor"
+        "postgres feature; native PostgreSQL executor"
       ],
-      "rationale": "Private authentication statements consume exact rendered Values; JSON operators are typed. Built-in schema/reverse statements preserve migration identities and constant/default semantics.",
+      "rationale": "Framework-owned delete compiles build_delete_by_token_statement via database_query::prepare for postgres and passes SQL with bound arguments to the matching SQLx pool.",
       "backends": [
         "postgres"
       ],
       "evidence": [
-        "16 native PostgreSQL OAuth/OIDC tests passed, including CAS, replay, transactional rollback, apply/reapply/rollback.",
-        "4 database-filtered tests passed, including both token expiry cases, schema default equivalence, and JSON argument order.",
-        "Normal production library Clippy and rustdoc build passed; unrelated broad test/doc failures tracked in #6514/#6518."
+        "Prior PostgreSQL migration slice: 16 native PostgreSQL OAuth/OIDC tests passed, including CAS, replay, transactional rollback, apply/reapply/rollback.",
+        "Prior PostgreSQL migration slice: 4 database-filtered tests passed, including both token expiry cases, schema default equivalence, and JSON argument order.",
+        "Prior PostgreSQL migration slice: Normal production library Clippy and rustdoc build passed; unrelated broad test/doc failures tracked in #6514/#6518.",
+        "Source comparison at #7068: the PostgreSQL typed statement and native SQLx execution path are preserved. Backend tests have not been rerun by this inventory review."
+      ]
+    },
+    {
+      "id": "crates/reinhardt-auth/src/token_storage.rs::database_storage::DatabaseTokenStorage as TokenStorage::delete::executor#2",
+      "path": "crates/reinhardt-auth/src/token_storage.rs",
+      "symbol": "database_storage::DatabaseTokenStorage as TokenStorage::delete",
+      "kind": "executor",
+      "line": 972,
+      "fingerprint": "b2e6feb51e7994fb44f9885fd01f63ceaa08c8666b6659f8895439ad71aed2d0",
+      "conditions": [
+        "# [cfg (all (feature = \"database\" , any (feature = \"postgres\" , feature = \"mysql\" , feature = \"sqlite\")))]"
+      ],
+      "test_only": false,
+      "category": "review-required",
+      "ownership": "framework",
+      "status": "pending",
+      "operation": "dml",
+      "representation": "typed-query",
+      "feature_reachability": [
+        "database and (token or jwt)",
+        "mysql feature; native MySQL executor"
+      ],
+      "rationale": "Framework-owned delete compiles build_delete_by_token_statement via database_query::prepare_mysql for mysql and passes SQL with bound arguments to the matching SQLx pool. The newly introduced backend path needs exact SQL/arguments and live database evidence before completion under #5895.",
+      "backends": [
+        "mysql"
+      ],
+      "evidence": [
+        "Source provenance inspected at #7068; backend execution and exact SQL/argument evidence remain unverified in this inventory review."
+      ]
+    },
+    {
+      "id": "crates/reinhardt-auth/src/token_storage.rs::database_storage::DatabaseTokenStorage as TokenStorage::delete::executor#3",
+      "path": "crates/reinhardt-auth/src/token_storage.rs",
+      "symbol": "database_storage::DatabaseTokenStorage as TokenStorage::delete",
+      "kind": "executor",
+      "line": 982,
+      "fingerprint": "b2e6feb51e7994fb44f9885fd01f63ceaa08c8666b6659f8895439ad71aed2d0",
+      "conditions": [
+        "# [cfg (all (feature = \"database\" , any (feature = \"postgres\" , feature = \"mysql\" , feature = \"sqlite\")))]"
+      ],
+      "test_only": false,
+      "category": "review-required",
+      "ownership": "framework",
+      "status": "pending",
+      "operation": "dml",
+      "representation": "typed-query",
+      "feature_reachability": [
+        "database and (token or jwt)",
+        "sqlite feature; native SQLite executor"
+      ],
+      "rationale": "Framework-owned delete compiles build_delete_by_token_statement via database_query::prepare_sqlite for sqlite and passes SQL with bound arguments to the matching SQLx pool. The newly introduced backend path needs exact SQL/arguments and live database evidence before completion under #5895.",
+      "backends": [
+        "sqlite"
+      ],
+      "evidence": [
+        "Source provenance inspected at #7068; backend execution and exact SQL/argument evidence remain unverified in this inventory review."
       ]
     },
     {
@@ -8567,10 +8797,10 @@
       "path": "crates/reinhardt-auth/src/token_storage.rs",
       "symbol": "database_storage::DatabaseTokenStorage as TokenStorage::delete_user_tokens",
       "kind": "execution-wrapper",
-      "line": 581,
-      "fingerprint": "b4dccc5268cde53bda8d1b3ebd9f3f994fdfdf9a8e5ae2fcfa9d9447d47fcda9",
+      "line": 1003,
+      "fingerprint": "eabff9102b153ddbbd74ee3cab569180752ef421fd40648bff59b56871a05433",
       "conditions": [
-        "# [cfg (feature = \"database\")]"
+        "# [cfg (all (feature = \"database\" , any (feature = \"postgres\" , feature = \"mysql\" , feature = \"sqlite\")))]"
       ],
       "test_only": false,
       "category": "review-required",
@@ -8580,16 +8810,73 @@
       "representation": "typed-query",
       "feature_reachability": [
         "database and (token or jwt)",
-        "native PostgreSQL executor"
+        "postgres feature; native PostgreSQL executor"
       ],
-      "rationale": "Private authentication statements consume exact rendered Values; JSON operators are typed. Built-in schema/reverse statements preserve migration identities and constant/default semantics.",
+      "rationale": "Framework-owned delete_user_tokens compiles build_delete_by_user_statement via database_query::prepare for postgres and passes SQL with bound arguments to the matching SQLx pool.",
       "backends": [
         "postgres"
       ],
       "evidence": [
-        "16 native PostgreSQL OAuth/OIDC tests passed, including CAS, replay, transactional rollback, apply/reapply/rollback.",
-        "4 database-filtered tests passed, including both token expiry cases, schema default equivalence, and JSON argument order.",
-        "Normal production library Clippy and rustdoc build passed; unrelated broad test/doc failures tracked in #6514/#6518."
+        "Prior PostgreSQL migration slice: 16 native PostgreSQL OAuth/OIDC tests passed, including CAS, replay, transactional rollback, apply/reapply/rollback.",
+        "Prior PostgreSQL migration slice: 4 database-filtered tests passed, including both token expiry cases, schema default equivalence, and JSON argument order.",
+        "Prior PostgreSQL migration slice: Normal production library Clippy and rustdoc build passed; unrelated broad test/doc failures tracked in #6514/#6518.",
+        "Source comparison at #7068: the PostgreSQL typed statement and native SQLx execution path are preserved. Backend tests have not been rerun by this inventory review."
+      ]
+    },
+    {
+      "id": "crates/reinhardt-auth/src/token_storage.rs::database_storage::DatabaseTokenStorage as TokenStorage::delete_user_tokens::execution-wrapper#2",
+      "path": "crates/reinhardt-auth/src/token_storage.rs",
+      "symbol": "database_storage::DatabaseTokenStorage as TokenStorage::delete_user_tokens",
+      "kind": "execution-wrapper",
+      "line": 1012,
+      "fingerprint": "eabff9102b153ddbbd74ee3cab569180752ef421fd40648bff59b56871a05433",
+      "conditions": [
+        "# [cfg (all (feature = \"database\" , any (feature = \"postgres\" , feature = \"mysql\" , feature = \"sqlite\")))]"
+      ],
+      "test_only": false,
+      "category": "review-required",
+      "ownership": "framework",
+      "status": "pending",
+      "operation": "dml",
+      "representation": "typed-query",
+      "feature_reachability": [
+        "database and (token or jwt)",
+        "mysql feature; native MySQL executor"
+      ],
+      "rationale": "Framework-owned delete_user_tokens compiles build_delete_by_user_statement via database_query::prepare_mysql for mysql and passes SQL with bound arguments to the matching SQLx pool. The newly introduced backend path needs exact SQL/arguments and live database evidence before completion under #5895.",
+      "backends": [
+        "mysql"
+      ],
+      "evidence": [
+        "Source provenance inspected at #7068; backend execution and exact SQL/argument evidence remain unverified in this inventory review."
+      ]
+    },
+    {
+      "id": "crates/reinhardt-auth/src/token_storage.rs::database_storage::DatabaseTokenStorage as TokenStorage::delete_user_tokens::execution-wrapper#3",
+      "path": "crates/reinhardt-auth/src/token_storage.rs",
+      "symbol": "database_storage::DatabaseTokenStorage as TokenStorage::delete_user_tokens",
+      "kind": "execution-wrapper",
+      "line": 1021,
+      "fingerprint": "eabff9102b153ddbbd74ee3cab569180752ef421fd40648bff59b56871a05433",
+      "conditions": [
+        "# [cfg (all (feature = \"database\" , any (feature = \"postgres\" , feature = \"mysql\" , feature = \"sqlite\")))]"
+      ],
+      "test_only": false,
+      "category": "review-required",
+      "ownership": "framework",
+      "status": "pending",
+      "operation": "dml",
+      "representation": "typed-query",
+      "feature_reachability": [
+        "database and (token or jwt)",
+        "sqlite feature; native SQLite executor"
+      ],
+      "rationale": "Framework-owned delete_user_tokens compiles build_delete_by_user_statement via database_query::prepare_sqlite for sqlite and passes SQL with bound arguments to the matching SQLx pool. The newly introduced backend path needs exact SQL/arguments and live database evidence before completion under #5895.",
+      "backends": [
+        "sqlite"
+      ],
+      "evidence": [
+        "Source provenance inspected at #7068; backend execution and exact SQL/argument evidence remain unverified in this inventory review."
       ]
     },
     {
@@ -8597,10 +8884,10 @@
       "path": "crates/reinhardt-auth/src/token_storage.rs",
       "symbol": "database_storage::DatabaseTokenStorage as TokenStorage::delete_user_tokens",
       "kind": "executor",
-      "line": 581,
-      "fingerprint": "34f12bae2600ac7965cdfe1d19ee53c453deb170771c0f3f607a4afccd8341c3",
+      "line": 1003,
+      "fingerprint": "a95b7528d8370b11b10cae8966f57aee214ae885296a63a0e742331095f1c872",
       "conditions": [
-        "# [cfg (feature = \"database\")]"
+        "# [cfg (all (feature = \"database\" , any (feature = \"postgres\" , feature = \"mysql\" , feature = \"sqlite\")))]"
       ],
       "test_only": false,
       "category": "review-required",
@@ -8610,16 +8897,73 @@
       "representation": "typed-query",
       "feature_reachability": [
         "database and (token or jwt)",
-        "native PostgreSQL executor"
+        "postgres feature; native PostgreSQL executor"
       ],
-      "rationale": "Private authentication statements consume exact rendered Values; JSON operators are typed. Built-in schema/reverse statements preserve migration identities and constant/default semantics.",
+      "rationale": "Framework-owned delete_user_tokens compiles build_delete_by_user_statement via database_query::prepare for postgres and passes SQL with bound arguments to the matching SQLx pool.",
       "backends": [
         "postgres"
       ],
       "evidence": [
-        "16 native PostgreSQL OAuth/OIDC tests passed, including CAS, replay, transactional rollback, apply/reapply/rollback.",
-        "4 database-filtered tests passed, including both token expiry cases, schema default equivalence, and JSON argument order.",
-        "Normal production library Clippy and rustdoc build passed; unrelated broad test/doc failures tracked in #6514/#6518."
+        "Prior PostgreSQL migration slice: 16 native PostgreSQL OAuth/OIDC tests passed, including CAS, replay, transactional rollback, apply/reapply/rollback.",
+        "Prior PostgreSQL migration slice: 4 database-filtered tests passed, including both token expiry cases, schema default equivalence, and JSON argument order.",
+        "Prior PostgreSQL migration slice: Normal production library Clippy and rustdoc build passed; unrelated broad test/doc failures tracked in #6514/#6518.",
+        "Source comparison at #7068: the PostgreSQL typed statement and native SQLx execution path are preserved. Backend tests have not been rerun by this inventory review."
+      ]
+    },
+    {
+      "id": "crates/reinhardt-auth/src/token_storage.rs::database_storage::DatabaseTokenStorage as TokenStorage::delete_user_tokens::executor#2",
+      "path": "crates/reinhardt-auth/src/token_storage.rs",
+      "symbol": "database_storage::DatabaseTokenStorage as TokenStorage::delete_user_tokens",
+      "kind": "executor",
+      "line": 1012,
+      "fingerprint": "a95b7528d8370b11b10cae8966f57aee214ae885296a63a0e742331095f1c872",
+      "conditions": [
+        "# [cfg (all (feature = \"database\" , any (feature = \"postgres\" , feature = \"mysql\" , feature = \"sqlite\")))]"
+      ],
+      "test_only": false,
+      "category": "review-required",
+      "ownership": "framework",
+      "status": "pending",
+      "operation": "dml",
+      "representation": "typed-query",
+      "feature_reachability": [
+        "database and (token or jwt)",
+        "mysql feature; native MySQL executor"
+      ],
+      "rationale": "Framework-owned delete_user_tokens compiles build_delete_by_user_statement via database_query::prepare_mysql for mysql and passes SQL with bound arguments to the matching SQLx pool. The newly introduced backend path needs exact SQL/arguments and live database evidence before completion under #5895.",
+      "backends": [
+        "mysql"
+      ],
+      "evidence": [
+        "Source provenance inspected at #7068; backend execution and exact SQL/argument evidence remain unverified in this inventory review."
+      ]
+    },
+    {
+      "id": "crates/reinhardt-auth/src/token_storage.rs::database_storage::DatabaseTokenStorage as TokenStorage::delete_user_tokens::executor#3",
+      "path": "crates/reinhardt-auth/src/token_storage.rs",
+      "symbol": "database_storage::DatabaseTokenStorage as TokenStorage::delete_user_tokens",
+      "kind": "executor",
+      "line": 1021,
+      "fingerprint": "a95b7528d8370b11b10cae8966f57aee214ae885296a63a0e742331095f1c872",
+      "conditions": [
+        "# [cfg (all (feature = \"database\" , any (feature = \"postgres\" , feature = \"mysql\" , feature = \"sqlite\")))]"
+      ],
+      "test_only": false,
+      "category": "review-required",
+      "ownership": "framework",
+      "status": "pending",
+      "operation": "dml",
+      "representation": "typed-query",
+      "feature_reachability": [
+        "database and (token or jwt)",
+        "sqlite feature; native SQLite executor"
+      ],
+      "rationale": "Framework-owned delete_user_tokens compiles build_delete_by_user_statement via database_query::prepare_sqlite for sqlite and passes SQL with bound arguments to the matching SQLx pool. The newly introduced backend path needs exact SQL/arguments and live database evidence before completion under #5895.",
+      "backends": [
+        "sqlite"
+      ],
+      "evidence": [
+        "Source provenance inspected at #7068; backend execution and exact SQL/argument evidence remain unverified in this inventory review."
       ]
     },
     {
@@ -8627,10 +8971,10 @@
       "path": "crates/reinhardt-auth/src/token_storage.rs",
       "symbol": "database_storage::DatabaseTokenStorage as TokenStorage::get",
       "kind": "execution-wrapper",
-      "line": 493,
-      "fingerprint": "3b0e9da181c16c82fa6efa56c54f5b227efca815325cbd4ae94f46a4d9044440",
+      "line": 825,
+      "fingerprint": "2ae31c99ee4d9642edc8de1c8cb9541637d5c90da184a18da851ff8715b49dce",
       "conditions": [
-        "# [cfg (feature = \"database\")]"
+        "# [cfg (all (feature = \"database\" , any (feature = \"postgres\" , feature = \"mysql\" , feature = \"sqlite\")))]"
       ],
       "test_only": false,
       "category": "review-required",
@@ -8640,16 +8984,73 @@
       "representation": "typed-query",
       "feature_reachability": [
         "database and (token or jwt)",
-        "native PostgreSQL executor"
+        "postgres feature; native PostgreSQL executor"
       ],
-      "rationale": "Private authentication statements consume exact rendered Values; JSON operators are typed. Built-in schema/reverse statements preserve migration identities and constant/default semantics.",
+      "rationale": "Framework-owned get compiles build_select_by_token_statement via database_query::prepare for postgres and passes SQL with bound arguments to the matching SQLx pool.",
       "backends": [
         "postgres"
       ],
       "evidence": [
-        "16 native PostgreSQL OAuth/OIDC tests passed, including CAS, replay, transactional rollback, apply/reapply/rollback.",
-        "4 database-filtered tests passed, including both token expiry cases, schema default equivalence, and JSON argument order.",
-        "Normal production library Clippy and rustdoc build passed; unrelated broad test/doc failures tracked in #6514/#6518."
+        "Prior PostgreSQL migration slice: 16 native PostgreSQL OAuth/OIDC tests passed, including CAS, replay, transactional rollback, apply/reapply/rollback.",
+        "Prior PostgreSQL migration slice: 4 database-filtered tests passed, including both token expiry cases, schema default equivalence, and JSON argument order.",
+        "Prior PostgreSQL migration slice: Normal production library Clippy and rustdoc build passed; unrelated broad test/doc failures tracked in #6514/#6518.",
+        "Source comparison at #7068: the PostgreSQL typed statement and native SQLx execution path are preserved. Backend tests have not been rerun by this inventory review."
+      ]
+    },
+    {
+      "id": "crates/reinhardt-auth/src/token_storage.rs::database_storage::DatabaseTokenStorage as TokenStorage::get::execution-wrapper#2",
+      "path": "crates/reinhardt-auth/src/token_storage.rs",
+      "symbol": "database_storage::DatabaseTokenStorage as TokenStorage::get",
+      "kind": "execution-wrapper",
+      "line": 848,
+      "fingerprint": "2ae31c99ee4d9642edc8de1c8cb9541637d5c90da184a18da851ff8715b49dce",
+      "conditions": [
+        "# [cfg (all (feature = \"database\" , any (feature = \"postgres\" , feature = \"mysql\" , feature = \"sqlite\")))]"
+      ],
+      "test_only": false,
+      "category": "review-required",
+      "ownership": "framework",
+      "status": "pending",
+      "operation": "dml",
+      "representation": "typed-query",
+      "feature_reachability": [
+        "database and (token or jwt)",
+        "mysql feature; native MySQL executor"
+      ],
+      "rationale": "Framework-owned get compiles build_select_by_token_statement via database_query::prepare_mysql for mysql and passes SQL with bound arguments to the matching SQLx pool. The newly introduced backend path needs exact SQL/arguments and live database evidence before completion under #5895.",
+      "backends": [
+        "mysql"
+      ],
+      "evidence": [
+        "Source provenance inspected at #7068; backend execution and exact SQL/argument evidence remain unverified in this inventory review."
+      ]
+    },
+    {
+      "id": "crates/reinhardt-auth/src/token_storage.rs::database_storage::DatabaseTokenStorage as TokenStorage::get::execution-wrapper#3",
+      "path": "crates/reinhardt-auth/src/token_storage.rs",
+      "symbol": "database_storage::DatabaseTokenStorage as TokenStorage::get",
+      "kind": "execution-wrapper",
+      "line": 871,
+      "fingerprint": "2ae31c99ee4d9642edc8de1c8cb9541637d5c90da184a18da851ff8715b49dce",
+      "conditions": [
+        "# [cfg (all (feature = \"database\" , any (feature = \"postgres\" , feature = \"mysql\" , feature = \"sqlite\")))]"
+      ],
+      "test_only": false,
+      "category": "review-required",
+      "ownership": "framework",
+      "status": "pending",
+      "operation": "dml",
+      "representation": "typed-query",
+      "feature_reachability": [
+        "database and (token or jwt)",
+        "sqlite feature; native SQLite executor"
+      ],
+      "rationale": "Framework-owned get compiles build_select_by_token_statement via database_query::prepare_sqlite for sqlite and passes SQL with bound arguments to the matching SQLx pool. The newly introduced backend path needs exact SQL/arguments and live database evidence before completion under #5895.",
+      "backends": [
+        "sqlite"
+      ],
+      "evidence": [
+        "Source provenance inspected at #7068; backend execution and exact SQL/argument evidence remain unverified in this inventory review."
       ]
     },
     {
@@ -8657,10 +9058,10 @@
       "path": "crates/reinhardt-auth/src/token_storage.rs",
       "symbol": "database_storage::DatabaseTokenStorage as TokenStorage::get",
       "kind": "executor",
-      "line": 493,
-      "fingerprint": "7203c5ba27eb3bc4442ba1883fd1cc1adb5dcfdd3595fcea4dde3a19e977cb95",
+      "line": 825,
+      "fingerprint": "5e98ec8eddeb350d3ea64876d13be2eeefd75784c85d91745691f69d0e22f1b2",
       "conditions": [
-        "# [cfg (feature = \"database\")]"
+        "# [cfg (all (feature = \"database\" , any (feature = \"postgres\" , feature = \"mysql\" , feature = \"sqlite\")))]"
       ],
       "test_only": false,
       "category": "review-required",
@@ -8670,16 +9071,73 @@
       "representation": "typed-query",
       "feature_reachability": [
         "database and (token or jwt)",
-        "native PostgreSQL executor"
+        "postgres feature; native PostgreSQL executor"
       ],
-      "rationale": "Private authentication statements consume exact rendered Values; JSON operators are typed. Built-in schema/reverse statements preserve migration identities and constant/default semantics.",
+      "rationale": "Framework-owned get compiles build_select_by_token_statement via database_query::prepare for postgres and passes SQL with bound arguments to the matching SQLx pool.",
       "backends": [
         "postgres"
       ],
       "evidence": [
-        "16 native PostgreSQL OAuth/OIDC tests passed, including CAS, replay, transactional rollback, apply/reapply/rollback.",
-        "4 database-filtered tests passed, including both token expiry cases, schema default equivalence, and JSON argument order.",
-        "Normal production library Clippy and rustdoc build passed; unrelated broad test/doc failures tracked in #6514/#6518."
+        "Prior PostgreSQL migration slice: 16 native PostgreSQL OAuth/OIDC tests passed, including CAS, replay, transactional rollback, apply/reapply/rollback.",
+        "Prior PostgreSQL migration slice: 4 database-filtered tests passed, including both token expiry cases, schema default equivalence, and JSON argument order.",
+        "Prior PostgreSQL migration slice: Normal production library Clippy and rustdoc build passed; unrelated broad test/doc failures tracked in #6514/#6518.",
+        "Source comparison at #7068: the PostgreSQL typed statement and native SQLx execution path are preserved. Backend tests have not been rerun by this inventory review."
+      ]
+    },
+    {
+      "id": "crates/reinhardt-auth/src/token_storage.rs::database_storage::DatabaseTokenStorage as TokenStorage::get::executor#2",
+      "path": "crates/reinhardt-auth/src/token_storage.rs",
+      "symbol": "database_storage::DatabaseTokenStorage as TokenStorage::get",
+      "kind": "executor",
+      "line": 848,
+      "fingerprint": "5e98ec8eddeb350d3ea64876d13be2eeefd75784c85d91745691f69d0e22f1b2",
+      "conditions": [
+        "# [cfg (all (feature = \"database\" , any (feature = \"postgres\" , feature = \"mysql\" , feature = \"sqlite\")))]"
+      ],
+      "test_only": false,
+      "category": "review-required",
+      "ownership": "framework",
+      "status": "pending",
+      "operation": "dml",
+      "representation": "typed-query",
+      "feature_reachability": [
+        "database and (token or jwt)",
+        "mysql feature; native MySQL executor"
+      ],
+      "rationale": "Framework-owned get compiles build_select_by_token_statement via database_query::prepare_mysql for mysql and passes SQL with bound arguments to the matching SQLx pool. The newly introduced backend path needs exact SQL/arguments and live database evidence before completion under #5895.",
+      "backends": [
+        "mysql"
+      ],
+      "evidence": [
+        "Source provenance inspected at #7068; backend execution and exact SQL/argument evidence remain unverified in this inventory review."
+      ]
+    },
+    {
+      "id": "crates/reinhardt-auth/src/token_storage.rs::database_storage::DatabaseTokenStorage as TokenStorage::get::executor#3",
+      "path": "crates/reinhardt-auth/src/token_storage.rs",
+      "symbol": "database_storage::DatabaseTokenStorage as TokenStorage::get",
+      "kind": "executor",
+      "line": 871,
+      "fingerprint": "5e98ec8eddeb350d3ea64876d13be2eeefd75784c85d91745691f69d0e22f1b2",
+      "conditions": [
+        "# [cfg (all (feature = \"database\" , any (feature = \"postgres\" , feature = \"mysql\" , feature = \"sqlite\")))]"
+      ],
+      "test_only": false,
+      "category": "review-required",
+      "ownership": "framework",
+      "status": "pending",
+      "operation": "dml",
+      "representation": "typed-query",
+      "feature_reachability": [
+        "database and (token or jwt)",
+        "sqlite feature; native SQLite executor"
+      ],
+      "rationale": "Framework-owned get compiles build_select_by_token_statement via database_query::prepare_sqlite for sqlite and passes SQL with bound arguments to the matching SQLx pool. The newly introduced backend path needs exact SQL/arguments and live database evidence before completion under #5895.",
+      "backends": [
+        "sqlite"
+      ],
+      "evidence": [
+        "Source provenance inspected at #7068; backend execution and exact SQL/argument evidence remain unverified in this inventory review."
       ]
     },
     {
@@ -8687,10 +9145,10 @@
       "path": "crates/reinhardt-auth/src/token_storage.rs",
       "symbol": "database_storage::DatabaseTokenStorage as TokenStorage::get_user_tokens",
       "kind": "execution-wrapper",
-      "line": 529,
-      "fingerprint": "3b0f1e4caaf587ab003a5f17305c05626e46030c95c895245b3c053b0a864509",
+      "line": 900,
+      "fingerprint": "ff8ab7ced7856636254309c0f4c316c2028a911093eab8d9709abdee086aa19c",
       "conditions": [
-        "# [cfg (feature = \"database\")]"
+        "# [cfg (all (feature = \"database\" , any (feature = \"postgres\" , feature = \"mysql\" , feature = \"sqlite\")))]"
       ],
       "test_only": false,
       "category": "review-required",
@@ -8700,16 +9158,73 @@
       "representation": "typed-query",
       "feature_reachability": [
         "database and (token or jwt)",
-        "native PostgreSQL executor"
+        "postgres feature; native PostgreSQL executor"
       ],
-      "rationale": "Private authentication statements consume exact rendered Values; JSON operators are typed. Built-in schema/reverse statements preserve migration identities and constant/default semantics.",
+      "rationale": "Framework-owned get_user_tokens compiles build_select_by_user_statement via database_query::prepare for postgres and passes SQL with bound arguments to the matching SQLx pool.",
       "backends": [
         "postgres"
       ],
       "evidence": [
-        "16 native PostgreSQL OAuth/OIDC tests passed, including CAS, replay, transactional rollback, apply/reapply/rollback.",
-        "4 database-filtered tests passed, including both token expiry cases, schema default equivalence, and JSON argument order.",
-        "Normal production library Clippy and rustdoc build passed; unrelated broad test/doc failures tracked in #6514/#6518."
+        "Prior PostgreSQL migration slice: 16 native PostgreSQL OAuth/OIDC tests passed, including CAS, replay, transactional rollback, apply/reapply/rollback.",
+        "Prior PostgreSQL migration slice: 4 database-filtered tests passed, including both token expiry cases, schema default equivalence, and JSON argument order.",
+        "Prior PostgreSQL migration slice: Normal production library Clippy and rustdoc build passed; unrelated broad test/doc failures tracked in #6514/#6518.",
+        "Source comparison at #7068: the PostgreSQL typed statement and native SQLx execution path are preserved. Backend tests have not been rerun by this inventory review."
+      ]
+    },
+    {
+      "id": "crates/reinhardt-auth/src/token_storage.rs::database_storage::DatabaseTokenStorage as TokenStorage::get_user_tokens::execution-wrapper#2",
+      "path": "crates/reinhardt-auth/src/token_storage.rs",
+      "symbol": "database_storage::DatabaseTokenStorage as TokenStorage::get_user_tokens",
+      "kind": "execution-wrapper",
+      "line": 919,
+      "fingerprint": "ff8ab7ced7856636254309c0f4c316c2028a911093eab8d9709abdee086aa19c",
+      "conditions": [
+        "# [cfg (all (feature = \"database\" , any (feature = \"postgres\" , feature = \"mysql\" , feature = \"sqlite\")))]"
+      ],
+      "test_only": false,
+      "category": "review-required",
+      "ownership": "framework",
+      "status": "pending",
+      "operation": "dml",
+      "representation": "typed-query",
+      "feature_reachability": [
+        "database and (token or jwt)",
+        "mysql feature; native MySQL executor"
+      ],
+      "rationale": "Framework-owned get_user_tokens compiles build_select_by_user_statement via database_query::prepare_mysql for mysql and passes SQL with bound arguments to the matching SQLx pool. The newly introduced backend path needs exact SQL/arguments and live database evidence before completion under #5895.",
+      "backends": [
+        "mysql"
+      ],
+      "evidence": [
+        "Source provenance inspected at #7068; backend execution and exact SQL/argument evidence remain unverified in this inventory review."
+      ]
+    },
+    {
+      "id": "crates/reinhardt-auth/src/token_storage.rs::database_storage::DatabaseTokenStorage as TokenStorage::get_user_tokens::execution-wrapper#3",
+      "path": "crates/reinhardt-auth/src/token_storage.rs",
+      "symbol": "database_storage::DatabaseTokenStorage as TokenStorage::get_user_tokens",
+      "kind": "execution-wrapper",
+      "line": 938,
+      "fingerprint": "ff8ab7ced7856636254309c0f4c316c2028a911093eab8d9709abdee086aa19c",
+      "conditions": [
+        "# [cfg (all (feature = \"database\" , any (feature = \"postgres\" , feature = \"mysql\" , feature = \"sqlite\")))]"
+      ],
+      "test_only": false,
+      "category": "review-required",
+      "ownership": "framework",
+      "status": "pending",
+      "operation": "dml",
+      "representation": "typed-query",
+      "feature_reachability": [
+        "database and (token or jwt)",
+        "sqlite feature; native SQLite executor"
+      ],
+      "rationale": "Framework-owned get_user_tokens compiles build_select_by_user_statement via database_query::prepare_sqlite for sqlite and passes SQL with bound arguments to the matching SQLx pool. The newly introduced backend path needs exact SQL/arguments and live database evidence before completion under #5895.",
+      "backends": [
+        "sqlite"
+      ],
+      "evidence": [
+        "Source provenance inspected at #7068; backend execution and exact SQL/argument evidence remain unverified in this inventory review."
       ]
     },
     {
@@ -8717,10 +9232,10 @@
       "path": "crates/reinhardt-auth/src/token_storage.rs",
       "symbol": "database_storage::DatabaseTokenStorage as TokenStorage::get_user_tokens",
       "kind": "executor",
-      "line": 529,
-      "fingerprint": "a9bbc6ff79b84a69b302b5aff82d06f9692175eb08b94d821f70740be16a5682",
+      "line": 900,
+      "fingerprint": "ff5b641357f5416401f87a698f7f4b3098776dfbaeac682eb33ea4a66413c5be",
       "conditions": [
-        "# [cfg (feature = \"database\")]"
+        "# [cfg (all (feature = \"database\" , any (feature = \"postgres\" , feature = \"mysql\" , feature = \"sqlite\")))]"
       ],
       "test_only": false,
       "category": "review-required",
@@ -8730,16 +9245,73 @@
       "representation": "typed-query",
       "feature_reachability": [
         "database and (token or jwt)",
-        "native PostgreSQL executor"
+        "postgres feature; native PostgreSQL executor"
       ],
-      "rationale": "Private authentication statements consume exact rendered Values; JSON operators are typed. Built-in schema/reverse statements preserve migration identities and constant/default semantics.",
+      "rationale": "Framework-owned get_user_tokens compiles build_select_by_user_statement via database_query::prepare for postgres and passes SQL with bound arguments to the matching SQLx pool.",
       "backends": [
         "postgres"
       ],
       "evidence": [
-        "16 native PostgreSQL OAuth/OIDC tests passed, including CAS, replay, transactional rollback, apply/reapply/rollback.",
-        "4 database-filtered tests passed, including both token expiry cases, schema default equivalence, and JSON argument order.",
-        "Normal production library Clippy and rustdoc build passed; unrelated broad test/doc failures tracked in #6514/#6518."
+        "Prior PostgreSQL migration slice: 16 native PostgreSQL OAuth/OIDC tests passed, including CAS, replay, transactional rollback, apply/reapply/rollback.",
+        "Prior PostgreSQL migration slice: 4 database-filtered tests passed, including both token expiry cases, schema default equivalence, and JSON argument order.",
+        "Prior PostgreSQL migration slice: Normal production library Clippy and rustdoc build passed; unrelated broad test/doc failures tracked in #6514/#6518.",
+        "Source comparison at #7068: the PostgreSQL typed statement and native SQLx execution path are preserved. Backend tests have not been rerun by this inventory review."
+      ]
+    },
+    {
+      "id": "crates/reinhardt-auth/src/token_storage.rs::database_storage::DatabaseTokenStorage as TokenStorage::get_user_tokens::executor#2",
+      "path": "crates/reinhardt-auth/src/token_storage.rs",
+      "symbol": "database_storage::DatabaseTokenStorage as TokenStorage::get_user_tokens",
+      "kind": "executor",
+      "line": 919,
+      "fingerprint": "ff5b641357f5416401f87a698f7f4b3098776dfbaeac682eb33ea4a66413c5be",
+      "conditions": [
+        "# [cfg (all (feature = \"database\" , any (feature = \"postgres\" , feature = \"mysql\" , feature = \"sqlite\")))]"
+      ],
+      "test_only": false,
+      "category": "review-required",
+      "ownership": "framework",
+      "status": "pending",
+      "operation": "dml",
+      "representation": "typed-query",
+      "feature_reachability": [
+        "database and (token or jwt)",
+        "mysql feature; native MySQL executor"
+      ],
+      "rationale": "Framework-owned get_user_tokens compiles build_select_by_user_statement via database_query::prepare_mysql for mysql and passes SQL with bound arguments to the matching SQLx pool. The newly introduced backend path needs exact SQL/arguments and live database evidence before completion under #5895.",
+      "backends": [
+        "mysql"
+      ],
+      "evidence": [
+        "Source provenance inspected at #7068; backend execution and exact SQL/argument evidence remain unverified in this inventory review."
+      ]
+    },
+    {
+      "id": "crates/reinhardt-auth/src/token_storage.rs::database_storage::DatabaseTokenStorage as TokenStorage::get_user_tokens::executor#3",
+      "path": "crates/reinhardt-auth/src/token_storage.rs",
+      "symbol": "database_storage::DatabaseTokenStorage as TokenStorage::get_user_tokens",
+      "kind": "executor",
+      "line": 938,
+      "fingerprint": "ff5b641357f5416401f87a698f7f4b3098776dfbaeac682eb33ea4a66413c5be",
+      "conditions": [
+        "# [cfg (all (feature = \"database\" , any (feature = \"postgres\" , feature = \"mysql\" , feature = \"sqlite\")))]"
+      ],
+      "test_only": false,
+      "category": "review-required",
+      "ownership": "framework",
+      "status": "pending",
+      "operation": "dml",
+      "representation": "typed-query",
+      "feature_reachability": [
+        "database and (token or jwt)",
+        "sqlite feature; native SQLite executor"
+      ],
+      "rationale": "Framework-owned get_user_tokens compiles build_select_by_user_statement via database_query::prepare_sqlite for sqlite and passes SQL with bound arguments to the matching SQLx pool. The newly introduced backend path needs exact SQL/arguments and live database evidence before completion under #5895.",
+      "backends": [
+        "sqlite"
+      ],
+      "evidence": [
+        "Source provenance inspected at #7068; backend execution and exact SQL/argument evidence remain unverified in this inventory review."
       ]
     },
     {
@@ -8747,10 +9319,10 @@
       "path": "crates/reinhardt-auth/src/token_storage.rs",
       "symbol": "database_storage::DatabaseTokenStorage as TokenStorage::store",
       "kind": "execution-wrapper",
-      "line": 469,
-      "fingerprint": "b816a6af9e9856bb6ab4edee024145b56940e203ae2bf0048b0ce710600103b5",
+      "line": 782,
+      "fingerprint": "ce263ad111a5c5540aeb306476d4865253f69191f8424c0d31e979ef8ca419a3",
       "conditions": [
-        "# [cfg (feature = \"database\")]"
+        "# [cfg (all (feature = \"database\" , any (feature = \"postgres\" , feature = \"mysql\" , feature = \"sqlite\")))]"
       ],
       "test_only": false,
       "category": "review-required",
@@ -8760,16 +9332,73 @@
       "representation": "typed-query",
       "feature_reachability": [
         "database and (token or jwt)",
-        "native PostgreSQL executor"
+        "postgres feature; native PostgreSQL executor"
       ],
-      "rationale": "Private authentication statements consume exact rendered Values; JSON operators are typed. Built-in schema/reverse statements preserve migration identities and constant/default semantics.",
+      "rationale": "Framework-owned store compiles build_upsert_statement via database_query::prepare for postgres and passes SQL with bound arguments to the matching SQLx pool.",
       "backends": [
         "postgres"
       ],
       "evidence": [
-        "16 native PostgreSQL OAuth/OIDC tests passed, including CAS, replay, transactional rollback, apply/reapply/rollback.",
-        "4 database-filtered tests passed, including both token expiry cases, schema default equivalence, and JSON argument order.",
-        "Normal production library Clippy and rustdoc build passed; unrelated broad test/doc failures tracked in #6514/#6518."
+        "Prior PostgreSQL migration slice: 16 native PostgreSQL OAuth/OIDC tests passed, including CAS, replay, transactional rollback, apply/reapply/rollback.",
+        "Prior PostgreSQL migration slice: 4 database-filtered tests passed, including both token expiry cases, schema default equivalence, and JSON argument order.",
+        "Prior PostgreSQL migration slice: Normal production library Clippy and rustdoc build passed; unrelated broad test/doc failures tracked in #6514/#6518.",
+        "Source comparison at #7068: the PostgreSQL typed statement and native SQLx execution path are preserved. Backend tests have not been rerun by this inventory review."
+      ]
+    },
+    {
+      "id": "crates/reinhardt-auth/src/token_storage.rs::database_storage::DatabaseTokenStorage as TokenStorage::store::execution-wrapper#2",
+      "path": "crates/reinhardt-auth/src/token_storage.rs",
+      "symbol": "database_storage::DatabaseTokenStorage as TokenStorage::store",
+      "kind": "execution-wrapper",
+      "line": 795,
+      "fingerprint": "ce263ad111a5c5540aeb306476d4865253f69191f8424c0d31e979ef8ca419a3",
+      "conditions": [
+        "# [cfg (all (feature = \"database\" , any (feature = \"postgres\" , feature = \"mysql\" , feature = \"sqlite\")))]"
+      ],
+      "test_only": false,
+      "category": "review-required",
+      "ownership": "framework",
+      "status": "pending",
+      "operation": "dml",
+      "representation": "typed-query",
+      "feature_reachability": [
+        "database and (token or jwt)",
+        "mysql feature; native MySQL executor"
+      ],
+      "rationale": "Framework-owned store compiles build_upsert_statement via database_query::prepare_mysql for mysql and passes SQL with bound arguments to the matching SQLx pool. The newly introduced backend path needs exact SQL/arguments and live database evidence before completion under #5895.",
+      "backends": [
+        "mysql"
+      ],
+      "evidence": [
+        "Source provenance inspected at #7068; backend execution and exact SQL/argument evidence remain unverified in this inventory review."
+      ]
+    },
+    {
+      "id": "crates/reinhardt-auth/src/token_storage.rs::database_storage::DatabaseTokenStorage as TokenStorage::store::execution-wrapper#3",
+      "path": "crates/reinhardt-auth/src/token_storage.rs",
+      "symbol": "database_storage::DatabaseTokenStorage as TokenStorage::store",
+      "kind": "execution-wrapper",
+      "line": 808,
+      "fingerprint": "ce263ad111a5c5540aeb306476d4865253f69191f8424c0d31e979ef8ca419a3",
+      "conditions": [
+        "# [cfg (all (feature = \"database\" , any (feature = \"postgres\" , feature = \"mysql\" , feature = \"sqlite\")))]"
+      ],
+      "test_only": false,
+      "category": "review-required",
+      "ownership": "framework",
+      "status": "pending",
+      "operation": "dml",
+      "representation": "typed-query",
+      "feature_reachability": [
+        "database and (token or jwt)",
+        "sqlite feature; native SQLite executor"
+      ],
+      "rationale": "Framework-owned store compiles build_upsert_statement via database_query::prepare_sqlite for sqlite and passes SQL with bound arguments to the matching SQLx pool. The newly introduced backend path needs exact SQL/arguments and live database evidence before completion under #5895.",
+      "backends": [
+        "sqlite"
+      ],
+      "evidence": [
+        "Source provenance inspected at #7068; backend execution and exact SQL/argument evidence remain unverified in this inventory review."
       ]
     },
     {
@@ -8777,10 +9406,10 @@
       "path": "crates/reinhardt-auth/src/token_storage.rs",
       "symbol": "database_storage::DatabaseTokenStorage as TokenStorage::store",
       "kind": "executor",
-      "line": 469,
-      "fingerprint": "9d8fc2eb6ab2ae587ffc81ea4e616bb987bda0c32f894d88e9565b7df58a6670",
+      "line": 782,
+      "fingerprint": "f554ab917035d0a03b5760aa0fb80386f0ec4611a99db66fdca59dd039c004ce",
       "conditions": [
-        "# [cfg (feature = \"database\")]"
+        "# [cfg (all (feature = \"database\" , any (feature = \"postgres\" , feature = \"mysql\" , feature = \"sqlite\")))]"
       ],
       "test_only": false,
       "category": "review-required",
@@ -8790,16 +9419,73 @@
       "representation": "typed-query",
       "feature_reachability": [
         "database and (token or jwt)",
-        "native PostgreSQL executor"
+        "postgres feature; native PostgreSQL executor"
       ],
-      "rationale": "Private authentication statements consume exact rendered Values; JSON operators are typed. Built-in schema/reverse statements preserve migration identities and constant/default semantics.",
+      "rationale": "Framework-owned store compiles build_upsert_statement via database_query::prepare for postgres and passes SQL with bound arguments to the matching SQLx pool.",
       "backends": [
         "postgres"
       ],
       "evidence": [
-        "16 native PostgreSQL OAuth/OIDC tests passed, including CAS, replay, transactional rollback, apply/reapply/rollback.",
-        "4 database-filtered tests passed, including both token expiry cases, schema default equivalence, and JSON argument order.",
-        "Normal production library Clippy and rustdoc build passed; unrelated broad test/doc failures tracked in #6514/#6518."
+        "Prior PostgreSQL migration slice: 16 native PostgreSQL OAuth/OIDC tests passed, including CAS, replay, transactional rollback, apply/reapply/rollback.",
+        "Prior PostgreSQL migration slice: 4 database-filtered tests passed, including both token expiry cases, schema default equivalence, and JSON argument order.",
+        "Prior PostgreSQL migration slice: Normal production library Clippy and rustdoc build passed; unrelated broad test/doc failures tracked in #6514/#6518.",
+        "Source comparison at #7068: the PostgreSQL typed statement and native SQLx execution path are preserved. Backend tests have not been rerun by this inventory review."
+      ]
+    },
+    {
+      "id": "crates/reinhardt-auth/src/token_storage.rs::database_storage::DatabaseTokenStorage as TokenStorage::store::executor#2",
+      "path": "crates/reinhardt-auth/src/token_storage.rs",
+      "symbol": "database_storage::DatabaseTokenStorage as TokenStorage::store",
+      "kind": "executor",
+      "line": 795,
+      "fingerprint": "f554ab917035d0a03b5760aa0fb80386f0ec4611a99db66fdca59dd039c004ce",
+      "conditions": [
+        "# [cfg (all (feature = \"database\" , any (feature = \"postgres\" , feature = \"mysql\" , feature = \"sqlite\")))]"
+      ],
+      "test_only": false,
+      "category": "review-required",
+      "ownership": "framework",
+      "status": "pending",
+      "operation": "dml",
+      "representation": "typed-query",
+      "feature_reachability": [
+        "database and (token or jwt)",
+        "mysql feature; native MySQL executor"
+      ],
+      "rationale": "Framework-owned store compiles build_upsert_statement via database_query::prepare_mysql for mysql and passes SQL with bound arguments to the matching SQLx pool. The newly introduced backend path needs exact SQL/arguments and live database evidence before completion under #5895.",
+      "backends": [
+        "mysql"
+      ],
+      "evidence": [
+        "Source provenance inspected at #7068; backend execution and exact SQL/argument evidence remain unverified in this inventory review."
+      ]
+    },
+    {
+      "id": "crates/reinhardt-auth/src/token_storage.rs::database_storage::DatabaseTokenStorage as TokenStorage::store::executor#3",
+      "path": "crates/reinhardt-auth/src/token_storage.rs",
+      "symbol": "database_storage::DatabaseTokenStorage as TokenStorage::store",
+      "kind": "executor",
+      "line": 808,
+      "fingerprint": "f554ab917035d0a03b5760aa0fb80386f0ec4611a99db66fdca59dd039c004ce",
+      "conditions": [
+        "# [cfg (all (feature = \"database\" , any (feature = \"postgres\" , feature = \"mysql\" , feature = \"sqlite\")))]"
+      ],
+      "test_only": false,
+      "category": "review-required",
+      "ownership": "framework",
+      "status": "pending",
+      "operation": "dml",
+      "representation": "typed-query",
+      "feature_reachability": [
+        "database and (token or jwt)",
+        "sqlite feature; native SQLite executor"
+      ],
+      "rationale": "Framework-owned store compiles build_upsert_statement via database_query::prepare_sqlite for sqlite and passes SQL with bound arguments to the matching SQLx pool. The newly introduced backend path needs exact SQL/arguments and live database evidence before completion under #5895.",
+      "backends": [
+        "sqlite"
+      ],
+      "evidence": [
+        "Source provenance inspected at #7068; backend execution and exact SQL/argument evidence remain unverified in this inventory review."
       ]
     },
     {
@@ -8807,10 +9493,10 @@
       "path": "crates/reinhardt-auth/src/token_storage.rs",
       "symbol": "database_storage::DatabaseTokenStorage::initialize",
       "kind": "execution-wrapper",
-      "line": 403,
-      "fingerprint": "d93ad9d390ca3b0ba306845923b6ee31aa74672aed7a7fed2f89743cf3dcc412",
+      "line": 544,
+      "fingerprint": "adae6f150507dbf5d8643dd68b6c197f1dbfb8cdf34acfb0e6cc30a97de95f96",
       "conditions": [
-        "# [cfg (feature = \"database\")]"
+        "# [cfg (all (feature = \"database\" , any (feature = \"postgres\" , feature = \"mysql\" , feature = \"sqlite\")))]"
       ],
       "test_only": false,
       "category": "review-required",
@@ -8820,16 +9506,17 @@
       "representation": "typed-query",
       "feature_reachability": [
         "database and (token or jwt)",
-        "native PostgreSQL executor"
+        "postgres feature; native PostgreSQL executor"
       ],
-      "rationale": "Private authentication statements consume exact rendered Values; JSON operators are typed. Built-in schema/reverse statements preserve migration identities and constant/default semantics.",
+      "rationale": "Framework-owned auth_tokens initialization executes build_create_table_sql_postgres on its matching pool.",
       "backends": [
         "postgres"
       ],
       "evidence": [
-        "16 native PostgreSQL OAuth/OIDC tests passed, including CAS, replay, transactional rollback, apply/reapply/rollback.",
-        "4 database-filtered tests passed, including both token expiry cases, schema default equivalence, and JSON argument order.",
-        "Normal production library Clippy and rustdoc build passed; unrelated broad test/doc failures tracked in #6514/#6518."
+        "Prior PostgreSQL migration slice: 16 native PostgreSQL OAuth/OIDC tests passed, including CAS, replay, transactional rollback, apply/reapply/rollback.",
+        "Prior PostgreSQL migration slice: 4 database-filtered tests passed, including both token expiry cases, schema default equivalence, and JSON argument order.",
+        "Prior PostgreSQL migration slice: Normal production library Clippy and rustdoc build passed; unrelated broad test/doc failures tracked in #6514/#6518.",
+        "Source comparison at #7068: the PostgreSQL typed statement and native SQLx execution path are preserved. Backend tests have not been rerun by this inventory review."
       ]
     },
     {
@@ -8837,10 +9524,10 @@
       "path": "crates/reinhardt-auth/src/token_storage.rs",
       "symbol": "database_storage::DatabaseTokenStorage::initialize",
       "kind": "execution-wrapper",
-      "line": 417,
-      "fingerprint": "47fc9202bcf80345ae8a22e2a29861c79ce5084d65e3fc2e6f471c3b5a8fe931",
+      "line": 550,
+      "fingerprint": "1eb78816126c922ccc160dc55792c33e3de77f21dc015c9120fc13c18c723e3b",
       "conditions": [
-        "# [cfg (feature = \"database\")]"
+        "# [cfg (all (feature = \"database\" , any (feature = \"postgres\" , feature = \"mysql\" , feature = \"sqlite\")))]"
       ],
       "test_only": false,
       "category": "review-required",
@@ -8850,16 +9537,17 @@
       "representation": "typed-query",
       "feature_reachability": [
         "database and (token or jwt)",
-        "native PostgreSQL executor"
+        "postgres feature; native PostgreSQL executor"
       ],
-      "rationale": "Private authentication statements consume exact rendered Values; JSON operators are typed. Built-in schema/reverse statements preserve migration identities and constant/default semantics.",
+      "rationale": "Framework-owned initialization renders both static auth_tokens indexes via build_create_index_sqls and the matching postgres query builder; no runtime Values are supplied.",
       "backends": [
         "postgres"
       ],
       "evidence": [
-        "16 native PostgreSQL OAuth/OIDC tests passed, including CAS, replay, transactional rollback, apply/reapply/rollback.",
-        "4 database-filtered tests passed, including both token expiry cases, schema default equivalence, and JSON argument order.",
-        "Normal production library Clippy and rustdoc build passed; unrelated broad test/doc failures tracked in #6514/#6518."
+        "Prior PostgreSQL migration slice: 16 native PostgreSQL OAuth/OIDC tests passed, including CAS, replay, transactional rollback, apply/reapply/rollback.",
+        "Prior PostgreSQL migration slice: 4 database-filtered tests passed, including both token expiry cases, schema default equivalence, and JSON argument order.",
+        "Prior PostgreSQL migration slice: Normal production library Clippy and rustdoc build passed; unrelated broad test/doc failures tracked in #6514/#6518.",
+        "Source comparison at #7068: the PostgreSQL typed statement and native SQLx execution path are preserved. Backend tests have not been rerun by this inventory review."
       ]
     },
     {
@@ -8867,29 +9555,111 @@
       "path": "crates/reinhardt-auth/src/token_storage.rs",
       "symbol": "database_storage::DatabaseTokenStorage::initialize",
       "kind": "execution-wrapper",
-      "line": 430,
-      "fingerprint": "7822f58af2ad34219bbddd5c3a398097c4d05cc99c81eba24f601cb080a6436c",
+      "line": 560,
+      "fingerprint": "adae6f150507dbf5d8643dd68b6c197f1dbfb8cdf34acfb0e6cc30a97de95f96",
       "conditions": [
-        "# [cfg (feature = \"database\")]"
+        "# [cfg (all (feature = \"database\" , any (feature = \"postgres\" , feature = \"mysql\" , feature = \"sqlite\")))]"
       ],
       "test_only": false,
       "category": "review-required",
       "ownership": "framework",
-      "status": "typed",
+      "status": "pending",
+      "operation": "schema",
+      "representation": "review-required",
+      "feature_reachability": [
+        "database and (token or jwt)",
+        "mysql feature; native MySQL executor"
+      ],
+      "rationale": "Framework-owned auth_tokens initialization executes build_create_table_sql_mysql on its matching pool. The schema contains custom default SQL fragments; they require backend-validated typed replacements or documented narrow exceptions under #5895 and live default tests.",
+      "backends": [
+        "mysql"
+      ],
+      "evidence": [
+        "Source provenance inspected at #7068; backend execution and exact SQL/argument evidence remain unverified in this inventory review."
+      ]
+    },
+    {
+      "id": "crates/reinhardt-auth/src/token_storage.rs::database_storage::DatabaseTokenStorage::initialize::execution-wrapper#4",
+      "path": "crates/reinhardt-auth/src/token_storage.rs",
+      "symbol": "database_storage::DatabaseTokenStorage::initialize",
+      "kind": "execution-wrapper",
+      "line": 566,
+      "fingerprint": "1eb78816126c922ccc160dc55792c33e3de77f21dc015c9120fc13c18c723e3b",
+      "conditions": [
+        "# [cfg (all (feature = \"database\" , any (feature = \"postgres\" , feature = \"mysql\" , feature = \"sqlite\")))]"
+      ],
+      "test_only": false,
+      "category": "review-required",
+      "ownership": "framework",
+      "status": "pending",
       "operation": "schema",
       "representation": "typed-query",
       "feature_reachability": [
         "database and (token or jwt)",
-        "native PostgreSQL executor"
+        "mysql feature; native MySQL executor"
       ],
-      "rationale": "Private authentication statements consume exact rendered Values; JSON operators are typed. Built-in schema/reverse statements preserve migration identities and constant/default semantics.",
+      "rationale": "Framework-owned initialization renders both static auth_tokens indexes via build_create_index_sqls and the matching mysql query builder; no runtime Values are supplied. Duplicate-index error 1061 handling and idempotent initialization require live backend evidence.",
       "backends": [
-        "postgres"
+        "mysql"
       ],
       "evidence": [
-        "16 native PostgreSQL OAuth/OIDC tests passed, including CAS, replay, transactional rollback, apply/reapply/rollback.",
-        "4 database-filtered tests passed, including both token expiry cases, schema default equivalence, and JSON argument order.",
-        "Normal production library Clippy and rustdoc build passed; unrelated broad test/doc failures tracked in #6514/#6518."
+        "Source provenance inspected at #7068; backend execution and exact SQL/argument evidence remain unverified in this inventory review."
+      ]
+    },
+    {
+      "id": "crates/reinhardt-auth/src/token_storage.rs::database_storage::DatabaseTokenStorage::initialize::execution-wrapper#5",
+      "path": "crates/reinhardt-auth/src/token_storage.rs",
+      "symbol": "database_storage::DatabaseTokenStorage::initialize",
+      "kind": "execution-wrapper",
+      "line": 585,
+      "fingerprint": "adae6f150507dbf5d8643dd68b6c197f1dbfb8cdf34acfb0e6cc30a97de95f96",
+      "conditions": [
+        "# [cfg (all (feature = \"database\" , any (feature = \"postgres\" , feature = \"mysql\" , feature = \"sqlite\")))]"
+      ],
+      "test_only": false,
+      "category": "review-required",
+      "ownership": "framework",
+      "status": "pending",
+      "operation": "schema",
+      "representation": "review-required",
+      "feature_reachability": [
+        "database and (token or jwt)",
+        "sqlite feature; native SQLite executor"
+      ],
+      "rationale": "Framework-owned auth_tokens initialization executes build_create_table_sql_sqlite on its matching pool. The schema contains custom default SQL fragments; they require backend-validated typed replacements or documented narrow exceptions under #5895 and live default tests.",
+      "backends": [
+        "sqlite"
+      ],
+      "evidence": [
+        "Source provenance inspected at #7068; backend execution and exact SQL/argument evidence remain unverified in this inventory review."
+      ]
+    },
+    {
+      "id": "crates/reinhardt-auth/src/token_storage.rs::database_storage::DatabaseTokenStorage::initialize::execution-wrapper#6",
+      "path": "crates/reinhardt-auth/src/token_storage.rs",
+      "symbol": "database_storage::DatabaseTokenStorage::initialize",
+      "kind": "execution-wrapper",
+      "line": 591,
+      "fingerprint": "1eb78816126c922ccc160dc55792c33e3de77f21dc015c9120fc13c18c723e3b",
+      "conditions": [
+        "# [cfg (all (feature = \"database\" , any (feature = \"postgres\" , feature = \"mysql\" , feature = \"sqlite\")))]"
+      ],
+      "test_only": false,
+      "category": "review-required",
+      "ownership": "framework",
+      "status": "pending",
+      "operation": "schema",
+      "representation": "typed-query",
+      "feature_reachability": [
+        "database and (token or jwt)",
+        "sqlite feature; native SQLite executor"
+      ],
+      "rationale": "Framework-owned initialization renders both static auth_tokens indexes via build_create_index_sqls and the matching sqlite query builder; no runtime Values are supplied. Idempotent initialization requires live backend evidence.",
+      "backends": [
+        "sqlite"
+      ],
+      "evidence": [
+        "Source provenance inspected at #7068; backend execution and exact SQL/argument evidence remain unverified in this inventory review."
       ]
     },
     {
@@ -8897,10 +9667,10 @@
       "path": "crates/reinhardt-auth/src/token_storage.rs",
       "symbol": "database_storage::DatabaseTokenStorage::initialize",
       "kind": "executor",
-      "line": 403,
-      "fingerprint": "794106ab60a8bb01de506007cdf5c70c3aea8e288743295c1d628112345d884b",
+      "line": 544,
+      "fingerprint": "6853298e9f7a07cbec90a850b43e9d9035ee3a121ffb1ec7924436c7efc9b16e",
       "conditions": [
-        "# [cfg (feature = \"database\")]"
+        "# [cfg (all (feature = \"database\" , any (feature = \"postgres\" , feature = \"mysql\" , feature = \"sqlite\")))]"
       ],
       "test_only": false,
       "category": "review-required",
@@ -8910,16 +9680,17 @@
       "representation": "typed-query",
       "feature_reachability": [
         "database and (token or jwt)",
-        "native PostgreSQL executor"
+        "postgres feature; native PostgreSQL executor"
       ],
-      "rationale": "Private authentication statements consume exact rendered Values; JSON operators are typed. Built-in schema/reverse statements preserve migration identities and constant/default semantics.",
+      "rationale": "Framework-owned auth_tokens initialization executes build_create_table_sql_postgres on its matching pool.",
       "backends": [
         "postgres"
       ],
       "evidence": [
-        "16 native PostgreSQL OAuth/OIDC tests passed, including CAS, replay, transactional rollback, apply/reapply/rollback.",
-        "4 database-filtered tests passed, including both token expiry cases, schema default equivalence, and JSON argument order.",
-        "Normal production library Clippy and rustdoc build passed; unrelated broad test/doc failures tracked in #6514/#6518."
+        "Prior PostgreSQL migration slice: 16 native PostgreSQL OAuth/OIDC tests passed, including CAS, replay, transactional rollback, apply/reapply/rollback.",
+        "Prior PostgreSQL migration slice: 4 database-filtered tests passed, including both token expiry cases, schema default equivalence, and JSON argument order.",
+        "Prior PostgreSQL migration slice: Normal production library Clippy and rustdoc build passed; unrelated broad test/doc failures tracked in #6514/#6518.",
+        "Source comparison at #7068: the PostgreSQL typed statement and native SQLx execution path are preserved. Backend tests have not been rerun by this inventory review."
       ]
     },
     {
@@ -8927,10 +9698,10 @@
       "path": "crates/reinhardt-auth/src/token_storage.rs",
       "symbol": "database_storage::DatabaseTokenStorage::initialize",
       "kind": "executor",
-      "line": 417,
-      "fingerprint": "8d78fc5fe19a3c22d98bfe98fed53879794360d1ca11ca998b50dbe3032be76d",
+      "line": 550,
+      "fingerprint": "84bacbd2a1364264ed8c8aa1bb108c2c6df63e2ae13af2603293224de417c6d1",
       "conditions": [
-        "# [cfg (feature = \"database\")]"
+        "# [cfg (all (feature = \"database\" , any (feature = \"postgres\" , feature = \"mysql\" , feature = \"sqlite\")))]"
       ],
       "test_only": false,
       "category": "review-required",
@@ -8940,16 +9711,17 @@
       "representation": "typed-query",
       "feature_reachability": [
         "database and (token or jwt)",
-        "native PostgreSQL executor"
+        "postgres feature; native PostgreSQL executor"
       ],
-      "rationale": "Private authentication statements consume exact rendered Values; JSON operators are typed. Built-in schema/reverse statements preserve migration identities and constant/default semantics.",
+      "rationale": "Framework-owned initialization renders both static auth_tokens indexes via build_create_index_sqls and the matching postgres query builder; no runtime Values are supplied.",
       "backends": [
         "postgres"
       ],
       "evidence": [
-        "16 native PostgreSQL OAuth/OIDC tests passed, including CAS, replay, transactional rollback, apply/reapply/rollback.",
-        "4 database-filtered tests passed, including both token expiry cases, schema default equivalence, and JSON argument order.",
-        "Normal production library Clippy and rustdoc build passed; unrelated broad test/doc failures tracked in #6514/#6518."
+        "Prior PostgreSQL migration slice: 16 native PostgreSQL OAuth/OIDC tests passed, including CAS, replay, transactional rollback, apply/reapply/rollback.",
+        "Prior PostgreSQL migration slice: 4 database-filtered tests passed, including both token expiry cases, schema default equivalence, and JSON argument order.",
+        "Prior PostgreSQL migration slice: Normal production library Clippy and rustdoc build passed; unrelated broad test/doc failures tracked in #6514/#6518.",
+        "Source comparison at #7068: the PostgreSQL typed statement and native SQLx execution path are preserved. Backend tests have not been rerun by this inventory review."
       ]
     },
     {
@@ -8957,100 +9729,210 @@
       "path": "crates/reinhardt-auth/src/token_storage.rs",
       "symbol": "database_storage::DatabaseTokenStorage::initialize",
       "kind": "executor",
-      "line": 430,
-      "fingerprint": "b77aebb19b6396bd6bda30116f554a81a0679ee4cfdc580373276c09591ffe65",
+      "line": 560,
+      "fingerprint": "6853298e9f7a07cbec90a850b43e9d9035ee3a121ffb1ec7924436c7efc9b16e",
       "conditions": [
-        "# [cfg (feature = \"database\")]"
+        "# [cfg (all (feature = \"database\" , any (feature = \"postgres\" , feature = \"mysql\" , feature = \"sqlite\")))]"
       ],
       "test_only": false,
       "category": "review-required",
       "ownership": "framework",
-      "status": "typed",
+      "status": "pending",
       "operation": "schema",
-      "representation": "typed-query",
+      "representation": "review-required",
       "feature_reachability": [
         "database and (token or jwt)",
-        "native PostgreSQL executor"
+        "mysql feature; native MySQL executor"
       ],
-      "rationale": "Private authentication statements consume exact rendered Values; JSON operators are typed. Built-in schema/reverse statements preserve migration identities and constant/default semantics.",
+      "rationale": "Framework-owned auth_tokens initialization executes build_create_table_sql_mysql on its matching pool. The schema contains custom default SQL fragments; they require backend-validated typed replacements or documented narrow exceptions under #5895 and live default tests.",
       "backends": [
-        "postgres"
+        "mysql"
       ],
       "evidence": [
-        "16 native PostgreSQL OAuth/OIDC tests passed, including CAS, replay, transactional rollback, apply/reapply/rollback.",
-        "4 database-filtered tests passed, including both token expiry cases, schema default equivalence, and JSON argument order.",
-        "Normal production library Clippy and rustdoc build passed; unrelated broad test/doc failures tracked in #6514/#6518."
+        "Source provenance inspected at #7068; backend execution and exact SQL/argument evidence remain unverified in this inventory review."
       ]
     },
     {
-      "id": "crates/reinhardt-auth/src/token_storage.rs::database_storage::DatabaseTokenStorage::initialize::possible-inline-render#1",
+      "id": "crates/reinhardt-auth/src/token_storage.rs::database_storage::DatabaseTokenStorage::initialize::executor#4",
       "path": "crates/reinhardt-auth/src/token_storage.rs",
       "symbol": "database_storage::DatabaseTokenStorage::initialize",
-      "kind": "possible-inline-render",
-      "line": 380,
-      "fingerprint": "19fada4f714795dc67fa5e91f00d683dd5866179635c170b66f743a0dd4a7464",
+      "kind": "executor",
+      "line": 566,
+      "fingerprint": "84bacbd2a1364264ed8c8aa1bb108c2c6df63e2ae13af2603293224de417c6d1",
       "conditions": [
-        "# [cfg (feature = \"database\")]"
+        "# [cfg (all (feature = \"database\" , any (feature = \"postgres\" , feature = \"mysql\" , feature = \"sqlite\")))]"
       ],
       "test_only": false,
       "category": "review-required",
       "ownership": "framework",
-      "status": "typed",
+      "status": "pending",
       "operation": "schema",
       "representation": "typed-query",
       "feature_reachability": [
         "database and (token or jwt)",
-        "native PostgreSQL executor"
+        "mysql feature; native MySQL executor"
       ],
-      "rationale": "Private authentication statements consume exact rendered Values; JSON operators are typed. Built-in schema/reverse statements preserve migration identities and constant/default semantics.",
+      "rationale": "Framework-owned initialization renders both static auth_tokens indexes via build_create_index_sqls and the matching mysql query builder; no runtime Values are supplied. Duplicate-index error 1061 handling and idempotent initialization require live backend evidence.",
       "backends": [
-        "postgres"
+        "mysql"
       ],
       "evidence": [
-        "16 native PostgreSQL OAuth/OIDC tests passed, including CAS, replay, transactional rollback, apply/reapply/rollback.",
-        "4 database-filtered tests passed, including both token expiry cases, schema default equivalence, and JSON argument order.",
-        "Normal production library Clippy and rustdoc build passed; unrelated broad test/doc failures tracked in #6514/#6518."
+        "Source provenance inspected at #7068; backend execution and exact SQL/argument evidence remain unverified in this inventory review."
       ]
     },
     {
-      "id": "crates/reinhardt-auth/src/token_storage.rs::database_storage::DatabaseTokenStorage::initialize::possible-inline-render#2",
+      "id": "crates/reinhardt-auth/src/token_storage.rs::database_storage::DatabaseTokenStorage::initialize::executor#5",
       "path": "crates/reinhardt-auth/src/token_storage.rs",
       "symbol": "database_storage::DatabaseTokenStorage::initialize",
-      "kind": "possible-inline-render",
-      "line": 416,
-      "fingerprint": "41b33088ac9f31cb4e394008643f50c353ed47fa8eb1653d592269d22b573c6a",
+      "kind": "executor",
+      "line": 585,
+      "fingerprint": "6853298e9f7a07cbec90a850b43e9d9035ee3a121ffb1ec7924436c7efc9b16e",
       "conditions": [
-        "# [cfg (feature = \"database\")]"
+        "# [cfg (all (feature = \"database\" , any (feature = \"postgres\" , feature = \"mysql\" , feature = \"sqlite\")))]"
       ],
       "test_only": false,
       "category": "review-required",
       "ownership": "framework",
-      "status": "typed",
+      "status": "pending",
       "operation": "schema",
-      "representation": "typed-query",
+      "representation": "review-required",
       "feature_reachability": [
         "database and (token or jwt)",
-        "native PostgreSQL executor"
+        "sqlite feature; native SQLite executor"
       ],
-      "rationale": "Private authentication statements consume exact rendered Values; JSON operators are typed. Built-in schema/reverse statements preserve migration identities and constant/default semantics.",
+      "rationale": "Framework-owned auth_tokens initialization executes build_create_table_sql_sqlite on its matching pool. The schema contains custom default SQL fragments; they require backend-validated typed replacements or documented narrow exceptions under #5895 and live default tests.",
       "backends": [
-        "postgres"
+        "sqlite"
       ],
       "evidence": [
-        "16 native PostgreSQL OAuth/OIDC tests passed, including CAS, replay, transactional rollback, apply/reapply/rollback.",
-        "4 database-filtered tests passed, including both token expiry cases, schema default equivalence, and JSON argument order.",
-        "Normal production library Clippy and rustdoc build passed; unrelated broad test/doc failures tracked in #6514/#6518."
+        "Source provenance inspected at #7068; backend execution and exact SQL/argument evidence remain unverified in this inventory review."
       ]
     },
     {
-      "id": "crates/reinhardt-auth/src/token_storage.rs::database_storage::DatabaseTokenStorage::initialize::possible-inline-render#3",
+      "id": "crates/reinhardt-auth/src/token_storage.rs::database_storage::DatabaseTokenStorage::initialize::executor#6",
       "path": "crates/reinhardt-auth/src/token_storage.rs",
       "symbol": "database_storage::DatabaseTokenStorage::initialize",
-      "kind": "possible-inline-render",
-      "line": 429,
-      "fingerprint": "5ec799fe5e2e5583b31b2d941ca64a996cea854663ff103a15f61dc43099919a",
+      "kind": "executor",
+      "line": 591,
+      "fingerprint": "84bacbd2a1364264ed8c8aa1bb108c2c6df63e2ae13af2603293224de417c6d1",
       "conditions": [
-        "# [cfg (feature = \"database\")]"
+        "# [cfg (all (feature = \"database\" , any (feature = \"postgres\" , feature = \"mysql\" , feature = \"sqlite\")))]"
+      ],
+      "test_only": false,
+      "category": "review-required",
+      "ownership": "framework",
+      "status": "pending",
+      "operation": "schema",
+      "representation": "typed-query",
+      "feature_reachability": [
+        "database and (token or jwt)",
+        "sqlite feature; native SQLite executor"
+      ],
+      "rationale": "Framework-owned initialization renders both static auth_tokens indexes via build_create_index_sqls and the matching sqlite query builder; no runtime Values are supplied. Idempotent initialization requires live backend evidence.",
+      "backends": [
+        "sqlite"
+      ],
+      "evidence": [
+        "Source provenance inspected at #7068; backend execution and exact SQL/argument evidence remain unverified in this inventory review."
+      ]
+    },
+    {
+      "id": "crates/reinhardt-auth/src/token_storage.rs::database_storage::build_create_table_sql_mysql::custom-fragment#1",
+      "path": "crates/reinhardt-auth/src/token_storage.rs",
+      "symbol": "database_storage::build_create_table_sql_mysql",
+      "kind": "custom-fragment",
+      "line": 640,
+      "fingerprint": "d914018a9466df0d3ef1be8ebe72d6aa88ce92a29bc35319a378123a35ac0c3b",
+      "conditions": [
+        "# [cfg (all (feature = \"database\" , any (feature = \"postgres\" , feature = \"mysql\" , feature = \"sqlite\")))]",
+        "# [cfg (feature = \"mysql\")]"
+      ],
+      "test_only": false,
+      "category": "review-required",
+      "ownership": "framework",
+      "status": "pending",
+      "operation": "schema",
+      "representation": "review-required",
+      "feature_reachability": [
+        "database and (token or jwt)",
+        "mysql feature; native MySQL executor"
+      ],
+      "rationale": "Framework-owned mysql DDL default uses the untyped custom SQL expression JSON_OBJECT(); #5895 requires a backend-validated typed capability or a documented narrow exception. No approved workaround or live backend proof is recorded.",
+      "backends": [
+        "mysql"
+      ],
+      "evidence": [
+        "Source provenance inspected at #7068; backend execution and exact SQL/argument evidence remain unverified in this inventory review."
+      ]
+    },
+    {
+      "id": "crates/reinhardt-auth/src/token_storage.rs::database_storage::build_create_table_sql_mysql::custom-fragment#2",
+      "path": "crates/reinhardt-auth/src/token_storage.rs",
+      "symbol": "database_storage::build_create_table_sql_mysql",
+      "kind": "custom-fragment",
+      "line": 646,
+      "fingerprint": "485f8b8c15b9a153dcde71093f0d7bc37299752ac9b7a7f38ef5be054dcab381",
+      "conditions": [
+        "# [cfg (all (feature = \"database\" , any (feature = \"postgres\" , feature = \"mysql\" , feature = \"sqlite\")))]",
+        "# [cfg (feature = \"mysql\")]"
+      ],
+      "test_only": false,
+      "category": "review-required",
+      "ownership": "framework",
+      "status": "pending",
+      "operation": "schema",
+      "representation": "review-required",
+      "feature_reachability": [
+        "database and (token or jwt)",
+        "mysql feature; native MySQL executor"
+      ],
+      "rationale": "Framework-owned mysql DDL default uses the untyped custom SQL expression UNIX_TIMESTAMP(); #5895 requires a backend-validated typed capability or a documented narrow exception. No approved workaround or live backend proof is recorded.",
+      "backends": [
+        "mysql"
+      ],
+      "evidence": [
+        "Source provenance inspected at #7068; backend execution and exact SQL/argument evidence remain unverified in this inventory review."
+      ]
+    },
+    {
+      "id": "crates/reinhardt-auth/src/token_storage.rs::database_storage::build_create_table_sql_mysql::possible-inline-render#1",
+      "path": "crates/reinhardt-auth/src/token_storage.rs",
+      "symbol": "database_storage::build_create_table_sql_mysql",
+      "kind": "possible-inline-render",
+      "line": 630,
+      "fingerprint": "0e9c6420b019980e007f0b75fa9949f097013bd961383ada6b410a4b00be0af9",
+      "conditions": [
+        "# [cfg (all (feature = \"database\" , any (feature = \"postgres\" , feature = \"mysql\" , feature = \"sqlite\")))]",
+        "# [cfg (feature = \"mysql\")]"
+      ],
+      "test_only": false,
+      "category": "review-required",
+      "ownership": "framework",
+      "status": "pending",
+      "operation": "schema",
+      "representation": "review-required",
+      "feature_reachability": [
+        "database and (token or jwt)",
+        "mysql feature; native MySQL executor"
+      ],
+      "rationale": "Framework-owned mysql table renderer contains untyped custom default SQL; the entire schema/default path remains pending under #5895.",
+      "backends": [
+        "mysql"
+      ],
+      "evidence": [
+        "Source provenance inspected at #7068; backend execution and exact SQL/argument evidence remain unverified in this inventory review."
+      ]
+    },
+    {
+      "id": "crates/reinhardt-auth/src/token_storage.rs::database_storage::build_create_table_sql_postgres::possible-inline-render#1",
+      "path": "crates/reinhardt-auth/src/token_storage.rs",
+      "symbol": "database_storage::build_create_table_sql_postgres",
+      "kind": "possible-inline-render",
+      "line": 604,
+      "fingerprint": "8dfe123caa73b00efb4a53342d1ec0b05f4f28eec1dc096559fe3b568af9bf86",
+      "conditions": [
+        "# [cfg (all (feature = \"database\" , any (feature = \"postgres\" , feature = \"mysql\" , feature = \"sqlite\")))]",
+        "# [cfg (feature = \"postgres\")]"
       ],
       "test_only": false,
       "category": "review-required",
@@ -9060,16 +9942,75 @@
       "representation": "typed-query",
       "feature_reachability": [
         "database and (token or jwt)",
-        "native PostgreSQL executor"
+        "postgres feature; native PostgreSQL executor"
       ],
-      "rationale": "Private authentication statements consume exact rendered Values; JSON operators are typed. Built-in schema/reverse statements preserve migration identities and constant/default semantics.",
+      "rationale": "The prior typed PostgreSQL auth_tokens DDL moved from initialize to a private renderer with unchanged columns, JSON default and typed epoch expression.",
       "backends": [
         "postgres"
       ],
       "evidence": [
-        "16 native PostgreSQL OAuth/OIDC tests passed, including CAS, replay, transactional rollback, apply/reapply/rollback.",
-        "4 database-filtered tests passed, including both token expiry cases, schema default equivalence, and JSON argument order.",
-        "Normal production library Clippy and rustdoc build passed; unrelated broad test/doc failures tracked in #6514/#6518."
+        "Prior PostgreSQL migration slice: 16 native PostgreSQL OAuth/OIDC tests passed, including CAS, replay, transactional rollback, apply/reapply/rollback.",
+        "Prior PostgreSQL migration slice: 4 database-filtered tests passed, including both token expiry cases, schema default equivalence, and JSON argument order.",
+        "Prior PostgreSQL migration slice: Normal production library Clippy and rustdoc build passed; unrelated broad test/doc failures tracked in #6514/#6518.",
+        "Source comparison at #7068: the PostgreSQL typed statement and native SQLx execution path are preserved. Backend tests have not been rerun by this inventory review."
+      ]
+    },
+    {
+      "id": "crates/reinhardt-auth/src/token_storage.rs::database_storage::build_create_table_sql_sqlite::custom-fragment#1",
+      "path": "crates/reinhardt-auth/src/token_storage.rs",
+      "symbol": "database_storage::build_create_table_sql_sqlite",
+      "kind": "custom-fragment",
+      "line": 670,
+      "fingerprint": "fa343e088ea2aaf423debeb134475544b2587e37e7178ee869cb7fe03430ec46",
+      "conditions": [
+        "# [cfg (all (feature = \"database\" , any (feature = \"postgres\" , feature = \"mysql\" , feature = \"sqlite\")))]",
+        "# [cfg (feature = \"sqlite\")]"
+      ],
+      "test_only": false,
+      "category": "review-required",
+      "ownership": "framework",
+      "status": "pending",
+      "operation": "schema",
+      "representation": "review-required",
+      "feature_reachability": [
+        "database and (token or jwt)",
+        "sqlite feature; native SQLite executor"
+      ],
+      "rationale": "Framework-owned sqlite DDL default uses the untyped custom SQL expression CAST(strftime('%s', 'now') AS INTEGER); #5895 requires a backend-validated typed capability or a documented narrow exception. No approved workaround or live backend proof is recorded.",
+      "backends": [
+        "sqlite"
+      ],
+      "evidence": [
+        "Source provenance inspected at #7068; backend execution and exact SQL/argument evidence remain unverified in this inventory review."
+      ]
+    },
+    {
+      "id": "crates/reinhardt-auth/src/token_storage.rs::database_storage::build_create_table_sql_sqlite::possible-inline-render#1",
+      "path": "crates/reinhardt-auth/src/token_storage.rs",
+      "symbol": "database_storage::build_create_table_sql_sqlite",
+      "kind": "possible-inline-render",
+      "line": 653,
+      "fingerprint": "4065c846d4bfeb7368df90b9fcf42c3f52bfdae92fec6083a69a83fba04a4c1b",
+      "conditions": [
+        "# [cfg (all (feature = \"database\" , any (feature = \"postgres\" , feature = \"mysql\" , feature = \"sqlite\")))]",
+        "# [cfg (feature = \"sqlite\")]"
+      ],
+      "test_only": false,
+      "category": "review-required",
+      "ownership": "framework",
+      "status": "pending",
+      "operation": "schema",
+      "representation": "review-required",
+      "feature_reachability": [
+        "database and (token or jwt)",
+        "sqlite feature; native SQLite executor"
+      ],
+      "rationale": "Framework-owned sqlite table renderer contains untyped custom default SQL; the entire schema/default path remains pending under #5895.",
+      "backends": [
+        "sqlite"
+      ],
+      "evidence": [
+        "Source provenance inspected at #7068; backend execution and exact SQL/argument evidence remain unverified in this inventory review."
       ]
     },
     {
