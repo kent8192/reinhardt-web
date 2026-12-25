@@ -562,6 +562,39 @@ mod database_storage {
 						.await
 						.map_err(|e| TokenStorageError::StorageError(e.to_string()))?;
 
+					// Validate that a pre-existing `auth_tokens.token` column is
+					// non-null and strictly byte-exact NO PAD (not a case-insensitive
+					// or PAD-SPACE collation inherited from the database default).
+					let column_info: Option<(String, Option<String>, String)> = sqlx::query_as(
+						"SELECT LOWER(CAST(DATA_TYPE AS CHAR)), \
+						        CAST(COLLATION_NAME AS CHAR), \
+						        UPPER(CAST(IS_NULLABLE AS CHAR)) \
+						 FROM INFORMATION_SCHEMA.COLUMNS \
+						 WHERE TABLE_SCHEMA = DATABASE() \
+						   AND TABLE_NAME = 'auth_tokens' \
+						   AND COLUMN_NAME = 'token'",
+					)
+					.fetch_optional(pool)
+					.await
+					.map_err(|e| TokenStorageError::StorageError(e.to_string()))?;
+
+					let Some((data_type, collation, is_nullable)) = column_info else {
+						return Err(TokenStorageError::StorageError(
+							"auth_tokens.token column missing after initialization".to_string(),
+						));
+					};
+					let is_byte_exact_no_pad = data_type == "varbinary"
+						|| collation
+							.as_deref()
+							.is_some_and(|c| c.to_ascii_lowercase().ends_with("_0900_bin"));
+					if is_nullable != "NO" || !is_byte_exact_no_pad {
+						return Err(TokenStorageError::StorageError(format!(
+							"existing MySQL auth_tokens.token column (type={data_type}, collation={}, nullable={is_nullable}) \
+							 is not byte-exact NO PAD NOT NULL; migrate to VARBINARY(255) NOT NULL PRIMARY KEY",
+							collation.as_deref().unwrap_or("none")
+						)));
+					}
+
 					for index_sql in build_create_index_sqls(&MySqlQueryBuilder) {
 						if let Err(err) = sqlx::query(&index_sql).execute(pool).await {
 							// MySQL does not support `CREATE INDEX IF NOT EXISTS`; error 1061
@@ -587,6 +620,36 @@ mod database_storage {
 						.await
 						.map_err(|e| TokenStorageError::StorageError(e.to_string()))?;
 
+					// Validate that a pre-existing SQLite `auth_tokens.token` column
+					// explicitly enforces NOT NULL (SQLite non-INTEGER PRIMARY KEYs
+					// allow NULL unless NOT NULL is declared) and holds no NULL keys.
+					let columns: Vec<(i64, String, String, i64, Option<String>, i64)> =
+						sqlx::query_as("PRAGMA table_info('auth_tokens')")
+							.fetch_all(pool)
+							.await
+							.map_err(|e| TokenStorageError::StorageError(e.to_string()))?;
+					let token_not_null = columns
+						.iter()
+						.find(|(_, name, _, _, _, _)| name == "token")
+						.is_some_and(|(_, _, _, notnull, _, _)| *notnull != 0);
+					if !token_not_null {
+						return Err(TokenStorageError::StorageError(
+							"existing SQLite auth_tokens.token column does not declare NOT NULL; \
+							 recreate or migrate auth_tokens with `token VARCHAR(255) NOT NULL PRIMARY KEY`"
+								.to_string(),
+						));
+					}
+					let null_count: i64 =
+						sqlx::query_scalar("SELECT COUNT(*) FROM auth_tokens WHERE token IS NULL")
+							.fetch_one(pool)
+							.await
+							.map_err(|e| TokenStorageError::StorageError(e.to_string()))?;
+					if null_count > 0 {
+						return Err(TokenStorageError::StorageError(format!(
+							"existing SQLite auth_tokens table contains {null_count} row(s) with NULL token"
+						)));
+					}
+
 					for index_sql in build_create_index_sqls(&SqliteQueryBuilder) {
 						sqlx::query(&index_sql)
 							.execute(pool)
@@ -599,12 +662,21 @@ mod database_storage {
 		}
 	}
 
+	/// Maximum encoded token length in bytes enforced consistently across all
+	/// database backends (`VARCHAR(255)` / `VARBINARY(255)`).
+	const MAX_TOKEN_BYTES: usize = 255;
+
 	#[cfg(feature = "postgres")]
 	fn build_create_table_sql_postgres() -> String {
 		Query::create_table()
 			.if_not_exists()
 			.table("auth_tokens")
-			.col(ColumnDef::new("token").string_len(255).primary_key(true))
+			.col(
+				ColumnDef::new("token")
+					.string_len(255)
+					.not_null(true)
+					.primary_key(true),
+			)
 			.col(ColumnDef::new("user_id").big_integer().not_null(true))
 			.col(ColumnDef::new("expires_at").big_integer())
 			.col(
@@ -630,7 +702,16 @@ mod database_storage {
 		Query::create_table()
 			.if_not_exists()
 			.table("auth_tokens")
-			.col(ColumnDef::new("token").string_len(255).primary_key(true))
+			// VARBINARY(255) NOT NULL PRIMARY KEY guarantees byte-exact NO PAD
+			// token identity regardless of the database/table default collation
+			// (e.g. utf8mb4_0900_ai_ci) and distinguishes trailing spaces and
+			// case variants across MySQL 5.7/8.x and MariaDB.
+			.col(
+				ColumnDef::new("token")
+					.var_binary(255)
+					.not_null(true)
+					.primary_key(true),
+			)
 			.col(ColumnDef::new("user_id").big_integer().not_null(true))
 			.col(ColumnDef::new("expires_at").big_integer())
 			.col(
@@ -653,7 +734,14 @@ mod database_storage {
 		Query::create_table()
 			.if_not_exists()
 			.table("auth_tokens")
-			.col(ColumnDef::new("token").string_len(255).primary_key(true))
+			// Explicit NOT NULL is required in SQLite because non-INTEGER
+			// PRIMARY KEY columns otherwise permit NULL values.
+			.col(
+				ColumnDef::new("token")
+					.string_len(255)
+					.not_null(true)
+					.primary_key(true),
+			)
 			.col(ColumnDef::new("user_id").big_integer().not_null(true))
 			.col(ColumnDef::new("expires_at").big_integer())
 			.col(
@@ -695,6 +783,7 @@ mod database_storage {
 	}
 
 	fn build_upsert_statement(
+		token_value: reinhardt_query::Value,
 		token: &StoredToken,
 		metadata_value: reinhardt_query::Value,
 	) -> InsertStatement {
@@ -707,7 +796,7 @@ mod database_storage {
 				AuthTokens::Metadata,
 			])
 			.values_panic(vec![
-				token.token.clone().into_value(),
+				token_value,
 				token.user_id.into_value(),
 				token.expires_at.into_value(),
 				metadata_value,
@@ -720,7 +809,7 @@ mod database_storage {
 			.take()
 	}
 
-	fn build_select_by_token_statement(token: &str) -> SelectStatement {
+	fn build_select_by_token_statement(token_value: reinhardt_query::Value) -> SelectStatement {
 		Query::select()
 			.columns([
 				AuthTokens::Token.into_iden(),
@@ -729,7 +818,7 @@ mod database_storage {
 				AuthTokens::Metadata.into_iden(),
 			])
 			.from(AuthTokens::Table.into_iden())
-			.and_where(Expr::col(AuthTokens::Token.into_iden()).eq(token))
+			.and_where(Expr::col(AuthTokens::Token.into_iden()).eq(token_value))
 			.take()
 	}
 
@@ -746,10 +835,10 @@ mod database_storage {
 			.take()
 	}
 
-	fn build_delete_by_token_statement(token: &str) -> DeleteStatement {
+	fn build_delete_by_token_statement(token_value: reinhardt_query::Value) -> DeleteStatement {
 		Query::delete()
 			.from_table(AuthTokens::Table.into_iden())
-			.and_where(Expr::col(AuthTokens::Token.into_iden()).eq(token))
+			.and_where(Expr::col(AuthTokens::Token.into_iden()).eq(token_value))
 			.take()
 	}
 
@@ -771,14 +860,20 @@ mod database_storage {
 	#[async_trait]
 	impl TokenStorage for DatabaseTokenStorage {
 		async fn store(&self, token: StoredToken) -> TokenStorageResult<()> {
+			if token.token.len() > MAX_TOKEN_BYTES {
+				return Err(TokenStorageError::InvalidFormat);
+			}
 			match &self.backend {
 				#[cfg(feature = "postgres")]
 				TokenStorageBackend::Postgres(pool) => {
 					let metadata_json = serde_json::to_value(&token.metadata)
 						.map_err(|e| TokenStorageError::StorageError(e.to_string()))?;
-					let (sql, arguments) =
-						prepare(build_upsert_statement(&token, metadata_json.into_value()))
-							.map_err(TokenStorageError::StorageError)?;
+					let (sql, arguments) = prepare(build_upsert_statement(
+						token.token.clone().into_value(),
+						&token,
+						metadata_json.into_value(),
+					))
+					.map_err(TokenStorageError::StorageError)?;
 					sqlx::query_with(&sql, arguments)
 						.execute(pool)
 						.await
@@ -789,9 +884,12 @@ mod database_storage {
 				TokenStorageBackend::MySql(pool) => {
 					let metadata_json = serde_json::to_value(&token.metadata)
 						.map_err(|e| TokenStorageError::StorageError(e.to_string()))?;
-					let (sql, arguments) =
-						prepare_mysql(build_upsert_statement(&token, metadata_json.into_value()))
-							.map_err(TokenStorageError::StorageError)?;
+					let (sql, arguments) = prepare_mysql(build_upsert_statement(
+						token.token.as_bytes().to_vec().into_value(),
+						&token,
+						metadata_json.into_value(),
+					))
+					.map_err(TokenStorageError::StorageError)?;
 					sqlx::query_with(&sql, arguments)
 						.execute(pool)
 						.await
@@ -802,9 +900,12 @@ mod database_storage {
 				TokenStorageBackend::Sqlite(pool) => {
 					let metadata_str = serde_json::to_string(&token.metadata)
 						.map_err(|e| TokenStorageError::StorageError(e.to_string()))?;
-					let (sql, arguments) =
-						prepare_sqlite(build_upsert_statement(&token, metadata_str.into_value()))
-							.map_err(TokenStorageError::StorageError)?;
+					let (sql, arguments) = prepare_sqlite(build_upsert_statement(
+						token.token.clone().into_value(),
+						&token,
+						metadata_str.into_value(),
+					))
+					.map_err(TokenStorageError::StorageError)?;
 					sqlx::query_with(&sql, arguments)
 						.execute(pool)
 						.await
@@ -815,10 +916,10 @@ mod database_storage {
 		}
 
 		async fn get(&self, token: &str) -> TokenStorageResult<StoredToken> {
-			let stmt = build_select_by_token_statement(token);
 			match &self.backend {
 				#[cfg(feature = "postgres")]
 				TokenStorageBackend::Postgres(pool) => {
+					let stmt = build_select_by_token_statement(token.to_owned().into_value());
 					let (sql, arguments) =
 						prepare(stmt).map_err(TokenStorageError::StorageError)?;
 					let row: Option<(String, i64, Option<i64>, serde_json::Value)> =
@@ -842,15 +943,22 @@ mod database_storage {
 				}
 				#[cfg(feature = "mysql")]
 				TokenStorageBackend::MySql(pool) => {
+					let stmt =
+						build_select_by_token_statement(token.as_bytes().to_vec().into_value());
 					let (sql, arguments) =
 						prepare_mysql(stmt).map_err(TokenStorageError::StorageError)?;
-					let row: Option<(String, i64, Option<i64>, serde_json::Value)> =
+					let row: Option<(Vec<u8>, i64, Option<i64>, serde_json::Value)> =
 						sqlx::query_as_with(&sql, arguments)
 							.fetch_optional(pool)
 							.await
 							.map_err(|e| TokenStorageError::StorageError(e.to_string()))?;
 					match row {
-						Some((token_val, user_id, expires_at, metadata_json)) => {
+						Some((token_bytes, user_id, expires_at, metadata_json)) => {
+							let token_val = String::from_utf8(token_bytes).map_err(|e| {
+								TokenStorageError::StorageError(format!(
+									"Invalid UTF-8 in stored token: {e}"
+								))
+							})?;
 							let metadata: HashMap<String, String> =
 								serde_json::from_value(metadata_json).unwrap_or_default();
 							Ok(StoredToken {
@@ -865,6 +973,7 @@ mod database_storage {
 				}
 				#[cfg(feature = "sqlite")]
 				TokenStorageBackend::Sqlite(pool) => {
+					let stmt = build_select_by_token_statement(token.to_owned().into_value());
 					let (sql, arguments) =
 						prepare_sqlite(stmt).map_err(TokenStorageError::StorageError)?;
 					let row: Option<(String, i64, Option<i64>, String)> =
@@ -915,20 +1024,26 @@ mod database_storage {
 				TokenStorageBackend::MySql(pool) => {
 					let (sql, arguments) =
 						prepare_mysql(stmt).map_err(TokenStorageError::StorageError)?;
-					let rows: Vec<(String, i64, Option<i64>, serde_json::Value)> =
+					let rows: Vec<(Vec<u8>, i64, Option<i64>, serde_json::Value)> =
 						sqlx::query_as_with(&sql, arguments)
 							.fetch_all(pool)
 							.await
 							.map_err(|e| TokenStorageError::StorageError(e.to_string()))?;
-					Ok(rows
-						.into_iter()
-						.map(|(token_val, uid, expires_at, metadata_json)| StoredToken {
-							token: token_val,
-							user_id: uid,
-							expires_at,
-							metadata: serde_json::from_value(metadata_json).unwrap_or_default(),
+					rows.into_iter()
+						.map(|(token_bytes, uid, expires_at, metadata_json)| {
+							let token_val = String::from_utf8(token_bytes).map_err(|e| {
+								TokenStorageError::StorageError(format!(
+									"Invalid UTF-8 in stored token: {e}"
+								))
+							})?;
+							Ok(StoredToken {
+								token: token_val,
+								user_id: uid,
+								expires_at,
+								metadata: serde_json::from_value(metadata_json).unwrap_or_default(),
+							})
 						})
-						.collect())
+						.collect()
 				}
 				#[cfg(feature = "sqlite")]
 				TokenStorageBackend::Sqlite(pool) => {
@@ -953,10 +1068,10 @@ mod database_storage {
 		}
 
 		async fn delete(&self, token: &str) -> TokenStorageResult<()> {
-			let stmt = build_delete_by_token_statement(token);
 			let rows_affected = match &self.backend {
 				#[cfg(feature = "postgres")]
 				TokenStorageBackend::Postgres(pool) => {
+					let stmt = build_delete_by_token_statement(token.to_owned().into_value());
 					let (sql, arguments) =
 						prepare(stmt).map_err(TokenStorageError::StorageError)?;
 					sqlx::query_with(&sql, arguments)
@@ -967,6 +1082,8 @@ mod database_storage {
 				}
 				#[cfg(feature = "mysql")]
 				TokenStorageBackend::MySql(pool) => {
+					let stmt =
+						build_delete_by_token_statement(token.as_bytes().to_vec().into_value());
 					let (sql, arguments) =
 						prepare_mysql(stmt).map_err(TokenStorageError::StorageError)?;
 					sqlx::query_with(&sql, arguments)
@@ -977,6 +1094,7 @@ mod database_storage {
 				}
 				#[cfg(feature = "sqlite")]
 				TokenStorageBackend::Sqlite(pool) => {
+					let stmt = build_delete_by_token_statement(token.to_owned().into_value());
 					let (sql, arguments) =
 						prepare_sqlite(stmt).map_err(TokenStorageError::StorageError)?;
 					sqlx::query_with(&sql, arguments)
@@ -1074,14 +1192,19 @@ mod database_storage {
 		#[rstest]
 		fn postgres_ddl_and_upsert_use_postgres_dialect() {
 			let ddl = build_create_table_sql_postgres();
+			assert!(ddl.contains("NOT NULL PRIMARY KEY"), "{ddl}");
 			assert!(ddl.contains("JSONB"), "{ddl}");
 			assert!(
 				ddl.contains("EXTRACT(EPOCH FROM CURRENT_TIMESTAMP)"),
 				"{ddl}"
 			);
 			let token = StoredToken::new("tok", 7);
-			let upsert_sql = build_upsert_statement(&token, serde_json::json!({}).into_value())
-				.to_string(PostgresQueryBuilder);
+			let upsert_sql = build_upsert_statement(
+				token.token.clone().into_value(),
+				&token,
+				serde_json::json!({}).into_value(),
+			)
+			.to_string(PostgresQueryBuilder);
 			assert!(upsert_sql.contains("ON CONFLICT"), "{upsert_sql}");
 			assert!(upsert_sql.contains("DO UPDATE SET"), "{upsert_sql}");
 		}
@@ -1090,12 +1213,21 @@ mod database_storage {
 		#[rstest]
 		fn mysql_ddl_and_upsert_use_mysql_dialect() {
 			let ddl = build_create_table_sql_mysql();
+			assert!(
+				ddl.to_ascii_uppercase()
+					.contains("VARBINARY(255) NOT NULL PRIMARY KEY"),
+				"MySQL token column must be byte-exact NO PAD VARBINARY(255) NOT NULL PRIMARY KEY: {ddl}"
+			);
 			assert!(ddl.contains("JSON"), "{ddl}");
 			assert!(ddl.contains("(JSON_OBJECT())"), "{ddl}");
 			assert!(ddl.contains("(UNIX_TIMESTAMP())"), "{ddl}");
 			let token = StoredToken::new("tok", 7);
-			let upsert_sql = build_upsert_statement(&token, serde_json::json!({}).into_value())
-				.to_string(MySqlQueryBuilder);
+			let upsert_sql = build_upsert_statement(
+				token.token.as_bytes().to_vec().into_value(),
+				&token,
+				serde_json::json!({}).into_value(),
+			)
+			.to_string(MySqlQueryBuilder);
 			assert!(
 				upsert_sql.contains("ON DUPLICATE KEY UPDATE"),
 				"{upsert_sql}"
@@ -1108,11 +1240,19 @@ mod database_storage {
 		#[rstest]
 		fn sqlite_ddl_and_upsert_use_sqlite_dialect() {
 			let ddl = build_create_table_sql_sqlite();
+			assert!(
+				ddl.contains(r#""token" VARCHAR(255) PRIMARY KEY NOT NULL"#),
+				"SQLite token column must explicitly declare PRIMARY KEY NOT NULL: {ddl}"
+			);
 			assert!(ddl.contains("TEXT"), "{ddl}");
 			assert!(ddl.contains("strftime('%s', 'now')"), "{ddl}");
 			let token = StoredToken::new("tok", 7);
-			let upsert_sql = build_upsert_statement(&token, "{}".to_string().into_value())
-				.to_string(SqliteQueryBuilder);
+			let upsert_sql = build_upsert_statement(
+				token.token.clone().into_value(),
+				&token,
+				"{}".to_string().into_value(),
+			)
+			.to_string(SqliteQueryBuilder);
 			assert!(upsert_sql.contains("ON CONFLICT"), "{upsert_sql}");
 			assert!(upsert_sql.contains("DO UPDATE SET"), "{upsert_sql}");
 		}
@@ -1261,6 +1401,208 @@ mod database_storage {
 			// Delete all remaining tokens for user 7
 			storage.delete_user_tokens(7).await.unwrap();
 			assert!(storage.get_user_tokens(7).await.unwrap().is_empty());
+		}
+
+		#[rstest]
+		#[tokio::test]
+		async fn sqlite_rejects_null_token_insert_oversized_token_and_legacy_nullable_schema() {
+			// Arrange: initialized storage enforces NOT NULL and 255-byte max length
+			let storage = sqlite_storage().await;
+			let pool = storage
+				.sqlite_pool()
+				.expect("SQLite storage must expose sqlite_pool");
+
+			// Act & Assert 1: raw NULL token INSERT is refused by NOT NULL constraint
+			let null_insert =
+				sqlx::query("INSERT INTO auth_tokens (token, user_id) VALUES (NULL, 1)")
+					.execute(pool)
+					.await;
+			assert!(
+				null_insert.is_err(),
+				"SQLite auth_tokens.token must reject NULL inserts"
+			);
+
+			// Act & Assert 2: oversized (> 255-byte) token is rejected consistently
+			let too_long = StoredToken::new("x".repeat(256), 1);
+			assert_eq!(
+				storage.store(too_long).await,
+				Err(TokenStorageError::InvalidFormat)
+			);
+
+			// Act & Assert 3: pre-existing legacy table without NOT NULL is rejected by initialize()
+			let legacy_pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
+			sqlx::query(
+				"CREATE TABLE auth_tokens (
+					token VARCHAR(255) PRIMARY KEY,
+					user_id BIGINT NOT NULL,
+					expires_at BIGINT,
+					metadata TEXT NOT NULL DEFAULT '{}',
+					created_at BIGINT NOT NULL DEFAULT 0
+				)",
+			)
+			.execute(&legacy_pool)
+			.await
+			.unwrap();
+			let legacy_storage = DatabaseTokenStorage::from_sqlite_pool(legacy_pool);
+			let err = legacy_storage
+				.initialize()
+				.await
+				.expect_err("initialize() must reject pre-existing SQLite table missing NOT NULL");
+			assert!(
+				err.to_string().contains("NOT NULL"),
+				"expected NOT NULL migration error, got: {err}"
+			);
+		}
+	}
+
+	#[cfg(all(test, feature = "mysql"))]
+	mod mysql_tests {
+		use super::*;
+		use rstest::*;
+		use testcontainers::core::{IntoContainerPort, WaitFor};
+		use testcontainers::runners::AsyncRunner;
+		use testcontainers::{ContainerAsync, GenericImage, ImageExt};
+
+		async fn start_mysql_container() -> (ContainerAsync<GenericImage>, MySqlPool) {
+			let container = GenericImage::new("mysql", "8.1")
+				.with_exposed_port(3306.tcp())
+				.with_wait_for(WaitFor::message_on_stderr(
+					"port: 3306  MySQL Community Server",
+				))
+				.with_startup_timeout(std::time::Duration::from_secs(120))
+				.with_env_var("MYSQL_ROOT_PASSWORD", "test")
+				.with_env_var("MYSQL_DATABASE", "test_db")
+				.start()
+				.await
+				.expect("MySQL 8.1 container must start");
+
+			tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+			let port = container
+				.get_host_port_ipv4(3306)
+				.await
+				.expect("MySQL host port must be mapped");
+			let url = format!("mysql://root:test@127.0.0.1:{port}/test_db");
+
+			let mut attempt = 0;
+			let pool = loop {
+				match sqlx::mysql::MySqlPoolOptions::new()
+					.max_connections(4)
+					.connect(&url)
+					.await
+				{
+					Ok(pool) => break pool,
+					Err(e) if attempt < 15 => {
+						attempt += 1;
+						tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+						let _ = e;
+					}
+					Err(e) => panic!("failed to connect to MySQL container after retries: {e}"),
+				}
+			};
+			(container, pool)
+		}
+
+		#[rstest]
+		#[tokio::test]
+		async fn mysql_byte_exact_token_identity_under_case_insensitive_collation_and_legacy_rejection()
+		 {
+			// Arrange: connect to a real MySQL 8.1 container and explicitly ensure
+			// the database default collation is case-insensitive (`utf8mb4_0900_ai_ci`).
+			let (_container, pool) = start_mysql_container().await;
+			let pool = Arc::new(pool);
+			sqlx::raw_sql(
+				"ALTER DATABASE test_db CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci",
+			)
+			.execute(pool.as_ref())
+			.await
+			.unwrap();
+			sqlx::query("DROP TABLE IF EXISTS auth_tokens")
+				.execute(pool.as_ref())
+				.await
+				.unwrap();
+
+			// Act & Assert 1: pre-existing case-insensitive VARCHAR table is rejected by initialize()
+			sqlx::query(
+				"CREATE TABLE auth_tokens (
+					token VARCHAR(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NOT NULL PRIMARY KEY,
+					user_id BIGINT NOT NULL,
+					expires_at BIGINT,
+					metadata JSON NOT NULL DEFAULT (JSON_OBJECT()),
+					created_at BIGINT NOT NULL DEFAULT (UNIX_TIMESTAMP())
+				)",
+			)
+			.execute(pool.as_ref())
+			.await
+			.unwrap();
+
+			let storage = DatabaseTokenStorage::from_mysql_pool(pool.as_ref().clone());
+			let legacy_err = storage.initialize().await.expect_err(
+				"initialize() must reject legacy case-insensitive MySQL auth_tokens table",
+			);
+			assert!(
+				legacy_err.to_string().contains("VARBINARY(255)"),
+				"expected VARBINARY migration guidance, got: {legacy_err}"
+			);
+
+			// Clean slate: create table via initialize() (idempotent)
+			sqlx::query("DROP TABLE auth_tokens")
+				.execute(pool.as_ref())
+				.await
+				.unwrap();
+			storage.initialize().await.unwrap();
+			storage.initialize().await.unwrap();
+
+			// Act & Assert 2: case variants `Aa` and `aA`, trailing space `"tok"` vs `"tok "`,
+			// and multibyte UTF-8 tokens remain strictly distinct under utf8mb4_0900_ai_ci DB!
+			let tok_upper_lower = StoredToken::new("Aa", 101)
+				.with_expiration(1_900_000_000)
+				.with_metadata("role", "owner-101");
+			let tok_lower_upper = StoredToken::new("aA", 202)
+				.with_expiration(2_000_000_000)
+				.with_metadata("role", "owner-202");
+			let tok_plain = StoredToken::new("tok", 303);
+			let tok_trailing_space = StoredToken::new("tok ", 404);
+			let tok_utf8 = StoredToken::new("認証-αβγ-🔑", 505).with_metadata("lang", "日本語");
+
+			for tok in [
+				&tok_upper_lower,
+				&tok_lower_upper,
+				&tok_plain,
+				&tok_trailing_space,
+				&tok_utf8,
+			] {
+				storage.store(tok.clone()).await.unwrap();
+			}
+
+			assert_eq!(storage.get("Aa").await.unwrap(), tok_upper_lower);
+			assert_eq!(storage.get("aA").await.unwrap(), tok_lower_upper);
+			assert_eq!(storage.get("AA").await, Err(TokenStorageError::NotFound));
+			assert_eq!(storage.get("tok").await.unwrap(), tok_plain);
+			assert_eq!(storage.get("tok ").await.unwrap(), tok_trailing_space);
+			assert_eq!(storage.get("認証-αβγ-🔑").await.unwrap(), tok_utf8);
+
+			// Upsert on `Aa` updates only `Aa` and preserves `aA` untouched
+			let tok_upper_lower_updated = StoredToken::new("Aa", 101)
+				.with_expiration(2_100_000_000)
+				.with_metadata("role", "updated-101");
+			storage
+				.store(tok_upper_lower_updated.clone())
+				.await
+				.unwrap();
+			assert_eq!(storage.get("Aa").await.unwrap(), tok_upper_lower_updated);
+			assert_eq!(storage.get("aA").await.unwrap(), tok_lower_upper);
+
+			// Deleting `Aa` leaves `aA` intact; deleting `"tok"` leaves `"tok "` intact
+			storage.delete("Aa").await.unwrap();
+			assert_eq!(storage.get("Aa").await, Err(TokenStorageError::NotFound));
+			assert_eq!(storage.get("aA").await.unwrap(), tok_lower_upper);
+
+			storage.delete("tok").await.unwrap();
+			assert_eq!(storage.get("tok").await, Err(TokenStorageError::NotFound));
+			assert_eq!(storage.get("tok ").await.unwrap(), tok_trailing_space);
+
+			// User token list decodes VARBINARY back to UTF-8 accurately
+			assert_eq!(storage.get_user_tokens(505).await.unwrap(), vec![tok_utf8]);
 		}
 	}
 

@@ -1371,9 +1371,15 @@ SQLite when `database`, at least one backend feature (`postgres`, `mysql`, or
 `sqlite`), and either `token` or `jwt` are enabled. Construct it from a backend
 pool (`new` / `from_postgres_pool`, `from_mysql_pool`, `from_sqlite_pool`) or
 automatically from a `DatabaseConnection` via `from_connection`, and call
-`initialize()` before storing tokens. Tokens support an optional expiration
-timestamp and string metadata (stored as `JSONB` in PostgreSQL, `JSON` in
-MySQL, and JSON `TEXT` in SQLite), including an empty metadata map.
+`initialize()` before storing tokens. Tokens are limited to 255 UTF-8 bytes
+across all backends and use byte-exact, non-null primary keys (`VARCHAR(255)
+NOT NULL PRIMARY KEY` in PostgreSQL and SQLite; `VARBINARY(255) NOT NULL
+PRIMARY KEY` in MySQL so case variants and trailing spaces remain distinct
+even under case-insensitive database collations). `initialize()` validates
+pre-existing MySQL and SQLite schemas and rejects unsafe legacy definitions.
+Tokens support an optional expiration timestamp and string metadata (stored as
+`JSONB` in PostgreSQL, `JSON` in MySQL, and JSON `TEXT` in SQLite), including
+an empty metadata map.
 
 Storing an existing token replaces its expiration and metadata while preserving
 its user association. Setting `expires_at` to `None` removes an existing expiration.

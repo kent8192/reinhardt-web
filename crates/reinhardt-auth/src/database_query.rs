@@ -68,7 +68,7 @@ pub(crate) fn json_text_path(keys: &[&str]) -> reinhardt_query::SimpleExpr {
 	expression
 }
 
-#[cfg(all(test, feature = "oauth"))]
+#[cfg(all(test, feature = "oauth", feature = "postgres"))]
 mod tests {
 	use super::*;
 	use reinhardt_query::{ExprTrait, Query, Value, Values};
