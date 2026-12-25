@@ -157,16 +157,14 @@ impl Default for ConnectionPoolManager {
 ///
 /// # Migration Example
 ///
-/// ```rust,no_run
-/// # async fn migrate() -> Result<(), Box<dyn std::error::Error>> {
-/// use reinhardt_db::pool::{ConnectionPool, PoolConfig};
+/// ```rust
+/// use reinhardt_db::pool::PoolConfig;
 ///
 /// let config = PoolConfig::default()
 ///     .with_max_connections(10)
 ///     .with_min_connections(1);
-/// let _pool = ConnectionPool::new_postgres("postgresql://...", config).await?;
-/// # Ok(())
-/// # }
+/// assert_eq!(config.max_connections, 10);
+/// assert_eq!(config.min_connections, 1);
 /// ```
 #[deprecated(
 	since = "0.4.0-alpha.24",
