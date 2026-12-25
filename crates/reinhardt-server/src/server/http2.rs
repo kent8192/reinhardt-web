@@ -808,7 +808,9 @@ mod tests {
 			hyper::client::conn::http2::handshake(TokioExecutor::new(), TokioIo::new(stream))
 				.await
 				.unwrap();
-		let connection = tokio::spawn(connection);
+		let _client_connection = ServerTask(tokio::spawn(async move {
+			let _ = connection.await;
+		}));
 		let request = hyper::Request::builder()
 			.method(hyper::Method::HEAD)
 			.uri(format!("http://{server}/"))
@@ -827,7 +829,6 @@ mod tests {
 			.await
 			.unwrap()
 			.to_bytes();
-		connection.abort();
 
 		// Assert
 		assert_eq!(status, StatusCode::OK);

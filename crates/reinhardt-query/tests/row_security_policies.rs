@@ -710,12 +710,13 @@ fn checked_policy_rejects_unsupported_expr_window_and_invalid_table_targets() {
 		.on_table("documents")
 		.using(Func::mysql_last_insert_id(None));
 	let mut window_policy = Query::alter_policy();
-	window_policy.name("bad_win").on_table("documents").using(
-		SimpleExpr::WindowNamed {
+	window_policy
+		.name("bad_win")
+		.on_table("documents")
+		.using(SimpleExpr::WindowNamed {
 			func: Box::new(Expr::cust("row_number()").into_simple_expr()),
 			name: Alias::new("w").into_iden(),
-		},
-	);
+		});
 	let mut blank_table = Query::create_policy();
 	blank_table
 		.name("blank_tbl")
@@ -753,4 +754,87 @@ fn checked_policy_rejects_unsupported_expr_window_and_invalid_table_targets() {
 		builder.build_drop_policy_checked(&subquery_table),
 		Err(reinhardt_query::QueryBuildError::InvalidPolicyStatement { .. })
 	));
+}
+
+#[rstest]
+fn checked_policy_rejects_window_expr_nested_in_case_else_and_accepts_valid_case() {
+	// Arrange
+	let builder = PostgresQueryBuilder::new();
+	let window_in_else = SimpleExpr::Case(Box::new(
+		reinhardt_query::expr::CaseStatement::new()
+			.when(
+				Expr::col("active").eq(true).into_simple_expr(),
+				SimpleExpr::Value(reinhardt_query::Value::Bool(Some(true))),
+			)
+			.else_result(SimpleExpr::WindowNamed {
+				func: Box::new(Expr::cust("row_number()").into_simple_expr()),
+				name: Alias::new("w").into_iden(),
+			}),
+	));
+	let valid_case = SimpleExpr::Case(Box::new(
+		reinhardt_query::expr::CaseStatement::new()
+			.when(
+				Expr::col("active").eq(true).into_simple_expr(),
+				SimpleExpr::Value(reinhardt_query::Value::Bool(Some(true))),
+			)
+			.else_result(SimpleExpr::Value(reinhardt_query::Value::Bool(Some(false)))),
+	));
+
+	let mut create_using_window = Query::create_policy();
+	create_using_window
+		.name("create_using_case_win")
+		.on_table("documents")
+		.using(window_in_else.clone());
+
+	let mut create_check_window = Query::create_policy();
+	create_check_window
+		.name("create_check_case_win")
+		.on_table("documents")
+		.with_check(window_in_else.clone());
+
+	let mut alter_using_window = Query::alter_policy();
+	alter_using_window
+		.name("alter_using_case_win")
+		.on_table("documents")
+		.using(window_in_else.clone());
+
+	let mut alter_check_window = Query::alter_policy();
+	alter_check_window
+		.name("alter_check_case_win")
+		.on_table("documents")
+		.with_check(window_in_else);
+
+	let mut valid_create = Query::create_policy();
+	valid_create
+		.name("valid_case_policy")
+		.on_table("documents")
+		.using(valid_case.clone())
+		.with_check(valid_case);
+
+	// Act & Assert
+	assert!(matches!(
+		builder.build_create_policy_checked(&create_using_window),
+		Err(reinhardt_query::QueryBuildError::InvalidPolicyStatement { .. })
+	));
+	assert!(matches!(
+		builder.build_create_policy_checked(&create_check_window),
+		Err(reinhardt_query::QueryBuildError::InvalidPolicyStatement { .. })
+	));
+	assert!(matches!(
+		builder.build_alter_policy_checked(&alter_using_window),
+		Err(reinhardt_query::QueryBuildError::InvalidPolicyStatement { .. })
+	));
+	assert!(matches!(
+		builder.build_alter_policy_checked(&alter_check_window),
+		Err(reinhardt_query::QueryBuildError::InvalidPolicyStatement { .. })
+	));
+
+	let (valid_sql, valid_values) = builder
+		.build_create_policy_checked(&valid_create)
+		.expect("scalar CASE ELSE policy expression must be accepted");
+	assert!(valid_values.is_empty());
+	assert!(
+		valid_sql.contains("CASE WHEN \"active\" = TRUE THEN TRUE ELSE FALSE END"),
+		"{valid_sql}"
+	);
 }

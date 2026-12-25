@@ -907,6 +907,20 @@ impl PostgresQueryBuilder {
 		}
 	}
 
+	fn write_case_branch_expr(&self, writer: &mut SqlWriter, expr: &SimpleExpr, unquoted: bool) {
+		let branch_start = writer.sql().len();
+		if unquoted {
+			self.write_simple_expr_unquoted(writer, expr);
+		} else {
+			self.write_simple_expr(writer, expr);
+		}
+		// Terminate a trailing SQL line comment in a custom fragment so the
+		// following WHEN/THEN/ELSE/END keyword is not swallowed.
+		if Self::expr_contains_custom(expr) && writer.sql()[branch_start..].contains("--") {
+			writer.push("\n");
+		}
+	}
+
 	fn expr_contains_custom(expr: &SimpleExpr) -> bool {
 		match expr {
 			SimpleExpr::Custom(_) | SimpleExpr::CustomWithExpr(..) => true,
@@ -1150,17 +1164,17 @@ impl PostgresQueryBuilder {
 					writer.push_space();
 					writer.push_keyword("WHEN");
 					writer.push_space();
-					self.write_simple_expr(writer, condition);
+					self.write_case_branch_expr(writer, condition, false);
 					writer.push_space();
 					writer.push_keyword("THEN");
 					writer.push_space();
-					self.write_simple_expr(writer, result);
+					self.write_case_branch_expr(writer, result, false);
 				}
 				if let Some(else_result) = &case.else_clause {
 					writer.push_space();
 					writer.push_keyword("ELSE");
 					writer.push_space();
-					self.write_simple_expr(writer, else_result);
+					self.write_case_branch_expr(writer, else_result, false);
 				}
 				writer.push_space();
 				writer.push_keyword("END");
@@ -1682,17 +1696,17 @@ impl PostgresQueryBuilder {
 					writer.push_space();
 					writer.push_keyword("WHEN");
 					writer.push_space();
-					self.write_simple_expr_unquoted(writer, condition);
+					self.write_case_branch_expr(writer, condition, true);
 					writer.push_space();
 					writer.push_keyword("THEN");
 					writer.push_space();
-					self.write_simple_expr_unquoted(writer, result);
+					self.write_case_branch_expr(writer, result, true);
 				}
 				if let Some(else_result) = &case.else_clause {
 					writer.push_space();
 					writer.push_keyword("ELSE");
 					writer.push_space();
-					self.write_simple_expr_unquoted(writer, else_result);
+					self.write_case_branch_expr(writer, else_result, true);
 				}
 				writer.push_space();
 				writer.push_keyword("END");
@@ -11992,24 +12006,111 @@ mod tests {
 		);
 	}
 
-	#[test]
-	fn expr_contains_custom_detects_custom_sql_in_case_else_clause() {
+	#[rstest::rstest]
+	fn case_else_trailing_comment_renders_valid_select_and_policy_sql() {
 		// Arrange
-		let case_expr = crate::expr::SimpleExpr::Case(Box::new(
+		let builder = PostgresQueryBuilder::new();
+		let select_case = crate::expr::SimpleExpr::Case(Box::new(
 			crate::expr::CaseStatement::new()
 				.when(
-					crate::expr::SimpleExpr::Value(Value::Bool(Some(true))),
+					crate::expr::SimpleExpr::Value(Value::Bool(Some(false))),
 					crate::expr::SimpleExpr::Value(Value::Int(Some(1))),
 				)
 				.else_result(crate::expr::SimpleExpr::Custom(
-					"1 -- trailing comment".to_owned(),
+					"2 -- trailing comment".to_owned(),
 				)),
 		));
+		let mut select = Query::select();
+		select.expr(select_case.clone());
+
+		let mut policy = Query::create_policy();
+		policy
+			.name("case_comment_policy")
+			.on_table("documents")
+			.using(crate::expr::SimpleExpr::Case(Box::new(
+				crate::expr::CaseStatement::new()
+					.when(
+						crate::expr::SimpleExpr::Value(Value::Bool(Some(true))),
+						crate::expr::SimpleExpr::Value(Value::Bool(Some(true))),
+					)
+					.else_result(crate::expr::SimpleExpr::Custom(
+						"FALSE -- trailing ddl comment".to_owned(),
+					)),
+			)));
 
 		// Act
-		let contains_custom = PostgresQueryBuilder::expr_contains_custom(&case_expr);
+		let (select_sql, select_values) = builder.build_select(&select);
+		let (policy_sql, policy_values) = builder
+			.build_create_policy_checked(&policy)
+			.expect("policy with CASE ELSE trailing comment must build");
 
 		// Assert
-		assert!(contains_custom);
+		assert!(PostgresQueryBuilder::expr_contains_custom(&select_case));
+		assert_eq!(select_values.len(), 2);
+		assert!(
+			select_sql.contains("ELSE 2 -- trailing comment\n END"),
+			"END must follow a newline after line comment: {select_sql}"
+		);
+		assert!(policy_values.is_empty());
+		assert!(
+			policy_sql.contains("ELSE FALSE -- trailing ddl comment\n END"),
+			"unquoted DDL CASE END must follow a newline after line comment: {policy_sql}"
+		);
+	}
+
+	#[rstest::rstest]
+	#[tokio::test]
+	async fn case_else_trailing_comment_executes_both_branches_on_postgres() {
+		use testcontainers::ImageExt;
+		use testcontainers::runners::AsyncRunner;
+		use testcontainers_modules::postgres::Postgres;
+
+		// Arrange
+		let container = Postgres::default()
+			.with_tag("16-alpine")
+			.start()
+			.await
+			.expect("postgres container must start");
+		let host = container.get_host().await.unwrap();
+		let port = container.get_host_port_ipv4(5432).await.unwrap();
+		let url = format!("postgres://postgres:postgres@{host}:{port}/postgres");
+		let pool = sqlx::PgPool::connect(&url).await.unwrap();
+
+		let builder = PostgresQueryBuilder::new();
+		let case_with_flag = |flag: bool| {
+			let mut select = Query::select();
+			select.expr(crate::expr::SimpleExpr::Case(Box::new(
+				crate::expr::CaseStatement::new()
+					.when(
+						crate::expr::SimpleExpr::Value(Value::Bool(Some(flag))),
+						crate::expr::SimpleExpr::Value(Value::Int(Some(10))),
+					)
+					.else_result(crate::expr::SimpleExpr::Custom(
+						"20 -- trailing comment".to_owned(),
+					)),
+			)));
+			builder.build_select(&select)
+		};
+
+		// Act
+		let (sql_when, _) = case_with_flag(true);
+		let when_val: i32 = sqlx::query_scalar(&sql_when)
+			.bind(true)
+			.bind(10_i32)
+			.fetch_one(&pool)
+			.await
+			.expect("rendered CASE WHEN SQL must execute on PostgreSQL");
+
+		let (sql_else, _) = case_with_flag(false);
+		let else_val: i32 = sqlx::query_scalar(&sql_else)
+			.bind(false)
+			.bind(10_i32)
+			.fetch_one(&pool)
+			.await
+			.expect("rendered CASE ELSE SQL must execute on PostgreSQL");
+
+		// Assert
+		assert_eq!(when_val, 10);
+		assert_eq!(else_val, 20);
 	}
 }
