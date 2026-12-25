@@ -39,6 +39,10 @@ name = "native_http_streaming"
 required-features = ["minimal"]
 
 [[test]]
+name = "route_inject_cache_integration"
+required-features = ["minimal", "di"]
+
+[[test]]
 name = "rest_scaffold_settings"
 required-features = ["commands", "conf", "test"]
 
@@ -506,6 +510,7 @@ serial_test = { workspace = true }
 tokio = { workspace = true, features = ["full"] }
 chrono = { workspace = true }
 tempfile = { workspace = true }
+tracing = { workspace = true }
 
 [workspace]
 resolver = "3"

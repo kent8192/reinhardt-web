@@ -675,7 +675,7 @@ mod tests {
 		let args = quote! {};
 		let input: DeriveInput = syn::parse2(quote! {
 			struct MyService {
-				#[inject(cache = false, scope = Singleton)]
+				#[inject(cache = false, scope = Request)]
 				db: Database,
 			}
 		})
@@ -683,11 +683,11 @@ mod tests {
 
 		// Act
 		let output = injectable_struct_impl(args, input)
-			.expect("cache = false with scope = Singleton must succeed")
+			.expect("cache = false with scope = Request must succeed")
 			.to_string();
 
 		// Assert
-		assert!(output.contains("singleton_scope"), "{output}");
+		assert!(!output.contains("singleton_scope"), "{output}");
 		assert_eq!(
 			output
 				.matches("__resolve_inject_parameter (__di_ctx , false)")
@@ -733,6 +733,15 @@ mod tests {
 			}
 		},
 		"invalid `#[inject]` syntax"
+	)]
+	#[case::contradictory_cache_false_singleton(
+		quote! {
+			struct MyService {
+				#[inject(cache = false, scope = Singleton)]
+				db: Database,
+			}
+		},
+		"`cache = false` cannot be combined with `scope = Singleton`"
 	)]
 	fn test_injectable_struct_rejects_invalid_inject_options(
 		#[case] input_tokens: TokenStream,

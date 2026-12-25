@@ -82,6 +82,7 @@ fn parse_inject_options_with_scope_support(
 	allow_scope: bool,
 ) -> syn::Result<InjectOptions> {
 	let mut options = InjectOptions::default();
+	let mut last_inject_attr: Option<&syn::Attribute> = None;
 	let known_options = if allow_scope {
 		KNOWN_FULL_INJECT_OPTIONS
 	} else {
@@ -92,16 +93,17 @@ fn parse_inject_options_with_scope_support(
 		if !is_inject_attr(attr) {
 			continue;
 		}
+		last_inject_attr = Some(attr);
 
 		// #[inject] without arguments - use defaults
 		if matches!(&attr.meta, syn::Meta::Path(_)) {
 			continue;
 		}
 
-		// Parse as Meta::List: #[inject(cache = false)] or #[inject(cache = false, scope = Singleton)]
+		// Parse as Meta::List: #[inject(cache = false)] or #[inject(scope = Singleton)]
 		let syn::Meta::List(meta_list) = &attr.meta else {
 			let expected = if allow_scope {
-				"`#[inject]` or `#[inject(cache = false, scope = Singleton)]`"
+				"`#[inject]`, `#[inject(cache = false)]`, or `#[inject(scope = Singleton)]`"
 			} else {
 				"`#[inject]` or `#[inject(cache = false)]`"
 			};
@@ -179,10 +181,21 @@ fn parse_inject_options_with_scope_support(
 		}
 	}
 
+	if allow_scope
+		&& !options.use_cache
+		&& options.scope == InjectionScope::Singleton
+		&& let Some(attr) = last_inject_attr
+	{
+		return Err(syn::Error::new_spanned(
+			attr,
+			"`cache = false` cannot be combined with `scope = Singleton`: singleton scope inherently caches a single shared instance across requests; omit `cache = false` or use `scope = Request`",
+		));
+	}
+
 	Ok(options)
 }
 
-/// Parse `#[inject]` or `#[inject(cache = false, scope = Singleton)]` attributes
+/// Parse `#[inject]`, `#[inject(cache = false)]`, or `#[inject(scope = Singleton)]` attributes
 ///
 /// Supports `cache` (boolean) and `scope` (`Singleton` | `Request`).
 /// Used only by `#[injectable]` on structs and functions where `scope` is implemented.
@@ -519,9 +532,14 @@ mod tests {
 		true,
 		InjectionScope::Request
 	)]
-	#[case::cache_false_and_scope_singleton(
-		parse_quote!(#[inject(cache = false, scope = Singleton)]),
+	#[case::cache_false_and_scope_request(
+		parse_quote!(#[inject(cache = false, scope = Request)]),
 		false,
+		InjectionScope::Request
+	)]
+	#[case::cache_true_and_scope_singleton(
+		parse_quote!(#[inject(cache = true, scope = Singleton)]),
+		true,
 		InjectionScope::Singleton
 	)]
 	fn parse_inject_options_accepts_valid_cache_and_scope(
@@ -562,6 +580,10 @@ mod tests {
 	#[case::non_list_syntax(
 		parse_quote!(#[inject = true]),
 		"invalid `#[inject]` syntax"
+	)]
+	#[case::contradictory_cache_false_singleton(
+		parse_quote!(#[inject(cache = false, scope = Singleton)]),
+		"`cache = false` cannot be combined with `scope = Singleton`"
 	)]
 	fn parse_inject_options_rejects_invalid_attributes(
 		#[case] attr: Attribute,

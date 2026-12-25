@@ -197,9 +197,10 @@ pub(crate) fn extract_scope_from_args(args: TokenStream) -> Result<Scope> {
 #[cfg(test)]
 mod tests {
 	use super::*;
+	use rstest::rstest;
 	use syn::parse_quote;
 
-	#[test]
+	#[rstest]
 	fn parse_inject_options_defaults_to_cached() {
 		// Arrange
 		let attr: Attribute = parse_quote!(#[inject]);
@@ -211,7 +212,7 @@ mod tests {
 		assert_eq!(options, InjectOptions { use_cache: true });
 	}
 
-	#[test]
+	#[rstest]
 	fn parse_inject_options_accepts_boolean_cache() {
 		// Arrange
 		let disabled: Attribute = parse_quote!(#[inject(cache = false)]);
@@ -226,39 +227,39 @@ mod tests {
 		assert!(enabled_opts.use_cache);
 	}
 
-	#[test]
-	fn parse_inject_options_rejects_invalid_and_unsupported_options() {
-		// Arrange
-		let cases: [(Attribute, &str); 5] = [
-			(
-				parse_quote!(#[inject(cache = "yes")]),
-				"`cache` option expects a boolean value",
-			),
-			(
-				parse_quote!(#[inject(cache)]),
-				"`cache` option expects a boolean value",
-			),
-			(
-				parse_quote!(#[inject(foo = true)]),
-				"unrecognized `inject` option `foo`. Valid options: `cache`",
-			),
-			(parse_quote!(#[inject = true]), "invalid `#[inject]` syntax"),
-			(
-				parse_quote!(#[inject(scope = Singleton)]),
-				"unrecognized `inject` option `scope`. Valid options: `cache`",
-			),
-		];
+	#[rstest]
+	#[case::wrong_cache_type(
+		parse_quote!(#[inject(cache = "yes")]),
+		"`cache` option expects a boolean value"
+	)]
+	#[case::bare_cache_flag(
+		parse_quote!(#[inject(cache)]),
+		"`cache` option expects a boolean value"
+	)]
+	#[case::unknown_option(
+		parse_quote!(#[inject(foo = true)]),
+		"unrecognized `inject` option `foo`. Valid options: `cache`"
+	)]
+	#[case::non_list_syntax(
+		parse_quote!(#[inject = true]),
+		"invalid `#[inject]` syntax"
+	)]
+	#[case::unsupported_scope(
+		parse_quote!(#[inject(scope = Singleton)]),
+		"unrecognized `inject` option `scope`. Valid options: `cache`"
+	)]
+	fn parse_inject_options_rejects_invalid_and_unsupported_options(
+		#[case] attr: Attribute,
+		#[case] expected: &str,
+	) {
+		// Act
+		let err = parse_inject_options(&[attr])
+			.expect_err("invalid #[inject] attribute must be rejected");
 
-		for (attr, expected) in cases {
-			// Act
-			let err = parse_inject_options(&[attr])
-				.expect_err("invalid #[inject] attribute must be rejected");
-
-			// Assert
-			assert!(
-				err.to_string().contains(expected),
-				"expected `{expected}`, got `{err}`"
-			);
-		}
+		// Assert
+		assert!(
+			err.to_string().contains(expected),
+			"expected `{expected}`, got `{err}`"
+		);
 	}
 }

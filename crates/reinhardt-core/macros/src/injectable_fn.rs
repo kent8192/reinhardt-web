@@ -304,11 +304,11 @@ mod tests {
 		assert!(output.contains("singleton_scope"));
 	}
 
-	#[test]
+	#[rstest]
 	fn test_injectable_fn_with_cache_and_scope() {
 		let input: ItemFn = parse_quote! {
 			fn create_service(
-				#[inject(cache = false, scope = Singleton)] db: Database,
+				#[inject(cache = false, scope = Request)] db: Database,
 			) -> MyService {
 				MyService { db }
 			}
@@ -317,7 +317,7 @@ mod tests {
 		let result = injectable_fn_impl(quote!(), input);
 		let output = result.unwrap().to_string();
 		assert!(output.contains("Injectable"));
-		assert!(output.contains("singleton_scope"));
+		assert!(!output.contains("singleton_scope"));
 		assert_eq!(
 			output
 				.matches("__resolve_inject_parameter (__di_ctx , false)")
@@ -359,6 +359,14 @@ mod tests {
 			}
 		},
 		"invalid `#[inject]` syntax"
+	)]
+	#[case::contradictory_cache_false_singleton(
+		parse_quote! {
+			fn create_service(#[inject(cache = false, scope = Singleton)] db: Database) -> MyService {
+				MyService { db }
+			}
+		},
+		"`cache = false` cannot be combined with `scope = Singleton`"
 	)]
 	fn test_injectable_fn_rejects_invalid_inject_options(
 		#[case] input: ItemFn,

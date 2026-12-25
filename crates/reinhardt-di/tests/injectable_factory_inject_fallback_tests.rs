@@ -276,6 +276,19 @@ struct FreshLazyReportKey;
 
 impl InjectableKey for FreshLazyReportKey {}
 
+struct CachedLazyReportKey;
+
+impl InjectableKey for CachedLazyReportKey {}
+
+#[injectable(scope = "transient")]
+async fn cached_lazy_report_factory(
+	#[inject] config: FreshFactoryOnlyConfig,
+) -> KeyedFactoryOutput<CachedLazyReportKey, FreshLazyReport> {
+	KeyedFactoryOutput::new(FreshLazyReport {
+		page_size: config.page_size,
+	})
+}
+
 #[injectable(scope = "transient")]
 async fn fresh_lazy_report_factory(
 	#[inject(cache = false)] config: FreshFactoryOnlyConfig,
@@ -289,7 +302,10 @@ async fn fresh_lazy_report_factory(
 #[serial(di_registry)]
 #[tokio::test]
 async fn factory_cache_false_bypasses_custom_wrapper_inner_cache() {
-	// Arrange
+	// Arrange — prewarm the inner request-scoped dependency in `ctx` BEFORE
+	// calling the outer factories so `#[inject(cache = false)]` is strictly
+	// discriminated from hardcoded `true` even on bases where factory contexts
+	// snapshot the request cache on clone.
 	FRESH_WRAPPER_COUNTER.store(0, Ordering::SeqCst);
 	let registry = global_registry();
 	let _guard = registry
@@ -303,20 +319,55 @@ async fn factory_cache_false_bypasses_custom_wrapper_inner_cache() {
 	let scope = Arc::new(SingletonScope::new());
 	let ctx = InjectionContext::builder(scope).build();
 
-	// Act
-	let first = ctx
+	// Prewarm the request cache (counter: 0 -> 1).
+	let prewarmed = ctx
+		.resolve::<KeyedFactoryOutput<FactoryOnlyConfigKey, FactoryOnlyConfig>>()
+		.await
+		.expect("prewarm resolution must succeed");
+	assert_eq!(
+		prewarmed.as_ref().as_ref(),
+		&FactoryOnlyConfig { page_size: 1 }
+	);
+	assert_eq!(FRESH_WRAPPER_COUNTER.load(Ordering::SeqCst), 1);
+
+	// Act — cached control receives prewarmed value (counter stays 1), while
+	// cache=false bypasses the prewarmed entry twice (counter: 1 -> 2 -> 3)
+	// without overwriting the cached entry.
+	let cached_control = ctx
+		.resolve::<KeyedFactoryOutput<CachedLazyReportKey, FreshLazyReport>>()
+		.await
+		.expect("cached control factory must reuse prewarmed value");
+	let first_uncached = ctx
 		.resolve::<KeyedFactoryOutput<FreshLazyReportKey, FreshLazyReport>>()
 		.await
 		.expect("cache=false custom wrapper parameter must resolve");
-	let second = ctx
+	let second_uncached = ctx
 		.resolve::<KeyedFactoryOutput<FreshLazyReportKey, FreshLazyReport>>()
 		.await
 		.expect("cache=false custom wrapper parameter must resolve again");
+	let cached_after = ctx
+		.resolve::<KeyedFactoryOutput<FactoryOnlyConfigKey, FactoryOnlyConfig>>()
+		.await
+		.expect("prewarmed cached entry must remain intact");
 
 	// Assert
-	assert_eq!(first.as_ref().as_ref(), &FreshLazyReport { page_size: 1 });
-	assert_eq!(second.as_ref().as_ref(), &FreshLazyReport { page_size: 2 });
-	assert_eq!(FRESH_WRAPPER_COUNTER.load(Ordering::SeqCst), 2);
+	assert_eq!(
+		cached_control.as_ref().as_ref(),
+		&FreshLazyReport { page_size: 1 }
+	);
+	assert_eq!(
+		first_uncached.as_ref().as_ref(),
+		&FreshLazyReport { page_size: 2 }
+	);
+	assert_eq!(
+		second_uncached.as_ref().as_ref(),
+		&FreshLazyReport { page_size: 3 }
+	);
+	assert_eq!(
+		cached_after.as_ref().as_ref(),
+		&FactoryOnlyConfig { page_size: 1 }
+	);
+	assert_eq!(FRESH_WRAPPER_COUNTER.load(Ordering::SeqCst), 3);
 }
 
 #[derive(Clone, Debug, PartialEq)]
