@@ -61,8 +61,6 @@
 use async_trait::async_trait;
 use reinhardt_core::exception::{Error, Result};
 use std::any::{Any, TypeId};
-use std::future::Future;
-use std::pin::Pin;
 use std::sync::Arc;
 
 use crate::exception::ExceptionHandler;
@@ -174,19 +172,10 @@ impl Handler for RequestlessSyncHandlerAdapter {
 ///
 /// This allows `Arc<dyn Handler>` to be used as a Handler,
 /// enabling shared ownership of handlers across threads.
+#[async_trait]
 impl<T: Handler + ?Sized> Handler for Arc<T> {
-	// Matches the expanded `#[async_trait]` signature on `Handler` so `Arc<T>`
-	// forwards the inner `Pin<Box<dyn Future>>` without allocating a second box.
-	#[allow(clippy::needless_lifetimes, clippy::type_complexity)]
-	fn handle<'life0, 'async_trait>(
-		&'life0 self,
-		request: Request,
-	) -> Pin<Box<dyn Future<Output = Result<Response>> + Send + 'async_trait>>
-	where
-		'life0: 'async_trait,
-		Self: 'async_trait,
-	{
-		(**self).handle(request)
+	async fn handle(&self, request: Request) -> Result<Response> {
+		(**self).handle(request).await
 	}
 }
 
@@ -429,121 +418,95 @@ impl MiddlewareChain {
 	}
 }
 
+#[async_trait]
 impl Handler for MiddlewareChain {
-	// Matches the expanded `#[async_trait]` signature on `Handler` so a bare chain
-	// (no middleware and no exception handler) forwards the inner future directly
-	// without allocating an outer `Box::pin`.
-	#[allow(clippy::needless_lifetimes, clippy::type_complexity)]
-	fn handle<'life0, 'async_trait>(
-		&'life0 self,
-		mut request: Request,
-	) -> Pin<Box<dyn Future<Output = Result<Response>> + Send + 'async_trait>>
-	where
-		'life0: 'async_trait,
-		Self: 'async_trait,
-	{
-		if self.middlewares.is_empty()
-			&& self.exception_handler.is_none()
-			&& request
-				.extensions
-				.get::<Arc<dyn ExceptionHandler>>()
-				.is_none()
-		{
-			return self.handler.as_ref().handle(request);
+	async fn handle(&self, mut request: Request) -> Result<Response> {
+		let exception_handler = self
+			.exception_handler
+			.clone()
+			.or_else(|| request.extensions.get::<Arc<dyn ExceptionHandler>>());
+		if let Some(handler) = &exception_handler {
+			request.install_exception_handler(Arc::clone(handler));
+		}
+		// A chain with no middleware neither converts nor swallows errors, so the
+		// installed handler is applied here to keep `with_exception_handler`
+		// meaningful for a bare chain. The error still propagates as `Err` when no
+		// handler is installed, which is the behaviour callers rely on today.
+		if self.middlewares.is_empty() {
+			let Some(exception_handler) = exception_handler.as_ref() else {
+				return self.handler.as_ref().handle(request).await;
+			};
+			let mut context = request.clone_for_di();
+			return match self.handler.as_ref().handle(request).await {
+				Ok(response) => Ok(response),
+				Err(e) => {
+					context.sync_path_params_from_shared_state();
+					context.extensions.insert(crate::ExceptionHandlerInvoked);
+					Ok(exception_handler.handle_exception(&context, e).await)
+				}
+			};
 		}
 
-		Box::pin(async move {
-			let exception_handler = self
-				.exception_handler
-				.clone()
-				.or_else(|| request.extensions.get::<Arc<dyn ExceptionHandler>>());
-			if let Some(handler) = &exception_handler {
-				request.install_exception_handler(Arc::clone(handler));
-			}
-			// A chain with no middleware neither converts nor swallows errors, so the
-			// installed handler is applied here to keep `with_exception_handler`
-			// meaningful for a bare chain. The error still propagates as `Err` when no
-			// handler is installed, which is the behaviour callers rely on today.
-			if self.middlewares.is_empty() {
-				let Some(exception_handler) = exception_handler.as_ref() else {
-					return self.handler.as_ref().handle(request).await;
-				};
-				let mut context = request.clone_for_di();
+		if self.middlewares.len() == 1 {
+			let middleware = &self.middlewares[0];
+			if !middleware.should_continue(&request) {
+				let mut context = capture_exception_context(exception_handler.as_ref(), &request);
 				return match self.handler.as_ref().handle(request).await {
 					Ok(response) => Ok(response),
 					Err(e) => {
-						context.sync_path_params_from_shared_state();
-						context.extensions.insert(crate::ExceptionHandlerInvoked);
-						Ok(exception_handler.handle_exception(&context, e).await)
-					}
-				};
-			}
-
-			if self.middlewares.len() == 1 {
-				let middleware = &self.middlewares[0];
-				if !middleware.should_continue(&request) {
-					let mut context =
-						capture_exception_context(exception_handler.as_ref(), &request);
-					return match self.handler.as_ref().handle(request).await {
-						Ok(response) => Ok(response),
-						Err(e) => {
-							refresh_exception_context(&mut context);
-							Ok(
-								convert_error(exception_handler.as_ref(), context.as_ref(), e)
-									.await,
-							)
-						}
-					};
-				}
-
-				let mut context = capture_exception_context(exception_handler.as_ref(), &request);
-				let next: Arc<dyn Handler> = Arc::new(ErrorToResponseHandler {
-					inner: self.handler.clone(),
-					exception_handler: exception_handler.clone(),
-				});
-				let response = match middleware.process(request, next).await {
-					Ok(response) => response,
-					Err(e) => {
 						refresh_exception_context(&mut context);
-						convert_error(exception_handler.as_ref(), context.as_ref(), e).await
+						Ok(convert_error(exception_handler.as_ref(), context.as_ref(), e).await)
 					}
 				};
-				return Ok(response);
 			}
 
-			// Build nested handler chain using composition with optimizations:
-			// 1. Conditional execution (skip middleware based on should_continue)
-			// 2. Short-circuiting (early return if response.should_stop_chain() is true)
-			//
-			// Performance improvements:
-			// - Condition check: O(1) per middleware
-			// - Skip unnecessary middleware: achieves O(k) where k <= n
-			// - Early return: stops processing on first stop_chain=true response
-			// Wrap the base handler to convert errors to responses, ensuring
-			// all middleware post-processing runs even for error responses.
-			let mut current_handler: Arc<dyn Handler> = Arc::new(ErrorToResponseHandler {
+			let mut context = capture_exception_context(exception_handler.as_ref(), &request);
+			let next: Arc<dyn Handler> = Arc::new(ErrorToResponseHandler {
 				inner: self.handler.clone(),
 				exception_handler: exception_handler.clone(),
 			});
+			let response = match middleware.process(request, next).await {
+				Ok(response) => response,
+				Err(e) => {
+					refresh_exception_context(&mut context);
+					convert_error(exception_handler.as_ref(), context.as_ref(), e).await
+				}
+			};
+			return Ok(response);
+		}
 
-			for middleware in self
-				.middlewares
-				.iter()
-				.rev()
-				.filter(|mw| mw.should_continue(&request))
-			{
-				let mw = middleware.clone();
-				let handler = current_handler.clone();
+		// Build nested handler chain using composition with optimizations:
+		// 1. Conditional execution (skip middleware based on should_continue)
+		// 2. Short-circuiting (early return if response.should_stop_chain() is true)
+		//
+		// Performance improvements:
+		// - Condition check: O(1) per middleware
+		// - Skip unnecessary middleware: achieves O(k) where k <= n
+		// - Early return: stops processing on first stop_chain=true response
+		// Wrap the base handler to convert errors to responses, ensuring
+		// all middleware post-processing runs even for error responses.
+		let mut current_handler: Arc<dyn Handler> = Arc::new(ErrorToResponseHandler {
+			inner: self.handler.clone(),
+			exception_handler: exception_handler.clone(),
+		});
 
-				current_handler = Arc::new(ConditionalComposedHandler {
-					middleware: mw,
-					next: handler,
-					exception_handler: exception_handler.clone(),
-				});
-			}
+		for middleware in self
+			.middlewares
+			.iter()
+			.rev()
+			.filter(|mw| mw.should_continue(&request))
+		{
+			let mw = middleware.clone();
+			let handler = current_handler.clone();
 
-			current_handler.as_ref().handle(request).await
-		})
+			current_handler = Arc::new(ConditionalComposedHandler {
+				middleware: mw,
+				next: handler,
+				exception_handler: exception_handler.clone(),
+			});
+		}
+
+		current_handler.as_ref().handle(request).await
 	}
 }
 
