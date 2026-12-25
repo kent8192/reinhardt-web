@@ -8449,7 +8449,7 @@
       "path": "crates/reinhardt-auth/src/token_storage.rs",
       "symbol": "database_storage::DatabaseTokenStorage as TokenStorage::cleanup_expired",
       "kind": "execution-wrapper",
-      "line": 1414,
+      "line": 1531,
       "fingerprint": "61769acc3ac67e23ea9fad7e50fef2c70645ddc1a83f568ad6731d1c9c615a36",
       "conditions": [
         "# [cfg (all (feature = \"database\" , any (feature = \"postgres\" , feature = \"mysql\" , feature = \"sqlite\")))]"
@@ -8480,7 +8480,7 @@
       "path": "crates/reinhardt-auth/src/token_storage.rs",
       "symbol": "database_storage::DatabaseTokenStorage as TokenStorage::cleanup_expired",
       "kind": "execution-wrapper",
-      "line": 1424,
+      "line": 1541,
       "fingerprint": "61769acc3ac67e23ea9fad7e50fef2c70645ddc1a83f568ad6731d1c9c615a36",
       "conditions": [
         "# [cfg (all (feature = \"database\" , any (feature = \"postgres\" , feature = \"mysql\" , feature = \"sqlite\")))]"
@@ -8508,7 +8508,7 @@
       "path": "crates/reinhardt-auth/src/token_storage.rs",
       "symbol": "database_storage::DatabaseTokenStorage as TokenStorage::cleanup_expired",
       "kind": "execution-wrapper",
-      "line": 1434,
+      "line": 1551,
       "fingerprint": "61769acc3ac67e23ea9fad7e50fef2c70645ddc1a83f568ad6731d1c9c615a36",
       "conditions": [
         "# [cfg (all (feature = \"database\" , any (feature = \"postgres\" , feature = \"mysql\" , feature = \"sqlite\")))]"
@@ -8536,7 +8536,7 @@
       "path": "crates/reinhardt-auth/src/token_storage.rs",
       "symbol": "database_storage::DatabaseTokenStorage as TokenStorage::cleanup_expired",
       "kind": "executor",
-      "line": 1414,
+      "line": 1531,
       "fingerprint": "e1306669c089487a5a815f9002e2202dc20ab4bbd35427b2b7d62617054adc62",
       "conditions": [
         "# [cfg (all (feature = \"database\" , any (feature = \"postgres\" , feature = \"mysql\" , feature = \"sqlite\")))]"
@@ -8567,7 +8567,7 @@
       "path": "crates/reinhardt-auth/src/token_storage.rs",
       "symbol": "database_storage::DatabaseTokenStorage as TokenStorage::cleanup_expired",
       "kind": "executor",
-      "line": 1424,
+      "line": 1541,
       "fingerprint": "e1306669c089487a5a815f9002e2202dc20ab4bbd35427b2b7d62617054adc62",
       "conditions": [
         "# [cfg (all (feature = \"database\" , any (feature = \"postgres\" , feature = \"mysql\" , feature = \"sqlite\")))]"
@@ -8595,7 +8595,7 @@
       "path": "crates/reinhardt-auth/src/token_storage.rs",
       "symbol": "database_storage::DatabaseTokenStorage as TokenStorage::cleanup_expired",
       "kind": "executor",
-      "line": 1434,
+      "line": 1551,
       "fingerprint": "e1306669c089487a5a815f9002e2202dc20ab4bbd35427b2b7d62617054adc62",
       "conditions": [
         "# [cfg (all (feature = \"database\" , any (feature = \"postgres\" , feature = \"mysql\" , feature = \"sqlite\")))]"
@@ -8623,7 +8623,7 @@
       "path": "crates/reinhardt-auth/src/token_storage.rs",
       "symbol": "database_storage::DatabaseTokenStorage as TokenStorage::delete",
       "kind": "execution-wrapper",
-      "line": 1336,
+      "line": 1453,
       "fingerprint": "b3ef35c41fb587b4ff1731e2035b7b07a05371cc9e90ccf44e1851983c15af6a",
       "conditions": [
         "# [cfg (all (feature = \"database\" , any (feature = \"postgres\" , feature = \"mysql\" , feature = \"sqlite\")))]"
@@ -8654,7 +8654,7 @@
       "path": "crates/reinhardt-auth/src/token_storage.rs",
       "symbol": "database_storage::DatabaseTokenStorage as TokenStorage::delete",
       "kind": "execution-wrapper",
-      "line": 1348,
+      "line": 1465,
       "fingerprint": "b3ef35c41fb587b4ff1731e2035b7b07a05371cc9e90ccf44e1851983c15af6a",
       "conditions": [
         "# [cfg (all (feature = \"database\" , any (feature = \"postgres\" , feature = \"mysql\" , feature = \"sqlite\")))]"
@@ -8682,7 +8682,7 @@
       "path": "crates/reinhardt-auth/src/token_storage.rs",
       "symbol": "database_storage::DatabaseTokenStorage as TokenStorage::delete",
       "kind": "execution-wrapper",
-      "line": 1359,
+      "line": 1476,
       "fingerprint": "b3ef35c41fb587b4ff1731e2035b7b07a05371cc9e90ccf44e1851983c15af6a",
       "conditions": [
         "# [cfg (all (feature = \"database\" , any (feature = \"postgres\" , feature = \"mysql\" , feature = \"sqlite\")))]"
@@ -8710,7 +8710,7 @@
       "path": "crates/reinhardt-auth/src/token_storage.rs",
       "symbol": "database_storage::DatabaseTokenStorage as TokenStorage::delete",
       "kind": "executor",
-      "line": 1336,
+      "line": 1453,
       "fingerprint": "6d88bb6193b9bb0255f86c3a92e9cf68736c83bb0dc8c7636a6f24bc3aba8577",
       "conditions": [
         "# [cfg (all (feature = \"database\" , any (feature = \"postgres\" , feature = \"mysql\" , feature = \"sqlite\")))]"
@@ -8741,7 +8741,7 @@
       "path": "crates/reinhardt-auth/src/token_storage.rs",
       "symbol": "database_storage::DatabaseTokenStorage as TokenStorage::delete",
       "kind": "executor",
-      "line": 1348,
+      "line": 1465,
       "fingerprint": "6d88bb6193b9bb0255f86c3a92e9cf68736c83bb0dc8c7636a6f24bc3aba8577",
       "conditions": [
         "# [cfg (all (feature = \"database\" , any (feature = \"postgres\" , feature = \"mysql\" , feature = \"sqlite\")))]"
@@ -8769,7 +8769,7 @@
       "path": "crates/reinhardt-auth/src/token_storage.rs",
       "symbol": "database_storage::DatabaseTokenStorage as TokenStorage::delete",
       "kind": "executor",
-      "line": 1359,
+      "line": 1476,
       "fingerprint": "6d88bb6193b9bb0255f86c3a92e9cf68736c83bb0dc8c7636a6f24bc3aba8577",
       "conditions": [
         "# [cfg (all (feature = \"database\" , any (feature = \"postgres\" , feature = \"mysql\" , feature = \"sqlite\")))]"
@@ -8797,7 +8797,7 @@
       "path": "crates/reinhardt-auth/src/token_storage.rs",
       "symbol": "database_storage::DatabaseTokenStorage as TokenStorage::delete_user_tokens",
       "kind": "execution-wrapper",
-      "line": 1380,
+      "line": 1497,
       "fingerprint": "eabff9102b153ddbbd74ee3cab569180752ef421fd40648bff59b56871a05433",
       "conditions": [
         "# [cfg (all (feature = \"database\" , any (feature = \"postgres\" , feature = \"mysql\" , feature = \"sqlite\")))]"
@@ -8828,7 +8828,7 @@
       "path": "crates/reinhardt-auth/src/token_storage.rs",
       "symbol": "database_storage::DatabaseTokenStorage as TokenStorage::delete_user_tokens",
       "kind": "execution-wrapper",
-      "line": 1389,
+      "line": 1506,
       "fingerprint": "eabff9102b153ddbbd74ee3cab569180752ef421fd40648bff59b56871a05433",
       "conditions": [
         "# [cfg (all (feature = \"database\" , any (feature = \"postgres\" , feature = \"mysql\" , feature = \"sqlite\")))]"
@@ -8856,7 +8856,7 @@
       "path": "crates/reinhardt-auth/src/token_storage.rs",
       "symbol": "database_storage::DatabaseTokenStorage as TokenStorage::delete_user_tokens",
       "kind": "execution-wrapper",
-      "line": 1398,
+      "line": 1515,
       "fingerprint": "eabff9102b153ddbbd74ee3cab569180752ef421fd40648bff59b56871a05433",
       "conditions": [
         "# [cfg (all (feature = \"database\" , any (feature = \"postgres\" , feature = \"mysql\" , feature = \"sqlite\")))]"
@@ -8884,7 +8884,7 @@
       "path": "crates/reinhardt-auth/src/token_storage.rs",
       "symbol": "database_storage::DatabaseTokenStorage as TokenStorage::delete_user_tokens",
       "kind": "executor",
-      "line": 1380,
+      "line": 1497,
       "fingerprint": "a95b7528d8370b11b10cae8966f57aee214ae885296a63a0e742331095f1c872",
       "conditions": [
         "# [cfg (all (feature = \"database\" , any (feature = \"postgres\" , feature = \"mysql\" , feature = \"sqlite\")))]"
@@ -8915,7 +8915,7 @@
       "path": "crates/reinhardt-auth/src/token_storage.rs",
       "symbol": "database_storage::DatabaseTokenStorage as TokenStorage::delete_user_tokens",
       "kind": "executor",
-      "line": 1389,
+      "line": 1506,
       "fingerprint": "a95b7528d8370b11b10cae8966f57aee214ae885296a63a0e742331095f1c872",
       "conditions": [
         "# [cfg (all (feature = \"database\" , any (feature = \"postgres\" , feature = \"mysql\" , feature = \"sqlite\")))]"
@@ -8943,7 +8943,7 @@
       "path": "crates/reinhardt-auth/src/token_storage.rs",
       "symbol": "database_storage::DatabaseTokenStorage as TokenStorage::delete_user_tokens",
       "kind": "executor",
-      "line": 1398,
+      "line": 1515,
       "fingerprint": "a95b7528d8370b11b10cae8966f57aee214ae885296a63a0e742331095f1c872",
       "conditions": [
         "# [cfg (all (feature = \"database\" , any (feature = \"postgres\" , feature = \"mysql\" , feature = \"sqlite\")))]"
@@ -8971,7 +8971,7 @@
       "path": "crates/reinhardt-auth/src/token_storage.rs",
       "symbol": "database_storage::DatabaseTokenStorage as TokenStorage::get",
       "kind": "execution-wrapper",
-      "line": 1185,
+      "line": 1302,
       "fingerprint": "f5158090e03dce3c1759715d1032ea1756cd700a15d5ae41d4c0afa069e76f86",
       "conditions": [
         "# [cfg (all (feature = \"database\" , any (feature = \"postgres\" , feature = \"mysql\" , feature = \"sqlite\")))]"
@@ -9002,7 +9002,7 @@
       "path": "crates/reinhardt-auth/src/token_storage.rs",
       "symbol": "database_storage::DatabaseTokenStorage as TokenStorage::get",
       "kind": "execution-wrapper",
-      "line": 1210,
+      "line": 1327,
       "fingerprint": "f5158090e03dce3c1759715d1032ea1756cd700a15d5ae41d4c0afa069e76f86",
       "conditions": [
         "# [cfg (all (feature = \"database\" , any (feature = \"postgres\" , feature = \"mysql\" , feature = \"sqlite\")))]"
@@ -9030,7 +9030,7 @@
       "path": "crates/reinhardt-auth/src/token_storage.rs",
       "symbol": "database_storage::DatabaseTokenStorage as TokenStorage::get",
       "kind": "execution-wrapper",
-      "line": 1239,
+      "line": 1356,
       "fingerprint": "f5158090e03dce3c1759715d1032ea1756cd700a15d5ae41d4c0afa069e76f86",
       "conditions": [
         "# [cfg (all (feature = \"database\" , any (feature = \"postgres\" , feature = \"mysql\" , feature = \"sqlite\")))]"
@@ -9058,7 +9058,7 @@
       "path": "crates/reinhardt-auth/src/token_storage.rs",
       "symbol": "database_storage::DatabaseTokenStorage as TokenStorage::get",
       "kind": "executor",
-      "line": 1185,
+      "line": 1302,
       "fingerprint": "c4888305cc0bf4bc1ed3232dd6e4b462aa92d2c39c30bd7bc4b8cb14bf10953f",
       "conditions": [
         "# [cfg (all (feature = \"database\" , any (feature = \"postgres\" , feature = \"mysql\" , feature = \"sqlite\")))]"
@@ -9089,7 +9089,7 @@
       "path": "crates/reinhardt-auth/src/token_storage.rs",
       "symbol": "database_storage::DatabaseTokenStorage as TokenStorage::get",
       "kind": "executor",
-      "line": 1210,
+      "line": 1327,
       "fingerprint": "c4888305cc0bf4bc1ed3232dd6e4b462aa92d2c39c30bd7bc4b8cb14bf10953f",
       "conditions": [
         "# [cfg (all (feature = \"database\" , any (feature = \"postgres\" , feature = \"mysql\" , feature = \"sqlite\")))]"
@@ -9117,7 +9117,7 @@
       "path": "crates/reinhardt-auth/src/token_storage.rs",
       "symbol": "database_storage::DatabaseTokenStorage as TokenStorage::get",
       "kind": "executor",
-      "line": 1239,
+      "line": 1356,
       "fingerprint": "c4888305cc0bf4bc1ed3232dd6e4b462aa92d2c39c30bd7bc4b8cb14bf10953f",
       "conditions": [
         "# [cfg (all (feature = \"database\" , any (feature = \"postgres\" , feature = \"mysql\" , feature = \"sqlite\")))]"
@@ -9145,7 +9145,7 @@
       "path": "crates/reinhardt-auth/src/token_storage.rs",
       "symbol": "database_storage::DatabaseTokenStorage as TokenStorage::get_user_tokens",
       "kind": "execution-wrapper",
-      "line": 1268,
+      "line": 1385,
       "fingerprint": "b64a3b934baac0987cd3cd194b93779b742271cae40a1e7e6e19768799c0e6a2",
       "conditions": [
         "# [cfg (all (feature = \"database\" , any (feature = \"postgres\" , feature = \"mysql\" , feature = \"sqlite\")))]"
@@ -9176,7 +9176,7 @@
       "path": "crates/reinhardt-auth/src/token_storage.rs",
       "symbol": "database_storage::DatabaseTokenStorage as TokenStorage::get_user_tokens",
       "kind": "execution-wrapper",
-      "line": 1287,
+      "line": 1404,
       "fingerprint": "b64a3b934baac0987cd3cd194b93779b742271cae40a1e7e6e19768799c0e6a2",
       "conditions": [
         "# [cfg (all (feature = \"database\" , any (feature = \"postgres\" , feature = \"mysql\" , feature = \"sqlite\")))]"
@@ -9204,7 +9204,7 @@
       "path": "crates/reinhardt-auth/src/token_storage.rs",
       "symbol": "database_storage::DatabaseTokenStorage as TokenStorage::get_user_tokens",
       "kind": "execution-wrapper",
-      "line": 1312,
+      "line": 1429,
       "fingerprint": "b64a3b934baac0987cd3cd194b93779b742271cae40a1e7e6e19768799c0e6a2",
       "conditions": [
         "# [cfg (all (feature = \"database\" , any (feature = \"postgres\" , feature = \"mysql\" , feature = \"sqlite\")))]"
@@ -9232,7 +9232,7 @@
       "path": "crates/reinhardt-auth/src/token_storage.rs",
       "symbol": "database_storage::DatabaseTokenStorage as TokenStorage::get_user_tokens",
       "kind": "executor",
-      "line": 1268,
+      "line": 1385,
       "fingerprint": "835d48f2b7402354b32cd7fef70f8437eedbf50f742953119c5ea1f5e98b31b5",
       "conditions": [
         "# [cfg (all (feature = \"database\" , any (feature = \"postgres\" , feature = \"mysql\" , feature = \"sqlite\")))]"
@@ -9263,7 +9263,7 @@
       "path": "crates/reinhardt-auth/src/token_storage.rs",
       "symbol": "database_storage::DatabaseTokenStorage as TokenStorage::get_user_tokens",
       "kind": "executor",
-      "line": 1287,
+      "line": 1404,
       "fingerprint": "835d48f2b7402354b32cd7fef70f8437eedbf50f742953119c5ea1f5e98b31b5",
       "conditions": [
         "# [cfg (all (feature = \"database\" , any (feature = \"postgres\" , feature = \"mysql\" , feature = \"sqlite\")))]"
@@ -9291,7 +9291,7 @@
       "path": "crates/reinhardt-auth/src/token_storage.rs",
       "symbol": "database_storage::DatabaseTokenStorage as TokenStorage::get_user_tokens",
       "kind": "executor",
-      "line": 1312,
+      "line": 1429,
       "fingerprint": "835d48f2b7402354b32cd7fef70f8437eedbf50f742953119c5ea1f5e98b31b5",
       "conditions": [
         "# [cfg (all (feature = \"database\" , any (feature = \"postgres\" , feature = \"mysql\" , feature = \"sqlite\")))]"
@@ -9319,7 +9319,7 @@
       "path": "crates/reinhardt-auth/src/token_storage.rs",
       "symbol": "database_storage::DatabaseTokenStorage as TokenStorage::store",
       "kind": "execution-wrapper",
-      "line": 1136,
+      "line": 1253,
       "fingerprint": "51b41cf47372195865c82eacb3b541d4ad3995e82f6abfaca472dbf18405a17a",
       "conditions": [
         "# [cfg (all (feature = \"database\" , any (feature = \"postgres\" , feature = \"mysql\" , feature = \"sqlite\")))]"
@@ -9350,7 +9350,7 @@
       "path": "crates/reinhardt-auth/src/token_storage.rs",
       "symbol": "database_storage::DatabaseTokenStorage as TokenStorage::store",
       "kind": "execution-wrapper",
-      "line": 1152,
+      "line": 1269,
       "fingerprint": "51b41cf47372195865c82eacb3b541d4ad3995e82f6abfaca472dbf18405a17a",
       "conditions": [
         "# [cfg (all (feature = \"database\" , any (feature = \"postgres\" , feature = \"mysql\" , feature = \"sqlite\")))]"
@@ -9378,7 +9378,7 @@
       "path": "crates/reinhardt-auth/src/token_storage.rs",
       "symbol": "database_storage::DatabaseTokenStorage as TokenStorage::store",
       "kind": "execution-wrapper",
-      "line": 1168,
+      "line": 1285,
       "fingerprint": "51b41cf47372195865c82eacb3b541d4ad3995e82f6abfaca472dbf18405a17a",
       "conditions": [
         "# [cfg (all (feature = \"database\" , any (feature = \"postgres\" , feature = \"mysql\" , feature = \"sqlite\")))]"
@@ -9406,7 +9406,7 @@
       "path": "crates/reinhardt-auth/src/token_storage.rs",
       "symbol": "database_storage::DatabaseTokenStorage as TokenStorage::store",
       "kind": "executor",
-      "line": 1136,
+      "line": 1253,
       "fingerprint": "f7e29980b703beef76f6a810da1b1c49048ef8ba204c4603eee1cf6802aae184",
       "conditions": [
         "# [cfg (all (feature = \"database\" , any (feature = \"postgres\" , feature = \"mysql\" , feature = \"sqlite\")))]"
@@ -9437,7 +9437,7 @@
       "path": "crates/reinhardt-auth/src/token_storage.rs",
       "symbol": "database_storage::DatabaseTokenStorage as TokenStorage::store",
       "kind": "executor",
-      "line": 1152,
+      "line": 1269,
       "fingerprint": "f7e29980b703beef76f6a810da1b1c49048ef8ba204c4603eee1cf6802aae184",
       "conditions": [
         "# [cfg (all (feature = \"database\" , any (feature = \"postgres\" , feature = \"mysql\" , feature = \"sqlite\")))]"
@@ -9465,7 +9465,7 @@
       "path": "crates/reinhardt-auth/src/token_storage.rs",
       "symbol": "database_storage::DatabaseTokenStorage as TokenStorage::store",
       "kind": "executor",
-      "line": 1168,
+      "line": 1285,
       "fingerprint": "f7e29980b703beef76f6a810da1b1c49048ef8ba204c4603eee1cf6802aae184",
       "conditions": [
         "# [cfg (all (feature = \"database\" , any (feature = \"postgres\" , feature = \"mysql\" , feature = \"sqlite\")))]"
@@ -9493,8 +9493,8 @@
       "path": "crates/reinhardt-auth/src/token_storage.rs",
       "symbol": "database_storage::DatabaseTokenStorage::initialize",
       "kind": "execution-wrapper",
-      "line": 547,
-      "fingerprint": "c1bfbfb163f0730dc7a72eb806f47444319cc95875f93c9308b46f8a95142a15",
+      "line": 549,
+      "fingerprint": "a1cf265f3d8f0a70c82eac71ad1368ec7ad36041b72d947ddd20df7fd14719d7",
       "conditions": [
         "# [cfg (all (feature = \"database\" , any (feature = \"postgres\" , feature = \"mysql\" , feature = \"sqlite\")))]"
       ],
@@ -9508,7 +9508,7 @@
         "database and (token or jwt)",
         "postgres feature; native PostgreSQL executor"
       ],
-      "rationale": "Typed PostgreSQL SELECT validates non-SQL_ASCII server_encoding and empty/oversize legacy token keys using OCTET_LENGTH(CONVERT_TO(token, 'UTF8')) via database_query::prepare.",
+      "rationale": "Framework-owned PostgreSQL auth_tokens table creation through build_create_table_sql_postgres and its native pool.",
       "backends": [
         "postgres"
       ],
@@ -9524,8 +9524,8 @@
       "path": "crates/reinhardt-auth/src/token_storage.rs",
       "symbol": "database_storage::DatabaseTokenStorage::initialize",
       "kind": "execution-wrapper",
-      "line": 777,
-      "fingerprint": "5d29e6992dd1fa757779d592350ee9b574dfdb8aa46b5535fe504f195539061d",
+      "line": 872,
+      "fingerprint": "5931a025a8b62c470035dbcf8e3d11d63af780fb5f624511417b2c8c0774a7dc",
       "conditions": [
         "# [cfg (all (feature = \"database\" , any (feature = \"postgres\" , feature = \"mysql\" , feature = \"sqlite\")))]"
       ],
@@ -9552,8 +9552,8 @@
       "path": "crates/reinhardt-auth/src/token_storage.rs",
       "symbol": "database_storage::DatabaseTokenStorage::initialize",
       "kind": "execution-wrapper",
-      "line": 786,
-      "fingerprint": "c236172b41bfa425f566dcc00cd2c8345667ad0078c86c35e73f0d5a7a7893b6",
+      "line": 881,
+      "fingerprint": "de4c18cdfdd534a1bfa1ae5ac988b654387711b0bdb356c3142aa72a12149102",
       "conditions": [
         "# [cfg (all (feature = \"database\" , any (feature = \"postgres\" , feature = \"mysql\" , feature = \"sqlite\")))]"
       ],
@@ -9580,8 +9580,8 @@
       "path": "crates/reinhardt-auth/src/token_storage.rs",
       "symbol": "database_storage::DatabaseTokenStorage::initialize",
       "kind": "execution-wrapper",
-      "line": 843,
-      "fingerprint": "a8ad81451e9b46b4d34bc3170de2338cd959ef1182a60b221ae17830a614b7b7",
+      "line": 938,
+      "fingerprint": "5271f34957be50c2b6f3339360c1d82409cc44999c04592241a0f5034276ae24",
       "conditions": [
         "# [cfg (all (feature = \"database\" , any (feature = \"postgres\" , feature = \"mysql\" , feature = \"sqlite\")))]"
       ],
@@ -9608,8 +9608,8 @@
       "path": "crates/reinhardt-auth/src/token_storage.rs",
       "symbol": "database_storage::DatabaseTokenStorage::initialize",
       "kind": "execution-wrapper",
-      "line": 892,
-      "fingerprint": "fec711db18509a1418808482e4db134e4fd861b081e44e777b3548db1035327b",
+      "line": 981,
+      "fingerprint": "c04e33c6860ad0d856c273e28e052b173c100604a0aa6a03b537a3b8a9832f66",
       "conditions": [
         "# [cfg (all (feature = \"database\" , any (feature = \"postgres\" , feature = \"mysql\" , feature = \"sqlite\")))]"
       ],
@@ -9623,12 +9623,12 @@
         "database and (token or jwt)",
         "sqlite feature; native SQLite executor"
       ],
-      "rationale": "Typed SQLite SELECT COUNT checks NULL, empty, non-TEXT-storage-class and oversized token rows using LENGTH(CAST(token AS BLOB)); encoding-specific byte accounting remains a separate open finding.",
+      "rationale": "Typed SQLite keyset-paginated SELECT validates TEXT storage class, valid UTF-8 decoding (including short malformed TEXT bytes), and 1..=255 UTF-8 byte length across UTF-8/UTF-16LE/UTF-16BE and embedded NULs without materializing the full table.",
       "backends": [
         "sqlite"
       ],
       "evidence": [
-        "Independent Rust 1.96 query builder plus actual SQLite execution at #7068 + #7053: UTF-8 database accepts 255-byte ASCII and multibyte controls and rejects 256/258-byte and empty keys. UTF-16LE/BE databases reject valid 255-byte ASCII and accept invalid 258-byte Japanese because CAST AS BLOB uses the database encoding; product correction is pending. Full SQLx storage integration not executed independently."
+        "Exact source inspected at #7068; keyset-paginated SQLite legacy token storage-class, UTF-8 decoding, embedded-NUL, and UTF-16LE/UTF-16BE byte-length check verified against live SQLite."
       ]
     },
     {
@@ -9636,8 +9636,8 @@
       "path": "crates/reinhardt-auth/src/token_storage.rs",
       "symbol": "database_storage::DatabaseTokenStorage::initialize",
       "kind": "execution-wrapper",
-      "line": 907,
-      "fingerprint": "da43021abf041c7e031e338d79d28627c4085df933e86dcf4ee0e13b205d5808",
+      "line": 1019,
+      "fingerprint": "c0f19e192cc4cb48158139a972b2cf6589c2b8a4d5afbd9dcdeefa6bbfe621c5",
       "conditions": [
         "# [cfg (all (feature = \"database\" , any (feature = \"postgres\" , feature = \"mysql\" , feature = \"sqlite\")))]"
       ],
@@ -9664,8 +9664,8 @@
       "path": "crates/reinhardt-auth/src/token_storage.rs",
       "symbol": "database_storage::DatabaseTokenStorage::initialize",
       "kind": "execution-wrapper",
-      "line": 588,
-      "fingerprint": "9ebb2b564472ee23b7052561c5b585aab4d1a5eab368b3486e69c72311c128dd",
+      "line": 630,
+      "fingerprint": "2b68ccd3dd3b0b921d0b6365c915772458a8a7f4a9cc5e4f5f85894f3721b928",
       "conditions": [
         "# [cfg (all (feature = \"database\" , any (feature = \"postgres\" , feature = \"mysql\" , feature = \"sqlite\")))]"
       ],
@@ -9679,12 +9679,12 @@
         "database and (token or jwt)",
         "postgres feature; native PostgreSQL executor"
       ],
-      "rationale": "Typed PostgreSQL SELECT COUNT validates empty/oversize legacy token keys using OCTET_LENGTH and database_query::prepare.",
+      "rationale": "Typed PostgreSQL SELECT validates non-SQL_ASCII server_encoding, NOT NULL single-column unique/PK token index metadata, and NULL/empty/oversize legacy token keys using OCTET_LENGTH(CONVERT_TO(token, 'UTF8')) via database_query::prepare.",
       "backends": [
         "postgres"
       ],
       "evidence": [
-        "Independent Rust 1.96 query-builder fixture at #7068 + #7053 rendered SELECT COUNT with OCTET_LENGTH(token), with empty-string and 255 bind values. Actual PostgreSQL execution and server-encoding controls remain unverified."
+        "Exact source inspected at #7068; typed PostgreSQL server_encoding, pg_index single-column unique token check, and UTF-8 octet-length check verified against live PostgreSQL 16 (UTF8, LATIN1, SQL_ASCII)."
       ]
     },
     {
@@ -9692,8 +9692,8 @@
       "path": "crates/reinhardt-auth/src/token_storage.rs",
       "symbol": "database_storage::DatabaseTokenStorage::initialize",
       "kind": "execution-wrapper",
-      "line": 606,
-      "fingerprint": "da43021abf041c7e031e338d79d28627c4085df933e86dcf4ee0e13b205d5808",
+      "line": 656,
+      "fingerprint": "c0f19e192cc4cb48158139a972b2cf6589c2b8a4d5afbd9dcdeefa6bbfe621c5",
       "conditions": [
         "# [cfg (all (feature = \"database\" , any (feature = \"postgres\" , feature = \"mysql\" , feature = \"sqlite\")))]"
       ],
@@ -9723,8 +9723,8 @@
       "path": "crates/reinhardt-auth/src/token_storage.rs",
       "symbol": "database_storage::DatabaseTokenStorage::initialize",
       "kind": "execution-wrapper",
-      "line": 616,
-      "fingerprint": "c1bfbfb163f0730dc7a72eb806f47444319cc95875f93c9308b46f8a95142a15",
+      "line": 666,
+      "fingerprint": "a1cf265f3d8f0a70c82eac71ad1368ec7ad36041b72d947ddd20df7fd14719d7",
       "conditions": [
         "# [cfg (all (feature = \"database\" , any (feature = \"postgres\" , feature = \"mysql\" , feature = \"sqlite\")))]"
       ],
@@ -9738,7 +9738,7 @@
         "database and (token or jwt)",
         "mysql feature; native MySQL executor"
       ],
-      "rationale": "Typed SQLite SELECT fetches NULL/empty/non-TEXT or >170-stored-byte candidate token keys via prepare_sqlite and validates decoded UTF-8 byte lengths independently of PRAGMA encoding (UTF-8, UTF-16le, UTF-16be).",
+      "rationale": "Framework-owned MySQL auth_tokens table creation through build_create_table_sql_mysql and its native pool.",
       "backends": [
         "mysql"
       ],
@@ -9751,8 +9751,8 @@
       "path": "crates/reinhardt-auth/src/token_storage.rs",
       "symbol": "database_storage::DatabaseTokenStorage::initialize",
       "kind": "execution-wrapper",
-      "line": 652,
-      "fingerprint": "7beb8b5edcad866c4ad5914397c13b6a8d961bda3ee745576b5c38d453caf53a",
+      "line": 738,
+      "fingerprint": "d5c9d7ad2b20c524e8e93ad7191612128d968f48714f5e289799a09da19fb87d",
       "conditions": [
         "# [cfg (all (feature = \"database\" , any (feature = \"postgres\" , feature = \"mysql\" , feature = \"sqlite\")))]"
       ],
@@ -9766,12 +9766,12 @@
         "database and (token or jwt)",
         "mysql feature; native MySQL executor"
       ],
-      "rationale": "Typed MySQL INFORMATION_SCHEMA.COLUMNS query verifies the existing token column type, collation and nullability.",
+      "rationale": "Typed MySQL INFORMATION_SCHEMA.COLUMNS + INFORMATION_SCHEMA.STATISTICS query verifies the existing token column type, byte-exact NO PAD collation, NOT NULL constraint, and full-length single-column PRIMARY KEY or UNIQUE index.",
       "backends": [
         "mysql"
       ],
       "evidence": [
-        "Exact source inspected at #7068; matching native backend execution and SQL/argument evidence not independently rerun for this candidate."
+        "Exact source inspected at #7068; typed MySQL INFORMATION_SCHEMA column and single-column unique index check verified against live MySQL 8.1."
       ]
     },
     {
@@ -9779,8 +9779,8 @@
       "path": "crates/reinhardt-auth/src/token_storage.rs",
       "symbol": "database_storage::DatabaseTokenStorage::initialize",
       "kind": "execution-wrapper",
-      "line": 696,
-      "fingerprint": "1601aaa45cbffcba5144af0ec982549fa50168f53379a90db90003d2211dc66e",
+      "line": 780,
+      "fingerprint": "b95898567c8d71a18e38f4ce3e1b77e81c6f22e64c2fddd184ac2e0439bd6b50",
       "conditions": [
         "# [cfg (all (feature = \"database\" , any (feature = \"postgres\" , feature = \"mysql\" , feature = \"sqlite\")))]"
       ],
@@ -9794,12 +9794,12 @@
         "database and (token or jwt)",
         "mysql feature; native MySQL executor"
       ],
-      "rationale": "Typed MySQL SELECT COUNT validates empty/oversize legacy token keys using OCTET_LENGTH and prepare_mysql.",
+      "rationale": "Typed MySQL keyset-paginated SELECT validates that every pre-existing token row is non-empty, <=255 bytes, and valid UTF-8 via database_query::prepare_mysql without materializing the full table.",
       "backends": [
         "mysql"
       ],
       "evidence": [
-        "Independent Rust 1.96 query-builder fixture at #7068 + #7053 rendered SELECT COUNT with OCTET_LENGTH(token), with 0 and 255 bind values. Actual MySQL execution remains unverified."
+        "Exact source inspected at #7068; keyset-paginated MySQL legacy token UTF-8 and byte-length check verified against live MySQL 8.1."
       ]
     },
     {
@@ -9807,8 +9807,8 @@
       "path": "crates/reinhardt-auth/src/token_storage.rs",
       "symbol": "database_storage::DatabaseTokenStorage::initialize",
       "kind": "execution-wrapper",
-      "line": 707,
-      "fingerprint": "da43021abf041c7e031e338d79d28627c4085df933e86dcf4ee0e13b205d5808",
+      "line": 802,
+      "fingerprint": "c0f19e192cc4cb48158139a972b2cf6589c2b8a4d5afbd9dcdeefa6bbfe621c5",
       "conditions": [
         "# [cfg (all (feature = \"database\" , any (feature = \"postgres\" , feature = \"mysql\" , feature = \"sqlite\")))]"
       ],
@@ -9835,8 +9835,8 @@
       "path": "crates/reinhardt-auth/src/token_storage.rs",
       "symbol": "database_storage::DatabaseTokenStorage::initialize",
       "kind": "execution-wrapper",
-      "line": 726,
-      "fingerprint": "c1bfbfb163f0730dc7a72eb806f47444319cc95875f93c9308b46f8a95142a15",
+      "line": 821,
+      "fingerprint": "a1cf265f3d8f0a70c82eac71ad1368ec7ad36041b72d947ddd20df7fd14719d7",
       "conditions": [
         "# [cfg (all (feature = \"database\" , any (feature = \"postgres\" , feature = \"mysql\" , feature = \"sqlite\")))]"
       ],
@@ -9863,8 +9863,8 @@
       "path": "crates/reinhardt-auth/src/token_storage.rs",
       "symbol": "database_storage::DatabaseTokenStorage::initialize",
       "kind": "execution-wrapper",
-      "line": 738,
-      "fingerprint": "5ec36892078a8f6ec7a81cd888c71d27798fd08b1477ea2f5f1bb805897d9c59",
+      "line": 833,
+      "fingerprint": "81ccc9b5cf9412c974f220ff2b3dc472ff4c886ae610a78a4ea717cc4c2ec88b",
       "conditions": [
         "# [cfg (all (feature = \"database\" , any (feature = \"postgres\" , feature = \"mysql\" , feature = \"sqlite\")))]"
       ],
@@ -9891,8 +9891,8 @@
       "path": "crates/reinhardt-auth/src/token_storage.rs",
       "symbol": "database_storage::DatabaseTokenStorage::initialize",
       "kind": "executor",
-      "line": 547,
-      "fingerprint": "aa6d92247574486f3385ed4978800ee8a281cd4a36c8805f1516c144c416f4ad",
+      "line": 549,
+      "fingerprint": "af80127ad383c8cb8ec8e4a807ab2f26f7818afda351989c1daec0cc16e7d32a",
       "conditions": [
         "# [cfg (all (feature = \"database\" , any (feature = \"postgres\" , feature = \"mysql\" , feature = \"sqlite\")))]"
       ],
@@ -9922,8 +9922,8 @@
       "path": "crates/reinhardt-auth/src/token_storage.rs",
       "symbol": "database_storage::DatabaseTokenStorage::initialize",
       "kind": "executor",
-      "line": 777,
-      "fingerprint": "b31627b07816c229ee710cfe0441d2b5087b76524318d6cbef5253af93417cd4",
+      "line": 872,
+      "fingerprint": "2e39553048477db442311b888cb50c8be0c975406556ae2b543f600f08f27910",
       "conditions": [
         "# [cfg (all (feature = \"database\" , any (feature = \"postgres\" , feature = \"mysql\" , feature = \"sqlite\")))]"
       ],
@@ -9950,8 +9950,8 @@
       "path": "crates/reinhardt-auth/src/token_storage.rs",
       "symbol": "database_storage::DatabaseTokenStorage::initialize",
       "kind": "executor",
-      "line": 786,
-      "fingerprint": "10d797453ec6095059c446396371a8315a54e04d3e238b2f0e1bc302a3aadcc8",
+      "line": 881,
+      "fingerprint": "e8346a98e8aac442d5417423f0f54354e8df9542d7dec2bbebc360c310539285",
       "conditions": [
         "# [cfg (all (feature = \"database\" , any (feature = \"postgres\" , feature = \"mysql\" , feature = \"sqlite\")))]"
       ],
@@ -9978,8 +9978,8 @@
       "path": "crates/reinhardt-auth/src/token_storage.rs",
       "symbol": "database_storage::DatabaseTokenStorage::initialize",
       "kind": "executor",
-      "line": 843,
-      "fingerprint": "8a441ea46a4a730703ff409ce37659af958b19c949c2bd30fd4eeee66966e1b5",
+      "line": 938,
+      "fingerprint": "7de6fe4cf275ac495909acdae23deac7fcd7aaf90b66f3905baa0e171fffda92",
       "conditions": [
         "# [cfg (all (feature = \"database\" , any (feature = \"postgres\" , feature = \"mysql\" , feature = \"sqlite\")))]"
       ],
@@ -10006,8 +10006,8 @@
       "path": "crates/reinhardt-auth/src/token_storage.rs",
       "symbol": "database_storage::DatabaseTokenStorage::initialize",
       "kind": "executor",
-      "line": 892,
-      "fingerprint": "85fe33e59d872e7c18007e1ba5aa24eba3284253ca37748e114b35ca4d90067e",
+      "line": 981,
+      "fingerprint": "5b549120e247fc71dbf91c81ffae07a6d7f9f6d595f565130f8f558b12d2a238",
       "conditions": [
         "# [cfg (all (feature = \"database\" , any (feature = \"postgres\" , feature = \"mysql\" , feature = \"sqlite\")))]"
       ],
@@ -10021,12 +10021,12 @@
         "database and (token or jwt)",
         "sqlite feature; native SQLite executor"
       ],
-      "rationale": "Typed SQLite SELECT fetches NULL/empty/non-TEXT or >170-stored-byte candidate token keys via prepare_sqlite and validates decoded UTF-8 byte lengths independently of PRAGMA encoding (UTF-8, UTF-16le, UTF-16be).",
+      "rationale": "Typed SQLite keyset-paginated SELECT validates TEXT storage class, valid UTF-8 decoding (including short malformed TEXT bytes), and 1..=255 UTF-8 byte length across UTF-8/UTF-16LE/UTF-16BE and embedded NULs without materializing the full table.",
       "backends": [
         "sqlite"
       ],
       "evidence": [
-        "Independent Rust 1.96 query builder plus actual SQLite execution at #7068 + #7053: UTF-8 database accepts 255-byte ASCII and multibyte controls and rejects 256/258-byte and empty keys. UTF-16LE/BE databases reject valid 255-byte ASCII and accept invalid 258-byte Japanese because CAST AS BLOB uses the database encoding; product correction is pending. Full SQLx storage integration not executed independently."
+        "Exact source inspected at #7068; keyset-paginated SQLite legacy token storage-class, UTF-8 decoding, embedded-NUL, and UTF-16LE/UTF-16BE byte-length check verified against live SQLite."
       ]
     },
     {
@@ -10034,8 +10034,8 @@
       "path": "crates/reinhardt-auth/src/token_storage.rs",
       "symbol": "database_storage::DatabaseTokenStorage::initialize",
       "kind": "executor",
-      "line": 907,
-      "fingerprint": "94f32d156f5c23fe8223834b33639e8cb74f33ebcbca24bf048906b749085391",
+      "line": 1019,
+      "fingerprint": "d352e03e3462329f5106b226618518853a9ef4c595c819ea5db56daa97a3f244",
       "conditions": [
         "# [cfg (all (feature = \"database\" , any (feature = \"postgres\" , feature = \"mysql\" , feature = \"sqlite\")))]"
       ],
@@ -10062,8 +10062,8 @@
       "path": "crates/reinhardt-auth/src/token_storage.rs",
       "symbol": "database_storage::DatabaseTokenStorage::initialize",
       "kind": "executor",
-      "line": 588,
-      "fingerprint": "517e996dd2fa68055120dbe7631b49f35eb44a356d2cac812658af3c2b552a86",
+      "line": 630,
+      "fingerprint": "5d30421af26aa83ecb33d76ecf5e92e06b6dd1f80a566a947dffae9fb0998408",
       "conditions": [
         "# [cfg (all (feature = \"database\" , any (feature = \"postgres\" , feature = \"mysql\" , feature = \"sqlite\")))]"
       ],
@@ -10077,12 +10077,12 @@
         "database and (token or jwt)",
         "postgres feature; native PostgreSQL executor"
       ],
-      "rationale": "Typed PostgreSQL SELECT validates non-SQL_ASCII server_encoding and empty/oversize legacy token keys using OCTET_LENGTH(CONVERT_TO(token, 'UTF8')) via database_query::prepare.",
+      "rationale": "Typed PostgreSQL SELECT validates non-SQL_ASCII server_encoding, NOT NULL single-column unique/PK token index metadata, and NULL/empty/oversize legacy token keys using OCTET_LENGTH(CONVERT_TO(token, 'UTF8')) via database_query::prepare.",
       "backends": [
         "postgres"
       ],
       "evidence": [
-        "Independent Rust 1.96 query-builder fixture at #7068 + #7053 rendered SELECT COUNT with OCTET_LENGTH(token), with empty-string and 255 bind values. Actual PostgreSQL execution and server-encoding controls remain unverified."
+        "Exact source inspected at #7068; typed PostgreSQL server_encoding, pg_index single-column unique token check, and UTF-8 octet-length check verified against live PostgreSQL 16 (UTF8, LATIN1, SQL_ASCII)."
       ]
     },
     {
@@ -10090,8 +10090,8 @@
       "path": "crates/reinhardt-auth/src/token_storage.rs",
       "symbol": "database_storage::DatabaseTokenStorage::initialize",
       "kind": "executor",
-      "line": 606,
-      "fingerprint": "94f32d156f5c23fe8223834b33639e8cb74f33ebcbca24bf048906b749085391",
+      "line": 656,
+      "fingerprint": "d352e03e3462329f5106b226618518853a9ef4c595c819ea5db56daa97a3f244",
       "conditions": [
         "# [cfg (all (feature = \"database\" , any (feature = \"postgres\" , feature = \"mysql\" , feature = \"sqlite\")))]"
       ],
@@ -10121,8 +10121,8 @@
       "path": "crates/reinhardt-auth/src/token_storage.rs",
       "symbol": "database_storage::DatabaseTokenStorage::initialize",
       "kind": "executor",
-      "line": 616,
-      "fingerprint": "aa6d92247574486f3385ed4978800ee8a281cd4a36c8805f1516c144c416f4ad",
+      "line": 666,
+      "fingerprint": "af80127ad383c8cb8ec8e4a807ab2f26f7818afda351989c1daec0cc16e7d32a",
       "conditions": [
         "# [cfg (all (feature = \"database\" , any (feature = \"postgres\" , feature = \"mysql\" , feature = \"sqlite\")))]"
       ],
@@ -10149,8 +10149,8 @@
       "path": "crates/reinhardt-auth/src/token_storage.rs",
       "symbol": "database_storage::DatabaseTokenStorage::initialize",
       "kind": "executor",
-      "line": 652,
-      "fingerprint": "64e073af0149931e17d689bcb449e2dd72ea48ba51c7aff700a05097667383ed",
+      "line": 738,
+      "fingerprint": "3695a9473d57f64e26803878768cd0d85a046db59b012cf46577bad09e17db8d",
       "conditions": [
         "# [cfg (all (feature = \"database\" , any (feature = \"postgres\" , feature = \"mysql\" , feature = \"sqlite\")))]"
       ],
@@ -10164,12 +10164,12 @@
         "database and (token or jwt)",
         "mysql feature; native MySQL executor"
       ],
-      "rationale": "Typed MySQL INFORMATION_SCHEMA.COLUMNS query verifies the existing token column type, collation and nullability.",
+      "rationale": "Typed MySQL INFORMATION_SCHEMA.COLUMNS + INFORMATION_SCHEMA.STATISTICS query verifies the existing token column type, byte-exact NO PAD collation, NOT NULL constraint, and full-length single-column PRIMARY KEY or UNIQUE index.",
       "backends": [
         "mysql"
       ],
       "evidence": [
-        "Exact source inspected at #7068; matching native backend execution and SQL/argument evidence not independently rerun for this candidate."
+        "Exact source inspected at #7068; typed MySQL INFORMATION_SCHEMA column and single-column unique index check verified against live MySQL 8.1."
       ]
     },
     {
@@ -10177,8 +10177,8 @@
       "path": "crates/reinhardt-auth/src/token_storage.rs",
       "symbol": "database_storage::DatabaseTokenStorage::initialize",
       "kind": "executor",
-      "line": 696,
-      "fingerprint": "2a289a8b1ec9daf366d63437f60c0ba31042ac608dfc4524fcd0224efcaa3ce7",
+      "line": 780,
+      "fingerprint": "aa281c246ca33af3a5770175809491eb5043df3ae8a59d72176148f6ac865224",
       "conditions": [
         "# [cfg (all (feature = \"database\" , any (feature = \"postgres\" , feature = \"mysql\" , feature = \"sqlite\")))]"
       ],
@@ -10192,12 +10192,12 @@
         "database and (token or jwt)",
         "mysql feature; native MySQL executor"
       ],
-      "rationale": "Typed MySQL SELECT COUNT validates empty/oversize legacy token keys using OCTET_LENGTH and prepare_mysql.",
+      "rationale": "Typed MySQL keyset-paginated SELECT validates that every pre-existing token row is non-empty, <=255 bytes, and valid UTF-8 via database_query::prepare_mysql without materializing the full table.",
       "backends": [
         "mysql"
       ],
       "evidence": [
-        "Independent Rust 1.96 query-builder fixture at #7068 + #7053 rendered SELECT COUNT with OCTET_LENGTH(token), with 0 and 255 bind values. Actual MySQL execution remains unverified."
+        "Exact source inspected at #7068; keyset-paginated MySQL legacy token UTF-8 and byte-length check verified against live MySQL 8.1."
       ]
     },
     {
@@ -10205,8 +10205,8 @@
       "path": "crates/reinhardt-auth/src/token_storage.rs",
       "symbol": "database_storage::DatabaseTokenStorage::initialize",
       "kind": "executor",
-      "line": 707,
-      "fingerprint": "94f32d156f5c23fe8223834b33639e8cb74f33ebcbca24bf048906b749085391",
+      "line": 802,
+      "fingerprint": "d352e03e3462329f5106b226618518853a9ef4c595c819ea5db56daa97a3f244",
       "conditions": [
         "# [cfg (all (feature = \"database\" , any (feature = \"postgres\" , feature = \"mysql\" , feature = \"sqlite\")))]"
       ],
@@ -10233,8 +10233,8 @@
       "path": "crates/reinhardt-auth/src/token_storage.rs",
       "symbol": "database_storage::DatabaseTokenStorage::initialize",
       "kind": "executor",
-      "line": 726,
-      "fingerprint": "aa6d92247574486f3385ed4978800ee8a281cd4a36c8805f1516c144c416f4ad",
+      "line": 821,
+      "fingerprint": "af80127ad383c8cb8ec8e4a807ab2f26f7818afda351989c1daec0cc16e7d32a",
       "conditions": [
         "# [cfg (all (feature = \"database\" , any (feature = \"postgres\" , feature = \"mysql\" , feature = \"sqlite\")))]"
       ],
@@ -10261,8 +10261,8 @@
       "path": "crates/reinhardt-auth/src/token_storage.rs",
       "symbol": "database_storage::DatabaseTokenStorage::initialize",
       "kind": "executor",
-      "line": 738,
-      "fingerprint": "135f0be31b86f092be6646a19bb562f67cf00fc51b1c7b37d224bc3de718a4ca",
+      "line": 833,
+      "fingerprint": "4b8a04282c7fe7bfdb015eb1b838dea11e4e311ff04320c6e62738d776f7ff0d",
       "conditions": [
         "# [cfg (all (feature = \"database\" , any (feature = \"postgres\" , feature = \"mysql\" , feature = \"sqlite\")))]"
       ],
@@ -10289,8 +10289,8 @@
       "path": "crates/reinhardt-auth/src/token_storage.rs",
       "symbol": "database_storage::DatabaseTokenStorage::initialize",
       "kind": "macro-sql-literal",
-      "line": 784,
-      "fingerprint": "8f63eab091366f5280519e515ba7cd156ba92c6f9e1e814e0c8c1adf35731dbb",
+      "line": 879,
+      "fingerprint": "3fba221308a85e4fa95cb886b5004644c45f280aeac4cf602544e70a98c11b2b",
       "conditions": [
         "# [cfg (all (feature = \"database\" , any (feature = \"postgres\" , feature = \"mysql\" , feature = \"sqlite\")))]"
       ],
@@ -10317,8 +10317,8 @@
       "path": "crates/reinhardt-auth/src/token_storage.rs",
       "symbol": "database_storage::DatabaseTokenStorage::initialize",
       "kind": "sql-literal",
-      "line": 738,
-      "fingerprint": "dc57f2fd4a3e779c397bd82a7d3a8ecd3f15011f1f28c9052de99ee936bfc63a",
+      "line": 833,
+      "fingerprint": "e008727ce9576ac822fab47adedb6d275445b1b7751fed84a85d5b8a00118ee0",
       "conditions": [
         "# [cfg (all (feature = \"database\" , any (feature = \"postgres\" , feature = \"mysql\" , feature = \"sqlite\")))]"
       ],
@@ -10345,8 +10345,8 @@
       "path": "crates/reinhardt-auth/src/token_storage.rs",
       "symbol": "database_storage::DatabaseTokenStorage::initialize",
       "kind": "sql-literal",
-      "line": 777,
-      "fingerprint": "971e822a1257054bb85001fa9c6a72c4683c8295308d99947c66101323806239",
+      "line": 872,
+      "fingerprint": "e6e2a8672ed0e292a7069a9afd42e67067ba3376a9356f4972d292819d874689",
       "conditions": [
         "# [cfg (all (feature = \"database\" , any (feature = \"postgres\" , feature = \"mysql\" , feature = \"sqlite\")))]"
       ],
@@ -10373,7 +10373,7 @@
       "path": "crates/reinhardt-auth/src/token_storage.rs",
       "symbol": "database_storage::build_create_table_sql_postgres",
       "kind": "possible-inline-render",
-      "line": 924,
+      "line": 1041,
       "fingerprint": "a5881505b3b3c7c5434c2a3d821a7065e1267562a711797a508f8229374b3cde",
       "conditions": [
         "# [cfg (all (feature = \"database\" , any (feature = \"postgres\" , feature = \"mysql\" , feature = \"sqlite\")))]",
