@@ -262,27 +262,15 @@ pub(super) enum SqlCommentDialect {
 	Sqlite,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 enum ScannerState {
-	Normal {
-		ident_len: usize,
-	},
-	PgDollarTagCandidate {
-		start: usize,
-	},
-	SingleQuote {
-		backslash_escapes: bool,
-	},
-	DoubleQuote {
-		backslash_escapes: bool,
-	},
+	Normal { ident_len: usize },
+	PgDollarTagCandidate { tag_buf: Vec<u8> },
+	SingleQuote { backslash_escapes: bool },
+	DoubleQuote { backslash_escapes: bool },
 	BacktickQuote,
 	BracketIdent,
-	DollarQuote {
-		offset: usize,
-		len: usize,
-		matched: usize,
-	},
+	DollarQuote { tag: Box<[u8]>, matched: usize },
 	BlockComment(usize),
 	LineComment,
 }
@@ -302,6 +290,23 @@ impl SqlCommentScanner {
 			dialect,
 			state: ScannerState::Normal { ident_len: 0 },
 			cursor: 0,
+		}
+	}
+
+	pub(super) fn fork_for_subwriter(&self) -> Self {
+		Self {
+			dialect: self.dialect,
+			state: self.state.clone(),
+			cursor: 0,
+		}
+	}
+
+	pub(super) fn quote_context(&self) -> (bool, bool, Option<&[u8]>) {
+		match &self.state {
+			ScannerState::SingleQuote { .. } => (true, false, None),
+			ScannerState::DoubleQuote { .. } => (false, true, None),
+			ScannerState::DollarQuote { tag, .. } => (false, false, Some(tag.as_ref())),
+			_ => (false, false, None),
 		}
 	}
 
@@ -375,8 +380,7 @@ impl SqlCommentScanner {
 							}
 							Some(&b'$') => {
 								self.state = ScannerState::DollarQuote {
-									offset: i,
-									len: 2,
+									tag: Box::from(*b"$$"),
 									matched: 0,
 								};
 								i += 2;
@@ -385,7 +389,9 @@ impl SqlCommentScanner {
 								if first.is_ascii_alphabetic()
 									|| first == b'_' || first >= 0x80 =>
 							{
-								self.state = ScannerState::PgDollarTagCandidate { start: i };
+								self.state = ScannerState::PgDollarTagCandidate {
+									tag_buf: vec![b'$', first],
+								};
 								i += 2;
 							}
 							Some(_) => {
@@ -462,20 +468,18 @@ impl SqlCommentScanner {
 						i += 1;
 					}
 				}
-				ScannerState::PgDollarTagCandidate { start } => {
+				ScannerState::PgDollarTagCandidate { ref mut tag_buf } => {
 					if b == b'$' {
-						self.state = ScannerState::DollarQuote {
-							offset: start,
-							len: i - start + 1,
-							matched: 0,
-						};
+						tag_buf.push(b'$');
+						let tag = std::mem::take(tag_buf).into_boxed_slice();
+						self.state = ScannerState::DollarQuote { tag, matched: 0 };
 						i += 1;
 					} else if b.is_ascii_alphanumeric() || b == b'_' || b >= 0x80 {
+						tag_buf.push(b);
 						i += 1;
 					} else {
-						self.state = ScannerState::Normal {
-							ident_len: i - (start + 1),
-						};
+						let ident_len = tag_buf.len() - 1;
+						self.state = ScannerState::Normal { ident_len };
 					}
 				}
 				ScannerState::SingleQuote { backslash_escapes } => {
@@ -537,44 +541,27 @@ impl SqlCommentScanner {
 					i += 1;
 				}
 				ScannerState::DollarQuote {
-					offset,
-					len,
-					matched,
+					ref tag,
+					ref mut matched,
 				} => {
-					if matched == 0 {
+					if *matched == 0 {
 						if b == b'$' {
-							self.state = ScannerState::DollarQuote {
-								offset,
-								len,
-								matched: 1,
-							};
+							*matched = 1;
 						}
 						i += 1;
-					} else if b == bytes[offset + matched] {
-						let next_matched = matched + 1;
-						if next_matched == len {
+					} else if b == tag[*matched] {
+						let next_matched = *matched + 1;
+						if next_matched == tag.len() {
 							self.state = ScannerState::Normal { ident_len: 0 };
 						} else {
-							self.state = ScannerState::DollarQuote {
-								offset,
-								len,
-								matched: next_matched,
-							};
+							*matched = next_matched;
 						}
 						i += 1;
 					} else if b == b'$' {
-						self.state = ScannerState::DollarQuote {
-							offset,
-							len,
-							matched: 1,
-						};
+						*matched = 1;
 						i += 1;
 					} else {
-						self.state = ScannerState::DollarQuote {
-							offset,
-							len,
-							matched: 0,
-						};
+						*matched = 0;
 						i += 1;
 					}
 				}
@@ -700,7 +687,7 @@ pub(super) fn write_custom_with_expr<E, F>(
 #[cfg(test)]
 mod custom_sql_scanner_tests {
 	use super::*;
-	use crate::expr::Expr;
+	use crate::expr::{Expr, ExprTrait};
 	use crate::query::Query;
 
 	#[rstest::rstest]
@@ -767,6 +754,98 @@ mod custom_sql_scanner_tests {
 			"SELECT 'a -- b', 'a -- b -- inner', 'x' || 1 -- trailing\n || 'y', 'a -- b' -- trailing\n, /* a -- b */ 1"
 		);
 		assert!(sqlite_values.is_empty());
+
+		// Subquery inside quoted template preserves literal `--` without injecting `\n`,
+		// while a quote-crossing subquery fragment that enters code still fences `--`,
+		// and an executable subquery in normal code preserves trailing-comment fencing and bind offsets.
+		let quoted_subquery = Expr::cust_with_values(
+			"'?'",
+			[Expr::subquery(
+				Query::select().expr(Expr::cust("a -- b")).to_owned(),
+			)],
+		);
+		let quote_crossing_subquery = Expr::cust_with_values(
+			"('? || 'y'",
+			[Expr::subquery(
+				Query::select()
+					.expr(Expr::cust("x') || (SELECT 1 -- trailing"))
+					.to_owned(),
+			)],
+		);
+		let exec_subquery = Query::select()
+			.expr(Expr::val(10_i32))
+			.expr(Expr::subquery(
+				Query::select()
+					.expr(Expr::val(20_i32))
+					.and_where(Expr::val(1_i32).eq(Expr::cust("1 -- sub trailing")))
+					.to_owned(),
+			))
+			.to_owned();
+
+		let (pg_sub_sql, pg_sub_vals) = PostgresQueryBuilder::new().build_select(
+			&Query::select()
+				.expr(quoted_subquery.clone())
+				.expr(quote_crossing_subquery.clone())
+				.to_owned(),
+		);
+		assert_eq!(
+			pg_sub_sql,
+			"SELECT '(SELECT a -- b)', ('(SELECT x') || (SELECT 1 -- trailing\n) || 'y'"
+		);
+		assert!(pg_sub_vals.is_empty());
+
+		let (mysql_sub_sql, mysql_sub_vals) = MySqlQueryBuilder::new().build_select(
+			&Query::select()
+				.expr(quoted_subquery.clone())
+				.expr(quote_crossing_subquery.clone())
+				.to_owned(),
+		);
+		assert_eq!(
+			mysql_sub_sql,
+			"SELECT '(SELECT a -- b)', ('(SELECT x') || (SELECT 1 -- trailing\n) || 'y'"
+		);
+		assert!(mysql_sub_vals.is_empty());
+
+		let (sqlite_sub_sql, sqlite_sub_vals) = SqliteQueryBuilder::new().build_select(
+			&Query::select()
+				.expr(quoted_subquery)
+				.expr(quote_crossing_subquery)
+				.to_owned(),
+		);
+		assert_eq!(
+			sqlite_sub_sql,
+			"SELECT '(SELECT a -- b)', ('(SELECT x') || (SELECT 1 -- trailing\n) || 'y'"
+		);
+		assert!(sqlite_sub_vals.is_empty());
+
+		let (pg_exec_sql, pg_exec_vals) = PostgresQueryBuilder::new().build_select(&exec_subquery);
+		assert_eq!(
+			pg_exec_sql,
+			"SELECT $1, (SELECT $2 WHERE $3 = 1 -- sub trailing\n)"
+		);
+		assert_eq!(
+			pg_exec_vals.0,
+			vec![
+				crate::value::Value::Int(Some(10)),
+				crate::value::Value::Int(Some(20)),
+				crate::value::Value::Int(Some(1)),
+			]
+		);
+
+		let (sqlite_exec_sql, sqlite_exec_vals) =
+			SqliteQueryBuilder::new().build_select(&exec_subquery);
+		assert_eq!(
+			sqlite_exec_sql,
+			"SELECT ?, (SELECT ? WHERE ? = 1 -- sub trailing\n)"
+		);
+		assert_eq!(
+			sqlite_exec_vals.0,
+			vec![
+				crate::value::Value::Int(Some(10)),
+				crate::value::Value::Int(Some(20)),
+				crate::value::Value::Int(Some(1)),
+			]
+		);
 	}
 
 	#[rstest::rstest]

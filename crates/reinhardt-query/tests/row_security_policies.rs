@@ -1088,6 +1088,57 @@ async fn postgres_composed_custom_comment_in_case_policy_and_select_preserves_se
 	assert!(!cmp_result);
 	assert_eq!(sum_result, 15);
 	assert_eq!(coalesce_result, 42);
+
+	// Subquery inside quoted template vs executable subquery with trailing comment + bind offsets on PostgreSQL:
+	let pg_quoted_subquery_stmt = Query::select()
+		.expr(Expr::cust_with_values(
+			"'?'",
+			[Expr::subquery(
+				Query::select().expr(Expr::cust("a -- b")).to_owned(),
+			)],
+		))
+		.to_owned();
+	let (pg_quoted_sub_sql, pg_quoted_sub_vals) = builder.build_select(&pg_quoted_subquery_stmt);
+	assert_eq!(pg_quoted_sub_sql, "SELECT '(SELECT a -- b)'");
+	assert!(pg_quoted_sub_vals.is_empty());
+	let (pg_quoted_sub_val,): (String,) = sqlx::query_as(&pg_quoted_sub_sql)
+		.fetch_one(&mut *conn)
+		.await
+		.expect("PostgreSQL quoted subquery literal must execute cleanly");
+	assert_eq!(pg_quoted_sub_val, "(SELECT a -- b)");
+
+	let pg_exec_subquery_stmt = Query::select()
+		.expr(Expr::val(10_i32))
+		.expr(Expr::subquery(
+			Query::select()
+				.expr(Expr::val(20_i32))
+				.and_where(Expr::val(1_i32).eq(Expr::cust("1 -- sub trailing")))
+				.to_owned(),
+		))
+		.to_owned();
+	let (pg_exec_sub_sql, pg_exec_sub_vals) = builder.build_select(&pg_exec_subquery_stmt);
+	assert_eq!(
+		pg_exec_sub_sql,
+		"SELECT $1, (SELECT $2 WHERE $3 = 1 -- sub trailing\n)"
+	);
+	assert_eq!(
+		pg_exec_sub_vals.0,
+		vec![
+			reinhardt_query::Value::Int(Some(10)),
+			reinhardt_query::Value::Int(Some(20)),
+			reinhardt_query::Value::Int(Some(1)),
+		]
+	);
+	let (outer_v, inner_v): (i32, i32) = sqlx::query_as(&pg_exec_sub_sql)
+		.bind(10_i32)
+		.bind(20_i32)
+		.bind(1_i32)
+		.fetch_one(&mut *conn)
+		.await
+		.expect(
+			"PostgreSQL executable subquery with trailing comment and bind offsets must execute",
+		);
+	assert_eq!((outer_v, inner_v), (10, 20));
 }
 
 #[rstest]
@@ -1257,4 +1308,77 @@ async fn sqlite_and_mysql_custom_comment_and_double_minus_composition_controls(
 		.await
 		.expect("SQLite quote-crossing nested custom expression must execute cleanly");
 	assert_eq!(concat_val, "x1y");
+
+	// Act & Assert 6 (SQLite live execution for subquery inside quoted template,
+	// quote-crossing subquery, and executable subquery trailing comment + bind offsets):
+	let sqlite_quoted_sub = Query::select()
+		.expr(Expr::cust_with_values(
+			"'?'",
+			[Expr::subquery(
+				Query::select().expr(Expr::cust("a -- b")).to_owned(),
+			)],
+		))
+		.to_owned();
+	let (sqlite_quoted_sub_sql, sqlite_quoted_sub_vals) =
+		SqliteQueryBuilder.build_select(&sqlite_quoted_sub);
+	assert_eq!(sqlite_quoted_sub_sql, "SELECT '(SELECT a -- b)'");
+	assert!(sqlite_quoted_sub_vals.is_empty());
+	let (sqlite_quoted_sub_text,): (String,) = sqlx::query_as(&sqlite_quoted_sub_sql)
+		.fetch_one(sqlite_pool.as_ref())
+		.await
+		.expect("SQLite quoted subquery literal must execute cleanly");
+	assert_eq!(sqlite_quoted_sub_text, "(SELECT a -- b)");
+
+	let sqlite_quote_crossing_sub = Query::select()
+		.expr(Expr::cust_with_values(
+			"('? || 'y'",
+			[Expr::subquery(
+				Query::select()
+					.expr(Expr::cust("x') || (SELECT 1 -- trailing"))
+					.to_owned(),
+			)],
+		))
+		.to_owned();
+	let (sqlite_qc_sub_sql, _) = SqliteQueryBuilder.build_select(&sqlite_quote_crossing_sub);
+	assert_eq!(
+		sqlite_qc_sub_sql,
+		"SELECT ('(SELECT x') || (SELECT 1 -- trailing\n) || 'y'"
+	);
+	let (sqlite_qc_sub_text,): (String,) = sqlx::query_as(&sqlite_qc_sub_sql)
+		.fetch_one(sqlite_pool.as_ref())
+		.await
+		.expect("SQLite quote-crossing subquery must execute cleanly");
+	assert_eq!(sqlite_qc_sub_text, "(SELECT x1y");
+
+	let sqlite_exec_sub = Query::select()
+		.expr(Expr::val(10_i32))
+		.expr(Expr::subquery(
+			Query::select()
+				.expr(Expr::val(20_i32))
+				.and_where(Expr::val(1_i32).eq(Expr::cust("1 -- sub trailing")))
+				.to_owned(),
+		))
+		.to_owned();
+	let (sqlite_exec_sub_sql, sqlite_exec_sub_vals) =
+		SqliteQueryBuilder.build_select(&sqlite_exec_sub);
+	assert_eq!(
+		sqlite_exec_sub_sql,
+		"SELECT ?, (SELECT ? WHERE ? = 1 -- sub trailing\n)"
+	);
+	assert_eq!(
+		sqlite_exec_sub_vals.0,
+		vec![
+			reinhardt_query::Value::Int(Some(10)),
+			reinhardt_query::Value::Int(Some(20)),
+			reinhardt_query::Value::Int(Some(1)),
+		]
+	);
+	let (sq_outer, sq_inner): (i64, i64) = sqlx::query_as(&sqlite_exec_sub_sql)
+		.bind(10_i32)
+		.bind(20_i32)
+		.bind(1_i32)
+		.fetch_one(sqlite_pool.as_ref())
+		.await
+		.expect("SQLite executable subquery with trailing comment and bind offsets must execute");
+	assert_eq!((sq_outer, sq_inner), (10, 20));
 }

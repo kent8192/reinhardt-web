@@ -3,9 +3,24 @@
 //! This module provides `SqlWriter` type which helps build SQL strings
 //! with proper formatting, spacing, and placeholder management.
 //!
+use std::cell::RefCell;
 use std::ops::{Deref, DerefMut};
 
 use crate::value::{Value, Values};
+
+thread_local! {
+	static PENDING_SUBQUERY_WRITER: RefCell<Option<SqlWriter>> = const { RefCell::new(None) };
+}
+
+pub(super) struct PendingSubqueryWriterGuard;
+
+impl Drop for PendingSubqueryWriterGuard {
+	fn drop(&mut self) {
+		PENDING_SUBQUERY_WRITER.with(|slot| {
+			slot.borrow_mut().take();
+		});
+	}
+}
 
 #[derive(Debug, Clone)]
 pub(super) struct ActiveCustomScan {
@@ -83,8 +98,7 @@ impl Drop for CustomScanGuard<'_> {
 }
 
 impl SqlWriter {
-	/// Create a new SQL writer
-	pub fn new() -> Self {
+	fn fresh() -> Self {
 		Self {
 			sql: String::new(),
 			values: Values::default(),
@@ -94,20 +108,58 @@ impl SqlWriter {
 		}
 	}
 
+	/// Create a new SQL writer (inheriting any pending subquery lexical context
+	/// registered on the current thread by [`SqlWriter::with_pending_subquery`]).
+	pub fn new() -> Self {
+		PENDING_SUBQUERY_WRITER
+			.with(|slot| slot.borrow_mut().take())
+			.unwrap_or_else(Self::fresh)
+	}
+
 	pub(crate) fn new_inlined(render_value: fn(&Value) -> String) -> Self {
 		Self {
 			inline_value: Some(render_value),
-			..Self::new()
+			..Self::fresh()
 		}
 	}
 
-	// A nested query must use the same rendering mode as its parent. In inline
-	// mode it collects no parameters, so raw bind markers are never renumbered.
-	pub(crate) fn for_subquery(&self) -> Self {
+	// A nested query must use the same rendering mode and enclosing custom SQL
+	// lexical state as its parent. In inline mode it collects no parameters, so
+	// raw bind markers are never renumbered.
+	pub(crate) fn for_subquery(&mut self) -> Self {
+		let forked_scan = if let Some(active) = self.custom_scan.as_mut() {
+			let slice = &self.sql.as_bytes()[active.base_offset..];
+			active.scanner.advance(slice, false);
+			Some(ActiveCustomScan {
+				base_offset: 0,
+				depth: active.depth + 1,
+				scanner: active.scanner.fork_for_subwriter(),
+			})
+		} else {
+			None
+		};
 		Self {
 			inline_value: self.inline_value,
-			..Self::new()
+			custom_scan: forked_scan,
+			..Self::fresh()
 		}
+	}
+
+	pub(super) fn custom_quote_context(&self) -> (bool, bool, Option<&[u8]>) {
+		if let Some(active) = &self.custom_scan {
+			active.scanner.quote_context()
+		} else {
+			(false, false, None)
+		}
+	}
+
+	pub(super) fn with_pending_subquery<R>(&mut self, f: impl FnOnce() -> R) -> R {
+		let sub = self.for_subquery();
+		PENDING_SUBQUERY_WRITER.with(|slot| {
+			*slot.borrow_mut() = Some(sub);
+		});
+		let _guard = PendingSubqueryWriterGuard;
+		f()
 	}
 
 	pub(super) fn has_active_custom_scan(&self) -> bool {

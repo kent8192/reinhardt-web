@@ -476,6 +476,15 @@ impl PostgresQueryBuilder {
 	/// - String literals contain dollar signs (e.g., `'price$1'`)
 	/// - Intermediate replacements collide (e.g., `$1` -> `$2` then `$2` -> `$3`)
 	fn adjust_placeholder_offsets(sql: &str, num_params: usize, offset: usize) -> String {
+		Self::adjust_placeholder_offsets_with_context(sql, num_params, offset, (false, false, None))
+	}
+
+	fn adjust_placeholder_offsets_with_context(
+		sql: &str,
+		num_params: usize,
+		offset: usize,
+		initial_context: (bool, bool, Option<&[u8]>),
+	) -> String {
 		if offset == 0 || num_params == 0 {
 			return sql.to_string();
 		}
@@ -484,9 +493,19 @@ impl PostgresQueryBuilder {
 		let bytes = sql.as_bytes();
 		let len = bytes.len();
 		let mut i = 0;
-		// Track whether we are inside a quoted identifier or string literal
-		let mut in_single_quote = false;
-		let mut in_double_quote = false;
+		// Track whether we are inside an enclosing quoted identifier or string literal
+		let (mut in_single_quote, mut in_double_quote, initial_dollar_tag) = initial_context;
+		if let Some(tag_bytes) = initial_dollar_tag
+			&& let Ok(delimiter) = std::str::from_utf8(tag_bytes)
+		{
+			if let Some(close_pos) = sql.find(delimiter) {
+				let close_end = close_pos + delimiter.len();
+				result.push_str(&sql[..close_end]);
+				i = close_end;
+			} else {
+				return sql.to_string();
+			}
+		}
 
 		while i < len {
 			let ch = bytes[i];
@@ -644,15 +663,25 @@ impl PostgresQueryBuilder {
 				writer.push_identifier(&alias.to_string(), |s| self.escape_iden(s));
 			}
 			TableRef::SubQuery(query, alias) => {
+				writer.push("(");
+				let sub_writer = writer.for_subquery();
+				let quote_ctx = (
+					sub_writer.custom_quote_context().0,
+					sub_writer.custom_quote_context().1,
+					sub_writer.custom_quote_context().2.map(|t| t.to_vec()),
+				);
 				let (subquery_sql, subquery_values) =
-					self.build_select_with_writer(query, writer.for_subquery());
+					self.build_select_with_writer(query, sub_writer);
 
 				// Adjust placeholders using token-based approach to avoid false-positive replacements
 				let offset = writer.param_index() - 1;
-				let adjusted_sql =
-					Self::adjust_placeholder_offsets(&subquery_sql, subquery_values.len(), offset);
+				let adjusted_sql = Self::adjust_placeholder_offsets_with_context(
+					&subquery_sql,
+					subquery_values.len(),
+					offset,
+					(quote_ctx.0, quote_ctx.1, quote_ctx.2.as_deref()),
+				);
 
-				writer.push("(");
 				writer.push(&adjusted_sql);
 				writer.push(")");
 				writer.push_keyword("AS");
@@ -1126,14 +1155,24 @@ impl PostgresQueryBuilder {
 				// Write the subquery wrapped in parentheses
 				writer.push("(");
 
-				// Recursively build the subquery
+				// Recursively build the subquery while propagating any enclosing custom lexical state
+				let sub_writer = writer.for_subquery();
+				let quote_ctx = (
+					sub_writer.custom_quote_context().0,
+					sub_writer.custom_quote_context().1,
+					sub_writer.custom_quote_context().2.map(|t| t.to_vec()),
+				);
 				let (subquery_sql, subquery_values) =
-					self.build_select_with_writer(select_stmt, writer.for_subquery());
+					self.build_select_with_writer(select_stmt, sub_writer);
 
 				// Adjust placeholders using token-based approach to avoid false-positive replacements
 				let offset = writer.param_index() - 1;
-				let adjusted_sql =
-					Self::adjust_placeholder_offsets(&subquery_sql, subquery_values.len(), offset);
+				let adjusted_sql = Self::adjust_placeholder_offsets_with_context(
+					&subquery_sql,
+					subquery_values.len(),
+					offset,
+					(quote_ctx.0, quote_ctx.1, quote_ctx.2.as_deref()),
+				);
 
 				writer.push(&adjusted_sql);
 				writer.push(")");

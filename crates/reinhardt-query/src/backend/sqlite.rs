@@ -354,10 +354,11 @@ impl SqliteQueryBuilder {
 				writer.push_identifier(&alias.to_string(), |s| self.escape_iden(s));
 			}
 			TableRef::SubQuery(query, alias) => {
-				let (subquery_sql, subquery_values) = self.build_select(query);
+				writer.push("(");
+				let (subquery_sql, subquery_values) =
+					writer.with_pending_subquery(|| self.build_select(query));
 
 				// SQLite uses ? placeholders, no adjustment needed
-				writer.push("(");
 				writer.push(&subquery_sql);
 				writer.push(")");
 				writer.push_keyword("AS");
@@ -580,8 +581,9 @@ impl SqliteQueryBuilder {
 				// Write the subquery wrapped in parentheses
 				writer.push("(");
 
-				// Recursively build the subquery
-				let (subquery_sql, subquery_values) = self.build_select(select_stmt);
+				// Recursively build the subquery while propagating any enclosing custom lexical state
+				let (subquery_sql, subquery_values) =
+					writer.with_pending_subquery(|| self.build_select(select_stmt));
 
 				// SQLite uses ? placeholders, no adjustment needed
 				writer.push(&subquery_sql);
