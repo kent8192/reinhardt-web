@@ -25,7 +25,7 @@ pub(crate) fn schema_operation(
 }
 
 /// Extract a JSONB text field using typed PostgreSQL operators and bound keys.
-#[cfg(feature = "oauth")]
+#[cfg(all(feature = "oauth", feature = "postgres"))]
 pub(crate) fn json_text_path(keys: &[&str]) -> reinhardt_query::SimpleExpr {
 	use reinhardt_query::types::PgBinOper;
 	use reinhardt_query::{BinOper, Expr, SimpleExpr};
