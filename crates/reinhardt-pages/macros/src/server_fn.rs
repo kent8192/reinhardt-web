@@ -2973,14 +2973,13 @@ fn generate_server_handler(
 		}
 	});
 	let multipart_arguments_expr = if has_inject_or_extractor {
-		quote! {{
-			let __multipart_body = __param_ctx
-				.read_body_cached(&__req)
-				.map_err(|_| __invalid_request_error())?;
-			#pages_crate::server_fn::MultipartArguments::from_request_with_body(&__req, __multipart_body)
-				.await
-				.map_err(|_| __invalid_request_error())?
-		}}
+		quote! {
+			#pages_crate::server_fn::MultipartArguments::from_request_with(&__req, |req| {
+				__param_ctx.read_body_cached(req)
+			})
+			.await
+			.map_err(|_| __invalid_request_error())?
+		}
 	} else {
 		quote! {
 			#pages_crate::server_fn::MultipartArguments::from_request(&__req)

@@ -38,20 +38,7 @@ pub struct MultipartArguments {
 }
 
 impl MultipartArguments {
-	/// Parses one multipart request using the core ordered-part parser.
-	pub async fn from_request(request: &Request) -> Result<Self, ServerFnError> {
-		let body = request.read_body().map_err(|error| {
-			tracing::warn!(error = %error, "Failed to read multipart request body");
-			invalid_request("unavailable_body", None)
-		})?;
-		Self::from_request_with_body(request, body).await
-	}
-
-	/// Parses one multipart request using pre-fetched (or cached) body bytes.
-	pub async fn from_request_with_body(
-		request: &Request,
-		body: bytes::Bytes,
-	) -> Result<Self, ServerFnError> {
+	fn extract_boundary(request: &Request) -> Result<String, ServerFnError> {
 		let content_type = request
 			.headers
 			.get(header::CONTENT_TYPE)
@@ -68,9 +55,15 @@ impl MultipartArguments {
 			.parameters
 			.get("boundary")
 			.ok_or_else(|| invalid_request("missing_boundary", None))?;
-		let boundary = normalize_boundary(boundary);
+		Ok(normalize_boundary(boundary).to_string())
+	}
+
+	async fn parse_with_boundary(
+		boundary: String,
+		body: bytes::Bytes,
+	) -> Result<Self, ServerFnError> {
 		let parts = MultiPartParser::new()
-			.parse_parts(boundary, body)
+			.parse_parts(&boundary, body)
 			.await
 			.map_err(|error| {
 				tracing::warn!(error = %error, "Failed to parse multipart request body");
@@ -81,6 +74,46 @@ impl MultipartArguments {
 		}
 
 		Ok(Self { parts })
+	}
+
+	/// Parses one multipart request using the core ordered-part parser.
+	///
+	/// Validates `Content-Type` and `boundary` before consuming the one-shot
+	/// request body so rejected header probes leave the body unread.
+	pub async fn from_request(request: &Request) -> Result<Self, ServerFnError> {
+		let boundary = Self::extract_boundary(request)?;
+		let body = request.read_body().map_err(|error| {
+			tracing::warn!(error = %error, "Failed to read multipart request body");
+			invalid_request("unavailable_body", None)
+		})?;
+		Self::parse_with_boundary(boundary, body).await
+	}
+
+	/// Parses one multipart request, invoking `read_body` only after
+	/// `Content-Type` and `boundary` validation succeeds.
+	pub async fn from_request_with<F, E>(
+		request: &Request,
+		read_body: F,
+	) -> Result<Self, ServerFnError>
+	where
+		F: FnOnce(&Request) -> Result<bytes::Bytes, E>,
+		E: std::fmt::Display,
+	{
+		let boundary = Self::extract_boundary(request)?;
+		let body = read_body(request).map_err(|error| {
+			tracing::warn!(error = %error, "Failed to read multipart request body");
+			invalid_request("unavailable_body", None)
+		})?;
+		Self::parse_with_boundary(boundary, body).await
+	}
+
+	/// Parses one multipart request using pre-fetched (or cached) body bytes.
+	pub async fn from_request_with_body(
+		request: &Request,
+		body: bytes::Bytes,
+	) -> Result<Self, ServerFnError> {
+		let boundary = Self::extract_boundary(request)?;
+		Self::parse_with_boundary(boundary, body).await
 	}
 
 	/// Revalidates model scalars and upload metadata before user-handler execution.
@@ -470,5 +503,68 @@ mod tests {
 	#[case("__reinhardt_custom_field")]
 	fn model_form_fields_outside_reserved_prefixes_are_not_protocol_fields(#[case] name: &str) {
 		assert!(!is_model_form_protocol_field(name));
+	}
+
+	#[rstest]
+	#[case::missing_content_type(None)]
+	#[case::malformed_content_type(Some("not-a-valid-media-type;;;"))]
+	#[case::unexpected_content_type(Some("application/json"))]
+	#[case::missing_boundary(Some("multipart/form-data"))]
+	#[tokio::test]
+	async fn rejected_multipart_header_probes_leave_one_shot_body_readable(
+		#[case] content_type: Option<&str>,
+	) {
+		// Arrange
+		let payload = Bytes::from_static(br#"{"fallback":"still-readable"}"#);
+		let mut direct_builder = reinhardt_http::Request::builder()
+			.uri("/api/server_fn/upload")
+			.body(payload.clone());
+		let mut cached_builder = reinhardt_http::Request::builder()
+			.uri("/api/server_fn/upload")
+			.body(payload.clone());
+		if let Some(ct) = content_type {
+			direct_builder = direct_builder.header(header::CONTENT_TYPE, ct);
+			cached_builder = cached_builder.header(header::CONTENT_TYPE, ct);
+		}
+		let direct_req = direct_builder.build().unwrap();
+		let cached_req = cached_builder.build().unwrap();
+
+		// Act & Assert 1: direct `from_request` rejects without consuming `read_body()`
+		assert!(MultipartArguments::from_request(&direct_req).await.is_err());
+		assert_eq!(direct_req.read_body().unwrap(), payload);
+
+		// Act & Assert 2: `from_request_with` rejects without invoking the reader closure
+		let reader_calls = std::sync::atomic::AtomicUsize::new(0);
+		assert!(
+			MultipartArguments::from_request_with(&cached_req, |req| {
+				reader_calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+				req.read_body()
+			})
+			.await
+			.is_err()
+		);
+		assert_eq!(reader_calls.load(std::sync::atomic::Ordering::SeqCst), 0);
+		assert_eq!(cached_req.read_body().unwrap(), payload);
+	}
+
+	#[rstest]
+	#[tokio::test]
+	async fn valid_multipart_from_request_consumes_one_shot_body_exactly_once() {
+		let request = reinhardt_http::Request::builder()
+			.uri("/api/server_fn/upload")
+			.header(header::CONTENT_TYPE, "multipart/form-data; boundary=once")
+			.body(Bytes::from_static(
+				b"--once\r\nContent-Disposition: form-data; name=\"field\"\r\n\r\n\"ok\"\r\n--once--\r\n",
+			))
+			.build()
+			.unwrap();
+
+		let _parsed = MultipartArguments::from_request(&request)
+			.await
+			.expect("valid multipart must parse");
+		assert!(
+			request.read_body().is_err(),
+			"successful direct multipart parse must mark one-shot body consumed"
+		);
 	}
 }

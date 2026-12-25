@@ -793,3 +793,143 @@ async fn item6_route_allocation_and_request_size_matrix_probe() {
 		);
 	}
 }
+
+#[cfg(feature = "pages")]
+mod generated_server_fn_tests {
+	use super::*;
+	use reinhardt::core::parsers::UploadedFile;
+	use reinhardt::di::params::{ParamContext, Query};
+	use reinhardt::pages::server_fn::{
+		MultipartArguments, ServerFnBody, ServerFnError, ServerFnRouterExt, server_fn,
+	};
+
+	#[derive(Clone, Debug, Deserialize)]
+	struct SfTagQuery {
+		tag: String,
+	}
+
+	#[server_fn]
+	async fn sf_json_with_di_and_extractors(
+		greeting: String,
+		Query(q): Query<SfTagQuery>,
+		body_ext: Body,
+		#[inject] raw: ServerFnBody,
+	) -> Result<String, ServerFnError> {
+		assert_eq!(raw.0.as_bytes(), body_ext.0.as_slice());
+		let parsed: serde_json::Value = serde_json::from_str(&raw.0).unwrap();
+		assert_eq!(parsed["greeting"], greeting);
+		Ok(format!("{greeting}:{}:{}", q.tag, raw.0.len()))
+	}
+
+	#[server_fn]
+	async fn sf_multipart_with_di_and_query(
+		note: String,
+		document: UploadedFile,
+		Query(q): Query<SfTagQuery>,
+		#[inject] raw: ServerFnBody,
+	) -> Result<(String, usize, String, usize), ServerFnError> {
+		assert!(raw.0.contains("note.txt"));
+		Ok((note, document.size, q.tag, raw.0.len()))
+	}
+
+	#[rstest]
+	#[tokio::test]
+	async fn generated_json_and_multipart_server_fns_share_body_cache_with_di_and_extractors() {
+		// Arrange
+		let di_ctx = Arc::new(InjectionContext::builder(Arc::new(SingletonScope::new())).build());
+		let router = ServerRouter::new()
+			.with_di_context(di_ctx)
+			.server_fn(sf_json_with_di_and_extractors::marker)
+			.server_fn(sf_multipart_with_di_and_query::marker);
+
+		// Act & Assert 1: generated JSON `#[server_fn]` with regular arg + `Query` + `Body` + `#[inject] ServerFnBody`
+		let json_payload = br#"{"greeting":"hello"}"#;
+		let json_req = Request::builder()
+			.method(Method::POST)
+			.uri("/api/server_fn/sf_json_with_di_and_extractors?tag=json-ok")
+			.header(header::CONTENT_TYPE, "application/json")
+			.body(Bytes::from_static(json_payload))
+			.build()
+			.unwrap();
+		let json_resp = router.handle(json_req).await.unwrap();
+		assert_eq!(json_resp.status, StatusCode::OK);
+		let decoded_json: String = serde_json::from_slice(&json_resp.body).unwrap();
+		assert_eq!(
+			decoded_json,
+			format!("hello:json-ok:{}", json_payload.len())
+		);
+
+		// Act & Assert 2: generated multipart `#[server_fn]` with regular scalar + `UploadedFile` + `Query` + `#[inject] ServerFnBody`
+		let mp_payload = concat!(
+			"--mpbound\r\n",
+			"Content-Disposition: form-data; name=\"note\"\r\n\r\n",
+			"\"memo\"\r\n",
+			"--mpbound\r\n",
+			"Content-Disposition: form-data; name=\"document\"; filename=\"note.txt\"\r\n",
+			"Content-Type: text/plain\r\n\r\n",
+			"hello-file\r\n",
+			"--mpbound--\r\n",
+		);
+		let mp_req = Request::builder()
+			.method(Method::POST)
+			.uri("/api/server_fn/sf_multipart_with_di_and_query?tag=mp-ok")
+			.header(
+				header::CONTENT_TYPE,
+				"multipart/form-data; boundary=mpbound",
+			)
+			.body(Bytes::from(mp_payload.as_bytes().to_vec()))
+			.build()
+			.unwrap();
+		let mp_resp = router.handle(mp_req).await.unwrap();
+		assert_eq!(mp_resp.status, StatusCode::OK);
+		let decoded_mp: (String, usize, String, usize) =
+			serde_json::from_slice(&mp_resp.body).unwrap();
+		assert_eq!(
+			decoded_mp,
+			(
+				"memo".to_string(),
+				10,
+				"mp-ok".to_string(),
+				mp_payload.len()
+			)
+		);
+
+		// Act & Assert 3: rejected `MultipartArguments` metadata probes leave both direct
+		// `Request::read_body()` and `ParamContext::read_body_cached()` unconsumed.
+		for ct in [
+			None,
+			Some("bad;;;type"),
+			Some("application/json"),
+			Some("multipart/form-data"),
+		] {
+			let mut b1 = Request::builder()
+				.method(Method::POST)
+				.uri("/api/server_fn/sf_multipart_with_di_and_query")
+				.body(Bytes::from_static(b"keep-me"));
+			let mut b2 = Request::builder()
+				.method(Method::POST)
+				.uri("/api/server_fn/sf_multipart_with_di_and_query")
+				.body(Bytes::from_static(b"keep-me-cached"));
+			if let Some(ct_val) = ct {
+				b1 = b1.header(header::CONTENT_TYPE, ct_val);
+				b2 = b2.header(header::CONTENT_TYPE, ct_val);
+			}
+			let r1 = b1.build().unwrap();
+			let r2 = b2.build().unwrap();
+			let pctx = ParamContext::new();
+
+			assert!(MultipartArguments::from_request(&r1).await.is_err());
+			assert_eq!(r1.read_body().unwrap(), Bytes::from_static(b"keep-me"));
+
+			assert!(
+				MultipartArguments::from_request_with(&r2, |req| pctx.read_body_cached(req))
+					.await
+					.is_err()
+			);
+			assert_eq!(
+				r2.read_body().unwrap(),
+				Bytes::from_static(b"keep-me-cached")
+			);
+		}
+	}
+}
