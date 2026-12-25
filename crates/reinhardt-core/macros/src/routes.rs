@@ -5,8 +5,8 @@ mod params;
 mod response_options;
 
 use crate::crate_paths::{
-	get_async_trait_crate, get_reinhardt_core_crate, get_reinhardt_di_crate,
-	get_reinhardt_http_crate, get_reinhardt_params_crate,
+	get_reinhardt_core_crate, get_reinhardt_di_crate, get_reinhardt_http_crate,
+	get_reinhardt_params_crate,
 };
 use crate::injectable_common::{
 	InjectOptions, generate_inject_resolver_expr, is_inject_attr, parse_inject_options,
@@ -996,6 +996,58 @@ fn generate_wrapper_with_both(
 	)
 }
 
+/// Generate a `Handler` implementation for a stateless macro-generated view.
+///
+/// Constructs and erases the `Send + 'static` future in a nested non-generic
+/// helper taking the owned request so the coroutine body carries no
+/// `'life0: 'async_trait` or `Self: 'async_trait` region-outlives constraints
+/// in `caller_bounds`, and cannot collide with any user-defined method name on
+/// `#view_type_name` (even if the route itself is named `__reinhardt_handle_future`).
+fn generate_stateless_handler_impl(
+	http_crate: &TokenStream,
+	view_type_name: &syn::Ident,
+	fn_name: &syn::Ident,
+	request_binding: &syn::Ident,
+) -> TokenStream {
+	quote! {
+		impl #http_crate::Handler for #view_type_name {
+			#[allow(clippy::needless_lifetimes, clippy::type_complexity)] // Matches async_trait's expanded Handler::handle signature.
+			fn handle<'life0, 'async_trait>(
+				&'life0 self,
+				#request_binding: #http_crate::Request,
+			) -> ::core::pin::Pin<
+				::std::boxed::Box<
+					dyn ::core::future::Future<
+						Output = #http_crate::Result<#http_crate::Response>,
+					> + ::core::marker::Send + 'async_trait,
+				>,
+			>
+			where
+				'life0: 'async_trait,
+				Self: 'async_trait,
+			{
+				#[allow(clippy::type_complexity)] // Non-generic inner helper isolates the coroutine from handle()'s lifetime bounds.
+				fn __reinhardt_handle_future(
+					#request_binding: #http_crate::Request,
+				) -> ::core::pin::Pin<
+					::std::boxed::Box<
+						dyn ::core::future::Future<
+							Output = #http_crate::Result<#http_crate::Response>,
+						> + ::core::marker::Send + 'static,
+					>,
+				> {
+					::std::boxed::Box::pin(async move {
+						#view_type_name::#fn_name(#request_binding)
+							.await
+							.map(::core::convert::Into::into)
+					})
+				}
+				__reinhardt_handle_future(#request_binding)
+			}
+		}
+	}
+}
+
 /// Generate View type and factory function
 fn generate_view_type(
 	input: &ItemFn,
@@ -1008,7 +1060,6 @@ fn generate_view_type(
 	let reinhardt_crate = crate::crate_paths::get_reinhardt_crate();
 	let core_crate = get_reinhardt_core_crate();
 	let http_crate = get_reinhardt_http_crate();
-	let async_trait_crate = get_async_trait_crate();
 
 	let fn_name = &input.sig.ident;
 	let fn_vis = &input.vis;
@@ -1090,6 +1141,9 @@ fn generate_view_type(
 		}
 	};
 
+	let handler_impl =
+		generate_stateless_handler_impl(&http_crate, &view_type_name, fn_name, &request_binding);
+
 	Ok(quote! {
 		// Submit endpoint metadata to global inventory
 		#metadata_submission
@@ -1135,12 +1189,7 @@ fn generate_view_type(
 			#docs_method
 		}
 
-		#[#async_trait_crate::async_trait]
-		impl #http_crate::Handler for #view_type_name {
-			async fn handle(&self, #request_binding: #http_crate::Request) -> #http_crate::Result<#http_crate::Response> {
-				#view_type_name::#fn_name(#request_binding).await.map(::core::convert::Into::into)
-			}
-		}
+		#handler_impl
 
 		impl #view_type_name {
 			/// Handler function for this view
@@ -1324,7 +1373,6 @@ fn route_impl(method: &str, args: TokenStream, mut input: ItemFn) -> Result<Toke
 	let reinhardt_crate = crate::crate_paths::get_reinhardt_crate();
 	let core_crate = get_reinhardt_core_crate();
 	let http_crate = get_reinhardt_http_crate();
-	let async_trait_crate = get_async_trait_crate();
 
 	let options::RouteArgs { path, mut options } = syn::parse2(args)?;
 	options.parameter_attrs = params::take_param_attrs(&mut input)?;
@@ -1451,6 +1499,14 @@ fn route_impl(method: &str, args: TokenStream, mut input: ItemFn) -> Result<Toke
 		}
 	};
 
+	let simple_request_binding = syn::Ident::new("req", Span::mixed_site());
+	let handler_impl = generate_stateless_handler_impl(
+		&http_crate,
+		&view_type_name,
+		fn_name,
+		&simple_request_binding,
+	);
+
 	Ok(quote! {
 		// Submit endpoint metadata to global inventory
 		#metadata_submission
@@ -1500,12 +1556,7 @@ fn route_impl(method: &str, args: TokenStream, mut input: ItemFn) -> Result<Toke
 			#docs_method
 		}
 
-		#[#async_trait_crate::async_trait]
-		impl #http_crate::Handler for #view_type_name {
-			async fn handle(&self, req: #http_crate::Request) -> #http_crate::Result<#http_crate::Response> {
-				#view_type_name::#fn_name(req).await.map(::core::convert::Into::into)
-			}
-		}
+		#handler_impl
 
 		impl #view_type_name {
 			/// Handler function for this view
@@ -2140,6 +2191,72 @@ mod url_resolver_tests {
 			"{generated}"
 		);
 		assert!(generated.contains("Some (\"role=admin\")"), "{generated}");
+	}
+
+	#[test]
+	fn generated_handler_omits_async_trait_and_uses_nested_static_helper() {
+		// Simple path (no extractors, no #[inject])
+		let simple_input: ItemFn = syn::parse_quote! {
+			async fn list_items() -> String { String::new() }
+		};
+		let simple_generated = route_impl("GET", quote! { "/items" }, simple_input)
+			.expect("simple route should expand")
+			.to_string();
+		assert!(
+			!simple_generated.contains("async_trait :: async_trait"),
+			"{simple_generated}"
+		);
+		assert!(
+			simple_generated.contains("fn __reinhardt_handle_future"),
+			"{simple_generated}"
+		);
+		assert!(
+			simple_generated.contains("+ :: core :: marker :: Send + 'static"),
+			"{simple_generated}"
+		);
+
+		// DI + extractor path
+		let di_input: ItemFn = syn::parse_quote! {
+			async fn get_item(#[inject] svc: MyService, Path(id): Path<String>) -> String {
+				let _ = (svc, id);
+				String::new()
+			}
+		};
+		let di_generated = route_impl("GET", quote! { "/items/{id}" }, di_input)
+			.expect("DI + extractor route should expand")
+			.to_string();
+		assert!(
+			!di_generated.contains("async_trait :: async_trait"),
+			"{di_generated}"
+		);
+		assert!(
+			di_generated.contains("fn __reinhardt_handle_future"),
+			"{di_generated}"
+		);
+		assert!(
+			di_generated.contains("+ :: core :: marker :: Send + 'static"),
+			"{di_generated}"
+		);
+	}
+
+	#[test]
+	fn route_named_like_internal_helper_does_not_collide_with_view_method() {
+		let input: ItemFn = syn::parse_quote! {
+			async fn __reinhardt_handle_future() -> String { String::new() }
+		};
+		let generated = route_impl("GET", quote! { "/collision" }, input)
+			.expect("route named __reinhardt_handle_future should expand cleanly")
+			.to_string();
+
+		// The helper is nested inside Handler::handle, never an inherent method on the view struct.
+		assert!(
+			generated.contains("impl :: reinhardt_http :: Handler for ReinhardtHandleFutureView"),
+			"{generated}"
+		);
+		assert!(
+			generated.contains("ReinhardtHandleFutureView :: __reinhardt_handle_future"),
+			"{generated}"
+		);
 	}
 }
 
