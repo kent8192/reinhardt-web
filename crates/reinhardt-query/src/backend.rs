@@ -238,13 +238,211 @@ fn write_grouped_operand(
 		// Inspect the whole operand to include nested custom expressions, and
 		// conservatively terminate possible line comments without parsing SQL.
 		let operand_sql = &writer.sql()[expression_start..];
-		if line_comment_markers
-			.iter()
-			.any(|marker| operand_sql.contains(*marker))
+		if !operand_sql.ends_with('\n')
+			&& line_comment_markers
+				.iter()
+				.any(|marker| operand_sql.contains(*marker))
 		{
 			writer.push("\n");
 		}
 		writer.push(")");
+	}
+}
+
+/// Parse a PostgreSQL dollar-quote delimiter `$tag$` at the start of `bytes`,
+/// returning the full delimiter slice (including both `$` characters) when valid.
+///
+/// Positional parameters such as `$1` are excluded because PostgreSQL dollar-quote
+/// tag identifiers cannot start with an ASCII digit.
+fn parse_pg_dollar_quote_tag(bytes: &[u8]) -> Option<&[u8]> {
+	if bytes.first() != Some(&b'$') {
+		return None;
+	}
+	if bytes.get(1) == Some(&b'$') {
+		return Some(&bytes[..2]);
+	}
+	let first = *bytes.get(1)?;
+	if !(first.is_ascii_alphabetic() || first == b'_' || first >= 0x80) {
+		return None;
+	}
+	let mut idx = 2;
+	while idx < bytes.len() {
+		let b = bytes[idx];
+		if b == b'$' {
+			return Some(&bytes[..=idx]);
+		}
+		if !(b.is_ascii_alphanumeric() || b == b'_' || b >= 0x80) {
+			return None;
+		}
+		idx += 1;
+	}
+	None
+}
+
+/// Return `true` when `fragment` ends inside an unterminated SQL line comment
+/// (`--` on all dialects, plus `#` when `allow_hash_comment` is enabled for MySQL).
+///
+/// Line-comment markers inside single-quoted string literals, double-quoted or
+/// backtick-quoted identifiers, PostgreSQL dollar-quoted strings, or `/* ... */`
+/// block comments are ignored.
+pub(super) fn ends_with_unterminated_sql_line_comment(
+	fragment: &str,
+	allow_hash_comment: bool,
+	nested_block_comments: bool,
+) -> bool {
+	enum State<'a> {
+		Normal,
+		SingleQuote { backslash_escapes: bool },
+		DoubleQuote { backslash_escapes: bool },
+		BacktickQuote,
+		DollarQuote(&'a [u8]),
+		BlockComment(usize),
+		LineComment,
+	}
+
+	let bytes = fragment.as_bytes();
+	let mut state = State::Normal;
+	let mut i = 0;
+
+	while i < bytes.len() {
+		let b = bytes[i];
+		match state {
+			State::Normal => {
+				if b == b'\'' {
+					let is_pg_escape_str = !allow_hash_comment
+						&& i > 0 && matches!(bytes[i - 1], b'E' | b'e')
+						&& (i == 1
+							|| !(bytes[i - 2].is_ascii_alphanumeric()
+								|| bytes[i - 2] == b'_' || bytes[i - 2] >= 0x80));
+					state = State::SingleQuote {
+						backslash_escapes: allow_hash_comment || is_pg_escape_str,
+					};
+					i += 1;
+				} else if b == b'"' {
+					state = State::DoubleQuote {
+						backslash_escapes: allow_hash_comment,
+					};
+					i += 1;
+				} else if allow_hash_comment && b == b'`' {
+					state = State::BacktickQuote;
+					i += 1;
+				} else if !allow_hash_comment
+					&& b == b'$' && let Some(tag) = parse_pg_dollar_quote_tag(&bytes[i..])
+				{
+					state = State::DollarQuote(tag);
+					i += tag.len();
+				} else if b == b'/' && bytes.get(i + 1) == Some(&b'*') {
+					state = State::BlockComment(1);
+					i += 2;
+				} else if b == b'-' && bytes.get(i + 1) == Some(&b'-') {
+					// In MySQL `--` starts a comment when followed by whitespace,
+					// control character, or end-of-fragment; terminating at EOF is
+					// also safe if another token would immediately follow.
+					let starts_comment = !allow_hash_comment
+						|| i + 2 == bytes.len()
+						|| bytes[i + 2].is_ascii_whitespace()
+						|| bytes[i + 2].is_ascii_control();
+					if starts_comment {
+						state = State::LineComment;
+						i += 2;
+					} else {
+						i += 1;
+					}
+				} else if allow_hash_comment && b == b'#' {
+					state = State::LineComment;
+					i += 1;
+				} else {
+					i += 1;
+				}
+			}
+			State::SingleQuote { backslash_escapes } => {
+				if backslash_escapes && b == b'\\' {
+					i = (i + 2).min(bytes.len());
+				} else if b == b'\'' {
+					if bytes.get(i + 1) == Some(&b'\'') {
+						i += 2;
+					} else {
+						state = State::Normal;
+						i += 1;
+					}
+				} else {
+					i += 1;
+				}
+			}
+			State::DoubleQuote { backslash_escapes } => {
+				if backslash_escapes && b == b'\\' {
+					i = (i + 2).min(bytes.len());
+				} else if b == b'"' {
+					if bytes.get(i + 1) == Some(&b'"') {
+						i += 2;
+					} else {
+						state = State::Normal;
+						i += 1;
+					}
+				} else {
+					i += 1;
+				}
+			}
+			State::BacktickQuote => {
+				if b == b'`' {
+					if bytes.get(i + 1) == Some(&b'`') {
+						i += 2;
+					} else {
+						state = State::Normal;
+						i += 1;
+					}
+				} else {
+					i += 1;
+				}
+			}
+			State::DollarQuote(tag) => {
+				if bytes[i..].starts_with(tag) {
+					state = State::Normal;
+					i += tag.len();
+				} else {
+					i += 1;
+				}
+			}
+			State::BlockComment(depth) => {
+				if nested_block_comments && b == b'/' && bytes.get(i + 1) == Some(&b'*') {
+					state = State::BlockComment(depth + 1);
+					i += 2;
+				} else if b == b'*' && bytes.get(i + 1) == Some(&b'/') {
+					state = if depth <= 1 {
+						State::Normal
+					} else {
+						State::BlockComment(depth - 1)
+					};
+					i += 2;
+				} else {
+					i += 1;
+				}
+			}
+			State::LineComment => {
+				if b == b'\n' || b == b'\r' {
+					state = State::Normal;
+				}
+				i += 1;
+			}
+		}
+	}
+
+	matches!(state, State::LineComment)
+}
+
+/// Write a raw custom SQL fragment and immediately terminate any trailing SQL
+/// line comment with `\n` so subsequent composed tokens (`= FALSE`, `+ 1`, `,`,
+/// `)`, `END`, etc.) cannot be swallowed into the comment.
+pub(super) fn push_custom_sql_fragment(
+	writer: &mut SqlWriter,
+	fragment: &str,
+	allow_hash_comment: bool,
+	nested_block_comments: bool,
+) {
+	writer.push(fragment);
+	if ends_with_unterminated_sql_line_comment(fragment, allow_hash_comment, nested_block_comments)
+	{
+		writer.push("\n");
 	}
 }
 

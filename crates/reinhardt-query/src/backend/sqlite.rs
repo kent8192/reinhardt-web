@@ -637,7 +637,7 @@ impl SqliteQueryBuilder {
 				writer.push_keyword("END");
 			}
 			SimpleExpr::Custom(sql) => {
-				writer.push(sql);
+				super::push_custom_sql_fragment(writer, sql, false, false);
 			}
 			SimpleExpr::LikeWithEscape(expr, pattern) => {
 				self.write_binary_operand(writer, expr, BinOper::Like, false);
@@ -656,14 +656,14 @@ impl SqliteQueryBuilder {
 				// Replace `?` placeholders with the rendered expressions
 				let mut parts = template.split('?');
 				if let Some(first) = parts.next() {
-					writer.push(first);
+					super::push_custom_sql_fragment(writer, first, false, false);
 				}
 				let mut expr_iter = exprs.iter();
 				for part in parts {
 					if let Some(expr) = expr_iter.next() {
 						self.write_simple_expr(writer, expr);
 					}
-					writer.push(part);
+					super::push_custom_sql_fragment(writer, part, false, false);
 				}
 			}
 			SimpleExpr::Asterisk => {

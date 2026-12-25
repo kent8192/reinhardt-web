@@ -898,9 +898,12 @@ impl PostgresQueryBuilder {
 			self.write_simple_expr(writer, expr);
 		}
 		if parenthesized {
-			// Conservatively terminate possible line comments without parsing SQL.
-			// Inspect the rendered fragment to include nested custom expressions.
-			if Self::expr_contains_custom(expr) && writer.sql()[expression_start..].contains("--") {
+			if Self::expr_contains_custom(expr)
+				&& super::ends_with_unterminated_sql_line_comment(
+					&writer.sql()[expression_start..],
+					false,
+					true,
+				) {
 				writer.push("\n");
 			}
 			writer.push(")");
@@ -914,9 +917,12 @@ impl PostgresQueryBuilder {
 		} else {
 			self.write_simple_expr(writer, expr);
 		}
-		// Terminate a trailing SQL line comment in a custom fragment so the
-		// following WHEN/THEN/ELSE/END keyword is not swallowed.
-		if Self::expr_contains_custom(expr) && writer.sql()[branch_start..].contains("--") {
+		if Self::expr_contains_custom(expr)
+			&& super::ends_with_unterminated_sql_line_comment(
+				&writer.sql()[branch_start..],
+				false,
+				true,
+			) {
 			writer.push("\n");
 		}
 	}
@@ -1180,7 +1186,7 @@ impl PostgresQueryBuilder {
 				writer.push_keyword("END");
 			}
 			SimpleExpr::Custom(sql) => {
-				writer.push(sql);
+				super::push_custom_sql_fragment(writer, sql, false, true);
 			}
 			SimpleExpr::LikeWithEscape(expr, pattern) => {
 				self.write_binary_operand(writer, expr, BinOper::Like, false, false);
@@ -1199,14 +1205,14 @@ impl PostgresQueryBuilder {
 				// Replace `?` placeholders with the rendered expressions
 				let mut parts = template.split('?');
 				if let Some(first) = parts.next() {
-					writer.push(first);
+					super::push_custom_sql_fragment(writer, first, false, true);
 				}
 				let mut expr_iter = exprs.iter();
 				for part in parts {
 					if let Some(expr) = expr_iter.next() {
 						self.write_simple_expr(writer, expr);
 					}
-					writer.push(part);
+					super::push_custom_sql_fragment(writer, part, false, true);
 				}
 			}
 			SimpleExpr::Asterisk => {
@@ -1720,19 +1726,19 @@ impl PostgresQueryBuilder {
 				writer.push("(TRUE)");
 			}
 			SimpleExpr::Custom(sql) => {
-				writer.push(sql);
+				super::push_custom_sql_fragment(writer, sql, false, true);
 			}
 			SimpleExpr::CustomWithExpr(template, exprs) => {
 				let mut parts = template.split('?');
 				if let Some(first) = parts.next() {
-					writer.push(first);
+					super::push_custom_sql_fragment(writer, first, false, true);
 				}
 				let mut expr_iter = exprs.iter();
 				for part in parts {
 					if let Some(expr) = expr_iter.next() {
 						self.write_simple_expr_unquoted(writer, expr);
 					}
-					writer.push(part);
+					super::push_custom_sql_fragment(writer, part, false, true);
 				}
 			}
 			SimpleExpr::Asterisk => {
@@ -12059,58 +12065,81 @@ mod tests {
 	}
 
 	#[rstest::rstest]
-	#[tokio::test]
-	async fn case_else_trailing_comment_executes_both_branches_on_postgres() {
-		use testcontainers::ImageExt;
-		use testcontainers::runners::AsyncRunner;
-		use testcontainers_modules::postgres::Postgres;
+	fn composed_custom_trailing_comment_preserves_following_comparisons_arithmetic_and_args() {
+		use crate::expr::{Expr, ExprTrait, Func};
 
 		// Arrange
-		let container = Postgres::default()
-			.with_tag("16-alpine")
-			.start()
-			.await
-			.expect("postgres container must start");
-		let host = container.get_host().await.unwrap();
-		let port = container.get_host_port_ipv4(5432).await.unwrap();
-		let url = format!("postgres://postgres:postgres@{host}:{port}/postgres");
-		let pool = sqlx::PgPool::connect(&url).await.unwrap();
-
 		let builder = PostgresQueryBuilder::new();
-		let case_with_flag = |flag: bool| {
-			let mut select = Query::select();
-			select.expr(crate::expr::SimpleExpr::Case(Box::new(
-				crate::expr::CaseStatement::new()
-					.when(
-						crate::expr::SimpleExpr::Value(Value::Bool(Some(flag))),
-						crate::expr::SimpleExpr::Value(Value::Int(Some(10))),
-					)
-					.else_result(crate::expr::SimpleExpr::Custom(
-						"20 -- trailing comment".to_owned(),
-					)),
-			)));
-			builder.build_select(&select)
-		};
+		let composed_false_case = crate::expr::SimpleExpr::Case(Box::new(
+			crate::expr::CaseStatement::new()
+				.when(
+					crate::expr::SimpleExpr::Value(Value::Bool(Some(false))),
+					crate::expr::SimpleExpr::Value(Value::Bool(Some(false))),
+				)
+				.else_result(Expr::cust("TRUE -- trailing comment").eq(false)),
+		));
+
+		let mut select = Query::select();
+		select
+			.expr(composed_false_case.clone())
+			.expr(Expr::cust("10 -- arithmetic comment").add(5_i32))
+			.expr(Func::coalesce(vec![
+				Expr::cust("NULL -- arg comment").into_simple_expr(),
+				Expr::val(42_i32).into_simple_expr(),
+			]))
+			.expr(Expr::cust("'-- literal not a comment'").eq("-- literal not a comment"));
+
+		let mut create_policy = Query::create_policy();
+		create_policy
+			.name("composed_comment_policy")
+			.on_table("documents")
+			.using(composed_false_case.clone());
+
+		let mut alter_policy = Query::alter_policy();
+		alter_policy
+			.name("composed_comment_policy")
+			.on_table("documents")
+			.using(composed_false_case);
 
 		// Act
-		let (sql_when, _) = case_with_flag(true);
-		let when_val: i32 = sqlx::query_scalar(&sql_when)
-			.bind(true)
-			.bind(10_i32)
-			.fetch_one(&pool)
-			.await
-			.expect("rendered CASE WHEN SQL must execute on PostgreSQL");
+		let (select_sql, select_values) = builder.build_select(&select);
+		let (create_sql, create_values) = builder
+			.build_create_policy_checked(&create_policy)
+			.expect("CREATE POLICY with composed custom trailing comment must build");
+		let (alter_sql, alter_values) = builder
+			.build_alter_policy_checked(&alter_policy)
+			.expect("ALTER POLICY with composed custom trailing comment must build");
 
-		let (sql_else, _) = case_with_flag(false);
-		let else_val: i32 = sqlx::query_scalar(&sql_else)
-			.bind(false)
-			.bind(10_i32)
-			.fetch_one(&pool)
-			.await
-			.expect("rendered CASE ELSE SQL must execute on PostgreSQL");
+		// Assert — line comments are terminated at the custom-fragment boundary
+		// BEFORE `= $3` / `= FALSE`, `+ $4`, and `, $5`, while `'-- literal...'`
+		// inside string quotes receives no spurious newline.
+		assert_eq!(select_values.len(), 6);
+		assert!(
+			select_sql.contains("ELSE TRUE -- trailing comment\n = $3 END"),
+			"quoted SELECT comparison after custom comment must stay active: {select_sql}"
+		);
+		assert!(
+			select_sql.contains("10 -- arithmetic comment\n + $4"),
+			"arithmetic operator after custom comment must stay active: {select_sql}"
+		);
+		assert!(
+			select_sql.contains("COALESCE(NULL -- arg comment\n, $5)"),
+			"function argument separator after custom comment must stay active: {select_sql}"
+		);
+		assert!(
+			select_sql.contains("'-- literal not a comment' = $6"),
+			"quoted string containing `--` must not gain a newline: {select_sql}"
+		);
 
-		// Assert
-		assert_eq!(when_val, 10);
-		assert_eq!(else_val, 20);
+		assert!(create_values.is_empty());
+		assert!(
+			create_sql.contains("ELSE TRUE -- trailing comment\n = FALSE END"),
+			"CREATE POLICY comparison after custom comment must not be swallowed: {create_sql}"
+		);
+		assert!(alter_values.is_empty());
+		assert!(
+			alter_sql.contains("ELSE TRUE -- trailing comment\n = FALSE END"),
+			"ALTER POLICY comparison after custom comment must not be swallowed: {alter_sql}"
+		);
 	}
 }

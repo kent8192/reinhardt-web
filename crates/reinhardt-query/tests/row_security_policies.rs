@@ -838,3 +838,148 @@ fn checked_policy_rejects_window_expr_nested_in_case_else_and_accepts_valid_case
 		"{valid_sql}"
 	);
 }
+
+#[rstest]
+#[tokio::test]
+async fn postgres_composed_custom_comment_in_case_policy_and_select_preserves_semantics(
+	#[future] postgres_ddl: (PgContainer, Arc<sqlx::PgPool>, u16, String),
+) {
+	// Arrange — use the shared `postgres_ddl` fixture (common.rs) to verify both
+	// RLS non-owner row visibility (negative vs positive control) and quoted
+	// `Query::select()` execution when a custom fragment with a trailing `--`
+	// comment is composed inside comparison, arithmetic, and function calls.
+	let (_container, pool, _port, _url) = postgres_ddl.await;
+	let mut conn = pool.acquire().await.unwrap();
+	let table = unique_table_name("rls_comment_docs");
+	let reader_role = unique_table_name("rls_reader");
+	let owner_role = unique_table_name("rls_owner");
+
+	execute(&mut conn, &format!(r#"CREATE ROLE "{reader_role}""#)).await;
+	execute(&mut conn, &format!(r#"CREATE ROLE "{owner_role}""#)).await;
+	execute(
+		&mut conn,
+		&format!(r#"CREATE TABLE "{table}" (id integer PRIMARY KEY)"#),
+	)
+	.await;
+	execute(&mut conn, &format!(r#"INSERT INTO "{table}" VALUES (1)"#)).await;
+	execute(
+		&mut conn,
+		&format!(r#"ALTER TABLE "{table}" OWNER TO "{owner_role}""#),
+	)
+	.await;
+	execute(
+		&mut conn,
+		&format!(r#"GRANT SELECT ON "{table}" TO "{reader_role}""#),
+	)
+	.await;
+
+	let builder = PostgresQueryBuilder::new();
+	let mut enable_rls = Query::alter_table();
+	enable_rls.table(table.clone()).enable_row_level_security();
+	execute(
+		&mut conn,
+		&builder.build_alter_table_checked(&enable_rls).unwrap().0,
+	)
+	.await;
+
+	// Negative control: `CASE WHEN FALSE THEN FALSE ELSE Expr::cust("TRUE -- trailing comment").eq(false) END`
+	// must evaluate `TRUE = FALSE` -> `FALSE` (NOT `ELSE true` from swallowing `= FALSE`).
+	let deny_case = SimpleExpr::Case(Box::new(
+		reinhardt_query::expr::CaseStatement::new()
+			.when(
+				SimpleExpr::Value(reinhardt_query::Value::Bool(Some(false))),
+				SimpleExpr::Value(reinhardt_query::Value::Bool(Some(false))),
+			)
+			.else_result(Expr::cust("TRUE -- trailing comment").eq(false)),
+	));
+	let mut create_deny = Query::create_policy();
+	create_deny
+		.name("composed_comment_guard")
+		.on_table(table.clone())
+		.command(PolicyCommand::Select)
+		.role(PolicyRole::role(reader_role.clone()))
+		.using(deny_case);
+	let (create_deny_sql, create_deny_vals) =
+		builder.build_create_policy_checked(&create_deny).unwrap();
+	assert!(create_deny_vals.is_empty());
+	execute(&mut conn, &create_deny_sql).await;
+
+	let recorded_deny = policy_row(&pool, &table, "composed_comment_guard")
+		.await
+		.expect("policy row must exist");
+	assert_ne!(
+		recorded_deny.qual.as_deref(),
+		Some("(CASE WHEN false THEN false ELSE true END)"),
+		"comparison after `--` must not be dropped from pg_policies.qual: {:?}",
+		recorded_deny.qual
+	);
+
+	// Act (negative control as non-owner role)
+	let count_sql = format!(r#"SELECT count(*) FROM "{table}""#);
+	execute(&mut conn, &format!(r#"SET ROLE "{reader_role}""#)).await;
+	let denied_rows: i64 = sqlx::query_scalar(&count_sql)
+		.fetch_one(&mut *conn)
+		.await
+		.unwrap();
+	execute(&mut conn, "RESET ROLE").await;
+
+	// Assert negative control: non-owner sees ZERO rows.
+	assert_eq!(denied_rows, 0);
+
+	// Positive control via ALTER POLICY: `.eq(true)` allows the non-owner to see 1 row.
+	let allow_case = SimpleExpr::Case(Box::new(
+		reinhardt_query::expr::CaseStatement::new()
+			.when(
+				SimpleExpr::Value(reinhardt_query::Value::Bool(Some(false))),
+				SimpleExpr::Value(reinhardt_query::Value::Bool(Some(false))),
+			)
+			.else_result(Expr::cust("TRUE -- trailing comment").eq(true)),
+	));
+	let mut alter_allow = Query::alter_policy();
+	alter_allow
+		.name("composed_comment_guard")
+		.on_table(table.clone())
+		.using(allow_case);
+	let (alter_allow_sql, alter_allow_vals) =
+		builder.build_alter_policy_checked(&alter_allow).unwrap();
+	assert!(alter_allow_vals.is_empty());
+	execute(&mut conn, &alter_allow_sql).await;
+
+	execute(&mut conn, &format!(r#"SET ROLE "{reader_role}""#)).await;
+	let allowed_rows: i64 = sqlx::query_scalar(&count_sql)
+		.fetch_one(&mut *conn)
+		.await
+		.unwrap();
+	execute(&mut conn, "RESET ROLE").await;
+	assert_eq!(allowed_rows, 1);
+
+	// Quoted SELECT execution: comparison, arithmetic, function args, and CASE branches.
+	let mut select = Query::select();
+	select
+		.expr(SimpleExpr::Case(Box::new(
+			reinhardt_query::expr::CaseStatement::new()
+				.when(
+					SimpleExpr::Value(reinhardt_query::Value::Bool(Some(false))),
+					SimpleExpr::Value(reinhardt_query::Value::Bool(Some(true))),
+				)
+				.else_result(Expr::cust("TRUE -- trailing comment").eq(false)),
+		)))
+		.expr(Expr::cust("10 -- arithmetic comment").add(5_i32))
+		.expr(Func::coalesce(vec![
+			Expr::cust("NULL::int4 -- arg comment").into_simple_expr(),
+			Expr::val(42_i32).into_simple_expr(),
+		]));
+	let (select_sql, _) = builder.build_select(&select);
+	let (cmp_result, sum_result, coalesce_result): (bool, i32, i32) = sqlx::query_as(&select_sql)
+		.bind(false)
+		.bind(true)
+		.bind(false)
+		.bind(5_i32)
+		.bind(42_i32)
+		.fetch_one(&mut *conn)
+		.await
+		.expect("composed custom-comment SELECT must execute on PostgreSQL");
+	assert!(!cmp_result);
+	assert_eq!(sum_result, 15);
+	assert_eq!(coalesce_result, 42);
+}
