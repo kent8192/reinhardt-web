@@ -334,16 +334,16 @@ mod database_storage {
 	#[cfg(feature = "sqlite")]
 	use crate::database_query::prepare_sqlite;
 	use reinhardt_db::backends::{DatabaseConnection, DatabaseType};
-	#[cfg(feature = "mysql")]
-	use reinhardt_query::prelude::{MySqlQueryBuilder, SimpleExpr};
+	#[cfg(feature = "postgres")]
+	use reinhardt_query::prelude::PostgresQueryBuilder;
 	#[cfg(feature = "sqlite")]
 	use reinhardt_query::prelude::SqliteQueryBuilder;
 	use reinhardt_query::prelude::{
 		Alias, ColumnDef, DeleteStatement, Expr, ExprTrait, Func, Iden, InsertStatement, IntoIden,
 		IntoValue, OnConflict, Query, QueryBuilder, QueryStatementBuilder, SelectStatement,
 	};
-	#[cfg(feature = "postgres")]
-	use reinhardt_query::prelude::PostgresQueryBuilder;
+	#[cfg(feature = "mysql")]
+	use reinhardt_query::prelude::{MySqlQueryBuilder, SimpleExpr};
 	#[cfg(feature = "mysql")]
 	use sqlx::MySqlPool;
 	#[cfg(feature = "postgres")]
@@ -651,10 +651,8 @@ mod database_storage {
 							.fetch_all(pool)
 							.await
 							.map_err(|e| TokenStorageError::StorageError(e.to_string()))?;
-					let pk_column_count = columns
-						.iter()
-						.filter(|(_, _, _, _, _, pk)| *pk > 0)
-						.count();
+					let pk_column_count =
+						columns.iter().filter(|(_, _, _, _, _, pk)| *pk > 0).count();
 					let token_col = columns.iter().find(|(_, name, _, _, _, _)| name == "token");
 					let token_is_not_null_single_pk = pk_column_count == 1
 						&& token_col
@@ -670,13 +668,13 @@ mod database_storage {
 					// `CHAR`/`CLOB`/`TEXT`, and `NUMERIC`/`REAL`/`BLOB`/untyped columns
 					// coerce or reject decimal-looking tokens like `'01'`, `'1'`, `'1.0'`.
 					// Require explicit TEXT affinity on `auth_tokens.token`.
-					let token_has_text_affinity = token_col.is_some_and(|(_, _, col_type, _, _, _)| {
-						let upper = col_type.to_ascii_uppercase();
-						!upper.contains("INT")
-							&& (upper.contains("CHAR")
-								|| upper.contains("CLOB")
-								|| upper.contains("TEXT"))
-					});
+					let token_has_text_affinity =
+						token_col.is_some_and(|(_, _, col_type, _, _, _)| {
+							let upper = col_type.to_ascii_uppercase();
+							!upper.contains("INT")
+								&& (upper.contains("CHAR")
+									|| upper.contains("CLOB") || upper.contains("TEXT"))
+						});
 					if !token_has_text_affinity {
 						return Err(TokenStorageError::StorageError(
 							"existing SQLite auth_tokens.token column does not have TEXT affinity \
@@ -718,8 +716,7 @@ mod database_storage {
 							}
 						}
 						if origin == "pk"
-							&& *is_unique != 0
-							&& *is_partial == 0
+							&& *is_unique != 0 && *is_partial == 0
 							&& key_cols.len() == 1
 							&& key_cols[0].0 == "token"
 							&& key_cols[0].1.eq_ignore_ascii_case("BINARY")
@@ -1007,7 +1004,7 @@ mod database_storage {
 	#[async_trait]
 	impl TokenStorage for DatabaseTokenStorage {
 		async fn store(&self, token: StoredToken) -> TokenStorageResult<()> {
-			if token.token.len() > MAX_TOKEN_BYTES {
+			if token.token.is_empty() || token.token.len() > MAX_TOKEN_BYTES {
 				return Err(TokenStorageError::InvalidFormat);
 			}
 			match &self.backend {
@@ -1706,26 +1703,45 @@ mod database_storage {
 				);
 			}
 
-			// Also reject an existing TEXT-affinity table holding a non-TEXT (BLOB) row.
-			let blob_row_pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
-			sqlx::query(
-				"CREATE TABLE auth_tokens (
-					token VARCHAR(255) NOT NULL PRIMARY KEY,
-					user_id BIGINT NOT NULL,
-					expires_at BIGINT,
-					metadata TEXT NOT NULL DEFAULT '{}',
-					created_at BIGINT NOT NULL DEFAULT 0
-				)",
-			)
-			.execute(&blob_row_pool)
-			.await
-			.unwrap();
-			sqlx::query("INSERT INTO auth_tokens (token, user_id) VALUES (X'3031', 1)")
-				.execute(&blob_row_pool)
+			// Also reject an existing TEXT-affinity table holding a non-TEXT (BLOB) or empty row.
+			for bad_seed_sql in [
+				"INSERT INTO auth_tokens (token, user_id) VALUES (X'3031', 1)",
+				"INSERT INTO auth_tokens (token, user_id) VALUES ('', 1)",
+			] {
+				let bad_row_pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
+				sqlx::query(
+					"CREATE TABLE auth_tokens (
+						token VARCHAR(255) NOT NULL PRIMARY KEY,
+						user_id BIGINT NOT NULL,
+						expires_at BIGINT,
+						metadata TEXT NOT NULL DEFAULT '{}',
+						created_at BIGINT NOT NULL DEFAULT 0
+					)",
+				)
+				.execute(&bad_row_pool)
 				.await
 				.unwrap();
-			let blob_row_storage = DatabaseTokenStorage::from_sqlite_pool(blob_row_pool);
-			assert!(blob_row_storage.initialize().await.is_err());
+				sqlx::query(bad_seed_sql)
+					.execute(&bad_row_pool)
+					.await
+					.unwrap();
+				let bad_row_storage = DatabaseTokenStorage::from_sqlite_pool(bad_row_pool);
+				assert!(bad_row_storage.initialize().await.is_err());
+			}
+
+			// Reject empty and over-255-byte token keys on store() with InvalidFormat
+			// before writing to SQLite so subsequent initialize() restarts stay valid.
+			assert_eq!(
+				storage.store(StoredToken::new("", 1)).await,
+				Err(TokenStorageError::InvalidFormat)
+			);
+			assert_eq!(
+				storage
+					.store(StoredToken::new("x".repeat(MAX_TOKEN_BYTES + 1), 1))
+					.await,
+				Err(TokenStorageError::InvalidFormat)
+			);
+			storage.initialize().await.unwrap();
 
 			// Act & Assert 5: fresh BINARY TEXT PK positive controls across case variants,
 			// trailing spaces, decimal-looking tokens (`01`, `1`, `1.0`, `1e0`),
