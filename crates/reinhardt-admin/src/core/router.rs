@@ -117,10 +117,35 @@ macro_rules! admin_endpoint {
 			}
 		}
 
-		#[async_trait::async_trait]
 		impl Handler for $type_name {
-			async fn handle(&self, request: Request) -> Result<Response> {
-				$handler(request).await
+			#[allow(clippy::needless_lifetimes, clippy::type_complexity)] // Matches async_trait's expanded Handler::handle signature while isolating coroutine obligation checks in a 'static helper.
+			fn handle<'life0, 'async_trait>(
+				&'life0 self,
+				request: Request,
+			) -> ::core::pin::Pin<
+				::std::boxed::Box<
+					dyn ::core::future::Future<Output = Result<Response>>
+						+ ::core::marker::Send
+						+ 'async_trait,
+				>,
+			>
+			where
+				'life0: 'async_trait,
+				Self: 'async_trait,
+			{
+				#[allow(clippy::type_complexity)] // Non-generic inner helper isolates the coroutine from handle()'s lifetime bounds.
+				fn __reinhardt_admin_handle_future(
+					request: Request,
+				) -> ::core::pin::Pin<
+					::std::boxed::Box<
+						dyn ::core::future::Future<Output = Result<Response>>
+							+ ::core::marker::Send
+							+ 'static,
+					>,
+				> {
+					::std::boxed::Box::pin(async move { $handler(request).await })
+				}
+				__reinhardt_admin_handle_future(request)
 			}
 		}
 	};

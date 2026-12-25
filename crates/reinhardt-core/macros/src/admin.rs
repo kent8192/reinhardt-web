@@ -857,7 +857,6 @@ fn formfield_override_tokens(admin_api: &TokenStream, spec: &FormFieldOverrideSp
 /// Generate the ModelAdmin trait implementation
 pub(crate) fn admin_impl(args: TokenStream, input: ItemStruct) -> Result<TokenStream> {
 	let admin_api = crate::crate_paths::get_reinhardt_admin_adapters_crate();
-	let async_trait = crate::crate_paths::get_async_trait_crate();
 	let db_crate = crate::crate_paths::get_reinhardt_db_crate();
 	let orm_crate = crate::crate_paths::get_reinhardt_orm_crate();
 	let serde_json_crate = crate::crate_paths::get_serde_json_crate();
@@ -1251,20 +1250,72 @@ pub(crate) fn admin_impl(args: TokenStream, input: ItemStruct) -> Result<TokenSt
 		};
 
 	let permission_impls = quote! {
-		async fn has_view_permission(&self, _user: &dyn #admin_api::AdminUser) -> bool {
-			#perm_view
+		#[allow(clippy::needless_lifetimes, clippy::type_complexity)] // Matches async_trait's expanded ModelAdmin signature without generating a coroutine state machine.
+		fn has_view_permission<'life0, 'life1, 'async_trait>(
+			&'life0 self,
+			_user: &'life1 (dyn #admin_api::AdminUser + 'life1),
+		) -> ::core::pin::Pin<
+			::std::boxed::Box<
+				dyn ::core::future::Future<Output = bool> + ::core::marker::Send + 'async_trait,
+			>,
+		>
+		where
+			'life0: 'async_trait,
+			'life1: 'async_trait,
+			Self: 'async_trait,
+		{
+			::std::boxed::Box::pin(::core::future::ready(#perm_view))
 		}
 
-		async fn has_add_permission(&self, _user: &dyn #admin_api::AdminUser) -> bool {
-			#perm_add
+		#[allow(clippy::needless_lifetimes, clippy::type_complexity)] // Matches async_trait's expanded ModelAdmin signature without generating a coroutine state machine.
+		fn has_add_permission<'life0, 'life1, 'async_trait>(
+			&'life0 self,
+			_user: &'life1 (dyn #admin_api::AdminUser + 'life1),
+		) -> ::core::pin::Pin<
+			::std::boxed::Box<
+				dyn ::core::future::Future<Output = bool> + ::core::marker::Send + 'async_trait,
+			>,
+		>
+		where
+			'life0: 'async_trait,
+			'life1: 'async_trait,
+			Self: 'async_trait,
+		{
+			::std::boxed::Box::pin(::core::future::ready(#perm_add))
 		}
 
-		async fn has_change_permission(&self, _user: &dyn #admin_api::AdminUser) -> bool {
-			#perm_change
+		#[allow(clippy::needless_lifetimes, clippy::type_complexity)] // Matches async_trait's expanded ModelAdmin signature without generating a coroutine state machine.
+		fn has_change_permission<'life0, 'life1, 'async_trait>(
+			&'life0 self,
+			_user: &'life1 (dyn #admin_api::AdminUser + 'life1),
+		) -> ::core::pin::Pin<
+			::std::boxed::Box<
+				dyn ::core::future::Future<Output = bool> + ::core::marker::Send + 'async_trait,
+			>,
+		>
+		where
+			'life0: 'async_trait,
+			'life1: 'async_trait,
+			Self: 'async_trait,
+		{
+			::std::boxed::Box::pin(::core::future::ready(#perm_change))
 		}
 
-		async fn has_delete_permission(&self, _user: &dyn #admin_api::AdminUser) -> bool {
-			#perm_delete
+		#[allow(clippy::needless_lifetimes, clippy::type_complexity)] // Matches async_trait's expanded ModelAdmin signature without generating a coroutine state machine.
+		fn has_delete_permission<'life0, 'life1, 'async_trait>(
+			&'life0 self,
+			_user: &'life1 (dyn #admin_api::AdminUser + 'life1),
+		) -> ::core::pin::Pin<
+			::std::boxed::Box<
+				dyn ::core::future::Future<Output = bool> + ::core::marker::Send + 'async_trait,
+			>,
+		>
+		where
+			'life0: 'async_trait,
+			'life1: 'async_trait,
+			Self: 'async_trait,
+		{
+			::std::boxed::Box::pin(::core::future::ready(#perm_delete))
 		}
 	};
 
@@ -1281,7 +1332,6 @@ pub(crate) fn admin_impl(args: TokenStream, input: ItemStruct) -> Result<TokenSt
 		};
 
 		#[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
-		#[#async_trait::async_trait]
 		impl #admin_api::ModelAdmin for #struct_name {
 			fn model_name(&self) -> &str {
 				#name
