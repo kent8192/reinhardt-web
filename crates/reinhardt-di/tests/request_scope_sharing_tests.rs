@@ -808,3 +808,98 @@ async fn concurrent_sibling_tasks_construct_request_dependency_once_without_cach
 	assert_eq!(leaf_req2.id, 4);
 	assert_eq!(constructions.load(Ordering::SeqCst), 4);
 }
+
+#[rstest]
+#[tokio::test]
+async fn cross_task_mutual_request_factories_detect_circular_dependency_without_deadlock() {
+	// Arrange — two distinct request-scoped factories (`CrossCycleA` -> `CrossCycleB`
+	// and `CrossCycleB` -> `CrossCycleA`) concurrently entered on two spawned tasks
+	// sharing one request `InjectionContext`. Synchronize ONLY the first entry of
+	// each factory via a one-shot barrier so a retry after cycle detection never
+	// blocks on an unpartnered barrier wait.
+	#[derive(Debug)]
+	struct CrossCycleA(#[allow(dead_code)] Arc<CrossCycleB>);
+	#[derive(Debug)]
+	struct CrossCycleB(#[allow(dead_code)] Arc<CrossCycleA>);
+	#[derive(Debug)]
+	struct UnrelatedAfterCycle(usize);
+
+	let first_entry_barrier = Arc::new(tokio::sync::Barrier::new(2));
+	let a_entered_once = Arc::new(std::sync::atomic::AtomicBool::new(false));
+	let b_entered_once = Arc::new(std::sync::atomic::AtomicBool::new(false));
+	let unrelated_calls = Arc::new(AtomicUsize::new(0));
+
+	let registry = Arc::new(DependencyRegistry::new());
+	let barrier_a = Arc::clone(&first_entry_barrier);
+	let entered_a = Arc::clone(&a_entered_once);
+	registry.register_async::<CrossCycleA, _, _>(DependencyScope::Request, move |ctx| {
+		let barrier = Arc::clone(&barrier_a);
+		let entered = Arc::clone(&entered_a);
+		async move {
+			if !entered.swap(true, Ordering::SeqCst) {
+				barrier.wait().await;
+			}
+			let b = ctx.resolve::<CrossCycleB>().await?;
+			Ok(CrossCycleA(b))
+		}
+	});
+
+	let barrier_b = Arc::clone(&first_entry_barrier);
+	let entered_b = Arc::clone(&b_entered_once);
+	registry.register_async::<CrossCycleB, _, _>(DependencyScope::Request, move |ctx| {
+		let barrier = Arc::clone(&barrier_b);
+		let entered = Arc::clone(&entered_b);
+		async move {
+			if !entered.swap(true, Ordering::SeqCst) {
+				barrier.wait().await;
+			}
+			let a = ctx.resolve::<CrossCycleA>().await?;
+			Ok(CrossCycleB(a))
+		}
+	});
+
+	let u_calls = Arc::clone(&unrelated_calls);
+	registry.register_async::<UnrelatedAfterCycle, _, _>(DependencyScope::Request, move |_ctx| {
+		let u_calls = Arc::clone(&u_calls);
+		async move {
+			let n = u_calls.fetch_add(1, Ordering::SeqCst) + 1;
+			Ok(UnrelatedAfterCycle(n))
+		}
+	});
+
+	let singleton = Arc::new(SingletonScope::new());
+	let req_ctx = Arc::new(
+		InjectionContext::builder(singleton)
+			.with_registry(registry)
+			.build(),
+	);
+
+	// Act — spawn T1 resolving A and T2 resolving B simultaneously.
+	let ctx_t1 = Arc::clone(&req_ctx);
+	let ctx_t2 = Arc::clone(&req_ctx);
+	let t1 = tokio::spawn(async move { ctx_t1.resolve::<CrossCycleA>().await });
+	let t2 = tokio::spawn(async move { ctx_t2.resolve::<CrossCycleB>().await });
+
+	let (res1, res2) = tokio::time::timeout(std::time::Duration::from_secs(2), async {
+		(t1.await.unwrap(), t2.await.unwrap())
+	})
+	.await
+	.expect("cross-task A <-> B singleflight cycle must terminate without hanging");
+
+	// Assert — both tasks fail with `DiError::CircularDependency`, no stale wait
+	// edges or poisoned slots remain, and unrelated request-scoped resolution works.
+	assert!(
+		matches!(res1, Err(reinhardt_di::DiError::CircularDependency(_))),
+		"expected CircularDependency on task 1, got {res1:?}"
+	);
+	assert!(
+		matches!(res2, Err(reinhardt_di::DiError::CircularDependency(_))),
+		"expected CircularDependency on task 2, got {res2:?}"
+	);
+
+	let u1 = req_ctx.resolve::<UnrelatedAfterCycle>().await.unwrap();
+	let u2 = req_ctx.resolve::<UnrelatedAfterCycle>().await.unwrap();
+	assert!(Arc::ptr_eq(&u1, &u2));
+	assert_eq!(u1.0, 1);
+	assert_eq!(unrelated_calls.load(Ordering::SeqCst), 1);
+}

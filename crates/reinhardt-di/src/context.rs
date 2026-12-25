@@ -919,25 +919,46 @@ impl InjectionContext {
 				Ok(instance)
 			}
 			DependencyScope::Request => {
-				use crate::scope::RequestResolveSlot;
+				use crate::scope::{RequestResolveSlot, with_request_leader_scope};
 
 				loop {
 					match self.request_scope.begin_or_wait::<T>() {
 						RequestResolveSlot::Cached(cached) => return Ok(cached),
-						RequestResolveSlot::Wait(mut rx) => {
+						RequestResolveSlot::Wait {
+							mut rx,
+							_edge_guard,
+						} => {
 							let _ = rx.wait_for(|done| *done).await;
+							drop(_edge_guard);
 						}
-						RequestResolveSlot::Leader(guard) => {
-							// Create new instance; if creation fails or is cancelled,
-							// `guard` drops without caching and wakes waiters so the
-							// next task can retry cleanly without cache poisoning.
-							let instance = registry.create::<T>(self).await?;
+						RequestResolveSlot::Leader {
+							scope_id,
+							type_id,
+							type_name,
+							guard,
+						} => {
+							// Create new instance inside the active request-leader
+							// scope so cross-task wait cycles are detected before awaiting.
+							// If creation fails or is cancelled, `guard` drops without
+							// caching and wakes waiters so the next task can retry cleanly.
+							let instance = with_request_leader_scope(
+								scope_id,
+								type_id,
+								type_name,
+								registry.create::<T>(self),
+							)
+							.await?;
 
 							// Cache the Arc before releasing the in-flight guard so
 							// woken waiters observe the cache hit immediately.
 							self.set_request_arc(Arc::clone(&instance));
 							drop(guard);
 							return Ok(instance);
+						}
+						RequestResolveSlot::Cycle(cycle_path) => {
+							return Err(crate::DiError::CircularDependency(format!(
+								"Circular dependency detected across concurrent request resolution: {cycle_path}"
+							)));
 						}
 						RequestResolveSlot::Unowned => {
 							return registry.create::<T>(self).await;

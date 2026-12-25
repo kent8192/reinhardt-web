@@ -1,16 +1,152 @@
 //! Dependency scopes
 
 use std::any::{Any, TypeId};
-use std::collections::HashMap;
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::future::Future;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, RwLock, Weak};
 use tokio::sync::watch;
 
+static NEXT_SCOPE_ID: AtomicU64 = AtomicU64::new(1);
 static NEXT_IN_FLIGHT_ID: AtomicU64 = AtomicU64::new(1);
+
+tokio::task_local! {
+	/// Stack of `(scope_id, type_id, type_name)` request-scoped constructions
+	/// currently led by the running Tokio task.
+	static ACTIVE_REQUEST_LEADERS: RefCell<Vec<(u64, TypeId, &'static str)>>;
+}
+
+struct LeaderStackPopGuard;
+
+impl Drop for LeaderStackPopGuard {
+	fn drop(&mut self) {
+		let _ = ACTIVE_REQUEST_LEADERS.try_with(|stack| {
+			stack.borrow_mut().pop();
+		});
+	}
+}
+
+/// Runs `fut` while recording `(scope_id, type_id, type_name)` as the active
+/// request-scoped leader on the current task so cross-task wait cycles can be
+/// detected deterministically before awaiting.
+pub(crate) async fn with_request_leader_scope<F>(
+	scope_id: u64,
+	type_id: TypeId,
+	type_name: &'static str,
+	fut: F,
+) -> F::Output
+where
+	F: Future,
+{
+	let already_scoped = ACTIVE_REQUEST_LEADERS
+		.try_with(|stack| {
+			stack.borrow_mut().push((scope_id, type_id, type_name));
+		})
+		.is_ok();
+	if already_scoped {
+		let _pop = LeaderStackPopGuard;
+		fut.await
+	} else {
+		ACTIVE_REQUEST_LEADERS
+			.scope(RefCell::new(vec![(scope_id, type_id, type_name)]), fut)
+			.await
+	}
+}
+
+fn current_task_leader_for_scope(scope_id: u64) -> Option<(TypeId, &'static str)> {
+	ACTIVE_REQUEST_LEADERS
+		.try_with(|stack| {
+			stack
+				.borrow()
+				.iter()
+				.rev()
+				.find(|(sid, _, _)| *sid == scope_id)
+				.map(|(_, tid, name)| (*tid, *name))
+		})
+		.ok()
+		.flatten()
+}
 
 struct InFlightEntry {
 	id: u64,
 	rx: watch::Receiver<bool>,
+}
+
+#[derive(Default)]
+struct InFlightGraph {
+	slots: HashMap<TypeId, InFlightEntry>,
+	/// Refcounted `(dependent_type, awaited_or_nested_type)` edges active inside
+	/// this `RequestScope`.
+	edges: HashMap<(TypeId, TypeId), usize>,
+	type_names: HashMap<TypeId, &'static str>,
+}
+
+impl InFlightGraph {
+	fn add_edge(&mut self, from: TypeId, to: TypeId) {
+		*self.edges.entry((from, to)).or_insert(0) += 1;
+	}
+
+	fn remove_edge(&mut self, from: TypeId, to: TypeId) {
+		if let Some(count) = self.edges.get_mut(&(from, to)) {
+			if *count <= 1 {
+				self.edges.remove(&(from, to));
+			} else {
+				*count -= 1;
+			}
+		}
+	}
+
+	/// Returns the formatted cycle `caller -> start -> ... -> caller` if `start`
+	/// can already reach `caller` through active dependency/wait edges.
+	fn detect_cycle_if_added(&self, caller: TypeId, start: TypeId) -> Option<String> {
+		let name_of = |tid: TypeId| self.type_names.get(&tid).copied().unwrap_or("<unknown>");
+		if caller == start {
+			let n = name_of(caller);
+			return Some(format!("{n} -> {n}"));
+		}
+		let mut visited = HashSet::new();
+		let mut parent: HashMap<TypeId, TypeId> = HashMap::new();
+		let mut queue = VecDeque::new();
+		visited.insert(start);
+		queue.push_back(start);
+
+		let mut found = false;
+		while let Some(curr) = queue.pop_front() {
+			for (&(u, v), &count) in &self.edges {
+				if count == 0 || u != curr {
+					continue;
+				}
+				if v == caller {
+					parent.insert(v, curr);
+					found = true;
+					break;
+				}
+				if visited.insert(v) {
+					parent.insert(v, curr);
+					queue.push_back(v);
+				}
+			}
+			if found {
+				break;
+			}
+		}
+		if !found {
+			return None;
+		}
+
+		// Reconstruct `start -> ... -> caller`, then prepend `caller`.
+		let mut rev_chain = vec![caller];
+		let mut cursor = caller;
+		while cursor != start {
+			cursor = *parent.get(&cursor)?;
+			rev_chain.push(cursor);
+		}
+		rev_chain.push(caller);
+		rev_chain.reverse();
+		let names: Vec<&str> = rev_chain.into_iter().map(name_of).collect();
+		Some(names.join(" -> "))
+	}
 }
 
 /// Defines the lifetime scope of a dependency.
@@ -23,47 +159,71 @@ pub enum Scope {
 }
 
 struct RequestScopeInner {
+	id: u64,
 	cache: RwLock<HashMap<TypeId, Arc<dyn Any + Send + Sync>>>,
-	/// Per-TypeId singleflight coordination for concurrent resolution on the
-	/// same active request scope. The synchronous `Mutex` is only held for
-	/// quick map operations and is never held across an `.await`.
-	in_flight: Mutex<HashMap<TypeId, InFlightEntry>>,
+	/// Per-TypeId singleflight coordination and wait-for graph for concurrent
+	/// resolution on the same active request scope. The synchronous `Mutex` is
+	/// only held for quick map operations and is never held across an `.await`.
+	in_flight: Mutex<InFlightGraph>,
 }
 
 impl RequestScopeInner {
 	fn new(map: HashMap<TypeId, Arc<dyn Any + Send + Sync>>) -> Self {
 		Self {
+			id: NEXT_SCOPE_ID.fetch_add(1, Ordering::Relaxed),
 			cache: RwLock::new(map),
-			in_flight: Mutex::new(HashMap::new()),
+			in_flight: Mutex::new(InFlightGraph::default()),
+		}
+	}
+}
+
+/// RAII guard removing a recorded `(from, to)` dependency/wait edge on drop
+/// (including error, panic, or task cancellation).
+pub(crate) struct RequestWaitEdgeGuard {
+	inner: Weak<RequestScopeInner>,
+	from: TypeId,
+	to: TypeId,
+}
+
+impl Drop for RequestWaitEdgeGuard {
+	fn drop(&mut self) {
+		if let Some(inner) = self.inner.upgrade() {
+			let mut graph = inner
+				.in_flight
+				.lock()
+				.unwrap_or_else(PoisonError::into_inner);
+			graph.remove_edge(self.from, self.to);
 		}
 	}
 }
 
 /// RAII guard for an in-flight request-scoped dependency construction.
 ///
-/// Removes the `TypeId` entry from `in_flight` and signals completion via the
-/// stateful `watch` channel on drop — whether the leader succeeded (after
-/// populating the cache), returned an error, panicked, or was cancelled —
-/// preventing cache poisoning and lost wakeups.
+/// Removes the `TypeId` entry from `in_flight`, cleans up any incoming leader
+/// edge, and signals completion via the stateful `watch` channel on drop —
+/// whether the leader succeeded (after populating the cache), returned an error,
+/// panicked, or was cancelled — preventing cache poisoning and lost wakeups.
 pub(crate) struct RequestInFlightGuard {
 	inner: Weak<RequestScopeInner>,
 	type_id: TypeId,
 	id: u64,
 	tx: watch::Sender<bool>,
+	_edge_guard: Option<RequestWaitEdgeGuard>,
 }
 
 impl Drop for RequestInFlightGuard {
 	fn drop(&mut self) {
 		if let Some(inner) = self.inner.upgrade() {
-			let mut in_flight = inner
+			let mut graph = inner
 				.in_flight
 				.lock()
 				.unwrap_or_else(PoisonError::into_inner);
-			if in_flight
+			if graph
+				.slots
 				.get(&self.type_id)
 				.is_some_and(|existing| existing.id == self.id)
 			{
-				in_flight.remove(&self.type_id);
+				graph.slots.remove(&self.type_id);
 			}
 		}
 		let _ = self.tx.send(true);
@@ -74,12 +234,23 @@ impl Drop for RequestInFlightGuard {
 pub(crate) enum RequestResolveSlot<T> {
 	/// A cached instance was already available.
 	Cached(Arc<T>),
-	/// Caller owns construction for this `TypeId` and must drop the guard after
-	/// caching (or on failure/cancellation).
-	Leader(RequestInFlightGuard),
-	/// Another task is currently constructing this `TypeId`; await the
-	/// `watch` channel signal and re-check the cache.
-	Wait(watch::Receiver<bool>),
+	/// Caller owns construction for this `TypeId` and must run construction
+	/// inside [`with_request_leader_scope`] and drop `guard` after caching.
+	Leader {
+		scope_id: u64,
+		type_id: TypeId,
+		type_name: &'static str,
+		guard: RequestInFlightGuard,
+	},
+	/// Another task is currently constructing this `TypeId`; await `rx` while
+	/// holding `_edge_guard` and re-check the cache.
+	Wait {
+		rx: watch::Receiver<bool>,
+		_edge_guard: Option<RequestWaitEdgeGuard>,
+	},
+	/// Waiting on or constructing this `TypeId` would form a wait cycle across
+	/// active request-scoped resolutions in this `RequestScope`.
+	Cycle(String),
 	/// The owning `RequestScope` has already been dropped (dangling `Weak`).
 	Unowned,
 }
@@ -143,17 +314,20 @@ impl RequestScope {
 		}
 	}
 
-	/// Atomically checks the cache or claims/awaits an in-flight construction
-	/// slot for `T` without holding any synchronous lock across `.await`.
+	/// Atomically checks the cache, detects cross-task wait cycles, or
+	/// claims/awaits an in-flight construction slot for `T` without holding any
+	/// synchronous lock across `.await`.
 	pub(crate) fn begin_or_wait<T: Any + Send + Sync + 'static>(&self) -> RequestResolveSlot<T> {
 		let Some(inner) = self.storage.upgrade() else {
 			return RequestResolveSlot::Unowned;
 		};
 		let type_id = TypeId::of::<T>();
+		let type_name = std::any::type_name::<T>();
+		let caller_leader = current_task_leader_for_scope(inner.id);
 
-		// Hold `in_flight` briefly to check the cache and register either a
-		// leader or an owned waiter (eliminating missed wakeups).
-		let mut in_flight = inner
+		// Hold `in_flight` briefly to check the cache, verify acyclicity of the
+		// request wait-for graph, and register either a leader or an owned waiter.
+		let mut graph = inner
 			.in_flight
 			.lock()
 			.unwrap_or_else(PoisonError::into_inner);
@@ -167,19 +341,50 @@ impl RequestScope {
 			}
 		}
 
-		if let Some(existing) = in_flight.get(&type_id) {
-			return RequestResolveSlot::Wait(existing.rx.clone());
+		graph.type_names.insert(type_id, type_name);
+		if let Some((caller_id, caller_name)) = caller_leader {
+			graph.type_names.insert(caller_id, caller_name);
+			if let Some(cycle_path) = graph.detect_cycle_if_added(caller_id, type_id) {
+				return RequestResolveSlot::Cycle(cycle_path);
+			}
+		}
+
+		let make_edge_guard = |graph: &mut InFlightGraph| {
+			caller_leader.map(|(caller_id, _)| {
+				graph.add_edge(caller_id, type_id);
+				RequestWaitEdgeGuard {
+					inner: Arc::downgrade(&inner),
+					from: caller_id,
+					to: type_id,
+				}
+			})
+		};
+
+		if let Some(existing) = graph.slots.get(&type_id) {
+			let rx = existing.rx.clone();
+			let edge_guard = make_edge_guard(&mut graph);
+			return RequestResolveSlot::Wait {
+				rx,
+				_edge_guard: edge_guard,
+			};
 		}
 
 		let id = NEXT_IN_FLIGHT_ID.fetch_add(1, Ordering::Relaxed);
 		let (tx, rx) = watch::channel(false);
-		in_flight.insert(type_id, InFlightEntry { id, rx });
-		RequestResolveSlot::Leader(RequestInFlightGuard {
-			inner: Arc::downgrade(&inner),
+		graph.slots.insert(type_id, InFlightEntry { id, rx });
+		let edge_guard = make_edge_guard(&mut graph);
+		RequestResolveSlot::Leader {
+			scope_id: inner.id,
 			type_id,
-			id,
-			tx,
-		})
+			type_name,
+			guard: RequestInFlightGuard {
+				inner: Arc::downgrade(&inner),
+				type_id,
+				id,
+				tx,
+				_edge_guard: edge_guard,
+			},
+		}
 	}
 
 	/// Retrieves a value from the request scope cache by type.
