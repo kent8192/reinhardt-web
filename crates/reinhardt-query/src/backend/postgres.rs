@@ -469,165 +469,25 @@ impl PostgresQueryBuilder {
 
 	/// Adjust placeholder indices in SQL by adding an offset.
 	///
-	/// Uses a single-pass token-based approach to avoid false-positive replacements
-	/// that can occur when identifiers or string literals contain `$N` patterns.
-	/// The naive `sql.replace("$1", "$2")` approach can corrupt SQL when:
-	/// - Identifiers contain dollar signs (e.g., `"col$1"`)
-	/// - String literals contain dollar signs (e.g., `'price$1'`)
-	/// - Intermediate replacements collide (e.g., `$1` -> `$2` then `$2` -> `$3`)
+	/// Uses the PostgreSQL dialect lexical scanner (`SqlCommentScanner`) in a single
+	/// pass so placeholders inside `'...'`, `E'...'` backslash escapes, `"..."`,
+	/// `$tag$...$tag$`, `--` line comments, nested `/* ... */` block comments,
+	/// unquoted identifiers (`col$1`), or inherited outer custom-template lexical
+	/// contexts are never corrupted, and intermediate replacements never collide.
+	#[cfg(test)]
 	fn adjust_placeholder_offsets(sql: &str, num_params: usize, offset: usize) -> String {
-		Self::adjust_placeholder_offsets_with_context(sql, num_params, offset, (false, false, None))
+		Self::adjust_placeholder_offsets_with_scanner(sql, num_params, offset, None)
 	}
 
-	fn adjust_placeholder_offsets_with_context(
+	fn adjust_placeholder_offsets_with_scanner(
 		sql: &str,
 		num_params: usize,
 		offset: usize,
-		initial_context: (bool, bool, Option<&[u8]>),
+		initial_scanner: Option<super::SqlCommentScanner>,
 	) -> String {
-		if offset == 0 || num_params == 0 {
-			return sql.to_string();
-		}
-
-		let mut result = String::with_capacity(sql.len() + num_params * 2);
-		let bytes = sql.as_bytes();
-		let len = bytes.len();
-		let mut i = 0;
-		// Track whether we are inside an enclosing quoted identifier or string literal
-		let (mut in_single_quote, mut in_double_quote, initial_dollar_tag) = initial_context;
-		if let Some(tag_bytes) = initial_dollar_tag
-			&& let Ok(delimiter) = std::str::from_utf8(tag_bytes)
-		{
-			if let Some(close_pos) = sql.find(delimiter) {
-				let close_end = close_pos + delimiter.len();
-				result.push_str(&sql[..close_end]);
-				i = close_end;
-			} else {
-				return sql.to_string();
-			}
-		}
-
-		while i < len {
-			let ch = bytes[i];
-
-			// Toggle single-quote state (string literals)
-			if ch == b'\'' && !in_double_quote {
-				// Handle escaped single quotes ('')
-				if in_single_quote && i + 1 < len && bytes[i + 1] == b'\'' {
-					result.push('\'');
-					result.push('\'');
-					i += 2;
-					continue;
-				}
-				in_single_quote = !in_single_quote;
-				result.push('\'');
-				i += 1;
-				continue;
-			}
-
-			// Toggle double-quote state (identifiers)
-			if ch == b'"' && !in_single_quote {
-				// Handle escaped double quotes ("")
-				if in_double_quote && i + 1 < len && bytes[i + 1] == b'"' {
-					result.push('"');
-					result.push('"');
-					i += 2;
-					continue;
-				}
-				in_double_quote = !in_double_quote;
-				result.push('"');
-				i += 1;
-				continue;
-			}
-
-			// Handle dollar-quoted strings outside of single/double quotes.
-			// Dollar-quoted delimiters have the form $tag$ where tag is empty or
-			// matches [a-zA-Z_][a-zA-Z0-9_]*. We skip the entire dollar-quoted
-			// body verbatim so that $N patterns inside are not adjusted.
-			if ch == b'$' && !in_single_quote && !in_double_quote {
-				// Try to parse a dollar-quote opening delimiter
-				if let Some((delimiter, delim_end)) =
-					Self::try_parse_dollar_quote_delimiter(bytes, i, len)
-				{
-					// Copy the opening delimiter verbatim
-					result.push_str(&sql[i..delim_end]);
-					// Find the matching closing delimiter and copy body + closer
-					let body_start = delim_end;
-					if let Some(close_pos) = sql[body_start..].find(&delimiter) {
-						let close_end = body_start + close_pos + delimiter.len();
-						result.push_str(&sql[body_start..close_end]);
-						i = close_end;
-					} else {
-						// No closing delimiter found; copy the rest verbatim
-						result.push_str(&sql[body_start..]);
-						i = len;
-					}
-					continue;
-				}
-
-				// Not a dollar-quote delimiter -- try to parse $N placeholder
-				let start = i + 1;
-				let mut end = start;
-				while end < len && bytes[end].is_ascii_digit() {
-					end += 1;
-				}
-				if end > start
-					&& let Ok(n) = sql[start..end].parse::<usize>()
-					&& n >= 1 && n <= num_params
-				{
-					// Write adjusted placeholder
-					use std::fmt::Write;
-					let _ = write!(result, "${}", n + offset);
-					i = end;
-					continue;
-				}
-			}
-
-			// Copy the current UTF-8 character by its byte length to preserve
-			// multi-byte characters (avoids byte-as-char corruption).
-			let ch_len = utf8_char_width(ch);
-			result.push_str(&sql[i..i + ch_len]);
-			i += ch_len;
-		}
-
-		result
-	}
-
-	/// Try to parse a dollar-quote delimiter starting at position `pos`.
-	///
-	/// Returns `Some((delimiter, end_pos))` where `delimiter` is the full
-	/// delimiter string (e.g. `$$` or `$tag$`) and `end_pos` is the byte
-	/// index immediately after the delimiter.
-	fn try_parse_dollar_quote_delimiter(
-		bytes: &[u8],
-		pos: usize,
-		len: usize,
-	) -> Option<(String, usize)> {
-		debug_assert!(bytes[pos] == b'$');
-		let mut j = pos + 1;
-
-		// Empty tag: `$$`
-		if j < len && bytes[j] == b'$' {
-			return Some(("$$".to_string(), j + 1));
-		}
-
-		// Non-empty tag must start with [a-zA-Z_]
-		if j < len && (bytes[j].is_ascii_alphabetic() || bytes[j] == b'_') {
-			j += 1;
-			while j < len && (bytes[j].is_ascii_alphanumeric() || bytes[j] == b'_') {
-				j += 1;
-			}
-			// Must end with closing '$'
-			if j < len && bytes[j] == b'$' {
-				// Safety: all characters in the tag are ASCII, so this is valid UTF-8
-				let delimiter = std::str::from_utf8(&bytes[pos..=j])
-					.expect("dollar-quote tag is ASCII")
-					.to_string();
-				return Some((delimiter, j + 1));
-			}
-		}
-
-		None
+		let mut scanner = initial_scanner
+			.unwrap_or_else(|| super::SqlCommentScanner::new(super::SqlCommentDialect::Postgres));
+		scanner.rewrite_postgres_placeholders(sql, num_params, offset)
 	}
 
 	/// Write a table reference
@@ -665,21 +525,17 @@ impl PostgresQueryBuilder {
 			TableRef::SubQuery(query, alias) => {
 				writer.push("(");
 				let sub_writer = writer.for_subquery();
-				let quote_ctx = (
-					sub_writer.custom_quote_context().0,
-					sub_writer.custom_quote_context().1,
-					sub_writer.custom_quote_context().2.map(|t| t.to_vec()),
-				);
+				let initial_scanner = sub_writer.custom_scanner_snapshot();
 				let (subquery_sql, subquery_values) =
 					self.build_select_with_writer(query, sub_writer);
 
-				// Adjust placeholders using token-based approach to avoid false-positive replacements
+				// Adjust placeholders using the full PostgreSQL lexical scanner
 				let offset = writer.param_index() - 1;
-				let adjusted_sql = Self::adjust_placeholder_offsets_with_context(
+				let adjusted_sql = Self::adjust_placeholder_offsets_with_scanner(
 					&subquery_sql,
 					subquery_values.len(),
 					offset,
-					(quote_ctx.0, quote_ctx.1, quote_ctx.2.as_deref()),
+					initial_scanner,
 				);
 
 				writer.push(&adjusted_sql);
@@ -917,49 +773,44 @@ impl PostgresQueryBuilder {
 		parenthesized: bool,
 		unquoted: bool,
 	) {
+		let inherited_epoch = if parenthesized && writer.has_active_custom_scan() {
+			writer.advance_custom(false)
+		} else {
+			None
+		};
 		if parenthesized {
 			writer.push("(");
 		}
-		if Self::expr_contains_custom(expr) {
-			let mut guard = writer.enter_custom_scan(super::SqlCommentDialect::Postgres);
-			let inherited_epoch = guard.advance_custom(false);
-			if unquoted {
-				self.write_simple_expr_unquoted(&mut guard, expr);
-			} else {
-				self.write_simple_expr(&mut guard, expr);
-			}
-			if parenthesized {
-				let at_end = guard.is_top_level_custom_scan();
-				guard.advance_and_fence_custom(at_end, inherited_epoch);
-			}
-		} else if unquoted {
+		if unquoted {
 			self.write_simple_expr_unquoted(writer, expr);
 		} else {
 			self.write_simple_expr(writer, expr);
 		}
 		if parenthesized {
+			if writer.has_active_custom_scan() {
+				writer.advance_and_fence_custom(true, inherited_epoch);
+			}
 			writer.push(")");
 		}
 	}
 
 	fn write_case_branch_expr(&self, writer: &mut SqlWriter, expr: &SimpleExpr, unquoted: bool) {
-		if Self::expr_contains_custom(expr) {
-			let mut guard = writer.enter_custom_scan(super::SqlCommentDialect::Postgres);
-			let inherited_epoch = guard.advance_custom(false);
-			if unquoted {
-				self.write_simple_expr_unquoted(&mut guard, expr);
-			} else {
-				self.write_simple_expr(&mut guard, expr);
-			}
-			let at_end = guard.is_top_level_custom_scan();
-			guard.advance_and_fence_custom(at_end, inherited_epoch);
-		} else if unquoted {
+		let inherited_epoch = if writer.has_active_custom_scan() {
+			writer.advance_custom(false)
+		} else {
+			None
+		};
+		if unquoted {
 			self.write_simple_expr_unquoted(writer, expr);
 		} else {
 			self.write_simple_expr(writer, expr);
 		}
+		if writer.has_active_custom_scan() {
+			writer.advance_and_fence_custom(true, inherited_epoch);
+		}
 	}
 
+	#[cfg(test)]
 	fn expr_contains_custom(expr: &SimpleExpr) -> bool {
 		match expr {
 			SimpleExpr::Custom(_) | SimpleExpr::CustomWithExpr(..) => true,
@@ -1159,21 +1010,17 @@ impl PostgresQueryBuilder {
 
 				// Recursively build the subquery while propagating any enclosing custom lexical state
 				let sub_writer = writer.for_subquery();
-				let quote_ctx = (
-					sub_writer.custom_quote_context().0,
-					sub_writer.custom_quote_context().1,
-					sub_writer.custom_quote_context().2.map(|t| t.to_vec()),
-				);
+				let initial_scanner = sub_writer.custom_scanner_snapshot();
 				let (subquery_sql, subquery_values) =
 					self.build_select_with_writer(select_stmt, sub_writer);
 
-				// Adjust placeholders using token-based approach to avoid false-positive replacements
+				// Adjust placeholders using the full PostgreSQL lexical scanner
 				let offset = writer.param_index() - 1;
-				let adjusted_sql = Self::adjust_placeholder_offsets_with_context(
+				let adjusted_sql = Self::adjust_placeholder_offsets_with_scanner(
 					&subquery_sql,
 					subquery_values.len(),
 					offset,
-					(quote_ctx.0, quote_ctx.1, quote_ctx.2.as_deref()),
+					initial_scanner,
 				);
 
 				writer.push(&adjusted_sql);
@@ -2109,13 +1956,18 @@ impl PostgresQueryBuilder {
 				w.push("(");
 
 				// Recursively build the CTE query
-				let (cte_sql, cte_values) =
-					self.build_select_with_writer(&cte.query, w.for_subquery());
+				let sub_writer = w.for_subquery();
+				let initial_scanner = sub_writer.custom_scanner_snapshot();
+				let (cte_sql, cte_values) = self.build_select_with_writer(&cte.query, sub_writer);
 
-				// Adjust placeholders using token-based approach to avoid false-positive replacements
+				// Adjust placeholders using the full PostgreSQL lexical scanner
 				let offset = w.param_index() - 1;
-				let adjusted_sql =
-					Self::adjust_placeholder_offsets(&cte_sql, cte_values.len(), offset);
+				let adjusted_sql = Self::adjust_placeholder_offsets_with_scanner(
+					&cte_sql,
+					cte_values.len(),
+					offset,
+					initial_scanner,
+				);
 
 				w.push(&adjusted_sql);
 				w.push(")");
@@ -2305,13 +2157,18 @@ impl PostgresQueryBuilder {
 			writer.push_space();
 
 			// Recursively build the union query
-			let (union_sql, union_values) =
-				self.build_select_with_writer(union_stmt, writer.for_subquery());
+			let sub_writer = writer.for_subquery();
+			let initial_scanner = sub_writer.custom_scanner_snapshot();
+			let (union_sql, union_values) = self.build_select_with_writer(union_stmt, sub_writer);
 
-			// Adjust placeholders using token-based approach to avoid false-positive replacements
+			// Adjust placeholders using the full PostgreSQL lexical scanner
 			let offset = writer.param_index() - 1;
-			let union_sql =
-				Self::adjust_placeholder_offsets(&union_sql, union_values.len(), offset);
+			let union_sql = Self::adjust_placeholder_offsets_with_scanner(
+				&union_sql,
+				union_values.len(),
+				offset,
+				initial_scanner,
+			);
 
 			// Append the union SQL (wrapped in parentheses if it has unions itself)
 			if !union_stmt.unions.is_empty() {
@@ -6213,23 +6070,6 @@ fn generate_safe_dollar_quote_delimiter(body: &str) -> String {
 
 	// Unreachable in practice, but satisfy the compiler
 	"$$".to_string()
-}
-
-/// Determine the byte width of a UTF-8 character from its leading byte.
-///
-/// This avoids pushing individual bytes as `char` (which corrupts multi-byte
-/// UTF-8 sequences). The function assumes valid UTF-8 input, which is
-/// guaranteed because the input is a Rust `&str`.
-fn utf8_char_width(leading_byte: u8) -> usize {
-	if leading_byte < 0x80 {
-		1
-	} else if leading_byte < 0xE0 {
-		2
-	} else if leading_byte < 0xF0 {
-		3
-	} else {
-		4
-	}
 }
 
 impl crate::query::QueryBuilderTrait for PostgresQueryBuilder {
@@ -11946,6 +11786,104 @@ mod tests {
 
 		// Assert - single-pass avoids collision
 		assert_eq!(adjusted, "SELECT * FROM t WHERE a = $2 AND b = $3");
+	}
+
+	#[rstest]
+	fn test_adjust_placeholder_offsets_handles_escape_strings_and_comment_quotes() {
+		// Arrange - PostgreSQL E'...' backslash-escaped quotes and quotes inside `--` / `/* ... */`
+		let builder = PostgresQueryBuilder::new();
+		let escape_subquery_stmt = Query::select()
+			.expr(Expr::val(10_i32))
+			.expr(Expr::subquery(
+				Query::select()
+					.expr(Expr::val(20_i32))
+					.and_where(Expr::cust("E'a\\'b'").eq("a'b"))
+					.and_where(Expr::cust("E'keep\\'$1'").eq("keep'$1"))
+					.to_owned(),
+			))
+			.to_owned();
+		let comment_quote_subquery_stmt = Query::select()
+			.expr(Expr::val(10_i32))
+			.expr(Expr::subquery(
+				Query::select()
+					.expr(Expr::val(20_i32))
+					.and_where(Expr::cust("1 -- a ' $1 comment").eq(1_i32))
+					.and_where(Expr::cust("/* outer ' /* nested $1 */ still ' */ 1").eq(1_i32))
+					.to_owned(),
+			))
+			.to_owned();
+
+		// Act
+		let (escape_sql, escape_vals) = builder.build_select(&escape_subquery_stmt);
+		let (comment_sql, comment_vals) = builder.build_select(&comment_quote_subquery_stmt);
+
+		// Assert
+		assert_eq!(
+			escape_sql,
+			"SELECT $1, (SELECT $2 WHERE E'a\\'b' = $3 AND E'keep\\'$1' = $4)"
+		);
+		assert_eq!(
+			escape_vals.0,
+			vec![
+				Value::Int(Some(10)),
+				Value::Int(Some(20)),
+				Value::String(Some(Box::new("a'b".to_owned()))),
+				Value::String(Some(Box::new("keep'$1".to_owned()))),
+			]
+		);
+		assert_eq!(
+			comment_sql,
+			"SELECT $1, (SELECT $2 WHERE 1 -- a ' $1 comment\n = $3 AND /* outer ' /* nested $1 */ still ' */ 1 = $4)"
+		);
+		assert_eq!(
+			comment_vals.0,
+			vec![
+				Value::Int(Some(10)),
+				Value::Int(Some(20)),
+				Value::Int(Some(1)),
+				Value::Int(Some(1)),
+			]
+		);
+	}
+
+	#[rstest]
+	fn test_deep_left_associated_binary_chain_renders_linearly() {
+		// Run on an explicit 16 MiB stack so unoptimized debug frames and Box<SimpleExpr>
+		// recursive drop do not hit Rust's 2 MiB test-thread stack limit at depth 2,000.
+		std::thread::Builder::new()
+			.stack_size(16 * 1024 * 1024)
+			.spawn(|| {
+				// Arrange - 2,000 left-associated additions (no quadratic subtree rescan)
+				let builder = PostgresQueryBuilder::new();
+				let count = 2_000usize;
+				let mut plain_chain = Expr::val(0_i32).into_simple_expr();
+				let mut custom_chain = Expr::cust("0 -- lead").into_simple_expr();
+				for i in 1..=count as i32 {
+					plain_chain = plain_chain.add(Expr::val(i));
+					custom_chain = custom_chain.add(Expr::val(i));
+				}
+				let plain_stmt = Query::select().expr(plain_chain).to_owned();
+				let custom_stmt = Query::select().expr(custom_chain).to_owned();
+
+				// Act
+				let start = std::time::Instant::now();
+				let (plain_sql, plain_vals) = builder.build_select(&plain_stmt);
+				let (custom_sql, custom_vals) = builder.build_select(&custom_stmt);
+				let elapsed = start.elapsed();
+
+				// Assert
+				assert_eq!(plain_vals.len(), count + 1);
+				assert_eq!(custom_vals.len(), count);
+				assert!(plain_sql.starts_with("SELECT $1 + $2 + $3"));
+				assert!(custom_sql.starts_with("SELECT 0 -- lead\n + $1 + $2"));
+				assert!(
+					elapsed < std::time::Duration::from_secs(2),
+					"deep binary chain took too long ({elapsed:?}), indicating non-linear rendering"
+				);
+			})
+			.expect("16 MiB test thread must spawn")
+			.join()
+			.expect("deep binary chain test must succeed");
 	}
 
 	// =========================================================================

@@ -1139,6 +1139,108 @@ async fn postgres_composed_custom_comment_in_case_policy_and_select_preserves_se
 			"PostgreSQL executable subquery with trailing comment and bind offsets must execute",
 		);
 	assert_eq!((outer_v, inner_v), (10, 20));
+
+	// Live PostgreSQL execution for scalar subqueries with E'...' backslash-escaped quotes
+	// and quotes inside `--` line comments, preserving literal `$1` and renumbering binds:
+	let pg_escape_subquery_stmt = Query::select()
+		.expr(Expr::val(10_i32))
+		.expr(Expr::subquery(
+			Query::select()
+				.expr(Expr::val(20_i32))
+				.and_where(Expr::cust("E'a\\'b'").eq("a'b"))
+				.and_where(Expr::cust("E'keep\\'$1'").eq("keep'$1"))
+				.to_owned(),
+		))
+		.to_owned();
+	let (pg_escape_sub_sql, pg_escape_sub_vals) = builder.build_select(&pg_escape_subquery_stmt);
+	assert_eq!(
+		pg_escape_sub_sql,
+		"SELECT $1, (SELECT $2 WHERE E'a\\'b' = $3 AND E'keep\\'$1' = $4)"
+	);
+	assert_eq!(
+		pg_escape_sub_vals.0,
+		vec![
+			reinhardt_query::Value::Int(Some(10)),
+			reinhardt_query::Value::Int(Some(20)),
+			reinhardt_query::Value::String(Some(Box::new("a'b".to_owned()))),
+			reinhardt_query::Value::String(Some(Box::new("keep'$1".to_owned()))),
+		]
+	);
+	let (esc_outer, esc_inner): (i32, i32) = sqlx::query_as(&pg_escape_sub_sql)
+		.bind(10_i32)
+		.bind(20_i32)
+		.bind("a'b")
+		.bind("keep'$1")
+		.fetch_one(&mut *conn)
+		.await
+		.expect("PostgreSQL scalar subquery with E'...' escapes and literal $1 must execute");
+	assert_eq!((esc_outer, esc_inner), (10, 20));
+
+	let pg_comment_quote_subquery_stmt = Query::select()
+		.expr(Expr::val(10_i32))
+		.expr(Expr::subquery(
+			Query::select()
+				.expr(Expr::val(20_i32))
+				.and_where(Expr::cust("1 -- a ' $1 comment").eq(1_i32))
+				.to_owned(),
+		))
+		.to_owned();
+	let (pg_cq_sub_sql, pg_cq_sub_vals) = builder.build_select(&pg_comment_quote_subquery_stmt);
+	assert_eq!(
+		pg_cq_sub_sql,
+		"SELECT $1, (SELECT $2 WHERE 1 -- a ' $1 comment\n = $3)"
+	);
+	assert_eq!(
+		pg_cq_sub_vals.0,
+		vec![
+			reinhardt_query::Value::Int(Some(10)),
+			reinhardt_query::Value::Int(Some(20)),
+			reinhardt_query::Value::Int(Some(1)),
+		]
+	);
+	let (cq_outer, cq_inner): (i32, i32) = sqlx::query_as(&pg_cq_sub_sql)
+		.bind(10_i32)
+		.bind(20_i32)
+		.bind(1_i32)
+		.fetch_one(&mut *conn)
+		.await
+		.expect("PostgreSQL scalar subquery with quote and $1 inside line comment must execute");
+	assert_eq!((cq_outer, cq_inner), (10, 20));
+
+	let pg_in_comment_not_stmt = Query::select()
+		.expr(Expr::cust_with_values(
+			"1 -- ?\n + 2",
+			[Expr::cust("TRUE").not()],
+		))
+		.to_owned();
+	let (pg_in_comment_not_sql, _) = builder.build_select(&pg_in_comment_not_stmt);
+	assert_eq!(pg_in_comment_not_sql, "SELECT 1 -- NOT (TRUE)\n + 2");
+	let (pg_annot_sum,): (i32,) = sqlx::query_as(&pg_in_comment_not_sql)
+		.fetch_one(&mut *conn)
+		.await
+		.expect("PostgreSQL grouped NOT inside annotation comment must return 3");
+	assert_eq!(pg_annot_sum, 3);
+
+	let mut pg_union_sub = Query::select();
+	pg_union_sub
+		.expr(Expr::cust("1"))
+		.union(Query::select().expr(Expr::cust("a -- b")).to_owned());
+	let pg_quoted_union_stmt = Query::select()
+		.expr(Expr::cust_with_values(
+			"'?'",
+			[Expr::subquery(pg_union_sub)],
+		))
+		.to_owned();
+	let (pg_quoted_union_sql, _) = builder.build_select(&pg_quoted_union_stmt);
+	assert_eq!(
+		pg_quoted_union_sql,
+		"SELECT '(SELECT 1 UNION SELECT a -- b)'"
+	);
+	let (pg_quoted_union_val,): (String,) = sqlx::query_as(&pg_quoted_union_sql)
+		.fetch_one(&mut *conn)
+		.await
+		.expect("PostgreSQL quoted UNION subquery literal must execute cleanly");
+	assert_eq!(pg_quoted_union_val, "(SELECT 1 UNION SELECT a -- b)");
 }
 
 #[rstest]
@@ -1381,4 +1483,62 @@ async fn sqlite_and_mysql_custom_comment_and_double_minus_composition_controls(
 		.await
 		.expect("SQLite executable subquery with trailing comment and bind offsets must execute");
 	assert_eq!((sq_outer, sq_inner), (10, 20));
+
+	// Act & Assert 7 (SQLite live execution + MySQL rendered SQL for grouped `.not()` inside
+	// a template's own line comment `1 -- ?\n + 2`, grouped `TRUE --` in executable code,
+	// and recursive UNION subqueries inside quoted custom templates):
+	let in_comment_grouped_not = Query::select()
+		.expr(Expr::cust_with_values(
+			"1 -- ?\n + 2",
+			[Expr::cust("TRUE").not()],
+		))
+		.to_owned();
+	let sqlite_in_comment_not_sql = in_comment_grouped_not.to_string(SqliteQueryBuilder);
+	assert_eq!(sqlite_in_comment_not_sql, "SELECT 1 -- NOT (TRUE)\n + 2");
+	assert_eq!(
+		in_comment_grouped_not.to_string(MySqlQueryBuilder),
+		"SELECT 1 -- NOT (TRUE)\n + 2"
+	);
+	let (sqlite_annot_sum,): (i64,) = sqlx::query_as(&sqlite_in_comment_not_sql)
+		.fetch_one(sqlite_pool.as_ref())
+		.await
+		.expect("SQLite grouped NOT inside annotation comment must return 3");
+	assert_eq!(sqlite_annot_sum, 3);
+
+	let grouped_exec_comment = Query::select()
+		.expr(Expr::cust_with_values("?", [Expr::cust("TRUE --").not()]))
+		.to_owned();
+	let sqlite_grouped_exec_sql = grouped_exec_comment.to_string(SqliteQueryBuilder);
+	assert_eq!(sqlite_grouped_exec_sql, "SELECT NOT (TRUE --\n)");
+	assert_eq!(
+		grouped_exec_comment.to_string(MySqlQueryBuilder),
+		"SELECT NOT (TRUE --\n)"
+	);
+	let (sqlite_not_true,): (i64,) = sqlx::query_as(&sqlite_grouped_exec_sql)
+		.fetch_one(sqlite_pool.as_ref())
+		.await
+		.expect("SQLite grouped NOT (TRUE --\\n) must execute cleanly");
+	assert_eq!(sqlite_not_true, 0);
+
+	let mut union_sub = Query::select();
+	union_sub
+		.expr(Expr::cust("1"))
+		.union(Query::select().expr(Expr::cust("a -- b")).to_owned());
+	let quoted_union_sub = Query::select()
+		.expr(Expr::cust_with_values("'?'", [Expr::subquery(union_sub)]))
+		.to_owned();
+	let sqlite_quoted_union_sql = quoted_union_sub.to_string(SqliteQueryBuilder);
+	assert_eq!(
+		sqlite_quoted_union_sql,
+		"SELECT '(SELECT 1 UNION SELECT a -- b)'"
+	);
+	assert_eq!(
+		quoted_union_sub.to_string(MySqlQueryBuilder),
+		"SELECT '(SELECT 1 UNION SELECT a -- b)'"
+	);
+	let (sqlite_quoted_union_text,): (String,) = sqlx::query_as(&sqlite_quoted_union_sql)
+		.fetch_one(sqlite_pool.as_ref())
+		.await
+		.expect("SQLite quoted UNION subquery literal must execute cleanly");
+	assert_eq!(sqlite_quoted_union_text, "(SELECT 1 UNION SELECT a -- b)");
 }

@@ -1251,7 +1251,8 @@ impl QueryBuilder for MySqlQueryBuilder {
 				w.push("(");
 
 				// Recursively build the CTE query
-				let (cte_sql, cte_values) = self.build_select(&cte.query);
+				let (cte_sql, cte_values) =
+					w.with_pending_subquery(|| self.build_select(&cte.query));
 
 				// MySQL uses ? placeholders, no adjustment needed
 				w.push(&cte_sql);
@@ -1444,7 +1445,8 @@ impl QueryBuilder for MySqlQueryBuilder {
 			writer.push_space();
 
 			// Recursively build the union query
-			let (union_sql, union_values) = self.build_select(union_stmt);
+			let (union_sql, union_values) =
+				writer.with_pending_subquery(|| self.build_select(union_stmt));
 
 			// Append the union SQL (wrapped in parentheses if it has unions itself)
 			if !union_stmt.unions.is_empty() {
@@ -1560,7 +1562,8 @@ impl QueryBuilder for MySqlQueryBuilder {
 			}
 			InsertSource::Subquery(select) => {
 				writer.push_space();
-				let (select_sql, select_values) = self.build_select(select);
+				let (select_sql, select_values) =
+					writer.with_pending_subquery(|| self.build_select(select));
 				writer.push(&select_sql);
 				writer.append_values(&select_values);
 			}
@@ -2135,7 +2138,8 @@ impl QueryBuilder for MySqlQueryBuilder {
 		writer.push_keyword("AS");
 
 		if let Some(select) = &stmt.select {
-			let (select_sql, select_values) = self.build_select(select);
+			let (select_sql, select_values) =
+				writer.with_pending_subquery(|| self.build_select(select));
 			writer.push_space();
 			writer.push(&crate::query::traits::inline_params(
 				&select_sql,

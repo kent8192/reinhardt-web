@@ -12,12 +12,15 @@ thread_local! {
 	static PENDING_SUBQUERY_WRITER: RefCell<Option<SqlWriter>> = const { RefCell::new(None) };
 }
 
-pub(super) struct PendingSubqueryWriterGuard;
+pub(super) struct PendingSubqueryWriterGuard {
+	prev: Option<SqlWriter>,
+}
 
 impl Drop for PendingSubqueryWriterGuard {
 	fn drop(&mut self) {
+		let prev = self.prev.take();
 		PENDING_SUBQUERY_WRITER.with(|slot| {
-			slot.borrow_mut().take();
+			*slot.borrow_mut() = prev;
 		});
 	}
 }
@@ -145,20 +148,16 @@ impl SqlWriter {
 		}
 	}
 
-	pub(super) fn custom_quote_context(&self) -> (bool, bool, Option<&[u8]>) {
-		if let Some(active) = &self.custom_scan {
-			active.scanner.quote_context()
-		} else {
-			(false, false, None)
-		}
+	pub(super) fn custom_scanner_snapshot(&self) -> Option<super::SqlCommentScanner> {
+		self.custom_scan
+			.as_ref()
+			.map(|active| active.scanner.fork_for_subwriter())
 	}
 
 	pub(super) fn with_pending_subquery<R>(&mut self, f: impl FnOnce() -> R) -> R {
 		let sub = self.for_subquery();
-		PENDING_SUBQUERY_WRITER.with(|slot| {
-			*slot.borrow_mut() = Some(sub);
-		});
-		let _guard = PendingSubqueryWriterGuard;
+		let prev = PENDING_SUBQUERY_WRITER.with(|slot| slot.borrow_mut().replace(sub));
+		let _guard = PendingSubqueryWriterGuard { prev };
 		f()
 	}
 
@@ -207,8 +206,7 @@ impl SqlWriter {
 			let slice = &self.sql.as_bytes()[active.base_offset..];
 			active.scanner.advance(slice, at_expression_end);
 			active.scanner.in_line_comment()
-				&& (at_expression_end
-					|| active.scanner.active_line_comment_epoch() != inherited_comment_epoch)
+				&& active.scanner.active_line_comment_epoch() != inherited_comment_epoch
 		} else {
 			false
 		};
