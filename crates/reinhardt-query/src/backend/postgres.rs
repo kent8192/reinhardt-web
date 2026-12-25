@@ -922,6 +922,7 @@ impl PostgresQueryBuilder {
 		}
 		if Self::expr_contains_custom(expr) {
 			let mut guard = writer.enter_custom_scan(super::SqlCommentDialect::Postgres);
+			let inherited_epoch = guard.advance_custom(false);
 			if unquoted {
 				self.write_simple_expr_unquoted(&mut guard, expr);
 			} else {
@@ -929,7 +930,7 @@ impl PostgresQueryBuilder {
 			}
 			if parenthesized {
 				let at_end = guard.is_top_level_custom_scan();
-				guard.advance_and_fence_custom(at_end);
+				guard.advance_and_fence_custom(at_end, inherited_epoch);
 			}
 		} else if unquoted {
 			self.write_simple_expr_unquoted(writer, expr);
@@ -944,13 +945,14 @@ impl PostgresQueryBuilder {
 	fn write_case_branch_expr(&self, writer: &mut SqlWriter, expr: &SimpleExpr, unquoted: bool) {
 		if Self::expr_contains_custom(expr) {
 			let mut guard = writer.enter_custom_scan(super::SqlCommentDialect::Postgres);
+			let inherited_epoch = guard.advance_custom(false);
 			if unquoted {
 				self.write_simple_expr_unquoted(&mut guard, expr);
 			} else {
 				self.write_simple_expr(&mut guard, expr);
 			}
 			let at_end = guard.is_top_level_custom_scan();
-			guard.advance_and_fence_custom(at_end);
+			guard.advance_and_fence_custom(at_end, inherited_epoch);
 		} else if unquoted {
 			self.write_simple_expr_unquoted(writer, expr);
 		} else {

@@ -236,7 +236,7 @@ fn write_grouped_operand(
 	write_expr(writer, expr);
 	if parenthesized {
 		if writer.has_active_custom_scan() {
-			writer.advance_and_fence_custom(false);
+			writer.advance_and_fence_custom(true, None);
 		} else {
 			// Inspect the whole operand to include nested custom expressions, and
 			// conservatively terminate possible line comments without parsing SQL.
@@ -282,6 +282,7 @@ pub(super) struct SqlCommentScanner {
 	dialect: SqlCommentDialect,
 	state: ScannerState,
 	cursor: usize,
+	line_comment_epoch: usize,
 }
 
 impl SqlCommentScanner {
@@ -290,6 +291,7 @@ impl SqlCommentScanner {
 			dialect,
 			state: ScannerState::Normal { ident_len: 0 },
 			cursor: 0,
+			line_comment_epoch: 0,
 		}
 	}
 
@@ -298,6 +300,7 @@ impl SqlCommentScanner {
 			dialect: self.dialect,
 			state: self.state.clone(),
 			cursor: 0,
+			line_comment_epoch: self.line_comment_epoch,
 		}
 	}
 
@@ -314,10 +317,27 @@ impl SqlCommentScanner {
 		matches!(self.state, ScannerState::LineComment)
 	}
 
-	pub(super) fn needs_fence_before_part(&self, bytes: &[u8], part: &str) -> bool {
+	pub(super) fn active_line_comment_epoch(&self) -> Option<usize> {
+		self.in_line_comment().then_some(self.line_comment_epoch)
+	}
+
+	fn enter_line_comment(&mut self) {
+		self.line_comment_epoch += 1;
+		self.state = ScannerState::LineComment;
+	}
+
+	pub(super) fn needs_fence_before_part(
+		&self,
+		bytes: &[u8],
+		part: &str,
+		inherited_comment_epoch: Option<usize>,
+	) -> bool {
 		let next_terminates_comment = part.starts_with('\n')
 			|| (matches!(self.dialect, SqlCommentDialect::Postgres) && part.starts_with('\r'));
-		if self.in_line_comment() && !next_terminates_comment {
+		if self.in_line_comment()
+			&& self.active_line_comment_epoch() != inherited_comment_epoch
+			&& !next_terminates_comment
+		{
 			return true;
 		}
 		matches!(self.dialect, SqlCommentDialect::MySql)
@@ -427,14 +447,14 @@ impl SqlCommentScanner {
 						}
 						match self.dialect {
 							SqlCommentDialect::Postgres | SqlCommentDialect::Sqlite => {
-								self.state = ScannerState::LineComment;
+								self.enter_line_comment();
 								i += 2;
 							}
 							SqlCommentDialect::MySql => match bytes.get(i + 2) {
 								Some(third)
 									if third.is_ascii_whitespace() || third.is_ascii_control() =>
 								{
-									self.state = ScannerState::LineComment;
+									self.enter_line_comment();
 									i += 2;
 								}
 								Some(_) => {
@@ -443,13 +463,13 @@ impl SqlCommentScanner {
 								}
 								None if !at_expression_end => break,
 								None => {
-									self.state = ScannerState::LineComment;
+									self.enter_line_comment();
 									i += 2;
 								}
 							},
 						}
 					} else if matches!(self.dialect, SqlCommentDialect::MySql) && b == b'#' {
-						self.state = ScannerState::LineComment;
+						self.enter_line_comment();
 						i += 1;
 					} else {
 						let next_ident_len = if ident_len == 0 {
@@ -647,16 +667,17 @@ pub(super) fn push_custom_sql_fragment(
 	dialect: SqlCommentDialect,
 ) {
 	let mut guard = writer.enter_custom_scan(dialect);
+	let inherited_epoch = guard.advance_custom(false);
 	guard.push(fragment);
 	let at_end = guard.is_top_level_custom_scan();
-	guard.advance_and_fence_custom(at_end);
+	guard.advance_and_fence_custom(at_end, inherited_epoch);
 }
 
 /// Render a `?`-parameterized `SimpleExpr::CustomWithExpr` template in linear
 /// time while sharing mutable quote and comment lexical state across arbitrary
-/// template nesting, preserving internal operator/quote splits (such as MySQL
-/// `1--?` and PostgreSQL `E'a'?'` doubled quotes) and fencing genuine
-/// unterminated line comments even when an inner template closes an outer quote.
+/// template nesting, preserving internal operator/quote/comment splits (such as
+/// MySQL `1--?`, PostgreSQL `E'a'?'` doubled quotes, and `1 -- ?\n + 2`
+/// in-comment annotations) and fencing genuine unterminated line comments.
 pub(super) fn write_custom_with_expr<E, F>(
 	writer: &mut SqlWriter,
 	template: &str,
@@ -667,6 +688,7 @@ pub(super) fn write_custom_with_expr<E, F>(
 	F: FnMut(&mut SqlWriter, &E),
 {
 	let mut guard = writer.enter_custom_scan(dialect);
+	let outer_inherited_epoch = guard.advance_custom(false);
 	let mut parts = template.split('?');
 	if let Some(first) = parts.next() {
 		guard.push(first);
@@ -674,14 +696,14 @@ pub(super) fn write_custom_with_expr<E, F>(
 	let mut expr_iter = exprs.iter();
 	for part in parts {
 		if let Some(expr) = expr_iter.next() {
-			guard.advance_and_fence_custom(false);
+			let slot_comment_epoch = guard.advance_custom(false);
 			write_expr(&mut guard, expr);
-			guard.advance_and_fence_custom_before_part(part);
+			guard.advance_and_fence_custom_before_part(part, slot_comment_epoch);
 		}
 		guard.push(part);
 	}
 	let at_end = guard.is_top_level_custom_scan();
-	guard.advance_and_fence_custom(at_end);
+	guard.advance_and_fence_custom(at_end, outer_inherited_epoch);
 }
 
 #[cfg(test)]
@@ -845,6 +867,45 @@ mod custom_sql_scanner_tests {
 				crate::value::Value::Int(Some(20)),
 				crate::value::Value::Int(Some(1)),
 			]
+		);
+
+		// Template in-comment placeholder (`1 -- ?\n + 2`) keeps substituted annotation
+		// inside the comment, while MySQL grouped operands inside custom templates
+		// (`Expr::cust_with_values("?", [Expr::cust("TRUE --").not()])`) terminate
+		// pending trailing `--` before the closing parenthesis.
+		let in_comment_annotation = Query::select()
+			.expr(Expr::cust_with_values(
+				"1 -- ?\n + 2",
+				[Expr::cust("annotation")],
+			))
+			.to_owned();
+		assert_eq!(
+			PostgresQueryBuilder::new()
+				.build_select(&in_comment_annotation)
+				.0,
+			"SELECT 1 -- annotation\n + 2"
+		);
+		assert_eq!(
+			MySqlQueryBuilder::new()
+				.build_select(&in_comment_annotation)
+				.0,
+			"SELECT 1 -- annotation\n + 2"
+		);
+		assert_eq!(
+			SqliteQueryBuilder::new()
+				.build_select(&in_comment_annotation)
+				.0,
+			"SELECT 1 -- annotation\n + 2"
+		);
+
+		let mysql_grouped_pending_comment = Query::select()
+			.expr(Expr::cust_with_values("?", [Expr::cust("TRUE --").not()]))
+			.to_owned();
+		assert_eq!(
+			MySqlQueryBuilder::new()
+				.build_select(&mysql_grouped_pending_comment)
+				.0,
+			"SELECT NOT (TRUE --\n)"
 		);
 	}
 

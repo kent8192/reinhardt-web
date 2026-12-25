@@ -188,11 +188,27 @@ impl SqlWriter {
 		CustomScanGuard { writer: self }
 	}
 
-	pub(super) fn advance_and_fence_custom(&mut self, at_expression_end: bool) {
+	pub(super) fn advance_custom(&mut self, at_expression_end: bool) -> Option<usize> {
+		if let Some(active) = self.custom_scan.as_mut() {
+			let slice = &self.sql.as_bytes()[active.base_offset..];
+			active.scanner.advance(slice, at_expression_end);
+			active.scanner.active_line_comment_epoch()
+		} else {
+			None
+		}
+	}
+
+	pub(super) fn advance_and_fence_custom(
+		&mut self,
+		at_expression_end: bool,
+		inherited_comment_epoch: Option<usize>,
+	) {
 		let needs_newline = if let Some(active) = self.custom_scan.as_mut() {
 			let slice = &self.sql.as_bytes()[active.base_offset..];
 			active.scanner.advance(slice, at_expression_end);
 			active.scanner.in_line_comment()
+				&& (at_expression_end
+					|| active.scanner.active_line_comment_epoch() != inherited_comment_epoch)
 		} else {
 			false
 		};
@@ -205,14 +221,20 @@ impl SqlWriter {
 		}
 	}
 
-	pub(super) fn advance_and_fence_custom_before_part(&mut self, part: &str) {
+	pub(super) fn advance_and_fence_custom_before_part(
+		&mut self,
+		part: &str,
+		inherited_comment_epoch: Option<usize>,
+	) {
 		if part.is_empty() {
 			return;
 		}
 		let needs_newline = if let Some(active) = self.custom_scan.as_mut() {
 			let slice = &self.sql.as_bytes()[active.base_offset..];
 			active.scanner.advance(slice, false);
-			active.scanner.needs_fence_before_part(slice, part)
+			active
+				.scanner
+				.needs_fence_before_part(slice, part, inherited_comment_epoch)
 		} else {
 			false
 		};
