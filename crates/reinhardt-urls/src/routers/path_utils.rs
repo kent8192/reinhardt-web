@@ -250,8 +250,16 @@ mod tests {
 
 	#[cfg(feature = "viewsets")]
 	#[rstest]
-	#[case::collection_catchall(false, Some("/files/{<path:asset>}"), "/articles/files/{<path:asset>}")]
-	#[case::collection_catchall_with_slash(false, Some("/files/{<path:asset>}/"), "/articles/files/{<path:asset>}")]
+	#[case::collection_catchall(
+		false,
+		Some("/files/{<path:asset>}"),
+		"/articles/files/{<path:asset>}"
+	)]
+	#[case::collection_catchall_with_slash(
+		false,
+		Some("/files/{<path:asset>}/"),
+		"/articles/files/{<path:asset>}"
+	)]
 	#[case::detail_catchall(true, Some("/files/{*asset}"), "/articles/{id}/files/{*asset}")]
 	#[case::regular_action(false, Some("/recent/"), "/articles/recent/")]
 	#[case::root_segment_collection(false, Some("/"), "/articles/")]
@@ -261,7 +269,8 @@ mod tests {
 		#[case] url_path: Option<&str>,
 		#[case] expected: &str,
 	) {
-		let mut action = reinhardt_views::viewsets::ActionMetadata::new("files").with_detail(detail);
+		let mut action =
+			reinhardt_views::viewsets::ActionMetadata::new("files").with_detail(detail);
 		if let Some(path) = url_path {
 			action = action.with_url_path(path);
 		}

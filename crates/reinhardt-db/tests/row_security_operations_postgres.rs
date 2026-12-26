@@ -397,7 +397,10 @@ async fn privilege_and_row_security_round_trip_apply_and_roll_back_together() {
 		row_security_flags(&fixture.pool).await,
 		policies(&fixture.pool).await.len(),
 	);
-	executor.rollback_migrations(&[round_tripped]).await.unwrap();
+	executor
+		.rollback_migrations(&[round_tripped])
+		.await
+		.unwrap();
 	let after_flags = row_security_flags(&fixture.pool).await;
 	let after_policies = policies(&fixture.pool).await;
 	let reader_still_has_select: bool =

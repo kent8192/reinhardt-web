@@ -679,12 +679,8 @@ mod tests {
 		let http_hook_seen = Arc::new(std::sync::Mutex::new(None));
 		let http_hook_capture = Arc::clone(&http_hook_seen);
 		let http_entry = entry().with_span_hook(RequestSpanHook::new(move |_, context| {
-			*http_hook_capture.lock().unwrap() = context.map(|c| {
-				(
-					c.trace_id().to_owned(),
-					c.tracestate().map(str::to_owned),
-				)
-			});
+			*http_hook_capture.lock().unwrap() =
+				context.map(|c| (c.trace_id().to_owned(), c.tracestate().map(str::to_owned)));
 		}));
 		let mut http_headers = headers_with_traceparent(TRACEPARENT);
 		for state in raw_states {
@@ -719,12 +715,8 @@ mod tests {
 		let grpc_hook_seen = Arc::new(std::sync::Mutex::new(None));
 		let grpc_hook_capture = Arc::clone(&grpc_hook_seen);
 		let grpc_entry = entry().with_span_hook(RequestSpanHook::new(move |_, context| {
-			*grpc_hook_capture.lock().unwrap() = context.map(|c| {
-				(
-					c.trace_id().to_owned(),
-					c.tracestate().map(str::to_owned),
-				)
-			});
+			*grpc_hook_capture.lock().unwrap() =
+				context.map(|c| (c.trace_id().to_owned(), c.tracestate().map(str::to_owned)));
 		}));
 		let mut grpc_headers = headers_with_traceparent(TRACEPARENT);
 		for state in raw_states {

@@ -1109,11 +1109,7 @@ impl APIClient {
 			let body = if let Some(mut stream) = fw_response.take_stream_body() {
 				use futures::StreamExt;
 				let mut body = bytes::BytesMut::new();
-				while let Some(chunk) = stream
-					.next()
-					.instrument(entered.span().clone())
-					.await
-				{
+				while let Some(chunk) = stream.next().instrument(entered.span().clone()).await {
 					let chunk =
 						chunk.map_err(|error| ClientError::RequestFailed(error.to_string()))?;
 					access_log.record_bytes(chunk.len() as u64);

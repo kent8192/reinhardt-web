@@ -472,8 +472,7 @@ async fn handle_request(
 	if is_head {
 		// HTTP/2 does not suppress a pending body for HEAD automatically. Drop
 		// the transferred producer now while preserving representation headers.
-		*response.body_mut() =
-			ServerResponseBody::Buffered(http_body_util::Full::new(Bytes::new()));
+		*response.body_mut() = ServerResponseBody::Buffered(Bytes::new());
 	}
 	Ok(response)
 }
@@ -784,5 +783,56 @@ mod tests {
 		assert_eq!(first, StatusCode::OK);
 		assert_eq!(other_client, StatusCode::OK);
 		assert_eq!(repeated, StatusCode::TOO_MANY_REQUESTS);
+	}
+
+	#[rstest]
+	#[tokio::test]
+	async fn head_request_suppresses_body_while_preserving_headers() {
+		// Arrange
+		struct BodyHandler;
+		#[async_trait::async_trait]
+		impl Handler for BodyHandler {
+			async fn handle(
+				&self,
+				_request: Request,
+			) -> reinhardt_core::exception::Result<Response> {
+				Ok(Response::ok()
+					.with_header("x-representation", "preserved")
+					.with_body("payload-should-not-be-sent"))
+			}
+		}
+
+		let (server, _task) = spawn_server(Entry::HandleConnection, Arc::new(BodyHandler)).await;
+		let stream = TcpStream::connect(server).await.unwrap();
+		let (mut sender, connection) =
+			hyper::client::conn::http2::handshake(TokioExecutor::new(), TokioIo::new(stream))
+				.await
+				.unwrap();
+		let _client_connection = ServerTask(tokio::spawn(async move {
+			let _ = connection.await;
+		}));
+		let request = hyper::Request::builder()
+			.method(hyper::Method::HEAD)
+			.uri(format!("http://{server}/"))
+			.body(Empty::<Bytes>::new())
+			.unwrap();
+
+		// Act
+		let response = sender.send_request(request).await.unwrap();
+		let status = response.status();
+		let preserved = response
+			.headers()
+			.get("x-representation")
+			.and_then(|v| v.to_str().ok())
+			.map(str::to_owned);
+		let body = http_body_util::BodyExt::collect(response.into_body())
+			.await
+			.unwrap()
+			.to_bytes();
+
+		// Assert
+		assert_eq!(status, StatusCode::OK);
+		assert_eq!(preserved.as_deref(), Some("preserved"));
+		assert!(body.is_empty());
 	}
 }

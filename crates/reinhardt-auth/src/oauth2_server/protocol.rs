@@ -2073,9 +2073,7 @@ impl OAuthServer {
 		if !self
 			.known_client(&record.client_id)
 			.await?
-			.is_some_and(|c| {
-				c.enabled && c.metadata_document == record.metadata_document_client
-			})
+			.is_some_and(|c| c.enabled && c.metadata_document == record.metadata_document_client)
 			|| !resource.is_some_and(|r| r.enabled)
 		{
 			return Ok(None);
