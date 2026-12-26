@@ -21,7 +21,7 @@
 
 mod http;
 mod metadata_document;
-#[cfg(feature = "database")]
+#[cfg(all(feature = "database", feature = "postgres"))]
 mod postgres;
 mod protocol;
 mod store;
@@ -36,7 +36,7 @@ pub use metadata_document::{
 	ClientMetadataDocument, ClientTrustPolicy, FetchedMetadataDocument,
 	MetadataDocumentClientPolicy, MetadataDocumentRejection, MetadataFetchError, MetadataFetcher,
 };
-#[cfg(feature = "database")]
+#[cfg(all(feature = "database", feature = "postgres"))]
 pub use postgres::PostgresOAuthStore;
 pub use protocol::{
 	AuthorizationDecision, AuthorizationFailure, AuthorizationRequest, DeviceAuthorizationConfig,

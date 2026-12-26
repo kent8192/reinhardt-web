@@ -664,7 +664,7 @@ impl OAuthServer {
 		})
 	}
 	/// Production constructor requiring PostgreSQL and a host-provided shared limiter.
-	#[cfg(feature = "database")]
+	#[cfg(all(feature = "database", feature = "postgres"))]
 	pub fn for_production<L: SharedOAuthRateLimiter + 'static>(
 		config: OAuthServerConfig,
 		store: super::postgres::PostgresOAuthStore,

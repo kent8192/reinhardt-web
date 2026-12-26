@@ -397,6 +397,7 @@ fn map_sqlx_database_error(error: &(dyn sqlx::error::DatabaseError + 'static)) -
 	if let Some(table) = error.table() {
 		database_error = database_error.with_table(table);
 	}
+	#[cfg(feature = "postgres")]
 	if let Some(column) = error
 		.try_downcast_ref::<sqlx::postgres::PgDatabaseError>()
 		.and_then(sqlx::postgres::PgDatabaseError::column)

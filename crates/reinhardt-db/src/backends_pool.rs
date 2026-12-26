@@ -11,7 +11,13 @@ pub mod manager;
 pub mod pool;
 
 pub use config::{PoolConfig, PoolOptions};
-pub use di_support::{DatabaseService, DatabaseUrl, MySqlPool, PostgresPool, SqlitePool};
+#[cfg(feature = "mysql")]
+pub use di_support::MySqlPool;
+#[cfg(feature = "postgres")]
+pub use di_support::PostgresPool;
+#[cfg(feature = "sqlite")]
+pub use di_support::SqlitePool;
+pub use di_support::{DatabaseService, DatabaseUrl};
 pub use errors::{PoolError, PoolResult};
 pub use events::{PoolEvent, PoolEventListener};
 pub use manager::PoolManager;
