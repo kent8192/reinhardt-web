@@ -201,6 +201,28 @@ impl Clone for InjectionContext {
 }
 
 impl InjectionContext {
+	/// Creates a handle that shares this context's live [`RequestScope`] via a
+	/// non-owning reference.
+	///
+	/// Unlike [`Clone::clone`], which deep-clones the request scope to produce a
+	/// detached context, this handle shares the active request scope so sibling
+	/// factories resolved within the same request share cached request-scoped
+	/// dependencies (and `set_request()` writes) without allocating a copy of the
+	/// cache map. Because the shared scope handle is non-owning (`Weak`),
+	/// retaining the resulting `Arc<InjectionContext>` inside a request-scoped
+	/// dependency cannot form a reference cycle when the request ends.
+	pub(crate) fn with_shared_request_scope(&self) -> Self {
+		Self {
+			request_scope: self.request_scope.downgrade_handle(),
+			singleton_scope: Arc::clone(&self.singleton_scope),
+			override_registry: Arc::clone(&self.override_registry),
+			registry: self.registry.clone(),
+			#[cfg(feature = "params")]
+			request: self.request.clone(),
+			#[cfg(feature = "params")]
+			param_context: self.param_context.clone(),
+		}
+	}
 	/// Create a new `InjectionContextBuilder`.
 	///
 	/// This is the recommended way to construct an `InjectionContext`.
@@ -897,13 +919,52 @@ impl InjectionContext {
 				Ok(instance)
 			}
 			DependencyScope::Request => {
-				// Create new instance
-				let instance = registry.create::<T>(self).await?;
+				use crate::scope::{RequestResolveSlot, with_request_leader_scope};
 
-				// Cache the Arc directly in request scope without unwrapping.
-				// This avoids panics when the factory retains an Arc clone.
-				self.set_request_arc(Arc::clone(&instance));
-				Ok(instance)
+				loop {
+					match self.request_scope.begin_or_wait::<T>() {
+						RequestResolveSlot::Cached(cached) => return Ok(cached),
+						RequestResolveSlot::Wait {
+							mut rx,
+							_edge_guard,
+						} => {
+							let _ = rx.wait_for(|done| *done).await;
+							drop(_edge_guard);
+						}
+						RequestResolveSlot::Leader {
+							scope_id,
+							type_id,
+							type_name,
+							guard,
+						} => {
+							// Create new instance inside the active request-leader
+							// scope so cross-task wait cycles are detected before awaiting.
+							// If creation fails or is cancelled, `guard` drops without
+							// caching and wakes waiters so the next task can retry cleanly.
+							let instance = with_request_leader_scope(
+								scope_id,
+								type_id,
+								type_name,
+								registry.create::<T>(self),
+							)
+							.await?;
+
+							// Cache the Arc before releasing the in-flight guard so
+							// woken waiters observe the cache hit immediately.
+							self.set_request_arc(Arc::clone(&instance));
+							drop(guard);
+							return Ok(instance);
+						}
+						RequestResolveSlot::Cycle(cycle_path) => {
+							return Err(crate::DiError::CircularDependency(format!(
+								"Circular dependency detected across concurrent request resolution: {cycle_path}"
+							)));
+						}
+						RequestResolveSlot::Unowned => {
+							return registry.create::<T>(self).await;
+						}
+					}
+				}
 			}
 			DependencyScope::Transient => {
 				// Never cache, always create new

@@ -42,6 +42,13 @@ tokio::task_local! {
 /// This function is intended to be called within `#[injectable]` provider
 /// function bodies to access the DI context without `#[inject]`.
 ///
+/// The returned `Current` context shares the active request's live
+/// [`crate::RequestScope`] via a non-owning reference: sibling providers
+/// resolved during the same request share cached request-scoped values and
+/// `set_request()` writes, and retaining the context in a request-scoped value
+/// will not keep the request cache alive after the owning request context is
+/// dropped.
+///
 /// # Panics
 ///
 /// Panics if called outside of a DI resolution context (i.e., not
