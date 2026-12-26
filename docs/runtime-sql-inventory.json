@@ -52679,37 +52679,12 @@
       "evidence": []
     },
     {
-      "id": "crates/reinhardt-graphql/src/grpc_service.rs::GraphQLGrpcService < Query , Mutation , Subscription > as GraphQlService::execute_mutation::execution-wrapper#1",
+      "id": "crates/reinhardt-graphql/src/grpc_service.rs::execute_unary_graphql::execution-wrapper#1",
       "path": "crates/reinhardt-graphql/src/grpc_service.rs",
-      "symbol": "GraphQLGrpcService < Query , Mutation , Subscription > as GraphQlService::execute_mutation",
+      "symbol": "execute_unary_graphql",
       "kind": "execution-wrapper",
-      "line": 235,
-      "fingerprint": "a8466dec1979c5791b976b4b5ea8b53bd454b358cc962beb0c1bd6897b009a64",
-      "conditions": [
-        "# [cfg (feature = \"graphql-grpc\")]"
-      ],
-      "test_only": false,
-      "category": "review-required",
-      "ownership": "framework",
-      "status": "pending",
-      "operation": "review-required",
-      "representation": "review-required",
-      "feature_reachability": [
-        "review-required"
-      ],
-      "rationale": "Conservative runtime candidate; caller ownership, inherited feature reachability and SQL representation require slice review.",
-      "backends": [
-        "review-required"
-      ],
-      "evidence": []
-    },
-    {
-      "id": "crates/reinhardt-graphql/src/grpc_service.rs::GraphQLGrpcService < Query , Mutation , Subscription > as GraphQlService::execute_query::execution-wrapper#1",
-      "path": "crates/reinhardt-graphql/src/grpc_service.rs",
-      "symbol": "GraphQLGrpcService < Query , Mutation , Subscription > as GraphQlService::execute_query",
-      "kind": "execution-wrapper",
-      "line": 215,
-      "fingerprint": "b57b6bf802ac7c5473af94e3f35ea3e415bbf53ae79cd27f47ec0385ec8463f8",
+      "line": 219,
+      "fingerprint": "295beeeaa068c3e5b3347d862d2ca53d2ae70440c67132545aa3e7d118a24b12",
       "conditions": [
         "# [cfg (feature = \"graphql-grpc\")]"
       ],
@@ -56540,12 +56515,12 @@
       "evidence": []
     },
     {
-      "id": "crates/reinhardt-pages/src/server_fn/router_ext.rs::ServerFnEndpoint < S > as Handler::handle::sql-literal#1",
+      "id": "crates/reinhardt-pages/src/server_fn/router_ext.rs::handle_server_fn::sql-literal#1",
       "path": "crates/reinhardt-pages/src/server_fn/router_ext.rs",
-      "symbol": "ServerFnEndpoint < S > as Handler::handle",
+      "symbol": "handle_server_fn",
       "kind": "sql-literal",
-      "line": 169,
-      "fingerprint": "b3375ca096634e0d2721f234c8e0b021872e944eac9d0f121e501c64c3ad7d2d",
+      "line": 171,
+      "fingerprint": "9c79c06e858f6010951ed54a74715d51fe9aa479c38cb184f8ee4250a5d9c012",
       "conditions": [],
       "test_only": false,
       "category": "control",
@@ -64486,12 +64461,12 @@
       "evidence": []
     },
     {
-      "id": "crates/reinhardt-server/src/server/graphql.rs::GraphQLHandler < Query , Mutation > as Handler::handle::execution-wrapper#1",
+      "id": "crates/reinhardt-server/src/server/graphql.rs::execute_graphql_request::execution-wrapper#1",
       "path": "crates/reinhardt-server/src/server/graphql.rs",
-      "symbol": "GraphQLHandler < Query , Mutation > as Handler::handle",
+      "symbol": "execute_graphql_request",
       "kind": "execution-wrapper",
-      "line": 106,
-      "fingerprint": "32adb54d2d81a26de477038c7fe46b0f7bebf65694c37714ee13019a978612d4",
+      "line": 115,
+      "fingerprint": "537e1f5b43752ff314abd813125683d37bde17e99560bc4d176850cb4b8a702d",
       "conditions": [
         "# [cfg (feature = \"graphql\")]"
       ],

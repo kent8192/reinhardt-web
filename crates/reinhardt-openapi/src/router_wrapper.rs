@@ -24,7 +24,6 @@
 //! # }
 //! ```
 
-use async_trait::async_trait;
 use reinhardt_http::Handler;
 use reinhardt_http::{Request, Response, Result};
 use reinhardt_rest::openapi::{RedocUI, SchemaError, SchemaGenerator, SwaggerUI};
@@ -305,23 +304,34 @@ impl<H> OpenApiRouter<H> {
 	}
 }
 
-#[async_trait]
 impl<H: Handler> Handler for OpenApiRouter<H> {
 	/// Handle requests, intercepting OpenAPI documentation paths
 	///
 	/// Requests to `/api/openapi.json`, `/api/docs`, or `/api/redoc`
 	/// are served from memory if access control checks pass. All other
-	/// requests are delegated to the wrapped handler.
+	/// requests are delegated lazily to the wrapped handler on poll.
 	///
 	/// Access control is enforced via the `enabled` flag and optional
 	/// auth guard. Disabled endpoints return 404, unauthorized requests
 	/// return 403.
-	async fn handle(&self, request: Request) -> Result<Response> {
-		// Fixes #831: Use shared OpenAPI serving logic
-		if let Some(response) = self.try_serve_openapi(&request) {
-			return response;
-		}
-		self.inner.handle(request).await
+	#[allow(clippy::needless_lifetimes, clippy::type_complexity)] // Matches async_trait's expanded Handler::handle signature while preserving lazy delegation for arbitrary generic H.
+	fn handle<'life0, 'async_trait>(
+		&'life0 self,
+		request: Request,
+	) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<Response>> + Send + 'async_trait>>
+	where
+		'life0: 'async_trait,
+		Self: 'async_trait,
+	{
+		// Fixes #831: Keep delegation inside the returned future so an
+		// arbitrary hand-written `H::handle` with a synchronous prologue is
+		// never invoked before first poll (or when dropped unpolled).
+		Box::pin(async move {
+			if let Some(response) = self.try_serve_openapi(&request) {
+				return response;
+			}
+			self.inner.handle(request).await
+		})
 	}
 }
 
@@ -382,6 +392,7 @@ where
 #[cfg(test)]
 mod tests {
 	use super::*;
+	use async_trait::async_trait;
 	use hyper::StatusCode;
 	use rstest::rstest;
 
@@ -878,5 +889,123 @@ mod tests {
 
 		// Assert: Should be forbidden
 		assert_eq!(response_invalid.status, StatusCode::FORBIDDEN);
+	}
+
+	/// Hand-written `Handler` (without `#[async_trait]`) that increments an entry
+	/// counter synchronously before returning its boxed future, verifying that
+	/// `OpenApiRouter::handle` does not invoke `inner.handle` before first poll.
+	struct EagerPrologueInnerHandler {
+		entry_calls: Arc<std::sync::atomic::AtomicUsize>,
+		poll_calls: Arc<std::sync::atomic::AtomicUsize>,
+	}
+
+	impl Handler for EagerPrologueInnerHandler {
+		#[allow(clippy::needless_lifetimes, clippy::type_complexity)]
+		fn handle<'life0, 'async_trait>(
+			&'life0 self,
+			_request: Request,
+		) -> std::pin::Pin<
+			Box<dyn std::future::Future<Output = Result<Response>> + Send + 'async_trait>,
+		>
+		where
+			'life0: 'async_trait,
+			Self: 'async_trait,
+		{
+			self.entry_calls
+				.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+			let poll_calls = Arc::clone(&self.poll_calls);
+			Box::pin(async move {
+				poll_calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+				Ok(Response::ok().with_body("inner"))
+			})
+		}
+	}
+
+	impl DocumentedRouter for EagerPrologueInnerHandler {
+		fn documented_topology(
+			&self,
+		) -> std::result::Result<DocumentedTopology, RouteTopologyError> {
+			ServerRouter::new().documented_topology()
+		}
+	}
+
+	#[rstest]
+	#[tokio::test]
+	async fn test_openapi_router_preserves_lazy_delegation_and_lazy_auth_guard() {
+		use std::sync::atomic::{AtomicUsize, Ordering};
+
+		// Arrange
+		let entry_calls = Arc::new(AtomicUsize::new(0));
+		let poll_calls = Arc::new(AtomicUsize::new(0));
+		let guard_calls = Arc::new(AtomicUsize::new(0));
+		let guard_calls_clone = Arc::clone(&guard_calls);
+
+		let wrapped = OpenApiRouter::wrap(EagerPrologueInnerHandler {
+			entry_calls: Arc::clone(&entry_calls),
+			poll_calls: Arc::clone(&poll_calls),
+		})
+		.unwrap()
+		.auth_guard(move |req| {
+			guard_calls_clone.fetch_add(1, Ordering::SeqCst);
+			req.headers
+				.get("X-Docs-Token")
+				.and_then(|v| v.to_str().ok())
+				== Some("allow")
+		});
+
+		// Act 1: ordinary path dropped unpolled must not execute inner's prologue
+		let dropped = wrapped.handle(Request::builder().uri("/api/items").build().unwrap());
+		assert_eq!(entry_calls.load(Ordering::SeqCst), 0);
+		assert_eq!(poll_calls.load(Ordering::SeqCst), 0);
+		drop(dropped);
+		assert_eq!(entry_calls.load(Ordering::SeqCst), 0);
+
+		// Act 2: polling ordinary path invokes inner exactly once
+		let ok_resp = wrapped
+			.handle(Request::builder().uri("/api/items").build().unwrap())
+			.await
+			.unwrap();
+		assert_eq!(ok_resp.status, StatusCode::OK);
+		assert_eq!(entry_calls.load(Ordering::SeqCst), 1);
+		assert_eq!(poll_calls.load(Ordering::SeqCst), 1);
+
+		// Act 3: doc path dropped unpolled must not run auth_guard or inner
+		let dropped_doc = wrapped.handle(Request::builder().uri("/api/docs").build().unwrap());
+		assert_eq!(guard_calls.load(Ordering::SeqCst), 0);
+		drop(dropped_doc);
+
+		// Act 4: polling doc path runs auth_guard once (403 denied), never touches inner
+		let denied = wrapped
+			.handle(Request::builder().uri("/api/docs").build().unwrap())
+			.await
+			.unwrap();
+		assert_eq!(denied.status, StatusCode::FORBIDDEN);
+		assert_eq!(guard_calls.load(Ordering::SeqCst), 1);
+		assert_eq!(entry_calls.load(Ordering::SeqCst), 1);
+
+		// Act 5: authorized doc path returns 200 and still does not call inner
+		let allowed = wrapped
+			.handle(
+				Request::builder()
+					.uri("/api/docs")
+					.header("X-Docs-Token", "allow")
+					.build()
+					.unwrap(),
+			)
+			.await
+			.unwrap();
+		assert_eq!(allowed.status, StatusCode::OK);
+		assert_eq!(guard_calls.load(Ordering::SeqCst), 2);
+		assert_eq!(entry_calls.load(Ordering::SeqCst), 1);
+
+		// Act 6: disabled doc path returns 404 without invoking auth_guard or inner
+		let disabled = wrapped.enabled(false);
+		let not_found = disabled
+			.handle(Request::builder().uri("/api/openapi.json").build().unwrap())
+			.await
+			.unwrap();
+		assert_eq!(not_found.status, StatusCode::NOT_FOUND);
+		assert_eq!(guard_calls.load(Ordering::SeqCst), 2);
+		assert_eq!(entry_calls.load(Ordering::SeqCst), 1);
 	}
 }

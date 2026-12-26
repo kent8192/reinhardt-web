@@ -101,16 +101,46 @@ impl TimeoutHandler {
 	}
 }
 
-#[async_trait::async_trait]
-impl Handler for TimeoutHandler {
-	async fn handle(&self, request: Request) -> reinhardt_core::exception::Result<Response> {
-		match timeout(self.timeout_duration, self.inner.handle(request)).await {
+#[allow(clippy::type_complexity)] // Erased 'static future type matches Handler::handle's return type while isolating coroutine obligation checks from lifetime bounds.
+fn execute_with_timeout(
+	inner: Arc<dyn Handler>,
+	timeout_duration: Duration,
+	request: Request,
+) -> std::pin::Pin<
+	Box<
+		dyn std::future::Future<Output = reinhardt_core::exception::Result<Response>>
+			+ Send
+			+ 'static,
+	>,
+> {
+	Box::pin(async move {
+		match timeout(timeout_duration, inner.handle(request)).await {
 			Ok(result) => result,
 			Err(_) => {
 				// Timeout occurred
 				Ok(Response::new(http::StatusCode::REQUEST_TIMEOUT).with_body("Request Timeout"))
 			}
 		}
+	})
+}
+
+impl Handler for TimeoutHandler {
+	#[allow(clippy::needless_lifetimes, clippy::type_complexity)] // Matches async_trait's expanded Handler::handle signature while isolating coroutine obligation checks in a 'static helper.
+	fn handle<'life0, 'async_trait>(
+		&'life0 self,
+		request: Request,
+	) -> std::pin::Pin<
+		Box<
+			dyn std::future::Future<Output = reinhardt_core::exception::Result<Response>>
+				+ Send
+				+ 'async_trait,
+		>,
+	>
+	where
+		'life0: 'async_trait,
+		Self: 'async_trait,
+	{
+		execute_with_timeout(Arc::clone(&self.inner), self.timeout_duration, request)
 	}
 }
 

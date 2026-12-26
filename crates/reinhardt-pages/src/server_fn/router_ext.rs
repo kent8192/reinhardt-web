@@ -129,9 +129,11 @@ impl<S: ServerFnRegistration> EndpointInfo for ServerFnEndpoint<S> {
 	}
 }
 
-#[async_trait::async_trait]
-impl<S: ServerFnRegistration> Handler for ServerFnEndpoint<S> {
-	async fn handle(&self, req: Request) -> Result<Response> {
+#[allow(clippy::type_complexity)] // Erased 'static future type matches Handler::handle's return type while isolating coroutine obligation checks from lifetime bounds.
+fn handle_server_fn<S: ServerFnRegistration + 'static>(
+	req: Request,
+) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<Response>> + Send + 'static>> {
+	Box::pin(async move {
 		// Insert a shared cookie jar only for handlers that can access request
 		// extensions. Plain body-only server functions cannot set response cookies.
 		let cookie_jar = if S::USES_RESPONSE_COOKIE_JAR {
@@ -171,5 +173,19 @@ impl<S: ServerFnRegistration> Handler for ServerFnEndpoint<S> {
 		}
 
 		Ok(response)
+	})
+}
+
+impl<S: ServerFnRegistration + 'static> Handler for ServerFnEndpoint<S> {
+	#[allow(clippy::needless_lifetimes, clippy::type_complexity)] // Matches async_trait's expanded Handler::handle signature while isolating coroutine obligation checks in a 'static helper.
+	fn handle<'life0, 'async_trait>(
+		&'life0 self,
+		req: Request,
+	) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<Response>> + Send + 'async_trait>>
+	where
+		'life0: 'async_trait,
+		Self: 'async_trait,
+	{
+		handle_server_fn::<S>(req)
 	}
 }
