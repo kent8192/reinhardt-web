@@ -96,8 +96,7 @@ impl Drop for AccessLoggedBody {
 				.as_ref()
 				.is_some_and(|log| log.bytes_sent() >= expected)
 		});
-		let complete =
-			self.bodyless || self.empty_from_start || self.seen_eof || reached_expected;
+		let complete = self.bodyless || self.empty_from_start || self.seen_eof || reached_expected;
 		self.finish(!complete);
 	}
 }

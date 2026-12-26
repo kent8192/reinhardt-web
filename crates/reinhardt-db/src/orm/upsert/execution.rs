@@ -204,8 +204,10 @@ fn upsert_before_insert_primary_key<M: Model>(plan: &UpsertPlan<M>) -> Result<Op
 	};
 	if matches!(assignment.value, DatabaseValue::Null)
 		|| (M::primary_key_uses_zero_sentinel()
-			&& matches!(assignment.value, DatabaseValue::I32(0) | DatabaseValue::I64(0)))
-	{
+			&& matches!(
+				assignment.value,
+				DatabaseValue::I32(0) | DatabaseValue::I64(0)
+			)) {
 		return Ok(None);
 	}
 	assignment
