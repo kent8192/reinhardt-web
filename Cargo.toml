@@ -77,7 +77,6 @@ standard = [
   "core",
   "signals",
   "reinhardt-rest/parsers",
-  "reinhardt-pages",
   "reinhardt-rest/versioning",
   "reinhardt-rest/metadata",
   "reinhardt-rest/negotiation",
@@ -139,8 +138,8 @@ compressed-parsers = ["core", "reinhardt-core/compressed-parsers", "reinhardt-re
 # profile's `debug_assertions` setting. Off by default — production
 # builds incur zero overhead. Refs #4221.
 pages-nav-diag-dom = ["pages", "reinhardt-pages/nav-diag-dom"]
-uuid = ["reinhardt-pages/uuid", "reinhardt-di?/uuid"]
-chrono = ["reinhardt-pages/chrono"]
+uuid = ["reinhardt-pages?/uuid", "reinhardt-di?/uuid"]
+chrono = ["reinhardt-pages?/chrono"]
 websockets = [
   "routing",
   "reinhardt-websockets",
@@ -336,7 +335,6 @@ api-only = [
   "reinhardt-views/viewsets",
   "reinhardt-auth",
   "reinhardt-rest/parsers",
-  "reinhardt-pages",
   "reinhardt-rest/versioning",
   "reinhardt-rest/metadata",
   "reinhardt-rest/negotiation",

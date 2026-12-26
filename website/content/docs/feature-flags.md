@@ -114,7 +114,7 @@ Balanced configuration for most projects. ⚠️ PostgreSQL is now included by d
 - REST API (Serializers, ViewSets, Parsers)
 - Auth, Middleware, Sessions
 - Pagination, Filtering, Throttling, Versioning
-- Pages, Signals
+- Signals
 
 {% versioned_code(lang="toml") %}
 reinhardt = { version = "LATEST_VERSION", package = "reinhardt-web", default-features = false, features = ["standard"] }
@@ -122,7 +122,7 @@ reinhardt = { version = "LATEST_VERSION", package = "reinhardt-web", default-fea
 
 **Binary**: ~20-30 MB | **Compile**: Medium
 
-**Note**: `db-postgres` is now explicitly included. For other databases, use `db-mysql` or `db-sqlite`.
+**Note**: `db-postgres` is explicitly included. For other databases, use `db-mysql` or `db-sqlite`. SSR/WASM `pages` is opt-in (`features = ["standard", "pages"]` or `features = ["full"]`) so API-only builds do not compile frontend/WASM crates.
 
 ---
 
@@ -325,7 +325,7 @@ Each individual middleware component feature exposes its APIs through
 | Feature | Description | Auto-enables |
 |---------|-------------|--------------|
 | `di` | Full DI system | `reinhardt-di/params`, `reinhardt-db?/di` |
-| `uuid` | UUID support, including native UUID path extraction when DI is enabled | `reinhardt-pages/uuid`, `reinhardt-di?/uuid` |
+| `uuid` | UUID support, including native UUID path extraction when DI is enabled | `reinhardt-pages?/uuid`, `reinhardt-di?/uuid` |
 
 The `di` feature enables FastAPI-style dependency injection with parameter extraction:
 
@@ -348,8 +348,9 @@ async fn handler(
 Enable `uuid` alongside `di`, `minimal`, `standard`, or `api-only` to use
 `Path<uuid::Uuid>` and `Path<(uuid::Uuid, uuid::Uuid)>` as native injectable
 extractors through the facade. A direct `reinhardt-di` dependency is unnecessary.
-The `uuid` feature preserves Pages UUID support and does not enable the facade's
-`di` feature by itself. The facade's direct DI dependency remains native-only.
+The `uuid` feature forwards UUID support to `reinhardt-pages` only when `pages`
+is also enabled (`reinhardt-pages?/uuid`) and does not activate `reinhardt-pages`
+or `di` by itself. The facade's direct DI dependency remains native-only.
 
 ---
 

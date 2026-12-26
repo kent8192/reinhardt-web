@@ -206,9 +206,9 @@ reinhardt = { version = "0.1.0-rc.13", features = ["minimal"] }
 
 #### Standard Setup (Default)
 ```toml
-reinhardt = { version = "0.1.0-rc.13" }
+reinhardt = { version = "0.1.0-rc.13", package = "reinhardt-web" }
 # Or explicitly: features = ["standard"]
-# Includes: minimal + database, db-postgres, rest, auth, middleware, pages, and more
+# Includes: minimal + database, db-postgres, rest, auth, middleware, signals (add "pages" for SSR/WASM)
 ```
 
 #### Fine-Grained Control
