@@ -62,9 +62,13 @@ use reinhardt_di::InjectionContext;
 #[cfg(native)]
 use reinhardt_http::ExceptionHandler;
 #[cfg(all(native, not(feature = "client-router")))]
-use reinhardt_http::{Request, Response};
+use reinhardt_http::{Handler, Request, Response};
 #[cfg(native)]
 use reinhardt_middleware::Middleware;
+#[cfg(all(native, not(feature = "client-router")))]
+use std::future::Future;
+#[cfg(all(native, not(feature = "client-router")))]
+use std::pin::Pin;
 #[cfg(native)]
 use std::sync::Arc;
 
@@ -921,10 +925,19 @@ impl Default for UnifiedRouter {
 
 /// Handler implementation delegates to the inner ServerRouter.
 #[cfg(not(feature = "client-router"))]
-#[async_trait::async_trait]
-impl reinhardt_http::Handler for UnifiedRouter {
-	async fn handle(&self, request: Request) -> Result<Response> {
-		self.server.handle(request).await
+impl Handler for UnifiedRouter {
+	// Matches the expanded `#[async_trait]` signature on `Handler` so `UnifiedRouter`
+	// forwards `ServerRouter::handle` directly without allocating a second box.
+	#[allow(clippy::needless_lifetimes, clippy::type_complexity)]
+	fn handle<'life0, 'async_trait>(
+		&'life0 self,
+		request: Request,
+	) -> Pin<Box<dyn Future<Output = Result<Response>> + Send + 'async_trait>>
+	where
+		'life0: 'async_trait,
+		Self: 'async_trait,
+	{
+		self.server.handle(request)
 	}
 }
 
