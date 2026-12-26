@@ -56,7 +56,10 @@ fn parse_inject_options(attrs: &[syn::Attribute]) -> Result<InjectOptions> {
 
 		// Parse as Meta::List: #[inject(cache = false)]
 		let syn::Meta::List(meta_list) = &attr.meta else {
-			continue;
+			return Err(Error::new_spanned(
+				&attr.meta,
+				"invalid `#[inject]` syntax. Expected `#[inject]` or `#[inject(cache = false)]`",
+			));
 		};
 
 		let nested =
@@ -78,23 +81,10 @@ fn parse_inject_options(attrs: &[syn::Attribute]) -> Result<InjectOptions> {
 						));
 					}
 				}
-				syn::Meta::NameValue(nv) => {
-					let name = nv
-						.path
-						.get_ident()
-						.map(ToString::to_string)
-						.unwrap_or_else(|| "<unknown>".to_string());
+				other if other.path().is_ident("cache") => {
 					return Err(Error::new_spanned(
-						&nv.path,
-						format!(
-							"unrecognized `inject` option `{name}`. \
-							 Valid options: {}",
-							KNOWN_INJECT_OPTIONS
-								.iter()
-								.map(|o| format!("`{o}`"))
-								.collect::<Vec<_>>()
-								.join(", ")
-						),
+						other,
+						"`cache` option expects a boolean value (e.g., `cache = false`)",
 					));
 				}
 				other => {
@@ -391,4 +381,112 @@ pub(crate) fn expand_grpc_handler(input: ItemFn) -> Result<TokenStream> {
 	};
 
 	Ok(expanded)
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+	use rstest::rstest;
+	use syn::parse_quote;
+
+	#[rstest]
+	fn grpc_handler_emits_false_when_cache_disabled() {
+		// Arrange
+		let input: ItemFn = parse_quote! {
+			async fn get_user(
+				&self,
+				request: tonic::Request<GetUserRequest>,
+				#[inject(cache = false)] db: Database,
+			) -> Result<tonic::Response<UserReply>, tonic::Status> {
+				let _ = (request, db);
+				unreachable!()
+			}
+		};
+
+		// Act
+		let output = expand_grpc_handler(input)
+			.expect("grpc_handler expansion must succeed")
+			.to_string();
+
+		// Assert
+		assert_eq!(
+			output
+				.matches("__resolve_inject_parameter (& __di_ctx , false)")
+				.count(),
+			1,
+			"{output}"
+		);
+		assert_eq!(
+			output
+				.matches("__resolve_inject_parameter (& __di_ctx , true)")
+				.count(),
+			0,
+			"{output}"
+		);
+	}
+
+	#[rstest]
+	#[case::wrong_cache_type(
+		parse_quote! {
+			async fn get_user(
+				&self,
+				request: tonic::Request<GetUserRequest>,
+				#[inject(cache = "yes")] db: Database,
+			) -> Result<tonic::Response<UserReply>, tonic::Status> {
+				let _ = (request, db);
+				unreachable!()
+			}
+		},
+		"`cache` option expects a boolean value"
+	)]
+	#[case::unknown_option(
+		parse_quote! {
+			async fn get_user(
+				&self,
+				request: tonic::Request<GetUserRequest>,
+				#[inject(foo = true)] db: Database,
+			) -> Result<tonic::Response<UserReply>, tonic::Status> {
+				let _ = (request, db);
+				unreachable!()
+			}
+		},
+		"unrecognized `inject` option `foo`. Valid options: `cache`"
+	)]
+	#[case::non_list_syntax(
+		parse_quote! {
+			async fn get_user(
+				&self,
+				request: tonic::Request<GetUserRequest>,
+				#[inject = true] db: Database,
+			) -> Result<tonic::Response<UserReply>, tonic::Status> {
+				let _ = (request, db);
+				unreachable!()
+			}
+		},
+		"invalid `#[inject]` syntax"
+	)]
+	#[case::unsupported_scope(
+		parse_quote! {
+			async fn get_user(
+				&self,
+				request: tonic::Request<GetUserRequest>,
+				#[inject(scope = Singleton)] db: Database,
+			) -> Result<tonic::Response<UserReply>, tonic::Status> {
+				let _ = (request, db);
+				unreachable!()
+			}
+		},
+		"unrecognized `inject` option `scope`. Valid options: `cache`"
+	)]
+	fn grpc_handler_rejects_invalid_inject_options(#[case] input: ItemFn, #[case] expected: &str) {
+		// Act
+		let err =
+			expand_grpc_handler(input).expect_err("invalid #[inject] option must fail expansion");
+
+		// Assert
+		assert!(
+			err.to_string().contains(expected),
+			"expected `{expected}`, got `{err}`"
+		);
+	}
 }

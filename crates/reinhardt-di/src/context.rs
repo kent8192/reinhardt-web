@@ -613,6 +613,13 @@ impl InjectionContext {
 		global.get_scope::<T>().map(|scope| (scope, global))
 	}
 
+	/// Returns `true` when `T` has a factory registered in either the
+	/// context-local registry or the global registry (excluding pre-seeded
+	/// scope values without a factory).
+	pub(crate) fn has_registered_factory<T: Any + Send + Sync + 'static>(&self) -> bool {
+		self.find_type_registration::<T>().is_some()
+	}
+
 	/// Resolve a dependency by type.
 	///
 	/// Resolution checks the per-context registry first (if set via

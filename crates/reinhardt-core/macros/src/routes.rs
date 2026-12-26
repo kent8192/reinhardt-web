@@ -9,7 +9,7 @@ use crate::crate_paths::{
 	get_reinhardt_http_crate, get_reinhardt_params_crate,
 };
 use crate::injectable_common::{
-	InjectOptions, generate_inject_resolver_expr, is_inject_attr, parse_inject_options,
+	InjectOptions, generate_inject_resolver_expr, is_inject_attr, parse_cache_only_inject_options,
 };
 use crate::path_macro;
 use proc_macro2::{Span, TokenStream};
@@ -650,7 +650,9 @@ fn body_consuming_extractor_name(ty: &Type) -> Option<String> {
 }
 
 /// Detect parameters with `#[inject]` attribute
-pub(crate) fn detect_inject_params(inputs: &Punctuated<FnArg, Token![,]>) -> Vec<InjectInfo> {
+pub(crate) fn detect_inject_params(
+	inputs: &Punctuated<FnArg, Token![,]>,
+) -> Result<Vec<InjectInfo>> {
 	let mut inject_params = Vec::new();
 
 	for input in inputs {
@@ -658,7 +660,7 @@ pub(crate) fn detect_inject_params(inputs: &Punctuated<FnArg, Token![,]>) -> Vec
 			let has_inject = attrs.iter().any(is_inject_attr);
 
 			if has_inject {
-				let options = parse_inject_options(attrs);
+				let options = parse_cache_only_inject_options(attrs)?;
 				let resolved_ident = syn::Ident::new(
 					&format!("__reinhardt_injected_{}", inject_params.len()),
 					Span::mixed_site(),
@@ -672,7 +674,7 @@ pub(crate) fn detect_inject_params(inputs: &Punctuated<FnArg, Token![,]>) -> Vec
 		}
 	}
 
-	inject_params
+	Ok(inject_params)
 }
 
 /// Validate duplication of body-consuming extractors
@@ -1336,7 +1338,7 @@ fn route_impl(method: &str, args: TokenStream, mut input: ItemFn) -> Result<Toke
 	let extractors = detect_extractors(&input.sig.inputs);
 
 	// Detect inject params (always detect for error checking)
-	let all_inject_params = detect_inject_params(&input.sig.inputs);
+	let all_inject_params = detect_inject_params(&input.sig.inputs)?;
 
 	// Auto-enable injection when #[inject] attributes are present
 	if !options.use_inject && !all_inject_params.is_empty() {
@@ -1725,7 +1727,7 @@ mod url_resolver_tests {
 			async fn handler(request: reinhardt_http::Request, Path(req): Path<String>, Json(body): Json<Payload>) -> String { String::new() }
 		};
 		let extractors = detect_extractors(&input.sig.inputs);
-		let inject_params = detect_inject_params(&input.sig.inputs);
+		let inject_params = detect_inject_params(&input.sig.inputs).unwrap();
 		let (_, wrapper) = generate_wrapper_with_both(
 			&input,
 			&extractors,
@@ -1753,7 +1755,7 @@ mod url_resolver_tests {
 			async fn handler(request_body: Body, Json(payload): Json<Payload>) -> String { String::new() }
 		};
 		let extractors = detect_extractors(&input.sig.inputs);
-		let inject_params = detect_inject_params(&input.sig.inputs);
+		let inject_params = detect_inject_params(&input.sig.inputs).unwrap();
 
 		assert_eq!(extractors.len(), 2);
 		let (_, wrapper) = generate_wrapper_with_both(
@@ -1783,7 +1785,7 @@ mod url_resolver_tests {
 			async fn handler(request: Body, Json(payload): Json<Payload>) -> String { String::new() }
 		};
 		let extractors = detect_extractors(&input.sig.inputs);
-		let inject_params = detect_inject_params(&input.sig.inputs);
+		let inject_params = detect_inject_params(&input.sig.inputs).unwrap();
 
 		assert_eq!(extractors.len(), 2);
 		let (_, wrapper) = generate_wrapper_with_both(
@@ -1813,7 +1815,7 @@ mod url_resolver_tests {
 			async fn handler(req: Body, Json(payload): Json<Payload>) -> String { String::new() }
 		};
 		let extractors = detect_extractors(&input.sig.inputs);
-		let inject_params = detect_inject_params(&input.sig.inputs);
+		let inject_params = detect_inject_params(&input.sig.inputs).unwrap();
 
 		assert_eq!(extractors.len(), 2);
 		let (_, wrapper) = generate_wrapper_with_both(
@@ -1844,7 +1846,7 @@ mod url_resolver_tests {
 			async fn handler(req: reinhardt_http::Request, Json(payload): Json<Payload>) -> String { String::new() }
 		};
 		let extractors = detect_extractors(&input.sig.inputs);
-		let inject_params = detect_inject_params(&input.sig.inputs);
+		let inject_params = detect_inject_params(&input.sig.inputs).unwrap();
 		let generated = generate_view_type(
 			&input,
 			"GET",
@@ -1952,7 +1954,7 @@ mod url_resolver_tests {
 			async fn handler(request: reinhardt_http::Request, #[inject] mut service: Service) -> String { String::new() }
 		};
 		let extractors = detect_extractors(&input.sig.inputs);
-		let inject_params = detect_inject_params(&input.sig.inputs);
+		let inject_params = detect_inject_params(&input.sig.inputs).unwrap();
 		let (_, wrapper) = generate_wrapper_with_both(
 			&input,
 			&extractors,
@@ -2039,7 +2041,7 @@ mod url_resolver_tests {
 			async fn handler(request: reinhardt_http::Request, mut multipart: Multipart) -> String { String::new() }
 		};
 		let extractors = detect_extractors(&input.sig.inputs);
-		let inject_params = detect_inject_params(&input.sig.inputs);
+		let inject_params = detect_inject_params(&input.sig.inputs).unwrap();
 		let (_, wrapper) = generate_wrapper_with_both(
 			&input,
 			&extractors,
@@ -2067,7 +2069,7 @@ mod url_resolver_tests {
 			async fn handler(Json(first): Json<String>, #[inject] mut left: Service, Query(last): Query<usize>, #[inject] mut right: Service) -> String { String::new() }
 		};
 		let extractors = detect_extractors(&input.sig.inputs);
-		let inject_params = detect_inject_params(&input.sig.inputs);
+		let inject_params = detect_inject_params(&input.sig.inputs).unwrap();
 		let (_, wrapper) = generate_wrapper_with_both(
 			&input,
 			&extractors,
@@ -2084,7 +2086,7 @@ mod url_resolver_tests {
 			async fn handler(request: HttpRequest, Path(id): Path<String>, Json(body): Json<Payload>) -> String { String::new() }
 		};
 		let extractors = detect_extractors(&input.sig.inputs);
-		let inject_params = detect_inject_params(&input.sig.inputs);
+		let inject_params = detect_inject_params(&input.sig.inputs).unwrap();
 		let (_, wrapper) = generate_wrapper_with_both(
 			&input,
 			&extractors,
@@ -2140,6 +2142,43 @@ mod url_resolver_tests {
 			"{generated}"
 		);
 		assert!(generated.contains("Some (\"role=admin\")"), "{generated}");
+	}
+
+	#[rstest]
+	#[case::wrong_cache_type(
+		syn::parse_quote! {
+			async fn handler(#[inject(cache = "yes")] service: Service) -> String { String::new() }
+		},
+		"`cache` option expects a boolean value"
+	)]
+	#[case::unknown_option(
+		syn::parse_quote! {
+			async fn handler(#[inject(foo = true)] service: Service) -> String { String::new() }
+		},
+		"unrecognized `inject` option `foo`. Valid options: `cache`"
+	)]
+	#[case::non_list_syntax(
+		syn::parse_quote! {
+			async fn handler(#[inject = true] service: Service) -> String { String::new() }
+		},
+		"invalid `#[inject]` syntax"
+	)]
+	#[case::unsupported_scope(
+		syn::parse_quote! {
+			async fn handler(#[inject(scope = Singleton)] service: Service) -> String { String::new() }
+		},
+		"unrecognized `inject` option `scope`. Valid options: `cache`"
+	)]
+	fn route_rejects_invalid_inject_options(#[case] input: ItemFn, #[case] expected: &str) {
+		// Act
+		let err = route_impl("GET", quote! { "/handler" }, input)
+			.expect_err("invalid #[inject] option must fail route expansion");
+
+		// Assert
+		assert!(
+			err.to_string().contains(expected),
+			"expected `{expected}`, got `{err}`"
+		);
 	}
 }
 

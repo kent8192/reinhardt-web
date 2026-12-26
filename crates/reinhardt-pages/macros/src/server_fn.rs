@@ -195,6 +195,8 @@ struct InjectInfo {
 	pat: Box<syn::Pat>,
 	/// Parameter type (e.g., `Database`, `AuthContext`)
 	ty: Box<syn::Type>,
+	/// Whether to use caching for dependency resolution (default: `true`)
+	use_cache: bool,
 }
 
 /// Information about `FromRequest` extractor parameters
@@ -383,6 +385,97 @@ fn is_inject_attr(attr: &syn::Attribute) -> bool {
 	false
 }
 
+/// Options for `#[inject]` attribute on `#[server_fn]` parameters
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct InjectOptions {
+	use_cache: bool,
+}
+
+impl Default for InjectOptions {
+	fn default() -> Self {
+		Self { use_cache: true }
+	}
+}
+
+/// Known option names for `#[inject(...)]`
+const KNOWN_INJECT_OPTIONS: &[&str] = &["cache"];
+
+/// Parse `#[inject]` or `#[inject(cache = false)]` attributes
+///
+/// Returns an error for non-list `#[inject = ...]` syntax, non-boolean `cache`
+/// values, or unrecognized options.
+fn parse_inject_options(attrs: &[syn::Attribute]) -> syn::Result<InjectOptions> {
+	let mut options = InjectOptions::default();
+
+	for attr in attrs {
+		if !is_inject_attr(attr) {
+			continue;
+		}
+
+		// #[inject] without arguments - use defaults
+		if matches!(&attr.meta, syn::Meta::Path(_)) {
+			continue;
+		}
+
+		// Parse as Meta::List: #[inject(cache = false)]
+		let syn::Meta::List(meta_list) = &attr.meta else {
+			return Err(syn::Error::new_spanned(
+				&attr.meta,
+				"invalid `#[inject]` syntax. Expected `#[inject]` or `#[inject(cache = false)]`",
+			));
+		};
+
+		let nested =
+			meta_list.parse_args_with(Punctuated::<syn::Meta, Token![,]>::parse_terminated)?;
+
+		for meta in &nested {
+			match meta {
+				syn::Meta::NameValue(nv) if nv.path.is_ident("cache") => {
+					if let syn::Expr::Lit(syn::ExprLit {
+						lit: syn::Lit::Bool(lit_bool),
+						..
+					}) = &nv.value
+					{
+						options.use_cache = lit_bool.value;
+					} else {
+						return Err(syn::Error::new_spanned(
+							&nv.value,
+							"`cache` option expects a boolean value (e.g., `cache = false`)",
+						));
+					}
+				}
+				other if other.path().is_ident("cache") => {
+					return Err(syn::Error::new_spanned(
+						other,
+						"`cache` option expects a boolean value (e.g., `cache = false`)",
+					));
+				}
+				other => {
+					let name = other
+						.path()
+						.get_ident()
+						.map(ToString::to_string)
+						.unwrap_or_else(|| "<unknown>".to_string());
+					return Err(syn::Error::new_spanned(
+						other.path(),
+						format!(
+							"unrecognized `inject` option `{name}`. \
+							 Valid options: {}",
+							KNOWN_INJECT_OPTIONS
+								.iter()
+								.map(|o| format!("`{o}`"))
+								.collect::<Vec<_>>()
+								.join(", ")
+						),
+					));
+				}
+			}
+		}
+	}
+
+	Ok(options)
+}
+
 /// Detect parameters for dependency injection
 ///
 /// This function scans function parameters and identifies those that should be
@@ -398,7 +491,7 @@ fn is_inject_attr(attr: &syn::Attribute) -> bool {
 ///     #[inject] site: Arc<AdminSite>, // DI parameter (explicit)
 /// ) -> Result<User, Error>
 /// ```
-fn detect_inject_params(inputs: &Punctuated<FnArg, Token![,]>) -> Vec<InjectInfo> {
+fn detect_inject_params(inputs: &Punctuated<FnArg, Token![,]>) -> syn::Result<Vec<InjectInfo>> {
 	let mut inject_params = Vec::new();
 
 	for input in inputs {
@@ -407,15 +500,17 @@ fn detect_inject_params(inputs: &Punctuated<FnArg, Token![,]>) -> Vec<InjectInfo
 			let has_inject_attr = pat_type.attrs.iter().any(is_inject_attr);
 
 			if has_inject_attr {
+				let options = parse_inject_options(&pat_type.attrs)?;
 				inject_params.push(InjectInfo {
 					pat: pat_type.pat.clone(),
 					ty: pat_type.ty.clone(),
+					use_cache: options.use_cache,
 				});
 			}
 		}
 	}
 
-	inject_params
+	Ok(inject_params)
 }
 
 /// Remove `#[inject]` attributes from function parameters
@@ -990,7 +1085,10 @@ fn generate_server_fn(info: &ServerFnInfo) -> proc_macro2::TokenStream {
 	}
 
 	// Auto-detect #[inject] parameters unconditionally
-	let inject_params = detect_inject_params(&func.sig.inputs);
+	let inject_params = match detect_inject_params(&func.sig.inputs) {
+		Ok(params) => params,
+		Err(error) => return error.to_compile_error(),
+	};
 
 	// Auto-detect FromRequest extractor parameters
 	let extractor_params = detect_extractor_params(&func.sig.inputs);
@@ -1581,7 +1679,7 @@ fn generate_server_handler(
 			.map(|(p, resolved_ident)| {
 				let ty = &p.ty;
 				let resolve_expr =
-					generate_inject_resolver_expr(&di_crate, ty, quote! { &__di_ctx }, true);
+					generate_inject_resolver_expr(&di_crate, ty, quote! { &__di_ctx }, p.use_cache);
 				quote! {
 					let #resolved_ident: #ty =
 						#resolve_expr
@@ -3900,7 +3998,7 @@ mod tests {
 			transactional: false,
 			structured_error: false,
 		};
-		let inject = detect_inject_params(&info.func.sig.inputs);
+		let inject = detect_inject_params(&info.func.sig.inputs).unwrap();
 		let extractors = detect_extractor_params(&info.func.sig.inputs);
 		let generated = generate_server_handler(&info, &inject, &extractors, &[]).to_string();
 		assert!(
@@ -4033,6 +4131,164 @@ mod tests {
 		assert!(
 			syn::parse2::<syn::File>(generated).is_ok(),
 			"a default JSON fallback must remain a valid match-arm expression"
+		);
+	}
+
+	#[rstest]
+	fn server_fn_inject_cache_false_emits_false_in_resolver_call() {
+		use syn::parse_quote;
+
+		// Arrange
+		let func: ItemFn = parse_quote! {
+			async fn get_data(
+				#[inject(cache = false)] db: Database,
+				#[reinhardt::inject(cache = false)] cache: Cache,
+			) -> Result<String, ServerFnError> {
+				let _ = (db, cache);
+				Ok(String::new())
+			}
+		};
+		let info = ServerFnInfo {
+			func,
+			options: ServerFnOptions::default(),
+			codec_explicit: false,
+			metadata_name: None,
+			endpoint_tokens: None,
+			metadata_name_tokens: None,
+			detail: false,
+			transactional: false,
+			structured_error: false,
+		};
+
+		// Act
+		let generated = generate_server_fn(&info).to_string();
+
+		// Assert
+		assert_eq!(
+			generated
+				.matches("__resolve_inject_parameter (& __di_ctx , false)")
+				.count(),
+			2,
+			"{generated}"
+		);
+		assert_eq!(
+			generated
+				.matches("__resolve_inject_parameter (& __di_ctx , true)")
+				.count(),
+			0,
+			"{generated}"
+		);
+	}
+
+	#[rstest]
+	fn server_fn_inject_defaults_cache_to_true() {
+		use syn::parse_quote;
+
+		// Arrange
+		let func: ItemFn = parse_quote! {
+			async fn get_data(
+				#[inject] db: Database,
+			) -> Result<String, ServerFnError> {
+				let _ = db;
+				Ok(String::new())
+			}
+		};
+		let info = ServerFnInfo {
+			func,
+			options: ServerFnOptions::default(),
+			codec_explicit: false,
+			metadata_name: None,
+			endpoint_tokens: None,
+			metadata_name_tokens: None,
+			detail: false,
+			transactional: false,
+			structured_error: false,
+		};
+
+		// Act
+		let generated = generate_server_fn(&info).to_string();
+
+		// Assert
+		assert_eq!(
+			generated
+				.matches("__resolve_inject_parameter (& __di_ctx , true)")
+				.count(),
+			1,
+			"{generated}"
+		);
+		assert_eq!(
+			generated
+				.matches("__resolve_inject_parameter (& __di_ctx , false)")
+				.count(),
+			0,
+			"{generated}"
+		);
+	}
+
+	#[rstest]
+	#[case::wrong_cache_type(
+		syn::parse_quote! {
+			async fn handler(#[inject(cache = "yes")] db: Database) -> Result<(), ServerFnError> {
+				let _ = db;
+				Ok(())
+			}
+		},
+		"`cache` option expects a boolean value"
+	)]
+	#[case::unknown_option(
+		syn::parse_quote! {
+			async fn handler(#[inject(foo = true)] db: Database) -> Result<(), ServerFnError> {
+				let _ = db;
+				Ok(())
+			}
+		},
+		"unrecognized `inject` option `foo`. Valid options: `cache`"
+	)]
+	#[case::non_list_syntax(
+		syn::parse_quote! {
+			async fn handler(#[inject = true] db: Database) -> Result<(), ServerFnError> {
+				let _ = db;
+				Ok(())
+			}
+		},
+		"invalid `#[inject]` syntax"
+	)]
+	#[case::unsupported_scope(
+		syn::parse_quote! {
+			async fn handler(#[inject(scope = Singleton)] db: Database) -> Result<(), ServerFnError> {
+				let _ = db;
+				Ok(())
+			}
+		},
+		"unrecognized `inject` option `scope`. Valid options: `cache`"
+	)]
+	fn server_fn_rejects_invalid_inject_options(#[case] func: ItemFn, #[case] expected: &str) {
+		// Arrange
+		let info = ServerFnInfo {
+			func,
+			options: ServerFnOptions::default(),
+			codec_explicit: false,
+			metadata_name: None,
+			endpoint_tokens: None,
+			metadata_name_tokens: None,
+			detail: false,
+			transactional: false,
+			structured_error: false,
+		};
+
+		// Act
+		let err = detect_inject_params(&info.func.sig.inputs)
+			.expect_err("invalid #[inject] option must be rejected");
+		let generated = generate_server_fn(&info).to_string();
+
+		// Assert
+		assert!(
+			err.to_string().contains(expected),
+			"expected `{expected}`, got `{err}`"
+		);
+		assert!(
+			generated.contains("compile_error") && generated.contains(expected),
+			"expected compile_error containing `{expected}`, got `{generated}`"
 		);
 	}
 }

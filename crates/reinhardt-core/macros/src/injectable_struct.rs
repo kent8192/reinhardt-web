@@ -249,7 +249,7 @@ pub(crate) fn injectable_struct_impl(
 			}
 
 			let options = if inject {
-				parse_inject_options(&field.attrs)
+				parse_inject_options(&field.attrs)?
 			} else {
 				Default::default()
 			};
@@ -454,6 +454,7 @@ fn validate_option_type(ty: &Type, field: &syn::Field) -> Result<()> {
 mod tests {
 	use super::*;
 	use quote::quote;
+	use rstest::rstest;
 
 	#[test]
 	fn test_injectable_struct_no_args_unchanged() {
@@ -665,6 +666,98 @@ mod tests {
 		assert_eq!(
 			clone_count, 1,
 			"Clone should appear exactly once in derive attributes: {output}"
+		);
+	}
+
+	#[rstest]
+	fn test_injectable_struct_with_cache_false_and_singleton_scope() {
+		// Arrange
+		let args = quote! {};
+		let input: DeriveInput = syn::parse2(quote! {
+			struct MyService {
+				#[inject(cache = false, scope = Request)]
+				db: Database,
+			}
+		})
+		.unwrap();
+
+		// Act
+		let output = injectable_struct_impl(args, input)
+			.expect("cache = false with scope = Request must succeed")
+			.to_string();
+
+		// Assert
+		assert!(!output.contains("singleton_scope"), "{output}");
+		assert_eq!(
+			output
+				.matches("__resolve_inject_parameter (__di_ctx , false)")
+				.count(),
+			1,
+			"{output}"
+		);
+	}
+
+	#[rstest]
+	#[case::invalid_scope(
+		quote! {
+			struct MyService {
+				#[inject(scope = Invalid)]
+				db: Database,
+			}
+		},
+		"`scope` option expects `Singleton` or `Request`"
+	)]
+	#[case::wrong_cache_type(
+		quote! {
+			struct MyService {
+				#[inject(cache = "yes")]
+				db: Database,
+			}
+		},
+		"`cache` option expects a boolean value"
+	)]
+	#[case::unknown_option(
+		quote! {
+			struct MyService {
+				#[inject(foo = true)]
+				db: Database,
+			}
+		},
+		"unrecognized `inject` option `foo`. Valid options: `cache`, `scope`"
+	)]
+	#[case::non_list_syntax(
+		quote! {
+			struct MyService {
+				#[inject = true]
+				db: Database,
+			}
+		},
+		"invalid `#[inject]` syntax"
+	)]
+	#[case::contradictory_cache_false_singleton(
+		quote! {
+			struct MyService {
+				#[inject(cache = false, scope = Singleton)]
+				db: Database,
+			}
+		},
+		"`cache = false` cannot be combined with `scope = Singleton`"
+	)]
+	fn test_injectable_struct_rejects_invalid_inject_options(
+		#[case] input_tokens: TokenStream,
+		#[case] expected: &str,
+	) {
+		// Arrange
+		let input: DeriveInput = syn::parse2(input_tokens).unwrap();
+
+		// Act
+		let err = injectable_struct_impl(quote! {}, input)
+			.expect_err("invalid #[inject] field attribute must fail");
+
+		// Assert
+		assert!(
+			err.to_string().contains(expected),
+			"expected `{expected}`, got `{err}`"
 		);
 	}
 }
