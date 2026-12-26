@@ -8,6 +8,15 @@ require "yaml"
 
 workflow = YAML.load_file(ARGV.fetch(0))
 jobs = workflow.fetch("jobs")
+%w[intra-crate cross-crate].each do |scope|
+  job_steps = jobs.fetch("#{scope}-integration-coverage").fetch("steps")
+  clean = job_steps.index { |s| s["name"] == "Clean coverage artifacts" }
+  fetch = job_steps.index { |s| s["run"] == "cargo fetch --target wasm32-unknown-unknown" }
+  run = job_steps.index { |s| s["name"] == "Run #{scope} integration tests with coverage" }
+  raise "#{scope} must fetch offline WASM dependencies after cleanup and before tests" unless
+    clean && fetch && run && clean < fetch && fetch < run
+end
+
 steps = jobs
   .fetch("intra-crate-integration-coverage")
   .fetch("steps")
