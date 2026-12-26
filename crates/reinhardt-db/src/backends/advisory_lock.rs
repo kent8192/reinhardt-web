@@ -462,6 +462,10 @@ mod tests {
 
 	#[async_trait::async_trait]
 	impl TransactionExecutor for RecordingExecutor {
+		fn event_hooks(&self) -> Option<Arc<dyn crate::backends::events::ConnectionEventHooks>> {
+			None
+		}
+
 		fn backend(&self) -> DatabaseType {
 			self.backend
 		}
@@ -742,6 +746,12 @@ mod tests {
 
 		#[async_trait::async_trait]
 		impl TransactionExecutor for PendingLockExecutor {
+			fn event_hooks(
+				&self,
+			) -> Option<Arc<dyn crate::backends::events::ConnectionEventHooks>> {
+				None
+			}
+
 			fn backend(&self) -> DatabaseType {
 				DatabaseType::Postgres
 			}
@@ -819,8 +829,9 @@ mod tests {
 
 		// Act: poll until the lock wait suspends, then drop the future.
 		{
+			let key = AdvisoryKey::from_i64(KEY);
 			let mut future = std::pin::pin!(executor.advisory_lock_timeout(
-				&AdvisoryKey::from_i64(KEY),
+				&key,
 				AdvisoryLockMode::Exclusive,
 				Duration::from_millis(250),
 			));
