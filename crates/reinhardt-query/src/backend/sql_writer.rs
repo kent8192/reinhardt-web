@@ -3,7 +3,34 @@
 //! This module provides `SqlWriter` type which helps build SQL strings
 //! with proper formatting, spacing, and placeholder management.
 //!
+use std::cell::RefCell;
+use std::ops::{Deref, DerefMut};
+
 use crate::value::{Value, Values};
+
+thread_local! {
+	static PENDING_SUBQUERY_WRITER: RefCell<Option<SqlWriter>> = const { RefCell::new(None) };
+}
+
+pub(super) struct PendingSubqueryWriterGuard {
+	prev: Option<SqlWriter>,
+}
+
+impl Drop for PendingSubqueryWriterGuard {
+	fn drop(&mut self) {
+		let prev = self.prev.take();
+		PENDING_SUBQUERY_WRITER.with(|slot| {
+			*slot.borrow_mut() = prev;
+		});
+	}
+}
+
+#[derive(Debug, Clone)]
+pub(super) struct ActiveCustomScan {
+	pub(super) base_offset: usize,
+	pub(super) depth: usize,
+	pub(super) scanner: super::SqlCommentScanner,
+}
 
 /// SQL Writer for constructing SQL strings
 ///
@@ -36,32 +63,185 @@ pub struct SqlWriter {
 	param_index: usize,
 	/// Render managed values with the backend's literal syntax when supplied.
 	inline_value: Option<fn(&Value) -> String>,
+	/// Active incremental lexical scanner shared across nested custom SQL
+	/// fragments and templates while rendering an outermost custom expression.
+	custom_scan: Option<ActiveCustomScan>,
+}
+
+pub(super) struct CustomScanGuard<'a> {
+	writer: &'a mut SqlWriter,
+}
+
+impl Deref for CustomScanGuard<'_> {
+	type Target = SqlWriter;
+
+	fn deref(&self) -> &Self::Target {
+		self.writer
+	}
+}
+
+impl DerefMut for CustomScanGuard<'_> {
+	fn deref_mut(&mut self) -> &mut Self::Target {
+		self.writer
+	}
+}
+
+impl Drop for CustomScanGuard<'_> {
+	fn drop(&mut self) {
+		let should_clear = if let Some(active) = self.writer.custom_scan.as_mut() {
+			active.depth -= 1;
+			active.depth == 0
+		} else {
+			false
+		};
+		if should_clear {
+			self.writer.custom_scan = None;
+		}
+	}
 }
 
 impl SqlWriter {
-	/// Create a new SQL writer
-	pub fn new() -> Self {
+	fn fresh() -> Self {
 		Self {
 			sql: String::new(),
 			values: Values::default(),
 			param_index: 1,
 			inline_value: None,
+			custom_scan: None,
 		}
+	}
+
+	/// Create a new SQL writer (inheriting any pending subquery lexical context
+	/// registered on the current thread by [`SqlWriter::with_pending_subquery`]).
+	pub fn new() -> Self {
+		PENDING_SUBQUERY_WRITER
+			.with(|slot| slot.borrow_mut().take())
+			.unwrap_or_else(Self::fresh)
 	}
 
 	pub(crate) fn new_inlined(render_value: fn(&Value) -> String) -> Self {
 		Self {
 			inline_value: Some(render_value),
-			..Self::new()
+			..Self::fresh()
 		}
 	}
 
-	// A nested query must use the same rendering mode as its parent. In inline
-	// mode it collects no parameters, so raw bind markers are never renumbered.
-	pub(crate) fn for_subquery(&self) -> Self {
+	// A nested query must use the same rendering mode and enclosing custom SQL
+	// lexical state as its parent. In inline mode it collects no parameters, so
+	// raw bind markers are never renumbered.
+	pub(crate) fn for_subquery(&mut self) -> Self {
+		let forked_scan = if let Some(active) = self.custom_scan.as_mut() {
+			let slice = &self.sql.as_bytes()[active.base_offset..];
+			active.scanner.advance(slice, false);
+			Some(ActiveCustomScan {
+				base_offset: 0,
+				depth: active.depth + 1,
+				scanner: active.scanner.fork_for_subwriter(),
+			})
+		} else {
+			None
+		};
 		Self {
 			inline_value: self.inline_value,
-			..Self::new()
+			custom_scan: forked_scan,
+			..Self::fresh()
+		}
+	}
+
+	pub(super) fn custom_scanner_snapshot(&self) -> Option<super::SqlCommentScanner> {
+		self.custom_scan
+			.as_ref()
+			.map(|active| active.scanner.fork_for_subwriter())
+	}
+
+	pub(super) fn with_pending_subquery<R>(&mut self, f: impl FnOnce() -> R) -> R {
+		let sub = self.for_subquery();
+		let prev = PENDING_SUBQUERY_WRITER.with(|slot| slot.borrow_mut().replace(sub));
+		let _guard = PendingSubqueryWriterGuard { prev };
+		f()
+	}
+
+	pub(super) fn has_active_custom_scan(&self) -> bool {
+		self.custom_scan.is_some()
+	}
+
+	pub(super) fn is_top_level_custom_scan(&self) -> bool {
+		self.custom_scan
+			.as_ref()
+			.is_some_and(|active| active.depth == 1)
+	}
+
+	pub(super) fn enter_custom_scan(
+		&mut self,
+		dialect: super::SqlCommentDialect,
+	) -> CustomScanGuard<'_> {
+		if let Some(active) = self.custom_scan.as_mut() {
+			active.depth += 1;
+		} else {
+			self.custom_scan = Some(ActiveCustomScan {
+				base_offset: self.sql.len(),
+				depth: 1,
+				scanner: super::SqlCommentScanner::new(dialect),
+			});
+		}
+		CustomScanGuard { writer: self }
+	}
+
+	pub(super) fn advance_custom(&mut self, at_expression_end: bool) -> Option<usize> {
+		if let Some(active) = self.custom_scan.as_mut() {
+			let slice = &self.sql.as_bytes()[active.base_offset..];
+			active.scanner.advance(slice, at_expression_end);
+			active.scanner.active_line_comment_epoch()
+		} else {
+			None
+		}
+	}
+
+	pub(super) fn advance_and_fence_custom(
+		&mut self,
+		at_expression_end: bool,
+		inherited_comment_epoch: Option<usize>,
+	) {
+		let needs_newline = if let Some(active) = self.custom_scan.as_mut() {
+			let slice = &self.sql.as_bytes()[active.base_offset..];
+			active.scanner.advance(slice, at_expression_end);
+			active.scanner.in_line_comment()
+				&& active.scanner.active_line_comment_epoch() != inherited_comment_epoch
+		} else {
+			false
+		};
+		if needs_newline {
+			self.sql.push('\n');
+			if let Some(active) = self.custom_scan.as_mut() {
+				let slice = &self.sql.as_bytes()[active.base_offset..];
+				active.scanner.advance(slice, at_expression_end);
+			}
+		}
+	}
+
+	pub(super) fn advance_and_fence_custom_before_part(
+		&mut self,
+		part: &str,
+		inherited_comment_epoch: Option<usize>,
+	) {
+		if part.is_empty() {
+			return;
+		}
+		let needs_newline = if let Some(active) = self.custom_scan.as_mut() {
+			let slice = &self.sql.as_bytes()[active.base_offset..];
+			active.scanner.advance(slice, false);
+			active
+				.scanner
+				.needs_fence_before_part(slice, part, inherited_comment_epoch)
+		} else {
+			false
+		};
+		if needs_newline {
+			self.sql.push('\n');
+			if let Some(active) = self.custom_scan.as_mut() {
+				let slice = &self.sql.as_bytes()[active.base_offset..];
+				active.scanner.advance(slice, false);
+			}
 		}
 	}
 
