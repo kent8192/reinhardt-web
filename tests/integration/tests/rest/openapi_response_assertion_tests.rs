@@ -133,7 +133,9 @@ async fn thread_conflict() -> ViewResult<Response> {
 
 #[get("/files/{<path:asset>}", name = "asset-file")]
 async fn asset_file() -> ViewResult<Response> {
-	Ok(Response::ok().with_header("content-type", "text/plain").with_body("ok"))
+	Ok(Response::ok()
+		.with_header("content-type", "text/plain")
+		.with_body("ok"))
 }
 
 #[get("/threads/{id}/", name = "thread-detail", response = Thread)]
@@ -318,10 +320,9 @@ async fn mounted_child_priority_is_preserved_over_root_literal_route() {
 		.build()
 		.expect("request is valid");
 	let doc_response = wrapped.handle(doc_request).await.expect("document served");
-	let contract = OpenApiContract::new(
-		serde_json::from_slice(&doc_response.body).expect("document is JSON"),
-	)
-	.validate_bodies();
+	let contract =
+		OpenApiContract::new(serde_json::from_slice(&doc_response.body).expect("document is JSON"))
+			.validate_bodies();
 	let client = APIClient::from_handler(build_router());
 
 	// Act: `/users/me/` is served by the mounted child handler (200 + ChildUser).
@@ -488,7 +489,9 @@ async fn concurrent_network_redirect_does_not_taint_in_flight_post() {
 	);
 
 	// Assert
-	post_res.expect("POST succeeds").assert_documented(&contract);
+	post_res
+		.expect("POST succeeds")
+		.assert_documented(&contract);
 	get_res.expect("GET succeeds").assert_documented(&contract);
 }
 
@@ -623,17 +626,19 @@ async fn canonical_route_identity_matches_between_openapi_contract_and_access_lo
 		.build()
 		.expect("request is valid");
 	let doc_response = wrapped.handle(doc_request).await.expect("document served");
-	let contract = OpenApiContract::new(
-		serde_json::from_slice(&doc_response.body).expect("document is JSON"),
-	)
-	.validate_bodies();
+	let contract =
+		OpenApiContract::new(serde_json::from_slice(&doc_response.body).expect("document is JSON"))
+			.validate_bodies();
 	let client = APIClient::from_handler(build_router());
 	let capture = AccessLogRouteCapture::default();
 	let subscriber = tracing_subscriber::registry().with(capture.clone());
 
 	// Act: serve a matched mounted-child request and an unmatched request while spans are filtered.
 	let (matched_response, unmatched_response) = async {
-		let matched = client.get("/users/me/").await.expect("matched request succeeds");
+		let matched = client
+			.get("/users/me/")
+			.await
+			.expect("matched request succeeds");
 		let unmatched = client
 			.get("/does-not-exist/")
 			.await
@@ -684,10 +689,9 @@ async fn mounted_child_priority_is_preserved_over_network_apiclient() {
 		.build()
 		.expect("request is valid");
 	let doc_response = wrapped.handle(doc_request).await.expect("document served");
-	let contract = OpenApiContract::new(
-		serde_json::from_slice(&doc_response.body).expect("document is JSON"),
-	)
-	.validate_bodies();
+	let contract =
+		OpenApiContract::new(serde_json::from_slice(&doc_response.body).expect("document is JSON"))
+			.validate_bodies();
 
 	let server = test_server_guard(build_router()).await;
 	let client = APIClient::builder().base_url(&server.url).build();
