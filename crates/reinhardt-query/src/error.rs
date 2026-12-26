@@ -1240,7 +1240,7 @@ fn contains_direct_window_expr(expr: &SimpleExpr) -> bool {
 				contains_direct_window_expr(cond) || contains_direct_window_expr(res)
 			}) || case
 				.else_clause
-				.as_deref()
+				.as_ref()
 				.is_some_and(contains_direct_window_expr)
 		}
 	}
@@ -1994,22 +1994,20 @@ fn validate_privilege_backend(
 					backend,
 				));
 			}
-			let mysql_privilege_supported = |spec: &crate::dcl::PrivilegeSpec| match (
-				object_type,
-				spec.privilege(),
-			) {
-				(
-					ObjectType::Table,
-					Privilege::Select
-					| Privilege::Insert
-					| Privilege::Update
-					| Privilege::Delete
-					| Privilege::References
-					| Privilege::Trigger
-					| Privilege::All,
-				) => true,
-				(ObjectType::Function | ObjectType::Procedure, Privilege::Execute) => true,
-				_ => false,
+			let mysql_privilege_supported = |spec: &crate::dcl::PrivilegeSpec| {
+				matches!(
+					(object_type, spec.privilege()),
+					(
+						ObjectType::Table,
+						Privilege::Select
+							| Privilege::Insert | Privilege::Update
+							| Privilege::Delete | Privilege::References
+							| Privilege::Trigger | Privilege::All,
+					) | (
+						ObjectType::Function | ObjectType::Procedure,
+						Privilege::Execute
+					)
+				)
 			};
 			if !privileges.iter().all(mysql_privilege_supported) {
 				return Err(unsupported("PostgreSQL-only privileges", backend));
@@ -2107,8 +2105,8 @@ mod pgvector_feature_tests {
 	use rstest::rstest;
 
 	use super::{
-		PgvectorFeature, insert_pgvector_feature, insert_pgvector_features,
-		select_pgvector_feature, update_pgvector_feature,
+		PgvectorFeature, WindowStatement, contains_direct_window_expr, insert_pgvector_feature,
+		insert_pgvector_features, select_pgvector_feature, update_pgvector_feature,
 	};
 
 	fn vector_value(values: &[f32]) -> Value {
@@ -2231,5 +2229,28 @@ mod pgvector_feature_tests {
 			select_pgvector_feature(&statement),
 			Some(PgvectorFeature::DistanceOperator)
 		);
+	}
+
+	#[rstest]
+	fn case_else_clause_window_expr_is_detected_by_policy_validation() {
+		// Arrange
+		let window_expr = SimpleExpr::Window {
+			func: Box::new(SimpleExpr::Value(Value::Int(Some(1)))),
+			window: WindowStatement::new(),
+		};
+		let case_expr = SimpleExpr::Case(Box::new(
+			crate::expr::CaseStatement::new()
+				.when(
+					SimpleExpr::Value(Value::Bool(Some(true))),
+					SimpleExpr::Value(Value::Int(Some(1))),
+				)
+				.else_result(window_expr),
+		));
+
+		// Act
+		let detected = contains_direct_window_expr(&case_expr);
+
+		// Assert
+		assert!(detected);
 	}
 }

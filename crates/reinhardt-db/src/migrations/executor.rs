@@ -696,7 +696,8 @@ impl DatabaseMigrationExecutor {
 				.ok_or_else(|| {
 					MigrationError::DependencyError(format!("Migration not found: {}", key.id()))
 				})?;
-			if precheck_applied_set.contains(&(migration.app_label.as_str(), migration.name.as_str()))
+			if precheck_applied_set
+				.contains(&(migration.app_label.as_str(), migration.name.as_str()))
 			{
 				continue;
 			}

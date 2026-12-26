@@ -1126,6 +1126,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "cap-fs-ext"
+version = "3.4.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "476f0d0003a760918ed4b1e039a59e11769030416f79c8222551d22785f7f70d"
+dependencies = [
+ "cap-primitives",
+ "cap-std",
+ "io-lifetimes",
+ "windows-sys 0.52.0",
+]
+
+[[package]]
 name = "cap-primitives"
 version = "3.4.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4199,6 +4211,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "matchers"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d1525a2a28c7f4fa0fc98bb91ae755d1e2d1505079e05539e35bc876b5d65ae9"
+dependencies = [
+ "regex-automata",
+]
+
+[[package]]
 name = "matchit"
 version = "0.8.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -7076,7 +7097,7 @@ checksum = "d6f6ff9a378485b298a5286656da665ba74413d36db0979633275d2e708145d4"
 
 [[package]]
 name = "reinhardt-admin"
-version = "0.4.0-alpha.15"
+version = "0.4.0-alpha.23"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -7127,7 +7148,7 @@ dependencies = [
 
 [[package]]
 name = "reinhardt-apps"
-version = "0.4.0-alpha.15"
+version = "0.4.0-alpha.23"
 dependencies = [
  "async-trait",
  "bytes",
@@ -7155,7 +7176,7 @@ dependencies = [
 
 [[package]]
 name = "reinhardt-auth"
-version = "0.4.0-alpha.15"
+version = "0.4.0-alpha.23"
 dependencies = [
  "argon2",
  "async-trait",
@@ -7182,6 +7203,7 @@ dependencies = [
  "reinhardt-di",
  "reinhardt-http",
  "reinhardt-query",
+ "reinhardt-query-sqlx",
  "reinhardt-utils",
  "reqwest 0.13.5",
  "serde",
@@ -7200,7 +7222,7 @@ dependencies = [
 
 [[package]]
 name = "reinhardt-auth-macros"
-version = "0.4.0-alpha.15"
+version = "0.4.0-alpha.23"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -7210,7 +7232,7 @@ dependencies = [
 
 [[package]]
 name = "reinhardt-commands"
-version = "0.4.0-alpha.15"
+version = "0.4.0-alpha.23"
 dependencies = [
  "async-trait",
  "bollard",
@@ -7275,7 +7297,9 @@ dependencies = [
  "tokio",
  "tokio-rustls",
  "toml_edit",
+ "tracing-subscriber",
  "unicode-ident",
+ "unicode-properties",
  "url",
  "walkdir",
  "windows-sys 0.61.2",
@@ -7283,7 +7307,7 @@ dependencies = [
 
 [[package]]
 name = "reinhardt-conf"
-version = "0.4.0-alpha.15"
+version = "0.4.0-alpha.23"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -7309,7 +7333,7 @@ dependencies = [
 
 [[package]]
 name = "reinhardt-core"
-version = "0.4.0-alpha.15"
+version = "0.4.0-alpha.23"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -7353,7 +7377,7 @@ dependencies = [
 
 [[package]]
 name = "reinhardt-db"
-version = "0.4.0-alpha.15"
+version = "0.4.0-alpha.23"
 dependencies = [
  "aes-gcm",
  "aho-corasick",
@@ -7361,6 +7385,7 @@ dependencies = [
  "async-stream",
  "async-trait",
  "base64 0.22.1",
+ "cap-fs-ext",
  "cap-std",
  "chrono",
  "chrono-tz 0.10.4",
@@ -7390,6 +7415,7 @@ dependencies = [
  "reinhardt-core",
  "reinhardt-di",
  "reinhardt-query",
+ "reinhardt-query-sqlx",
  "reinhardt-storages",
  "rust_decimal",
  "same-file",
@@ -7410,7 +7436,7 @@ dependencies = [
 
 [[package]]
 name = "reinhardt-di"
-version = "0.4.0-alpha.15"
+version = "0.4.0-alpha.23"
 dependencies = [
  "async-trait",
  "bytes",
@@ -7433,7 +7459,7 @@ dependencies = [
 
 [[package]]
 name = "reinhardt-di-macros"
-version = "0.4.0-alpha.15"
+version = "0.4.0-alpha.23"
 dependencies = [
  "proc-macro-crate",
  "proc-macro2",
@@ -7447,7 +7473,7 @@ version = "0.4.0-alpha.1"
 
 [[package]]
 name = "reinhardt-forms"
-version = "0.4.0-alpha.15"
+version = "0.4.0-alpha.23"
 dependencies = [
  "aquamarine",
  "chrono",
@@ -7464,14 +7490,18 @@ dependencies = [
 
 [[package]]
 name = "reinhardt-grpc"
-version = "0.4.0-alpha.15"
+version = "0.4.0-alpha.23"
 dependencies = [
  "async-trait",
+ "bytes",
+ "http",
+ "http-body",
  "prost",
  "reinhardt-conf",
  "reinhardt-core",
  "reinhardt-di",
  "reinhardt-grpc-macros",
+ "reinhardt-http",
  "serde",
  "thiserror 2.0.21",
  "tokio",
@@ -7479,13 +7509,15 @@ dependencies = [
  "tonic",
  "tonic-prost",
  "tonic-prost-build",
+ "tower-layer",
+ "tower-service",
  "tracing",
  "uuid",
 ]
 
 [[package]]
 name = "reinhardt-grpc-macros"
-version = "0.4.0-alpha.15"
+version = "0.4.0-alpha.23"
 dependencies = [
  "proc-macro-crate",
  "proc-macro2",
@@ -7496,12 +7528,13 @@ dependencies = [
 
 [[package]]
 name = "reinhardt-http"
-version = "0.4.0-alpha.15"
+version = "0.4.0-alpha.23"
 dependencies = [
  "async-trait",
  "bytes",
  "futures",
  "hyper",
+ "ipnet",
  "percent-encoding",
  "reinhardt-core",
  "serde",
@@ -7517,7 +7550,7 @@ dependencies = [
 
 [[package]]
 name = "reinhardt-macros"
-version = "0.4.0-alpha.15"
+version = "0.4.0-alpha.23"
 dependencies = [
  "ctor 0.8.0",
  "inventory",
@@ -7525,12 +7558,13 @@ dependencies = [
  "proc-macro-crate",
  "proc-macro2",
  "quote",
+ "serde_json",
  "syn 2.0.119",
 ]
 
 [[package]]
 name = "reinhardt-mail"
-version = "0.4.0-alpha.15"
+version = "0.4.0-alpha.23"
 dependencies = [
  "async-trait",
  "chrono",
@@ -7550,7 +7584,7 @@ dependencies = [
 
 [[package]]
 name = "reinhardt-manouche"
-version = "0.4.0-alpha.15"
+version = "0.4.0-alpha.23"
 dependencies = [
  "convert_case",
  "darling 0.20.11",
@@ -7563,13 +7597,12 @@ dependencies = [
 
 [[package]]
 name = "reinhardt-middleware"
-version = "0.4.0-alpha.15"
+version = "0.4.0-alpha.23"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
  "bytes",
  "chrono",
- "colored",
  "hex",
  "httpdate",
  "hyper",
@@ -7594,7 +7627,7 @@ dependencies = [
 
 [[package]]
 name = "reinhardt-pages"
-version = "0.4.0-alpha.15"
+version = "0.4.0-alpha.23"
 dependencies = [
  "async-trait",
  "bon",
@@ -7642,7 +7675,7 @@ dependencies = [
 
 [[package]]
 name = "reinhardt-pages-ast"
-version = "0.4.0-alpha.15"
+version = "0.4.0-alpha.23"
 dependencies = [
  "convert_case",
  "darling 0.20.11",
@@ -7654,7 +7687,7 @@ dependencies = [
 
 [[package]]
 name = "reinhardt-pages-macros"
-version = "0.4.0-alpha.15"
+version = "0.4.0-alpha.23"
 dependencies = [
  "convert_case",
  "darling 0.20.11",
@@ -7668,7 +7701,7 @@ dependencies = [
 
 [[package]]
 name = "reinhardt-query"
-version = "0.4.0-alpha.15"
+version = "0.4.0-alpha.23"
 dependencies = [
  "bigdecimal",
  "chrono",
@@ -7681,7 +7714,7 @@ dependencies = [
 
 [[package]]
 name = "reinhardt-query-macros"
-version = "0.4.0-alpha.15"
+version = "0.4.0-alpha.23"
 dependencies = [
  "heck",
  "proc-macro2",
@@ -7690,8 +7723,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "reinhardt-query-sqlx"
+version = "0.4.0-alpha.23"
+dependencies = [
+ "reinhardt-query",
+ "sqlx",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "reinhardt-rest"
-version = "0.4.0-alpha.15"
+version = "0.4.0-alpha.23"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -7736,11 +7778,11 @@ dependencies = [
 
 [[package]]
 name = "reinhardt-router"
-version = "0.4.0-alpha.15"
+version = "0.4.0-alpha.23"
 
 [[package]]
 name = "reinhardt-routers-macros"
-version = "0.4.0-alpha.15"
+version = "0.4.0-alpha.23"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -7749,10 +7791,12 @@ dependencies = [
 
 [[package]]
 name = "reinhardt-server"
-version = "0.4.0-alpha.15"
+version = "0.4.0-alpha.23"
 dependencies = [
  "async-trait",
  "bytes",
+ "chrono",
+ "colored",
  "http",
  "http-body-util",
  "hyper",
@@ -7765,11 +7809,13 @@ dependencies = [
  "serde",
  "serde_json",
  "tokio",
+ "tracing",
+ "tracing-subscriber",
 ]
 
 [[package]]
 name = "reinhardt-shortcuts"
-version = "0.4.0-alpha.15"
+version = "0.4.0-alpha.23"
 dependencies = [
  "bytes",
  "hyper",
@@ -7786,7 +7832,7 @@ dependencies = [
 
 [[package]]
 name = "reinhardt-storages"
-version = "0.4.0-alpha.15"
+version = "0.4.0-alpha.23"
 dependencies = [
  "async-trait",
  "chrono",
@@ -7802,7 +7848,7 @@ dependencies = [
 
 [[package]]
 name = "reinhardt-tasks"
-version = "0.4.0-alpha.15"
+version = "0.4.0-alpha.23"
 dependencies = [
  "aquamarine",
  "async-trait",
@@ -7825,7 +7871,7 @@ dependencies = [
 
 [[package]]
 name = "reinhardt-test"
-version = "0.4.0-alpha.15"
+version = "0.4.0-alpha.23"
 dependencies = [
  "bytes",
  "cfg_aliases",
@@ -7855,7 +7901,7 @@ dependencies = [
 
 [[package]]
 name = "reinhardt-testkit"
-version = "0.4.0-alpha.15"
+version = "0.4.0-alpha.23"
 dependencies = [
  "astral-tokio-tar",
  "async-dropper",
@@ -7884,6 +7930,7 @@ dependencies = [
  "reinhardt-http",
  "reinhardt-middleware",
  "reinhardt-query",
+ "reinhardt-query-sqlx",
  "reinhardt-server",
  "reinhardt-testkit-macros",
  "reinhardt-urls",
@@ -7911,7 +7958,7 @@ dependencies = [
 
 [[package]]
 name = "reinhardt-testkit-macros"
-version = "0.4.0-alpha.15"
+version = "0.4.0-alpha.23"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -7920,7 +7967,7 @@ dependencies = [
 
 [[package]]
 name = "reinhardt-throttling"
-version = "0.4.0-alpha.15"
+version = "0.4.0-alpha.23"
 dependencies = [
  "async-trait",
  "parking_lot",
@@ -7930,7 +7977,7 @@ dependencies = [
 
 [[package]]
 name = "reinhardt-urls"
-version = "0.4.0-alpha.15"
+version = "0.4.0-alpha.23"
 dependencies = [
  "aho-corasick",
  "async-trait",
@@ -7963,7 +8010,7 @@ dependencies = [
 
 [[package]]
 name = "reinhardt-utils"
-version = "0.4.0-alpha.15"
+version = "0.4.0-alpha.23"
 dependencies = [
  "alloc-stdlib",
  "async-trait",
@@ -8010,7 +8057,7 @@ dependencies = [
 
 [[package]]
 name = "reinhardt-views"
-version = "0.4.0-alpha.15"
+version = "0.4.0-alpha.23"
 dependencies = [
  "async-trait",
  "bytes",
@@ -8033,7 +8080,6 @@ dependencies = [
  "serde",
  "serde_json",
  "serde_yaml",
- "sqlx",
  "thiserror 2.0.21",
  "tokio",
  "tracing",
@@ -8043,7 +8089,7 @@ dependencies = [
 
 [[package]]
 name = "reinhardt-web"
-version = "0.4.0-alpha.15"
+version = "0.4.0-alpha.23"
 dependencies = [
  "async-trait",
  "bytes",
@@ -10077,13 +10123,18 @@ dependencies = [
 
 [[package]]
 name = "tracing-subscriber"
-version = "0.3.23"
+version = "0.3.24"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cb7f578e5945fb242538965c2d0b04418d38ec25c79d160cd279bf0731c8d319"
+checksum = "9e98ad6ef3fc67ef03a0d0907ced80cb96de58862a9bcca4cb7b97405178c213"
 dependencies = [
+ "matchers",
+ "nu-ansi-term",
+ "once_cell",
+ "regex-automata",
  "sharded-slab",
  "thread_local",
  "time",
+ "tracing",
  "tracing-core",
  "tracing-log",
 ]
@@ -10177,9 +10228,9 @@ checksum = "0825d2e09dcae814a4273c1e1435979d414ede25b2ee235b1545da6682483765"
 
 [[package]]
 name = "unicode-ident"
-version = "1.0.24"
+version = "1.0.27"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e6e4313cd5fcd3dad5cafa179702e2b244f760991f45397d14d4ebf38247da75"
+checksum = "a2c754d6c33795a1c324727428e5a7dedb5b06195f9890bdbcba760d3e246563"
 
 [[package]]
 name = "unicode-normalization"
@@ -10192,9 +10243,9 @@ dependencies = [
 
 [[package]]
 name = "unicode-properties"
-version = "0.1.4"
+version = "0.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7df058c713841ad818f1dc5d3fd88063241cc61f49f5fbea4b951e8cf5a8d71d"
+checksum = "993ad287eb20e8ba755312801cfe1413e0f25d604075863acaddca10b04c1833"
 
 [[package]]
 name = "unicode-segmentation"

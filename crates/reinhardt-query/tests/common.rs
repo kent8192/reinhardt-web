@@ -14,6 +14,20 @@ use reinhardt_query::types::{ColumnDef, ColumnType};
 pub type PgContainer = ContainerAsync<GenericImage>;
 pub type MySqlContainer = ContainerAsync<GenericImage>;
 
+/// Shared in-memory SQLite pool fixture for DDL/DQL integration tests.
+///
+/// Kept in `tests/common.rs` alongside `postgres_ddl` so `reinhardt-query`
+/// respects Release Process KI-2 (no circular dev-dependency on `reinhardt-test`).
+#[fixture]
+pub async fn sqlite_ddl() -> Arc<sqlx::SqlitePool> {
+	let pool = sqlx::sqlite::SqlitePoolOptions::new()
+		.max_connections(1)
+		.connect("sqlite::memory:")
+		.await
+		.expect("Failed to connect in-memory SQLite fixture pool");
+	Arc::new(pool)
+}
+
 /// Inline PostgreSQL container fixture (replaces reinhardt-test dependency)
 #[fixture]
 pub async fn postgres_container() -> (PgContainer, Arc<sqlx::PgPool>, u16, String) {

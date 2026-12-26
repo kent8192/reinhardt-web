@@ -67,7 +67,7 @@ proptest = { workspace = true }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }
 
 # Database testing (for DDL tests)
-sqlx = { workspace = true, features = ["runtime-tokio", "postgres", "mysql", "chrono", "uuid", "json"] }
+sqlx = { workspace = true, features = ["runtime-tokio", "postgres", "mysql", "sqlite", "chrono", "uuid", "json"] }
 testcontainers = { workspace = true }
 testcontainers-modules = { workspace = true, features = ["postgres", "redis"] }
 trybuild = { workspace = true }

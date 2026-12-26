@@ -257,7 +257,10 @@ fn viewset_operation_ids_take_part_in_the_collision_check() {
 	dead_code,
 	reason = "fields exist only to satisfy #[model] schema wiring in contract tests"
 )]
-#[model(app_label = "openapi_viewset_test", table_name = "openapi_contract_items")]
+#[model(
+	app_label = "openapi_viewset_test",
+	table_name = "openapi_contract_items"
+)]
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct ContractItem {
 	#[field(primary_key = true)]
@@ -413,5 +416,9 @@ async fn viewset_catchall_custom_action_compiles_serves_and_documents() {
 	// Assert
 	assert_eq!(served.status, hyper::StatusCode::OK);
 	assert_eq!(served.body.as_ref(), b"a/b.txt");
-	assert!(document["paths"]["/articles/files/{asset}"].get("get").is_some());
+	assert!(
+		document["paths"]["/articles/files/{asset}"]
+			.get("get")
+			.is_some()
+	);
 }
