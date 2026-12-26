@@ -2,6 +2,11 @@
 # Compare each release line against its published tag with buildable dependencies.
 set -euo pipefail
 
+# cargo-semver-checks builds each API in a separate temporary Cargo project,
+# outside this workspace's resolver=3 configuration. Keep both the current
+# and baseline dependency resolutions compatible with the active Rust toolchain.
+export CARGO_RESOLVER_INCOMPATIBLE_RUST_VERSIONS=fallback
+
 fail() {
 	printf '::error::%s\n' "$*" >&2
 	exit 1
