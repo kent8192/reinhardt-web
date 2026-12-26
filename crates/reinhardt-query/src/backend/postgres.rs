@@ -819,6 +819,8 @@ impl PostgresQueryBuilder {
 			| SimpleExpr::Value(_)
 			| SimpleExpr::Constant(_)
 			| SimpleExpr::Asterisk
+			| SimpleExpr::EmptyJsonObject
+			| SimpleExpr::CurrentUnixTimestamp
 			| SimpleExpr::SubQuery(_, _) => false,
 			SimpleExpr::MySqlLastInsertId(value) => {
 				value.as_deref().is_some_and(Self::expr_contains_custom)
@@ -1142,6 +1144,12 @@ impl PostgresQueryBuilder {
 			}
 			SimpleExpr::MySqlLastInsertId(_) => {
 				panic!("MySQL last insert ID is not supported by PostgreSQL")
+			}
+			SimpleExpr::EmptyJsonObject => {
+				writer.push("'{}'::jsonb");
+			}
+			SimpleExpr::CurrentUnixTimestamp => {
+				writer.push("CAST(EXTRACT(EPOCH FROM CURRENT_TIMESTAMP) AS BIGINT)");
 			}
 			SimpleExpr::PgExtractEpoch(expression) => {
 				writer.push("EXTRACT(EPOCH FROM ");
@@ -1664,6 +1672,12 @@ impl PostgresQueryBuilder {
 			}
 			SimpleExpr::MySqlLastInsertId(_) => {
 				panic!("MySQL last insert ID is not supported by PostgreSQL")
+			}
+			SimpleExpr::EmptyJsonObject => {
+				writer.push("'{}'::jsonb");
+			}
+			SimpleExpr::CurrentUnixTimestamp => {
+				writer.push("CAST(EXTRACT(EPOCH FROM CURRENT_TIMESTAMP) AS BIGINT)");
 			}
 			SimpleExpr::PgExtractEpoch(expression) => {
 				writer.push("EXTRACT(EPOCH FROM ");

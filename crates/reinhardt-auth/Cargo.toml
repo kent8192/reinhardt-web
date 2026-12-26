@@ -44,7 +44,10 @@ social = ["dep:jsonwebtoken", "p256"]
 p256 = []
 
 # Database and session storage (ORM model support)
-database = ["ctor", "reinhardt-apps", "reinhardt-query", "sqlx", "reinhardt-db/postgres", "dep:reinhardt-query-sqlx"]
+database = ["ctor", "reinhardt-apps", "reinhardt-query", "sqlx", "reinhardt-db/postgres", "dep:reinhardt-query-sqlx", "postgres"]
+postgres = ["reinhardt-db/postgres", "sqlx?/postgres", "reinhardt-query-sqlx?/postgres"]
+mysql = ["reinhardt-db/mysql", "sqlx?/mysql", "reinhardt-query-sqlx?/mysql"]
+sqlite = ["reinhardt-db/sqlite", "sqlx?/sqlite", "reinhardt-query-sqlx?/sqlite"]
 redis-sessions = ["redis"]
 
 # Rate limiting permission
