@@ -206,7 +206,7 @@ fn postgres_custom_boolean_operands_retain_grouping(
 #[case::not(Expr::cust("TRUE -- reason").not(), "SELECT NOT (TRUE -- reason\n)", "SELECT NOT (TRUE -- reason\n)")]
 #[case::not_template(Expr::cust_with_values("? -- reason", [true]).not(), "SELECT NOT ($1 -- reason\n)", "SELECT NOT (TRUE -- reason\n)")]
 #[case::nested_template(SimpleExpr::CustomWithExpr("?".into(), vec![Expr::cust("TRUE -- reason").into()]).not(), "SELECT NOT (TRUE -- reason\n)", "SELECT NOT (TRUE -- reason\n)")]
-#[case::quoted_dashes(Expr::cust("'--' = '--'").not(), "SELECT NOT ('--' = '--'\n)", "SELECT NOT ('--' = '--'\n)")]
+#[case::quoted_dashes(Expr::cust("'--' = '--'").not(), "SELECT NOT ('--' = '--')", "SELECT NOT ('--' = '--')")]
 fn postgres_custom_line_comments_keep_closing_parentheses(
 	#[case] expression: SimpleExpr,
 	#[case] expected_sql: &str,
@@ -239,7 +239,7 @@ fn postgres_standalone_where_preserves_custom_line_comment(#[case] with_values: 
 	} else {
 		Expr::cust("TRUE -- reason").into()
 	};
-	let query = Query::select()
+	let mut query = Query::select()
 		.column("id")
 		.from("runs")
 		.and_where(predicate)
@@ -250,20 +250,37 @@ fn postgres_standalone_where_preserves_custom_line_comment(#[case] with_values: 
 	let inlined = query.to_string(PostgresQueryBuilder);
 
 	// Assert
+	// Genuine trailing line comments are fenced even at the end of a statement.
 	let (expected_sql, expected_values) = if with_values {
 		(
-			"SELECT \"id\" FROM \"runs\" WHERE $1 -- reason",
+			"SELECT \"id\" FROM \"runs\" WHERE $1 -- reason\n",
 			Values(vec![true.into()]),
 		)
 	} else {
 		(
-			"SELECT \"id\" FROM \"runs\" WHERE TRUE -- reason",
+			"SELECT \"id\" FROM \"runs\" WHERE TRUE -- reason\n",
 			Values::default(),
 		)
 	};
 	assert_eq!(sql, expected_sql);
 	assert_eq!(values, expected_values);
-	assert_eq!(inlined, "SELECT \"id\" FROM \"runs\" WHERE TRUE -- reason");
+	assert_eq!(
+		inlined,
+		"SELECT \"id\" FROM \"runs\" WHERE TRUE -- reason\n"
+	);
+
+	// Act: composing another clause must not leave it inside the comment.
+	query.limit_literal(1);
+	let (limited_sql, limited_values) = query.build(PostgresQueryBuilder);
+	let limited_inlined = query.to_string(PostgresQueryBuilder);
+
+	// Assert
+	assert_eq!(limited_sql, format!("{expected_sql} LIMIT 1"));
+	assert_eq!(limited_values, expected_values);
+	assert_eq!(
+		limited_inlined,
+		"SELECT \"id\" FROM \"runs\" WHERE TRUE -- reason\n LIMIT 1"
+	);
 }
 
 #[rstest]

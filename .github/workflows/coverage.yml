@@ -374,6 +374,10 @@ jobs:
           cargo llvm-cov clean --workspace
           rm -rf "${CARGO_TARGET_DIR}/llvm-cov-target"
 
+      # Native builds omit target-only crates required by offline parity fixtures.
+      - name: Fetch WASM fixture dependencies
+        run: cargo fetch --target wasm32-unknown-unknown
+
       - name: Run intra-crate integration tests with coverage
         env:
           NEXTEST_FILTER_EXPR: ${{ inputs.nextest-filter }}
@@ -585,6 +589,10 @@ jobs:
         run: |
           cargo llvm-cov clean --workspace
           rm -rf "${CARGO_TARGET_DIR}/llvm-cov-target"
+
+      # Native builds omit target-only crates required by offline parity fixtures.
+      - name: Fetch WASM fixture dependencies
+        run: cargo fetch --target wasm32-unknown-unknown
 
       - name: Run cross-crate integration tests with coverage
         env:
