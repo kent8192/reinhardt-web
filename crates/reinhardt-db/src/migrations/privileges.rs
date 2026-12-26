@@ -643,24 +643,14 @@ impl PrivilegeOperation {
 		match self {
 			Self::Grant { definition } => {
 				block.object_checks(definition, Change::Grant);
-				// Explicitly bind GRANTED BY to the resolved object owner so a
-				// non-superuser member who also holds WITH GRANT OPTION directly
-				// still records the owner as grantor.
-				block.line(format!(
-					"EXECUTE {} || ' GRANTED BY ' || quote_ident((SELECT rolname FROM pg_roles WHERE oid = reinhardt_owner));",
-					quote_literal(&grant_sql(definition))
-				));
+				block.as_owner(&definition.target, grant_sql(definition));
 			}
 			Self::Revoke {
 				definition,
 				cascade,
 			} => {
 				block.object_checks(definition, Change::Revoke);
-				let suffix = if *cascade { " || ' CASCADE'" } else { "" };
-				block.line(format!(
-					"EXECUTE {} || ' GRANTED BY ' || quote_ident((SELECT rolname FROM pg_roles WHERE oid = reinhardt_owner)){suffix};",
-					quote_literal(&revoke_sql(definition, false))
-				));
+				block.as_owner(&definition.target, revoke_sql(definition, *cascade));
 			}
 			Self::GrantDefault { definition } => {
 				block.default_checks(definition, Change::Grant);
@@ -910,6 +900,26 @@ impl CheckBlock {
 				);
 			}
 		}
+	}
+
+	// PostgreSQL requires GRANTED BY to name the current role. Without a
+	// role switch a member with a direct grant option can become the grantor
+	// instead of the owner whose ACL we checked. SET LOCAL is rolled back on
+	// error. Restore even an existing SET ROLE on the successful path.
+	fn as_owner(&mut self, target: &PrivilegeTarget, sql: String) {
+		self.line("DECLARE reinhardt_previous_role text := current_setting('role');".into());
+		self.line("BEGIN".into());
+		self.line("PERFORM set_config('role', (SELECT rolname FROM pg_roles WHERE oid = reinhardt_owner), true);".into());
+		// Switching roles can change the effective search path (including $user).
+		if !matches!(target, PrivilegeTarget::Schema { .. }) {
+			self.fail_if(
+				"pg_table_is_visible(reinhardt_target) IS NOT TRUE",
+				"privilege target is not visible as its owner",
+			);
+		}
+		self.statement(sql);
+		self.line("PERFORM set_config('role', reinhardt_previous_role, true);".into());
+		self.line("END;".into());
 	}
 
 	fn object_checks(&mut self, definition: &ObjectPrivileges, change: Change) {
