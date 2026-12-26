@@ -62941,7 +62941,7 @@
       "symbol": "validate_privilege_backend",
       "kind": "sql-literal",
       "line": 1963,
-      "fingerprint": "757275f5deedfc1578f60ddd3231419fced7372f3a1e79c58f5de2de6a072203",
+      "fingerprint": "00ac737c2c81f87c4aa1d9819091eea24b195fe864879573cc0bda52d2058056",
       "conditions": [],
       "test_only": false,
       "category": "vendor-administration",
@@ -62959,7 +62959,8 @@
       "evidence": [
         "Complete capability-validation body reviewed; explicit UnsupportedBackendFeature regression assertions pass for MySQL/SQLite/CockroachDB options.",
         "Classified for #6994 with the reviewed entries of the same component: new privilege renderer, validator, or parser code that renders or labels SQL without executing it.",
-        "Re-reviewed at 22ed6e10: validation matches typed privilege/grantee values and returns Result; the detected GRANT/REVOKE string appears in an error message or capability label."
+        "Re-reviewed at 22ed6e10: validation matches typed privilege/grantee values and returns Result; the detected GRANT/REVOKE string appears in an error message or capability label.",
+        "Re-reviewed after behavior-preserving matches! rewrite: GRANT/REVOKE error labels unchanged; before/after predicate and iterator compared for 4,095 cases."
       ]
     },
     {
@@ -62968,7 +62969,7 @@
       "symbol": "validate_privilege_backend",
       "kind": "sql-literal",
       "line": 1969,
-      "fingerprint": "888d30704a43a883f365deaafabee7ba9f3cd9a79448f83c7fc9bd723f1e336b",
+      "fingerprint": "04742f60d53052d482bee0e18a93c25a282f34bbb836a7279bc6ae99e31f1b9d",
       "conditions": [],
       "test_only": false,
       "category": "vendor-administration",
@@ -62986,7 +62987,8 @@
       "evidence": [
         "Complete capability-validation body reviewed; explicit UnsupportedBackendFeature regression assertions pass for MySQL/SQLite/CockroachDB options.",
         "Classified for #6994 with the reviewed entries of the same component: new privilege renderer, validator, or parser code that renders or labels SQL without executing it.",
-        "Re-reviewed at 22ed6e10: validation matches typed privilege/grantee values and returns Result; the detected GRANT/REVOKE string appears in an error message or capability label."
+        "Re-reviewed at 22ed6e10: validation matches typed privilege/grantee values and returns Result; the detected GRANT/REVOKE string appears in an error message or capability label.",
+        "Re-reviewed after behavior-preserving matches! rewrite: GRANT/REVOKE error labels unchanged; before/after predicate and iterator compared for 4,095 cases."
       ]
     },
     {
@@ -62995,7 +62997,7 @@
       "symbol": "validate_privilege_backend",
       "kind": "sql-literal",
       "line": 1972,
-      "fingerprint": "7138ec914cec4b230f7223c8b195951b4e84aa63ec8c6d3a62625ea4947ef13c",
+      "fingerprint": "ed7c2f49ee87b17b76d2f06b128153039be8d428be56417fda6f611d5c69d198",
       "conditions": [],
       "test_only": false,
       "category": "vendor-administration",
@@ -63011,7 +63013,8 @@
         "not-applicable"
       ],
       "evidence": [
-        "Re-reviewed at 22ed6e10: validation matches typed privilege/grantee values and returns Result; the detected GRANT/REVOKE string appears in an error message or capability label."
+        "Re-reviewed at 22ed6e10: validation matches typed privilege/grantee values and returns Result; the detected GRANT/REVOKE string appears in an error message or capability label.",
+        "Re-reviewed after behavior-preserving matches! rewrite: GRANT/REVOKE error labels unchanged; before/after predicate and iterator compared for 4,095 cases."
       ]
     },
     {

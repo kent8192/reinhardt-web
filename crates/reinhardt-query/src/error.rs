@@ -1982,21 +1982,21 @@ fn validate_privilege_backend(
 					backend,
 				));
 			}
-			let mysql_privilege_supported =
-				|spec: &crate::dcl::PrivilegeSpec| match (object_type, spec.privilege()) {
+			let mysql_privilege_supported = |spec: &crate::dcl::PrivilegeSpec| {
+				matches!(
+					(object_type, spec.privilege()),
 					(
 						ObjectType::Table,
 						Privilege::Select
-						| Privilege::Insert
-						| Privilege::Update
-						| Privilege::Delete
-						| Privilege::References
-						| Privilege::Trigger
-						| Privilege::All,
-					) => true,
-					(ObjectType::Function | ObjectType::Procedure, Privilege::Execute) => true,
-					_ => false,
-				};
+							| Privilege::Insert | Privilege::Update
+							| Privilege::Delete | Privilege::References
+							| Privilege::Trigger | Privilege::All,
+					) | (
+						ObjectType::Function | ObjectType::Procedure,
+						Privilege::Execute
+					)
+				)
+			};
 			if !privileges.iter().all(mysql_privilege_supported) {
 				return Err(unsupported("PostgreSQL-only privileges", backend));
 			}
