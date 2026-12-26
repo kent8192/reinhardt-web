@@ -448,19 +448,25 @@ impl InjectionContext {
 	/// retrieve it via either accessor.
 	#[cfg(feature = "params")]
 	pub fn fork_for_request(&self, request: HttpRequest) -> InjectionContext {
+		let param_context = Arc::new(ParamContext::with_path_params(request.path_params.clone()));
+		self.fork_for_request_with_param_context(request, param_context)
+	}
+
+	/// Creates a per-request fork sharing a caller-supplied [`ParamContext`].
+	///
+	/// Used by generated handlers (such as `#[server_fn]`) that decode request
+	/// body arguments through [`ParamContext::read_body_cached`] before running
+	/// DI resolution so subsequent body-reading providers (`ServerFnBody`,
+	/// `Json<T>`, `Body`, `Form<T>`, `Multipart`) share the cached body bytes.
+	#[cfg(feature = "params")]
+	pub fn fork_for_request_with_param_context(
+		&self,
+		request: HttpRequest,
+		param_context: Arc<ParamContext>,
+	) -> InjectionContext {
 		let request_arc = Arc::new(request);
 
-		#[cfg(feature = "params")]
-		let param_context = Some(Arc::new(ParamContext::with_path_params(
-			request_arc.path_params.clone(),
-		)));
-
-		let ctx = self.fork_inner(
-			#[cfg(feature = "params")]
-			Some(Arc::clone(&request_arc)),
-			#[cfg(feature = "params")]
-			param_context,
-		);
+		let ctx = self.fork_inner(Some(Arc::clone(&request_arc)), Some(param_context));
 
 		// Also register in request_scope so that Injectable types
 		// (e.g. ServerFnRequest, ServerFnBody) can retrieve it via

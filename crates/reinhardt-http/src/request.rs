@@ -11,11 +11,127 @@ pub use params::QueryParams;
 #[cfg(feature = "parsers")]
 use reinhardt_core::parsers::parser::{ParsedData, Parser};
 use std::net::SocketAddr;
-use std::sync::atomic::AtomicBool;
+use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
 
 #[derive(Clone)]
 struct ResolvedPathParams(PathParams);
+
+const BODY_UNCONSUMED_INLINE: u8 = 0;
+const BODY_CONSUMED_INLINE: u8 = 1;
+const BODY_PROMOTING: u8 = 2;
+const BODY_SHARED: u8 = 3;
+
+/// Zero-allocation inline one-shot body consumption state that promotes lazily
+/// to a shared `Arc<AtomicBool>` only when [`Request::clone_for_di`] is called.
+///
+/// Ordinary requests (`RequestBuilder::build`, `Request::from_hyper_parts`) and
+/// bodyless exception snapshots (`Request::clone_for_exception`) perform zero
+/// heap allocations for consumption tracking.
+pub(crate) struct BodyConsumedState {
+	state: AtomicU8,
+	shared: OnceLock<Arc<AtomicBool>>,
+}
+
+impl BodyConsumedState {
+	#[inline]
+	pub(crate) const fn new() -> Self {
+		Self {
+			state: AtomicU8::new(BODY_UNCONSUMED_INLINE),
+			shared: OnceLock::new(),
+		}
+	}
+
+	/// Atomically marks the body consumed, returning `true` if it was already
+	/// consumed prior to this call.
+	pub(crate) fn mark_consumed(&self) -> bool {
+		loop {
+			match self.state.load(Ordering::Acquire) {
+				BODY_UNCONSUMED_INLINE => {
+					if self
+						.state
+						.compare_exchange(
+							BODY_UNCONSUMED_INLINE,
+							BODY_CONSUMED_INLINE,
+							Ordering::AcqRel,
+							Ordering::Acquire,
+						)
+						.is_ok()
+					{
+						return false;
+					}
+				}
+				BODY_CONSUMED_INLINE => return true,
+				BODY_SHARED => {
+					let shared = self
+						.shared
+						.get()
+						.expect("shared AtomicBool initialized before BODY_SHARED transition");
+					return shared.swap(true, Ordering::AcqRel);
+				}
+				BODY_PROMOTING => std::hint::spin_loop(),
+				_ => unreachable!("invalid BodyConsumedState tag"),
+			}
+		}
+	}
+
+	/// Non-consuming check of whether the body has already been consumed.
+	pub(crate) fn is_consumed(&self) -> bool {
+		loop {
+			match self.state.load(Ordering::Acquire) {
+				BODY_UNCONSUMED_INLINE => return false,
+				BODY_CONSUMED_INLINE => return true,
+				BODY_SHARED => {
+					let shared = self
+						.shared
+						.get()
+						.expect("shared AtomicBool initialized before BODY_SHARED transition");
+					return shared.load(Ordering::Acquire);
+				}
+				BODY_PROMOTING => std::hint::spin_loop(),
+				_ => unreachable!("invalid BodyConsumedState tag"),
+			}
+		}
+	}
+
+	/// Promotes inline state to a shared `Arc<AtomicBool>` (if not already
+	/// shared) and returns a sibling handle referencing the same flag.
+	fn clone_shared(&self) -> Self {
+		let arc = loop {
+			match self.state.load(Ordering::Acquire) {
+				BODY_SHARED => {
+					break Arc::clone(
+						self.shared
+							.get()
+							.expect("shared AtomicBool initialized before BODY_SHARED transition"),
+					);
+				}
+				cur @ (BODY_UNCONSUMED_INLINE | BODY_CONSUMED_INLINE) => {
+					if self
+						.state
+						.compare_exchange(cur, BODY_PROMOTING, Ordering::AcqRel, Ordering::Acquire)
+						.is_ok()
+					{
+						let initial = cur == BODY_CONSUMED_INLINE;
+						let created = Arc::new(AtomicBool::new(initial));
+						let _ = self.shared.set(Arc::clone(&created));
+						self.state.store(BODY_SHARED, Ordering::Release);
+						break created;
+					}
+				}
+				BODY_PROMOTING => std::hint::spin_loop(),
+				_ => unreachable!("invalid BodyConsumedState tag"),
+			}
+		};
+		let shared = OnceLock::new();
+		let _ = shared.set(arc);
+		Self {
+			state: AtomicU8::new(BODY_SHARED),
+			shared,
+		}
+	}
+}
 
 /// HTTP Request representation
 pub struct Request {
@@ -44,8 +160,10 @@ pub struct Request {
 	/// Cached parsed data (lazy parsing)
 	#[cfg(feature = "parsers")]
 	parsed_data: Mutex<Option<ParsedData>>,
-	/// Whether the body has been consumed
-	body_consumed: AtomicBool,
+	/// Whether the body has been consumed (inline and zero-alloc by default;
+	/// promoted lazily to a shared atomic flag across `clone_for_di` views;
+	/// independent and zero-alloc for `clone_for_exception` snapshots).
+	body_consumed: BodyConsumedState,
 	/// Extensions for storing arbitrary typed data
 	pub extensions: Extensions,
 	/// Whether routing should publish a shared path-parameter snapshot for an
@@ -428,7 +546,7 @@ impl RequestBuilder {
 			parsers: self.parsers,
 			#[cfg(feature = "parsers")]
 			parsed_data: Mutex::new(None),
-			body_consumed: AtomicBool::new(false),
+			body_consumed: BodyConsumedState::new(),
 			extensions: Extensions::new(),
 			exception_handler_installed: false,
 		})
@@ -486,7 +604,7 @@ impl Request {
 			parsers: Vec::new(),
 			#[cfg(feature = "parsers")]
 			parsed_data: Mutex::new(None),
-			body_consumed: AtomicBool::new(false),
+			body_consumed: BodyConsumedState::new(),
 			extensions: Extensions::new(),
 			exception_handler_installed: false,
 		}
@@ -1060,20 +1178,19 @@ impl Request {
 			.map_err(|e| crate::Error::Http(format!("Failed to parse query parameters: {}", e)))
 	}
 
-	/// Creates a lightweight copy of this request for dependency injection.
-	///
-	/// The clone shares the same initialized extensions store (via internal
-	/// `Arc`), so `AuthState` and other extensions set on the original request
-	/// are accessible in the clone. Empty extension stores stay uninitialized
-	/// until either request writes an extension. Body and parsers are not copied
-	/// as they are not needed for DI resolution.
-	pub fn clone_for_di(&self) -> Self {
+	/// Shared helper for creating lightweight request copies with a chosen body.
+	fn clone_with_body(&self, body: Bytes, share_body_consumed: bool) -> Self {
+		let body_consumed = if share_body_consumed {
+			self.body_consumed.clone_shared()
+		} else {
+			BodyConsumedState::new()
+		};
 		Request {
 			method: self.method.clone(),
 			uri: self.uri.clone(),
 			version: self.version,
 			headers: self.headers.clone(),
-			body: Bytes::new(),
+			body,
 			path_params: self.path_params.clone(),
 			query_params: self.query_params.clone(),
 			is_secure: self.is_secure,
@@ -1082,10 +1199,41 @@ impl Request {
 			parsers: Vec::new(),
 			#[cfg(feature = "parsers")]
 			parsed_data: Mutex::new(None),
-			body_consumed: AtomicBool::new(false),
+			body_consumed,
 			extensions: self.extensions.clone_if_initialized(),
 			exception_handler_installed: self.exception_handler_installed,
 		}
+	}
+
+	/// Creates a lightweight DI request view preserving metadata, shared
+	/// initialized extensions, shared one-shot body consumption state, and a
+	/// zero-copy handle to the inbound body.
+	///
+	/// The view clones the body via O(1) zero-copy [`Bytes::clone`] so
+	/// body-reading `Injectable` types (such as `Json<T>` and `ServerFnBody`)
+	/// observe the real request payload. It shares the same initialized
+	/// extensions store (via internal `Arc`) and the same atomic
+	/// `body_consumed` flag with the original request, so a direct
+	/// [`Request::read_body`] on either view marks the inbound body consumed for
+	/// both, while repeated cached extraction flows exclusively through the
+	/// shared `ParamContext`. Empty extension stores stay uninitialized until
+	/// either request writes an extension. Parsers are not copied because parser
+	/// implementations are not clonable.
+	pub fn clone_for_di(&self) -> Self {
+		self.clone_with_body(self.body.clone(), true)
+	}
+
+	/// Creates a bodyless snapshot of this request for exception handling.
+	///
+	/// Preserves metadata, path and query parameters, and any initialized
+	/// extensions store (via internal `Arc`), while replacing the body with an
+	/// empty [`Bytes`] and an independent consumption flag so error paths
+	/// (`ExceptionHandler`, `MiddlewareChain`, `ServerRouter`) do not retain
+	/// large request payloads or interfere with the original request's body
+	/// state. Empty extension stores stay uninitialized until either request
+	/// writes an extension.
+	pub fn clone_for_exception(&self) -> Self {
+		self.clone_with_body(Bytes::new(), false)
 	}
 
 	/// Clone the request state needed by response middleware.
@@ -1365,6 +1513,10 @@ mod tests {
 			.uri("/api/users/42?page=1")
 			.version(Version::HTTP_11)
 			.header(header::CONTENT_TYPE, "application/json")
+			.path_params(PathParams::from_iter([(
+				String::from("id"),
+				String::from("42"),
+			)]))
 			.body(Bytes::from("request body"))
 			.build()
 			.unwrap();
@@ -1382,10 +1534,17 @@ mod tests {
 		assert_eq!(cloned.uri.path(), "/api/users/42");
 		assert_eq!(cloned.version, Version::HTTP_11);
 		assert!(cloned.headers.contains_key(header::CONTENT_TYPE));
+		assert_eq!(cloned.path_params.get("id"), Some("42"));
 		assert_eq!(cloned.query_params.get("page"), Some("1"));
 
-		// Body should be empty (not needed for DI)
-		assert!(cloned.body().is_empty());
+		// Body is preserved via zero-copy Bytes::clone() for body-reading DI providers
+		assert_eq!(cloned.body(), &Bytes::from("request body"));
+		assert_eq!(
+			cloned
+				.read_body()
+				.expect("DI request view body should be readable"),
+			Bytes::from("request body")
+		);
 	}
 
 	#[rstest]
@@ -1407,6 +1566,71 @@ mod tests {
 		assert_eq!(
 			cloned.extensions.get::<String>(),
 			Some("from_clone".to_string())
+		);
+	}
+
+	#[rstest]
+	fn test_clone_for_exception_omits_body_and_shares_extensions() {
+		// Arrange
+		let request = Request::builder()
+			.method(Method::POST)
+			.uri("/api/users/42?page=1")
+			.version(Version::HTTP_11)
+			.header(header::CONTENT_TYPE, "application/json")
+			.path_params(PathParams::from_iter([(
+				String::from("id"),
+				String::from("42"),
+			)]))
+			.body(Bytes::from("sensitive request body"))
+			.build()
+			.unwrap();
+
+		request.extensions.insert(42u32);
+
+		// Act
+		let snapshot = request.clone_for_exception();
+
+		// Assert - extensions are shared (same Arc backing store)
+		assert_eq!(snapshot.extensions.get::<u32>(), Some(42));
+
+		// Verify metadata, path params, and query params are preserved
+		assert_eq!(snapshot.method, Method::POST);
+		assert_eq!(snapshot.uri.path(), "/api/users/42");
+		assert_eq!(snapshot.version, Version::HTTP_11);
+		assert!(snapshot.headers.contains_key(header::CONTENT_TYPE));
+		assert_eq!(snapshot.path_params.get("id"), Some("42"));
+		assert_eq!(snapshot.query_params.get("page"), Some("1"));
+
+		// Exception snapshot omits body while leaving the original request body intact
+		assert!(snapshot.body().is_empty());
+		assert_eq!(
+			snapshot
+				.read_body()
+				.expect("empty exception snapshot body should be readable"),
+			Bytes::new()
+		);
+		assert_eq!(request.body(), &Bytes::from("sensitive request body"));
+	}
+
+	#[rstest]
+	fn test_clone_for_exception_keeps_empty_extensions_independent() {
+		// Arrange
+		let request = Request::builder()
+			.method(Method::GET)
+			.uri("/")
+			.build()
+			.unwrap();
+
+		let snapshot = request.clone_for_exception();
+
+		// Act - insert into snapshot extensions
+		snapshot.extensions.insert("from_snapshot".to_string());
+
+		// Assert - empty stores are not initialized solely by clone_for_exception
+		assert_eq!(request.extensions.get::<String>(), None);
+		assert_eq!(
+			snapshot.extensions.get::<String>(),
+			Some("from_snapshot".to_string())
 		);
 	}
 
