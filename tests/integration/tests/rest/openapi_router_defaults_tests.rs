@@ -301,7 +301,11 @@ impl ViewSet for SimpleViewSet {
 		"widgets"
 	}
 
-	async fn dispatch(&self, _request: Request, _action: Action) -> reinhardt_http::Result<Response> {
+	async fn dispatch(
+		&self,
+		_request: Request,
+		_action: Action,
+	) -> reinhardt_http::Result<Response> {
 		Ok(Response::ok())
 	}
 }

@@ -2492,7 +2492,10 @@ mod route_option_tests {
 		.expect("trailing comma on header entry parses");
 
 		// Assert
-		assert_eq!(options.responses[0].headers, vec![("ETag".to_string(), None)]);
+		assert_eq!(
+			options.responses[0].headers,
+			vec![("ETag".to_string(), None)]
+		);
 	}
 
 	#[rstest]

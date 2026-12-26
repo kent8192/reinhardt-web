@@ -273,7 +273,9 @@ mod tests {
 	use std::future::poll_fn;
 	use std::sync::Mutex;
 	use tracing::field::{Field, Visit};
-	use tracing_subscriber::layer::{Context as LayerContext, Layer as TracingLayer, SubscriberExt};
+	use tracing_subscriber::layer::{
+		Context as LayerContext, Layer as TracingLayer, SubscriberExt,
+	};
 
 	struct SpanObservingBody {
 		yielded: bool,
@@ -373,16 +375,15 @@ mod tests {
 		let _guard = tracing::subscriber::set_default(tracing_subscriber::registry());
 		let observed_span = Arc::new(Mutex::new(None));
 		let span_ref = Arc::clone(&observed_span);
-		let mut service = RequestObservabilityLayer::new(RequestEntry::default()).layer(
-			StubService {
+		let mut service =
+			RequestObservabilityLayer::new(RequestEntry::default()).layer(StubService {
 				make_response: Arc::new(move || {
 					http::Response::new(SpanObservingBody {
 						yielded: false,
 						observed_span: Arc::clone(&span_ref),
 					})
 				}),
-			},
-		);
+			});
 		let request = http::Request::builder()
 			.uri("/pkg.Svc/Stream")
 			.body(())
@@ -402,19 +403,17 @@ mod tests {
 	async fn empty_non_grpc_body_drop_logs_not_aborted() {
 		// Arrange
 		let capture = AbortedCapture::default();
-		let _guard = tracing::subscriber::set_default(
-			tracing_subscriber::registry().with(capture.clone()),
-		);
-		let mut service = RequestObservabilityLayer::new(RequestEntry::default()).layer(
-			StubService {
+		let _guard =
+			tracing::subscriber::set_default(tracing_subscriber::registry().with(capture.clone()));
+		let mut service =
+			RequestObservabilityLayer::new(RequestEntry::default()).layer(StubService {
 				make_response: Arc::new(|| {
 					http::Response::builder()
 						.status(http::StatusCode::UNSUPPORTED_MEDIA_TYPE)
 						.body(EmptyBody)
 						.unwrap()
 				}),
-			},
-		);
+			});
 		let request = http::Request::builder()
 			.uri("/pkg.Svc/Unary")
 			.body(())

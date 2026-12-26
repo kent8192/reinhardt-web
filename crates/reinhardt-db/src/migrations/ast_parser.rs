@@ -2331,17 +2331,17 @@ fn parse_single_operation(expr: &Expr) -> Option<super::Operation> {
 				let code = expr_struct
 					.fields
 					.iter()
-					.find(|field| {
-						matches!(&field.member, syn::Member::Named(ident) if ident == "code")
-					})
+					.find(
+						|field| matches!(&field.member, syn::Member::Named(ident) if ident == "code"),
+					)
 					.and_then(|field| extract_string_expr(&field.expr))
 					.unwrap_or_default();
 				let reverse_code = expr_struct
 					.fields
 					.iter()
-					.find(|field| {
-						matches!(&field.member, syn::Member::Named(ident) if ident == "reverse_code")
-					})
+					.find(
+						|field| matches!(&field.member, syn::Member::Named(ident) if ident == "reverse_code"),
+					)
 					.and_then(|field| match &field.expr {
 						Expr::Call(call)
 							if matches!(&*call.func, Expr::Path(path) if path.path.is_ident("Some"))

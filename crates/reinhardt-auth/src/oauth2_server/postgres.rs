@@ -632,9 +632,7 @@ impl PostgresOAuthStore {
 							Expr::col(("oauth_server_tokens", "family_id"))
 								.eq(Expr::col((FAMILIES, "family_id"))),
 						)
-						.and_where(
-							Expr::col(("oauth_server_tokens", "revoked")).eq(false),
-						);
+						.and_where(Expr::col(("oauth_server_tokens", "revoked")).eq(false));
 					query.and_where(Expr::not_exists(live_tokens));
 				}
 				_ => {
