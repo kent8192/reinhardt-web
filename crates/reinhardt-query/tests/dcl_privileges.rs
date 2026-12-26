@@ -247,10 +247,7 @@ fn mysql_rejects_revoke_grant_option_for() {
 	let result = MySqlQueryBuilder::new().build_revoke_checked(&stmt);
 
 	// Assert
-	assert_eq!(
-		result,
-		Err(unsupported("REVOKE GRANT OPTION FOR", "MySQL"))
-	);
+	assert_eq!(result, Err(unsupported("REVOKE GRANT OPTION FOR", "MySQL")));
 }
 
 #[rstest]

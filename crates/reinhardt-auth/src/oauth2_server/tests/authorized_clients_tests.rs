@@ -881,7 +881,10 @@ async fn in_flight_begin_authorization_is_fenced_against_revoke_client(
 	struct StaticFetcher;
 	#[async_trait]
 	impl MetadataFetcher for StaticFetcher {
-		async fn fetch(&self, _url: &url::Url) -> Result<FetchedMetadataDocument, MetadataFetchError> {
+		async fn fetch(
+			&self,
+			_url: &url::Url,
+		) -> Result<FetchedMetadataDocument, MetadataFetchError> {
 			let body = serde_json::to_vec(&serde_json::json!({
 				"client_id": CIMD_ID,
 				"client_name": "In-Flight CIMD",
@@ -913,7 +916,8 @@ async fn in_flight_begin_authorization_is_fenced_against_revoke_client(
 		proceed: proceed.clone(),
 	});
 
-	let mut policy = MetadataDocumentClientPolicy::new(Arc::new(StaticFetcher), vec![AUDIENCE.into()]);
+	let mut policy =
+		MetadataDocumentClientPolicy::new(Arc::new(StaticFetcher), vec![AUDIENCE.into()]);
 	policy.scopes = vec!["read".into()];
 	policy.default_scopes = vec!["read".into()];
 	policy.trust_policy = Some(Arc::new(ToggleTrust(trusted.clone())));
@@ -962,7 +966,10 @@ async fn in_flight_begin_authorization_is_fenced_against_revoke_client(
 
 	// Assert 1: node A's in-flight begin_authorization is refused by the generation fence.
 	let failure = in_flight.await.unwrap().unwrap_err();
-	assert_eq!(failure.rejection, Some(MetadataDocumentRejection::NotTrusted));
+	assert_eq!(
+		failure.rejection,
+		Some(MetadataDocumentRejection::NotTrusted)
+	);
 
 	// Act 2: re-allow trust; a new authorization captures the incremented generation and succeeds.
 	trusted.store(true, Ordering::SeqCst);
@@ -1009,17 +1016,16 @@ impl crate::oauth2_server::MetadataFetcher for MechanismTestFetcher {
 	}
 }
 
-fn mechanism_server(
-	store: Arc<dyn OAuthServerStore>,
-	enable_cimd: bool,
-) -> OAuthServer {
+fn mechanism_server(store: Arc<dyn OAuthServerStore>, enable_cimd: bool) -> OAuthServer {
 	use crate::oauth2_server::MetadataDocumentClientPolicy;
 	let hour = std::time::Duration::from_secs(3600);
 	let mut cfg = config();
 	cfg.refresh_tokens = Some(RefreshTokenPolicy::new(hour, 2 * hour).unwrap());
 	if enable_cimd {
-		let mut policy =
-			MetadataDocumentClientPolicy::new(Arc::new(MechanismTestFetcher), vec![AUDIENCE.into()]);
+		let mut policy = MetadataDocumentClientPolicy::new(
+			Arc::new(MechanismTestFetcher),
+			vec![AUDIENCE.into()],
+		);
 		policy.scopes = vec!["read".into()];
 		policy.default_scopes = vec!["read".into()];
 		policy.refresh_tokens = Some(RefreshTokenPolicy::new(2 * hour, 4 * hour).unwrap());
@@ -1313,7 +1319,9 @@ impl OAuthServerStore for ClientHidingStore {
 		client_id: &str,
 		now: i64,
 	) -> Result<RefreshInspection, String> {
-		self.inner.inspect_refresh_token(digest, client_id, now).await
+		self.inner
+			.inspect_refresh_token(digest, client_id, now)
+			.await
 	}
 	async fn rotate_refresh_token(
 		&self,
