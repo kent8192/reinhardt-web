@@ -808,6 +808,16 @@ fn to_string_respects_downstream_build_override() {
 	"1 /*!1234 + ? */",
 	"SELECT 1 /*!1234 + ? */, 7"
 )]
+#[case::postgres_continued_escape_string(
+	PostgresQueryBuilder,
+	"E'prefix'\n'quote\\' $1 ? end'",
+	"SELECT E'prefix'\n'quote\\' $1 ? end', 7"
+)]
+#[case::postgres_non_continued_ordinary_string(
+	PostgresQueryBuilder,
+	"E'prefix' ||\n'ordinary\\'",
+	"SELECT E'prefix' ||\n'ordinary\\', 7"
+)]
 fn to_string_uses_backend_lexical_rules(
 	#[case] builder: impl QueryBuilderTrait,
 	#[case] expression: &str,
