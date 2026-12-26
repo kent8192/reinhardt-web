@@ -4171,7 +4171,10 @@ fn try_dispatch_sync_records_route_for_requestless_sync_handlers(
 	// Assert
 	assert!(response.is_some_and(|result| result.is_ok()));
 	let recorded = fields.0.lock().unwrap().clone();
-	assert_eq!(recorded.get("http.route").map(String::as_str), Some(expected));
+	assert_eq!(
+		recorded.get("http.route").map(String::as_str),
+		Some(expected)
+	);
 	assert_eq!(
 		recorded.get("otel.name").map(String::as_str),
 		Some(format!("GET {expected}").as_str())

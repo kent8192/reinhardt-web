@@ -673,7 +673,10 @@ async fn pending_stream_polled_before_scope_is_refused_when_resumed_inside_scope
 	let (pool, raw, orm, _lease, _directory) = saturated_sqlite_fixture().await;
 	let _policy = PolicyGuard::set(TransactionEscapePolicy::Error);
 	let hold_1 = pool.acquire().await.expect("first slot should be acquired");
-	let hold_2 = pool.acquire().await.expect("second slot should be acquired");
+	let hold_2 = pool
+		.acquire()
+		.await
+		.expect("second slot should be acquired");
 	let mut rows = raw
 		.fetch_stream(SELECT_LABELS.to_owned(), vec![], 16)
 		.expect("creating the stream takes no pooled connection");
@@ -711,7 +714,10 @@ async fn pending_stream_resumed_inside_scope_under_warn_emits_one_event() {
 	let events = EscapeEvents::default();
 	let _subscriber = tracing::subscriber::set_default(Registry::default().with(events.clone()));
 	let hold_1 = pool.acquire().await.expect("first slot should be acquired");
-	let hold_2 = pool.acquire().await.expect("second slot should be acquired");
+	let hold_2 = pool
+		.acquire()
+		.await
+		.expect("second slot should be acquired");
 	let mut rows = raw
 		.fetch_stream(SELECT_LABELS.to_owned(), vec![], 16)
 		.expect("creating the stream takes no pooled connection");

@@ -416,10 +416,7 @@ fn parse_placeholder_inner(inner: &str) -> Option<Placeholder<'_>> {
 	}
 	if let Some(angled) = inner.strip_prefix('<').and_then(|s| s.strip_suffix('>')) {
 		let (converter, name) = angled.split_once(':')?;
-		if converter.is_empty()
-			|| name.is_empty()
-			|| converter.contains('>')
-			|| name.contains('>')
+		if converter.is_empty() || name.is_empty() || converter.contains('>') || name.contains('>')
 		{
 			return None;
 		}
@@ -760,7 +757,7 @@ fn build_responses_with_defaults(
 		None => "Successful response",
 	};
 
-	let mut success = ResponseDocs::new("").with_description(description);
+	let mut success = ResponseDocs::new("");
 	if let Some(body) = docs.response {
 		success = success.with_body(body);
 	}
@@ -774,7 +771,10 @@ fn build_responses_with_defaults(
 		}
 	}
 
-	let mut responses = vec![(success_status.clone(), build_response(&success, missing))];
+	let mut responses = vec![(
+		success_status.clone(),
+		build_response_with_description(&success, description, missing),
+	)];
 	responses.extend(
 		docs.responses
 			.iter()
@@ -799,7 +799,16 @@ fn build_responses_with_defaults(
 
 /// Builds one OpenAPI response from its declaration.
 fn build_response(declared: &ResponseDocs, missing: &mut Vec<&'static str>) -> Response {
-	let mut response = ResponseBuilder::new().description(declared.description.unwrap_or_default());
+	build_response_with_description(declared, declared.description.unwrap_or_default(), missing)
+}
+
+/// Builds a response with a resolved description, including runtime router defaults.
+fn build_response_with_description(
+	declared: &ResponseDocs,
+	description: &str,
+	missing: &mut Vec<&'static str>,
+) -> Response {
+	let mut response = ResponseBuilder::new().description(description);
 	if declared.body.is_some() || declared.examples.is_some() || declared.content_type.is_some() {
 		let mut content = ContentBuilder::new();
 		if let Some(body) = declared.body {
@@ -934,6 +943,76 @@ mod tests {
 
 	fn json(value: impl serde::Serialize) -> serde_json::Value {
 		serde_json::to_value(value).unwrap()
+	}
+
+	#[rstest]
+	fn owned_router_default_description_preserves_success_metadata_and_response_order() {
+		use reinhardt_core::endpoint::HeaderDocs;
+
+		fn schema() -> Option<Box<dyn std::any::Any>> {
+			Some(Box::new(Schema::Object(
+				ObjectBuilder::new().schema_type(Type::String).build(),
+			)))
+		}
+		fn examples() -> Vec<(Option<&'static str>, serde_json::Value)> {
+			vec![(Some("sample"), serde_json::json!("value"))]
+		}
+		static HEADERS: [HeaderDocs; 1] =
+			[HeaderDocs::new("X-Request-Id").with_description("Request identifier")];
+		static RESPONSES: [ResponseDocs; 2] = [
+			ResponseDocs::new("200")
+				.with_content_type("text/plain")
+				.with_headers(&HEADERS)
+				.with_examples(examples),
+			ResponseDocs::new("409").with_description("Operation conflict"),
+		];
+		static DOCS: EndpointDocs = EndpointDocs::EMPTY
+			.with_response(TypeSchema::new(std::any::type_name::<String>, schema))
+			.with_responses(&RESPONSES);
+
+		// Generate using runtime-owned descriptions, then drop the routers.
+		let result = {
+			let defaults = [
+				Arc::new(
+					OperationDefaults::new()
+						.response(200, String::from("Outer success"))
+						.response(404, String::from("Outer not found"))
+						.response(409, String::from("Router conflict"))
+						.response("5XX", String::from("Server error")),
+				),
+				Arc::new(
+					OperationDefaults::new()
+						.response(200, String::from("Inner success"))
+						.response(404, String::from("Inner not found"))
+						.response(401, String::from("Unauthorized")),
+				),
+			];
+			let mut missing = Vec::new();
+			let responses = build_responses_with_defaults(&DOCS, &defaults, &mut missing);
+			assert!(missing.is_empty());
+			responses
+		};
+
+		assert_eq!(
+			result
+				.iter()
+				.map(|(status, _)| status.as_str())
+				.collect::<Vec<_>>(),
+			["200", "409", "404", "5XX", "401"]
+		);
+		assert_eq!(result[0].1.description, "Inner success");
+		assert_eq!(result[1].1.description, "Operation conflict");
+		assert_eq!(result[2].1.description, "Inner not found");
+		let success = serde_json::to_value(&result[0].1).unwrap();
+		assert_eq!(
+			success["headers"]["X-Request-Id"]["description"],
+			"Request identifier"
+		);
+		assert_eq!(success["content"]["text/plain"]["schema"]["type"], "string");
+		assert_eq!(
+			success["content"]["text/plain"]["examples"]["sample"]["value"],
+			"value"
+		);
 	}
 
 	#[rstest]
@@ -1645,7 +1724,10 @@ mod tests {
 						AllOfBuilder::new()
 							.item(RefOr::T(Schema::Object(
 								ObjectBuilder::new()
-									.property("sort", ObjectBuilder::new().schema_type(Type::String))
+									.property(
+										"sort",
+										ObjectBuilder::new().schema_type(Type::String),
+									)
 									.required("sort")
 									.build(),
 							)))
@@ -1662,7 +1744,10 @@ mod tests {
 						AllOfBuilder::new()
 							.item(RefOr::T(Schema::Object(
 								ObjectBuilder::new()
-									.property("org", ObjectBuilder::new().schema_type(Type::Integer))
+									.property(
+										"org",
+										ObjectBuilder::new().schema_type(Type::Integer),
+									)
 									.build(),
 							)))
 							.item(RefOr::T(Schema::Object(
@@ -1716,8 +1801,9 @@ mod tests {
 		#[rstest]
 		fn escaped_braces_are_ignored_in_placeholders_and_normalize_path() {
 			// Arrange
-			static PARAMETERS: [ParameterDocs; 1] =
-				[ParameterDocs::path(crate::__reinhardt_endpoint_schema!(u64))];
+			static PARAMETERS: [ParameterDocs; 1] = [ParameterDocs::path(
+				crate::__reinhardt_endpoint_schema!(u64),
+			)];
 			let raw_path = "/items/{id}/{{literal}}/{{<int:not_a_param>}}/";
 
 			// Act

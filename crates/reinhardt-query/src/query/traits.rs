@@ -94,12 +94,18 @@ fn placeholder_ranges(sql: &str, dialect: InlineDialect) -> Vec<Range<usize>> {
 	while i < bytes.len() {
 		match bytes[i] {
 			b'\'' | b'"' | b'`' if bytes[i] != b'`' || !dialect.postgres => {
-				let escape = (dialect.mysql && matches!(bytes[i], b'\'' | b'"'))
+				let quote = bytes[i];
+				let escape = (dialect.mysql && matches!(quote, b'\'' | b'"'))
 					|| (dialect.postgres
-						&& bytes[i] == b'\''
-						&& i > 0 && matches!(bytes[i - 1], b'e' | b'E')
+						&& quote == b'\'' && i > 0
+						&& matches!(bytes[i - 1], b'e' | b'E')
 						&& (i == 1 || !is_identifier_continue(bytes[i - 2])));
 				i = quoted_end(bytes, i, escape);
+				if dialect.postgres && quote == b'\'' {
+					while let Some(next_quote) = pg_continued_quote_start(bytes, i) {
+						i = quoted_end(bytes, next_quote, escape);
+					}
+				}
 			}
 			b'-' if bytes.get(i + 1) == Some(&b'-')
 				&& (!dialect.mysql
@@ -187,6 +193,28 @@ fn is_identifier_start(ch: u8) -> bool {
 
 fn is_identifier_continue(ch: u8) -> bool {
 	is_identifier_start(ch) || ch.is_ascii_digit() || ch == b'$'
+}
+
+fn pg_continued_quote_start(bytes: &[u8], mut j: usize) -> Option<usize> {
+	let mut saw_newline = false;
+	while j < bytes.len() {
+		match bytes[j] {
+			b' ' | b'\t' | 0x0b | 0x0c => j += 1,
+			b'\n' | b'\r' => {
+				saw_newline = true;
+				j += 1;
+			}
+			b'-' if bytes.get(j + 1) == Some(&b'-') => {
+				j += 2;
+				while j < bytes.len() && !matches!(bytes[j], b'\n' | b'\r') {
+					j += 1;
+				}
+			}
+			b'\'' if saw_newline => return Some(j),
+			_ => return None,
+		}
+	}
+	None
 }
 
 fn quoted_end(bytes: &[u8], start: usize, escape: bool) -> usize {
