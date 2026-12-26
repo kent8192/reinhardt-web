@@ -502,7 +502,9 @@ impl SchemaGenerator {
 		}
 		if let Some(names) = defaults.declared_security() {
 			if names.is_empty() {
-				return Err(invalid("security must name at least one scheme".to_string()));
+				return Err(invalid(
+					"security must name at least one scheme".to_string(),
+				));
 			}
 			for (index, name) in names.iter().enumerate() {
 				if names[..index].iter().any(|earlier| earlier == name) {
@@ -1405,15 +1407,22 @@ mod tests {
 				let defaults = vec![OperationDefaults::new().response(200, "Router 200")];
 
 				// Act
-				let with_desc =
-					generate(&OpenApiDocument::new(), operation(&EXPLICIT_DESC, defaults.clone()))
-						.unwrap();
-				let with_status =
-					generate(&OpenApiDocument::new(), operation(&EXPLICIT_STATUS, defaults))
-						.unwrap();
+				let with_desc = generate(
+					&OpenApiDocument::new(),
+					operation(&EXPLICIT_DESC, defaults.clone()),
+				)
+				.unwrap();
+				let with_status = generate(
+					&OpenApiDocument::new(),
+					operation(&EXPLICIT_STATUS, defaults),
+				)
+				.unwrap();
 
 				// Assert
-				assert_eq!(with_desc["responses"]["200"]["description"], "Operation 200");
+				assert_eq!(
+					with_desc["responses"]["200"]["description"],
+					"Operation 200"
+				);
 				assert_eq!(
 					with_status["responses"]["200"]["description"],
 					"Successful response"

@@ -1630,9 +1630,7 @@ fn sqlite_forward_virtual_effect(operation: &Operation) -> SqliteVirtualEffect {
 		Operation::RowSecurity { .. }
 		| Operation::Privilege { .. }
 		| Operation::Sequence { .. }
-		| Operation::Identity { .. } => {
-			SqliteVirtualEffect::Opaque("PostgreSQL-only operation")
-		}
+		| Operation::Identity { .. } => SqliteVirtualEffect::Opaque("PostgreSQL-only operation"),
 		Operation::CreateTable { .. }
 		| Operation::DropTable { .. }
 		| Operation::AddColumn { .. }
@@ -1687,9 +1685,7 @@ fn sqlite_virtual_effect(
 			Operation::RowSecurity { .. }
 			| Operation::Privilege { .. }
 			| Operation::Sequence { .. }
-			| Operation::Identity { .. } => {
-				SqliteVirtualEffect::Opaque("PostgreSQL-only operation")
-			}
+			| Operation::Identity { .. } => SqliteVirtualEffect::Opaque("PostgreSQL-only operation"),
 			Operation::RunSQL { reverse_sql, .. } => {
 				if reverse_sql.is_some() {
 					SqliteVirtualEffect::Opaque("RunSQL")
