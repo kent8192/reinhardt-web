@@ -229,22 +229,993 @@ fn write_grouped_operand(
 	line_comment_markers: &[&str],
 	write_expr: impl FnOnce(&mut SqlWriter, &SimpleExpr),
 ) {
+	let inherited_comment_epoch = if parenthesized && writer.has_active_custom_scan() {
+		writer.advance_custom(false)
+	} else {
+		None
+	};
 	if parenthesized {
 		writer.push("(");
 	}
 	let expression_start = writer.len();
 	write_expr(writer, expr);
 	if parenthesized {
-		// Inspect the whole operand to include nested custom expressions, and
-		// conservatively terminate possible line comments without parsing SQL.
-		let operand_sql = &writer.sql()[expression_start..];
-		if line_comment_markers
-			.iter()
-			.any(|marker| operand_sql.contains(*marker))
-		{
-			writer.push("\n");
+		if writer.has_active_custom_scan() {
+			writer.advance_and_fence_custom(true, inherited_comment_epoch);
+		} else {
+			// Inspect the whole operand to include nested custom expressions, and
+			// conservatively terminate possible line comments without parsing SQL.
+			let operand_sql = &writer.sql()[expression_start..];
+			if !operand_sql.ends_with('\n')
+				&& line_comment_markers
+					.iter()
+					.any(|marker| operand_sql.contains(*marker))
+			{
+				writer.push("\n");
+			}
 		}
 		writer.push(")");
+	}
+}
+
+/// Dialect lexical profile used when scanning custom SQL fragments for
+/// trailing unterminated line comments.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum SqlCommentDialect {
+	Postgres,
+	MySql,
+	Sqlite,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum ScannerState {
+	Normal { ident_len: usize },
+	PgDollarTagCandidate { tag_buf: Vec<u8> },
+	SingleQuote { backslash_escapes: bool },
+	DoubleQuote { backslash_escapes: bool },
+	BacktickQuote,
+	BracketIdent,
+	DollarQuote { tag: Box<[u8]>, matched: usize },
+	BlockComment(usize),
+	LineComment,
+}
+
+/// PostgreSQL §4.1.2.1 / §4.1.2.2 newline string-continuation state after
+/// closing an `E'...'` escape string segment.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PgEscapeCont {
+	None,
+	AwaitNewline,
+	Ready,
+}
+
+/// Incremental linear-time SQL lexical state machine for tracking quotes and
+/// comments across custom SQL fragments and parameterized templates.
+#[derive(Clone, Debug)]
+pub(super) struct SqlCommentScanner {
+	dialect: SqlCommentDialect,
+	state: ScannerState,
+	cursor: usize,
+	line_comment_epoch: usize,
+	pg_escape_cont: PgEscapeCont,
+}
+
+impl SqlCommentScanner {
+	pub(super) fn new(dialect: SqlCommentDialect) -> Self {
+		Self {
+			dialect,
+			state: ScannerState::Normal { ident_len: 0 },
+			cursor: 0,
+			line_comment_epoch: 0,
+			pg_escape_cont: PgEscapeCont::None,
+		}
+	}
+
+	pub(super) fn fork_for_subwriter(&self) -> Self {
+		Self {
+			dialect: self.dialect,
+			state: self.state.clone(),
+			cursor: 0,
+			line_comment_epoch: self.line_comment_epoch,
+			pg_escape_cont: self.pg_escape_cont,
+		}
+	}
+
+	pub(super) fn in_line_comment(&self) -> bool {
+		matches!(self.state, ScannerState::LineComment)
+	}
+
+	pub(super) fn active_line_comment_epoch(&self) -> Option<usize> {
+		self.in_line_comment().then_some(self.line_comment_epoch)
+	}
+
+	fn enter_line_comment(&mut self) {
+		self.line_comment_epoch += 1;
+		self.state = ScannerState::LineComment;
+	}
+
+	pub(super) fn needs_fence_before_part(
+		&self,
+		bytes: &[u8],
+		part: &str,
+		inherited_comment_epoch: Option<usize>,
+	) -> bool {
+		let next_terminates_comment = part.starts_with('\n')
+			|| (matches!(self.dialect, SqlCommentDialect::Postgres) && part.starts_with('\r'));
+		if self.in_line_comment()
+			&& self.active_line_comment_epoch() != inherited_comment_epoch
+			&& !next_terminates_comment
+		{
+			return true;
+		}
+		matches!(self.dialect, SqlCommentDialect::MySql)
+			&& matches!(self.state, ScannerState::Normal { .. })
+			&& &bytes[self.cursor..] == b"--"
+			&& !next_terminates_comment
+			&& part
+				.as_bytes()
+				.first()
+				.is_some_and(|b| b.is_ascii_whitespace() || b.is_ascii_control())
+	}
+
+	/// Advance the scanner over newly appended bytes in `bytes` (the contiguous
+	/// custom-expression slice starting at `custom_start`).
+	///
+	/// When `at_expression_end` is `false`, multi-byte boundary prefixes at the
+	/// end of `bytes` (such as trailing `-`, `/`, `*`, or backslash escapes) hold
+	/// `self.cursor` at the prefix start until subsequent bytes arrive or final
+	/// end-of-expression scanning runs.
+	pub(super) fn advance(&mut self, bytes: &[u8], at_expression_end: bool) {
+		while self.cursor < bytes.len() {
+			if self.step(bytes, at_expression_end) {
+				break;
+			}
+		}
+	}
+
+	fn step_complete_byte(&mut self, bytes: &[u8]) {
+		let start = self.cursor;
+		while self.cursor == start && self.cursor < bytes.len() {
+			let _ = self.step(bytes, true);
+		}
+	}
+
+	/// Renumber PostgreSQL `$1..=$num_params` positional placeholders by `+offset`
+	/// while honoring the full PostgreSQL lexical state (`E'...'` backslash escapes,
+	/// `'...'`, `"..."`, `$tag$...$tag$`, `--` line comments, nested `/* ... */`
+	/// block comments, unquoted identifiers like `foo$1`, and any inherited outer
+	/// custom-template quote/comment context).
+	pub(super) fn rewrite_postgres_placeholders(
+		&mut self,
+		sql: &str,
+		num_params: usize,
+		offset: usize,
+	) -> String {
+		if offset == 0 || num_params == 0 {
+			return sql.to_string();
+		}
+		let bytes = sql.as_bytes();
+		let len = bytes.len();
+		let mut out = Vec::with_capacity(len + num_params * 2);
+		self.cursor = 0;
+
+		while self.cursor < len {
+			let i = self.cursor;
+			if matches!(self.state, ScannerState::Normal { ident_len: 0 })
+				&& bytes[i] == b'$'
+				&& !(i > 0 && bytes[i - 1].is_ascii_digit())
+			{
+				let start = i + 1;
+				let mut end = start;
+				while end < len && bytes[end].is_ascii_digit() {
+					end += 1;
+				}
+				let valid_param_boundary = end > start
+					&& !bytes.get(end).is_some_and(|next| {
+						next.is_ascii_alphabetic()
+							|| *next == b'_' || *next == b'$'
+							|| *next >= 0x80
+					});
+				if valid_param_boundary
+					&& let Ok(n) = sql[start..end].parse::<usize>()
+					&& n >= 1 && n <= num_params
+				{
+					use std::io::Write;
+					let _ = write!(out, "${}", n + offset);
+					self.pg_escape_cont = PgEscapeCont::None;
+					self.cursor = end;
+					continue;
+				}
+			}
+
+			self.step_complete_byte(bytes);
+			out.extend_from_slice(&bytes[i..self.cursor]);
+		}
+
+		String::from_utf8(out).expect("rewritten PostgreSQL SQL must remain valid UTF-8")
+	}
+
+	/// Execute one lexical transition at `self.cursor`. Returns `true` if scanning
+	/// paused on an incomplete multi-byte prefix at the end of `bytes` when
+	/// `!at_expression_end`.
+	fn step(&mut self, bytes: &[u8], at_expression_end: bool) -> bool {
+		let mut i = self.cursor;
+		let b = bytes[i];
+		match self.state {
+			ScannerState::Normal { ident_len } => {
+				if b == b'\'' {
+					let is_pg_escape_str = matches!(self.dialect, SqlCommentDialect::Postgres)
+						&& ((ident_len == 1 && matches!(bytes[i - 1], b'E' | b'e'))
+							|| matches!(self.pg_escape_cont, PgEscapeCont::Ready));
+					self.pg_escape_cont = PgEscapeCont::None;
+					self.state = ScannerState::SingleQuote {
+						backslash_escapes: matches!(self.dialect, SqlCommentDialect::MySql)
+							|| is_pg_escape_str,
+					};
+					i += 1;
+				} else if b == b'"' {
+					self.pg_escape_cont = PgEscapeCont::None;
+					self.state = ScannerState::DoubleQuote {
+						backslash_escapes: matches!(self.dialect, SqlCommentDialect::MySql),
+					};
+					i += 1;
+				} else if matches!(
+					self.dialect,
+					SqlCommentDialect::MySql | SqlCommentDialect::Sqlite
+				) && b == b'`'
+				{
+					self.pg_escape_cont = PgEscapeCont::None;
+					self.state = ScannerState::BacktickQuote;
+					i += 1;
+				} else if matches!(self.dialect, SqlCommentDialect::Sqlite) && b == b'[' {
+					self.pg_escape_cont = PgEscapeCont::None;
+					self.state = ScannerState::BracketIdent;
+					i += 1;
+				} else if matches!(self.dialect, SqlCommentDialect::Postgres)
+					&& ident_len == 0
+					&& !(i > 0 && bytes[i - 1].is_ascii_digit())
+					&& b == b'$'
+				{
+					match bytes.get(i + 1) {
+						None if !at_expression_end => return true,
+						None => {
+							self.pg_escape_cont = PgEscapeCont::None;
+							self.state = ScannerState::Normal { ident_len: 0 };
+							i += 1;
+						}
+						Some(&b'$') => {
+							self.pg_escape_cont = PgEscapeCont::None;
+							self.state = ScannerState::DollarQuote {
+								tag: Box::from(*b"$$"),
+								matched: 0,
+							};
+							i += 2;
+						}
+						Some(&first)
+							if first.is_ascii_alphabetic() || first == b'_' || first >= 0x80 =>
+						{
+							self.pg_escape_cont = PgEscapeCont::None;
+							self.state = ScannerState::PgDollarTagCandidate {
+								tag_buf: vec![b'$', first],
+							};
+							i += 2;
+						}
+						Some(_) => {
+							self.pg_escape_cont = PgEscapeCont::None;
+							self.state = ScannerState::Normal { ident_len: 0 };
+							i += 1;
+						}
+					}
+				} else if b == b'/' {
+					match bytes.get(i + 1) {
+						None if !at_expression_end => return true,
+						Some(&b'*') => {
+							self.pg_escape_cont = PgEscapeCont::None;
+							self.state = ScannerState::BlockComment(1);
+							i += 2;
+						}
+						_ => {
+							self.pg_escape_cont = PgEscapeCont::None;
+							self.state = ScannerState::Normal { ident_len: 0 };
+							i += 1;
+						}
+					}
+				} else if b == b'-' {
+					let Some(&next) = bytes.get(i + 1) else {
+						if !at_expression_end {
+							return true;
+						}
+						self.pg_escape_cont = PgEscapeCont::None;
+						self.state = ScannerState::Normal { ident_len: 0 };
+						i += 1;
+						self.cursor = i;
+						return false;
+					};
+					if next != b'-' {
+						self.pg_escape_cont = PgEscapeCont::None;
+						self.state = ScannerState::Normal { ident_len: 0 };
+						i += 1;
+						self.cursor = i;
+						return false;
+					}
+					match self.dialect {
+						SqlCommentDialect::Postgres => {
+							self.enter_line_comment();
+							i += 2;
+						}
+						SqlCommentDialect::Sqlite => {
+							self.pg_escape_cont = PgEscapeCont::None;
+							self.enter_line_comment();
+							i += 2;
+						}
+						SqlCommentDialect::MySql => match bytes.get(i + 2) {
+							Some(third)
+								if third.is_ascii_whitespace() || third.is_ascii_control() =>
+							{
+								self.pg_escape_cont = PgEscapeCont::None;
+								self.enter_line_comment();
+								i += 2;
+							}
+							Some(_) => {
+								self.pg_escape_cont = PgEscapeCont::None;
+								self.state = ScannerState::Normal { ident_len: 0 };
+								i += 1;
+							}
+							None if !at_expression_end => return true,
+							None => {
+								self.pg_escape_cont = PgEscapeCont::None;
+								self.enter_line_comment();
+								i += 2;
+							}
+						},
+					}
+				} else if matches!(self.dialect, SqlCommentDialect::MySql) && b == b'#' {
+					self.pg_escape_cont = PgEscapeCont::None;
+					self.enter_line_comment();
+					i += 1;
+				} else {
+					if matches!(self.dialect, SqlCommentDialect::Postgres) {
+						match b {
+							b' ' | b'\t' | 0x0b | 0x0c => {}
+							b'\n' | b'\r' => {
+								if matches!(self.pg_escape_cont, PgEscapeCont::AwaitNewline) {
+									self.pg_escape_cont = PgEscapeCont::Ready;
+								}
+							}
+							_ => {
+								self.pg_escape_cont = PgEscapeCont::None;
+							}
+						}
+					}
+					let next_ident_len = if ident_len == 0 {
+						let is_start = b.is_ascii_alphabetic()
+							|| b == b'_' || b >= 0x80
+							|| (matches!(self.dialect, SqlCommentDialect::MySql) && b == b'$');
+						usize::from(is_start)
+					} else {
+						let is_cont =
+							b.is_ascii_alphanumeric() || matches!(b, b'_' | b'$') || b >= 0x80;
+						if is_cont { ident_len + 1 } else { 0 }
+					};
+					self.state = ScannerState::Normal {
+						ident_len: next_ident_len,
+					};
+					i += 1;
+				}
+			}
+			ScannerState::PgDollarTagCandidate { ref mut tag_buf } => {
+				if b == b'$' {
+					tag_buf.push(b'$');
+					let tag = std::mem::take(tag_buf).into_boxed_slice();
+					self.state = ScannerState::DollarQuote { tag, matched: 0 };
+					i += 1;
+				} else if b.is_ascii_alphanumeric() || b == b'_' || b >= 0x80 {
+					tag_buf.push(b);
+					i += 1;
+				} else {
+					let ident_len = tag_buf.len() - 1;
+					self.state = ScannerState::Normal { ident_len };
+				}
+			}
+			ScannerState::SingleQuote { backslash_escapes } => {
+				if backslash_escapes && b == b'\\' {
+					if i + 1 == bytes.len() && !at_expression_end {
+						return true;
+					}
+					i = (i + 2).min(bytes.len());
+				} else if b == b'\'' {
+					match bytes.get(i + 1) {
+						None if !at_expression_end => return true,
+						Some(&b'\'') => i += 2,
+						_ => {
+							self.state = ScannerState::Normal { ident_len: 0 };
+							self.pg_escape_cont =
+								if matches!(self.dialect, SqlCommentDialect::Postgres)
+									&& backslash_escapes
+								{
+									PgEscapeCont::AwaitNewline
+								} else {
+									PgEscapeCont::None
+								};
+							i += 1;
+						}
+					}
+				} else {
+					i += 1;
+				}
+			}
+			ScannerState::DoubleQuote { backslash_escapes } => {
+				if backslash_escapes && b == b'\\' {
+					if i + 1 == bytes.len() && !at_expression_end {
+						return true;
+					}
+					i = (i + 2).min(bytes.len());
+				} else if b == b'"' {
+					match bytes.get(i + 1) {
+						None if !at_expression_end => return true,
+						Some(&b'"') => i += 2,
+						_ => {
+							self.state = ScannerState::Normal { ident_len: 0 };
+							i += 1;
+						}
+					}
+				} else {
+					i += 1;
+				}
+			}
+			ScannerState::BacktickQuote => {
+				if b == b'`' {
+					match bytes.get(i + 1) {
+						None if !at_expression_end => return true,
+						Some(&b'`') => i += 2,
+						_ => {
+							self.state = ScannerState::Normal { ident_len: 0 };
+							i += 1;
+						}
+					}
+				} else {
+					i += 1;
+				}
+			}
+			ScannerState::BracketIdent => {
+				if b == b']' {
+					self.state = ScannerState::Normal { ident_len: 0 };
+				}
+				i += 1;
+			}
+			ScannerState::DollarQuote {
+				ref tag,
+				ref mut matched,
+			} => {
+				if *matched == 0 {
+					if b == b'$' {
+						*matched = 1;
+					}
+					i += 1;
+				} else if b == tag[*matched] {
+					let next_matched = *matched + 1;
+					if next_matched == tag.len() {
+						self.state = ScannerState::Normal { ident_len: 0 };
+					} else {
+						*matched = next_matched;
+					}
+					i += 1;
+				} else if b == b'$' {
+					*matched = 1;
+					i += 1;
+				} else {
+					*matched = 0;
+					i += 1;
+				}
+			}
+			ScannerState::BlockComment(depth) => {
+				let nested = matches!(self.dialect, SqlCommentDialect::Postgres);
+				if nested && b == b'/' {
+					match bytes.get(i + 1) {
+						None if !at_expression_end => return true,
+						Some(&b'*') => {
+							self.state = ScannerState::BlockComment(depth + 1);
+							i += 2;
+						}
+						_ => i += 1,
+					}
+				} else if b == b'*' {
+					match bytes.get(i + 1) {
+						None if !at_expression_end => return true,
+						Some(&b'/') => {
+							self.state = if depth <= 1 {
+								ScannerState::Normal { ident_len: 0 }
+							} else {
+								ScannerState::BlockComment(depth - 1)
+							};
+							i += 2;
+						}
+						_ => i += 1,
+					}
+				} else {
+					i += 1;
+				}
+			}
+			ScannerState::LineComment => {
+				// PostgreSQL's lexer (`scan.l` `[^\n\r]*`) ends `--` comments on
+				// either LF or CR, whereas SQLite (`tokenize.c`) and MySQL
+				// (`sql_lex.cc`) terminate line comments only on LF (`\n`).
+				let terminates = match self.dialect {
+					SqlCommentDialect::Postgres => b == b'\n' || b == b'\r',
+					SqlCommentDialect::MySql | SqlCommentDialect::Sqlite => b == b'\n',
+				};
+				if terminates {
+					self.state = ScannerState::Normal { ident_len: 0 };
+					if matches!(self.dialect, SqlCommentDialect::Postgres)
+						&& matches!(self.pg_escape_cont, PgEscapeCont::AwaitNewline)
+					{
+						self.pg_escape_cont = PgEscapeCont::Ready;
+					}
+				}
+				i += 1;
+			}
+		}
+
+		self.cursor = i;
+		false
+	}
+}
+
+/// Return `true` when `fragment` ends inside an unterminated SQL line comment.
+///
+/// Honors dialect-specific quoting and comment syntax:
+/// - **PostgreSQL**: `'...'` (with `E'...'` backslash escapes only at a standalone
+///   `E`/`e` prefix), `"..."`, `$tag$...$tag$` (only outside unquoted identifiers
+///   and integer prefixes so identifiers like `foo$tag$` do not start dollar
+///   quotes), nested `/* ... */`, and `--`.
+/// - **MySQL**: `'...'` and `"..."` (with default backslash escapes), `` `...` ``,
+///   non-nested `/* ... */`, `#`, and `--` followed by whitespace/control (or
+///   end-of-expression when `at_expression_end` is `true`, preserving internal
+///   `1--?` double-minus template splits when `at_expression_end` is `false`).
+/// - **SQLite**: `'...'`, `"..."`, `` `...` ``, `[...]` bracket-quoted identifiers
+///   (so `[x'y] -- comment` does not enter a string literal on `'`), non-nested
+///   `/* ... */`, and `--`.
+#[cfg(test)]
+fn ends_with_unterminated_sql_line_comment(
+	fragment: &str,
+	dialect: SqlCommentDialect,
+	at_expression_end: bool,
+) -> bool {
+	let mut scanner = SqlCommentScanner::new(dialect);
+	scanner.advance(fragment.as_bytes(), at_expression_end);
+	scanner.in_line_comment()
+}
+
+/// Write a raw custom SQL fragment while sharing any active outer lexical scan
+/// on `writer`, terminating trailing SQL line comments with `\n` only when the
+/// accumulated expression is genuinely in an unterminated line comment.
+pub(super) fn push_custom_sql_fragment(
+	writer: &mut SqlWriter,
+	fragment: &str,
+	dialect: SqlCommentDialect,
+) {
+	let mut guard = writer.enter_custom_scan(dialect);
+	let inherited_epoch = guard.advance_custom(false);
+	guard.push(fragment);
+	let at_end = guard.is_top_level_custom_scan();
+	guard.advance_and_fence_custom(at_end, inherited_epoch);
+}
+
+/// Render a `?`-parameterized `SimpleExpr::CustomWithExpr` template in linear
+/// time while sharing mutable quote and comment lexical state across arbitrary
+/// template nesting, preserving internal operator/quote/comment splits (such as
+/// MySQL `1--?`, PostgreSQL `E'a'?'` doubled quotes, and `1 -- ?\n + 2`
+/// in-comment annotations) and fencing genuine unterminated line comments.
+pub(super) fn write_custom_with_expr<E, F>(
+	writer: &mut SqlWriter,
+	template: &str,
+	exprs: &[E],
+	dialect: SqlCommentDialect,
+	mut write_expr: F,
+) where
+	F: FnMut(&mut SqlWriter, &E),
+{
+	let mut guard = writer.enter_custom_scan(dialect);
+	let outer_inherited_epoch = guard.advance_custom(false);
+	let mut parts = template.split('?');
+	if let Some(first) = parts.next() {
+		guard.push(first);
+	}
+	let mut expr_iter = exprs.iter();
+	for part in parts {
+		if let Some(expr) = expr_iter.next() {
+			let slot_comment_epoch = guard.advance_custom(false);
+			write_expr(&mut guard, expr);
+			guard.advance_and_fence_custom_before_part(part, slot_comment_epoch);
+		}
+		guard.push(part);
+	}
+	let at_end = guard.is_top_level_custom_scan();
+	guard.advance_and_fence_custom(at_end, outer_inherited_epoch);
+}
+
+#[cfg(test)]
+mod custom_sql_scanner_tests {
+	use super::*;
+	use crate::expr::{Expr, ExprTrait};
+	use crate::query::Query;
+
+	#[rstest::rstest]
+	fn nested_custom_inside_quoted_or_block_comment_template_preserves_literal_across_dialects() {
+		let quoted_expr = Expr::cust_with_values("'?'", [Expr::cust("a -- b")]);
+		let nested_quoted_expr = Expr::cust_with_values(
+			"'?'",
+			[Expr::cust_with_values("? -- inner", [Expr::cust("a -- b")])],
+		);
+		let quote_crossing_nested_expr = Expr::cust_with_values(
+			"'?'",
+			[Expr::cust_with_values(
+				"x' || ? || 'y",
+				[Expr::cust("1 -- trailing")],
+			)],
+		);
+		let quoted_with_trailing_comment =
+			Expr::cust_with_values("'?' -- trailing", [Expr::cust("a -- b")]);
+		let block_comment_expr = Expr::cust_with_values("/* ? */ 1", [Expr::cust("a -- b")]);
+
+		let mut pg_select = Query::select();
+		pg_select
+			.expr(quoted_expr.clone())
+			.expr(nested_quoted_expr.clone())
+			.expr(quote_crossing_nested_expr.clone())
+			.expr(quoted_with_trailing_comment.clone())
+			.expr(block_comment_expr.clone())
+			.expr(Expr::cust_with_values("$$?$$", [Expr::cust("a -- b")]))
+			.expr(Expr::cust_with_values(
+				"E'a'?' -- trailing",
+				[Expr::cust("'b\\'x")],
+			));
+		let (pg_sql, pg_values) = PostgresQueryBuilder::new().build_select(&pg_select);
+		assert_eq!(
+			pg_sql,
+			"SELECT 'a -- b', 'a -- b -- inner', 'x' || 1 -- trailing\n || 'y', 'a -- b' -- trailing\n, /* a -- b */ 1, $$a -- b$$, E'a''b\\'x' -- trailing\n"
+		);
+		assert!(pg_values.is_empty());
+
+		let mut mysql_select = Query::select();
+		mysql_select
+			.expr(quoted_expr.clone())
+			.expr(nested_quoted_expr.clone())
+			.expr(quote_crossing_nested_expr.clone())
+			.expr(quoted_with_trailing_comment.clone())
+			.expr(block_comment_expr.clone());
+		let (mysql_sql, mysql_values) = MySqlQueryBuilder::new().build_select(&mysql_select);
+		assert_eq!(
+			mysql_sql,
+			"SELECT 'a -- b', 'a -- b -- inner', 'x' || 1 -- trailing\n || 'y', 'a -- b' -- trailing\n, /* a -- b */ 1"
+		);
+		assert!(mysql_values.is_empty());
+
+		let mut sqlite_select = Query::select();
+		sqlite_select
+			.expr(quoted_expr)
+			.expr(nested_quoted_expr)
+			.expr(quote_crossing_nested_expr)
+			.expr(quoted_with_trailing_comment)
+			.expr(block_comment_expr);
+		let (sqlite_sql, sqlite_values) = SqliteQueryBuilder::new().build_select(&sqlite_select);
+		assert_eq!(
+			sqlite_sql,
+			"SELECT 'a -- b', 'a -- b -- inner', 'x' || 1 -- trailing\n || 'y', 'a -- b' -- trailing\n, /* a -- b */ 1"
+		);
+		assert!(sqlite_values.is_empty());
+
+		// Subquery inside quoted template preserves literal `--` without injecting `\n`,
+		// while a quote-crossing subquery fragment that enters code still fences `--`,
+		// and an executable subquery in normal code preserves trailing-comment fencing and bind offsets.
+		let quoted_subquery = Expr::cust_with_values(
+			"'?'",
+			[Expr::subquery(
+				Query::select().expr(Expr::cust("a -- b")).to_owned(),
+			)],
+		);
+		let quote_crossing_subquery = Expr::cust_with_values(
+			"('? || 'y'",
+			[Expr::subquery(
+				Query::select()
+					.expr(Expr::cust("x') || (SELECT 1 -- trailing"))
+					.to_owned(),
+			)],
+		);
+		let exec_subquery = Query::select()
+			.expr(Expr::val(10_i32))
+			.expr(Expr::subquery(
+				Query::select()
+					.expr(Expr::val(20_i32))
+					.and_where(Expr::val(1_i32).eq(Expr::cust("1 -- sub trailing")))
+					.to_owned(),
+			))
+			.to_owned();
+
+		let (pg_sub_sql, pg_sub_vals) = PostgresQueryBuilder::new().build_select(
+			&Query::select()
+				.expr(quoted_subquery.clone())
+				.expr(quote_crossing_subquery.clone())
+				.to_owned(),
+		);
+		assert_eq!(
+			pg_sub_sql,
+			"SELECT '(SELECT a -- b)', ('(SELECT x') || (SELECT 1 -- trailing\n) || 'y'"
+		);
+		assert!(pg_sub_vals.is_empty());
+
+		let (mysql_sub_sql, mysql_sub_vals) = MySqlQueryBuilder::new().build_select(
+			&Query::select()
+				.expr(quoted_subquery.clone())
+				.expr(quote_crossing_subquery.clone())
+				.to_owned(),
+		);
+		assert_eq!(
+			mysql_sub_sql,
+			"SELECT '(SELECT a -- b)', ('(SELECT x') || (SELECT 1 -- trailing\n) || 'y'"
+		);
+		assert!(mysql_sub_vals.is_empty());
+
+		let (sqlite_sub_sql, sqlite_sub_vals) = SqliteQueryBuilder::new().build_select(
+			&Query::select()
+				.expr(quoted_subquery)
+				.expr(quote_crossing_subquery)
+				.to_owned(),
+		);
+		assert_eq!(
+			sqlite_sub_sql,
+			"SELECT '(SELECT a -- b)', ('(SELECT x') || (SELECT 1 -- trailing\n) || 'y'"
+		);
+		assert!(sqlite_sub_vals.is_empty());
+
+		let (pg_exec_sql, pg_exec_vals) = PostgresQueryBuilder::new().build_select(&exec_subquery);
+		assert_eq!(
+			pg_exec_sql,
+			"SELECT $1, (SELECT $2 WHERE $3 = 1 -- sub trailing\n)"
+		);
+		assert_eq!(
+			pg_exec_vals.0,
+			vec![
+				crate::value::Value::Int(Some(10)),
+				crate::value::Value::Int(Some(20)),
+				crate::value::Value::Int(Some(1)),
+			]
+		);
+
+		let (sqlite_exec_sql, sqlite_exec_vals) =
+			SqliteQueryBuilder::new().build_select(&exec_subquery);
+		assert_eq!(
+			sqlite_exec_sql,
+			"SELECT ?, (SELECT ? WHERE ? = 1 -- sub trailing\n)"
+		);
+		assert_eq!(
+			sqlite_exec_vals.0,
+			vec![
+				crate::value::Value::Int(Some(10)),
+				crate::value::Value::Int(Some(20)),
+				crate::value::Value::Int(Some(1)),
+			]
+		);
+
+		// Template in-comment placeholder (`1 -- ?\n + 2`) keeps substituted annotation
+		// inside the comment, while MySQL grouped operands inside custom templates
+		// (`Expr::cust_with_values("?", [Expr::cust("TRUE --").not()])`) terminate
+		// pending trailing `--` before the closing parenthesis.
+		let in_comment_annotation = Query::select()
+			.expr(Expr::cust_with_values(
+				"1 -- ?\n + 2",
+				[Expr::cust("annotation")],
+			))
+			.to_owned();
+		assert_eq!(
+			PostgresQueryBuilder::new()
+				.build_select(&in_comment_annotation)
+				.0,
+			"SELECT 1 -- annotation\n + 2"
+		);
+		assert_eq!(
+			MySqlQueryBuilder::new()
+				.build_select(&in_comment_annotation)
+				.0,
+			"SELECT 1 -- annotation\n + 2"
+		);
+		assert_eq!(
+			SqliteQueryBuilder::new()
+				.build_select(&in_comment_annotation)
+				.0,
+			"SELECT 1 -- annotation\n + 2"
+		);
+
+		let mysql_grouped_pending_comment = Query::select()
+			.expr(Expr::cust_with_values("?", [Expr::cust("TRUE --").not()]))
+			.to_owned();
+		assert_eq!(
+			PostgresQueryBuilder::new()
+				.build_select(&mysql_grouped_pending_comment)
+				.0,
+			"SELECT NOT (TRUE --\n)"
+		);
+		assert_eq!(
+			MySqlQueryBuilder::new()
+				.build_select(&mysql_grouped_pending_comment)
+				.0,
+			"SELECT NOT (TRUE --\n)"
+		);
+		assert_eq!(
+			SqliteQueryBuilder::new()
+				.build_select(&mysql_grouped_pending_comment)
+				.0,
+			"SELECT NOT (TRUE --\n)"
+		);
+
+		let in_comment_grouped_not = Query::select()
+			.expr(Expr::cust_with_values(
+				"1 -- ?\n + 2",
+				[Expr::cust("TRUE").not()],
+			))
+			.expr(Expr::cust_with_values(
+				"1 -- ?\n + 2",
+				[Expr::cust("annotation").not()],
+			))
+			.to_owned();
+		assert_eq!(
+			PostgresQueryBuilder::new()
+				.build_select(&in_comment_grouped_not)
+				.0,
+			"SELECT 1 -- NOT (TRUE)\n + 2, 1 -- NOT (annotation)\n + 2"
+		);
+		assert_eq!(
+			MySqlQueryBuilder::new()
+				.build_select(&in_comment_grouped_not)
+				.0,
+			"SELECT 1 -- NOT (TRUE)\n + 2, 1 -- NOT (annotation)\n + 2"
+		);
+		assert_eq!(
+			SqliteQueryBuilder::new()
+				.build_select(&in_comment_grouped_not)
+				.0,
+			"SELECT 1 -- NOT (TRUE)\n + 2, 1 -- NOT (annotation)\n + 2"
+		);
+
+		// Recursive CTE and UNION SELECT arms inside a quoted custom template
+		// inherit the enclosing string-literal lexical state across all dialects.
+		let mut union_sub = Query::select();
+		union_sub
+			.expr(Expr::cust("1"))
+			.union(Query::select().expr(Expr::cust("a -- b")).to_owned());
+		let quoted_union_sub = Query::select()
+			.expr(Expr::cust_with_values("'?'", [Expr::subquery(union_sub)]))
+			.to_owned();
+		assert_eq!(
+			PostgresQueryBuilder::new()
+				.build_select(&quoted_union_sub)
+				.0,
+			"SELECT '(SELECT 1 UNION SELECT a -- b)'"
+		);
+		assert_eq!(
+			MySqlQueryBuilder::new().build_select(&quoted_union_sub).0,
+			"SELECT '(SELECT 1 UNION SELECT a -- b)'"
+		);
+		assert_eq!(
+			SqliteQueryBuilder::new().build_select(&quoted_union_sub).0,
+			"SELECT '(SELECT 1 UNION SELECT a -- b)'"
+		);
+
+		let mut cte_union_sub = Query::select();
+		cte_union_sub
+			.with_cte("c", Query::select().expr(Expr::cust("x -- cte")).to_owned())
+			.expr(Expr::cust("1"))
+			.union(Query::select().expr(Expr::cust("a -- b")).to_owned());
+		let quoted_cte_union_sub = Query::select()
+			.expr(Expr::cust_with_values(
+				"'?'",
+				[Expr::subquery(cte_union_sub)],
+			))
+			.to_owned();
+		assert_eq!(
+			PostgresQueryBuilder::new()
+				.build_select(&quoted_cte_union_sub)
+				.0,
+			"SELECT '(WITH \"c\" AS (SELECT x -- cte) SELECT 1 UNION SELECT a -- b)'"
+		);
+		assert_eq!(
+			MySqlQueryBuilder::new()
+				.build_select(&quoted_cte_union_sub)
+				.0,
+			"SELECT '(WITH `c` AS (SELECT x -- cte) SELECT 1 UNION SELECT a -- b)'"
+		);
+		assert_eq!(
+			SqliteQueryBuilder::new()
+				.build_select(&quoted_cte_union_sub)
+				.0,
+			"SELECT '(WITH \"c\" AS (SELECT x -- cte) SELECT 1 UNION SELECT a -- b)'"
+		);
+	}
+
+	#[rstest::rstest]
+	fn incremental_scanner_matches_one_shot_across_every_byte_split_and_single_byte_stream() {
+		let samples = [
+			"E'a''b\\'x' -- trailing",
+			"E'a''b\\'x'",
+			"E'prefix'\n'quote\\' -- inside'",
+			"E'prefix' -- mid\n'quote\\' -- inside' -- trailing",
+			"E'prefix' ||\n'ordinary\\' -- trailing",
+			"'a''b' -- trailing",
+			"\"a\"\"b\" -- trailing",
+			"`a``b` -- trailing",
+			"[x'y] -- trailing",
+			"$tag$a$b$$tag$ -- trailing",
+			"$$a$b$$ -- trailing",
+			"foo$tag$ -- trailing",
+			"$e'\\'x' -- trailing",
+			"/* a /* b */ c */ -- trailing",
+			"1--2",
+			"1-- trailing",
+			"1--",
+			"1 -- cr\r",
+			"1 # hash comment",
+		];
+
+		for dialect in [
+			SqlCommentDialect::Postgres,
+			SqlCommentDialect::MySql,
+			SqlCommentDialect::Sqlite,
+		] {
+			for sample in samples {
+				let bytes = sample.as_bytes();
+				let expected = ends_with_unterminated_sql_line_comment(sample, dialect, true);
+
+				for split in 0..=bytes.len() {
+					let mut two_chunk = SqlCommentScanner::new(dialect);
+					two_chunk.advance(&bytes[..split], false);
+					two_chunk.advance(bytes, true);
+					assert_eq!(
+						two_chunk.in_line_comment(),
+						expected,
+						"two-chunk split mismatch at {split} for {dialect:?} on {sample:?}"
+					);
+				}
+
+				let mut byte_stream = SqlCommentScanner::new(dialect);
+				for end in 1..bytes.len() {
+					byte_stream.advance(&bytes[..end], false);
+				}
+				byte_stream.advance(bytes, true);
+				assert_eq!(
+					byte_stream.in_line_comment(),
+					expected,
+					"single-byte stream mismatch for {dialect:?} on {sample:?}"
+				);
+			}
+		}
+	}
+
+	#[rstest::rstest]
+	fn many_placeholder_custom_template_scans_in_linear_time() {
+		let count = 20_000usize;
+		let template = std::iter::repeat_n("?", count)
+			.collect::<Vec<_>>()
+			.join(", ");
+		let args: Vec<_> = (0..count as i32).map(Expr::val).collect();
+		let mut select = Query::select();
+		select.expr(Expr::cust_with_values(template, args));
+
+		let start = std::time::Instant::now();
+		let (sql, values) = SqliteQueryBuilder::new().build_select(&select);
+		let elapsed = start.elapsed();
+
+		let expected_sql = format!(
+			"SELECT {}",
+			std::iter::repeat_n("?", count)
+				.collect::<Vec<_>>()
+				.join(", ")
+		);
+		assert_eq!(sql, expected_sql);
+		assert_eq!(values.len(), count);
+		assert!(
+			elapsed < std::time::Duration::from_secs(1),
+			"20,000-placeholder custom template should scan linearly in well under 1s, took {elapsed:?}"
+		);
 	}
 }
 
