@@ -5139,8 +5139,7 @@ impl RunServerCommand {
 		}
 		let fallback_root = reinhardt_utils::staticfiles::PathResolver::find_project_root()
 			.or_else(|| std::env::current_dir().ok());
-		let trusted_upstreams =
-			resolve_runserver_trusted_upstreams(ctx, fallback_root.as_deref())?;
+		let trusted_upstreams = resolve_runserver_trusted_upstreams(ctx, fallback_root.as_deref())?;
 		if trusted_upstreams.has_trusted_upstreams() {
 			ctx.verbose(&format!("Trusted upstreams: {trusted_upstreams:?}"));
 		}
@@ -11620,24 +11619,22 @@ port = 5432
 		}))
 		.unwrap();
 		core.security.trusted_upstreams = vec!["192.0.2.0/24".to_string()];
-		let ctx_with_settings = CommandContext::new(Vec::new()).with_settings(Arc::new(
-			TestAppSettings {
+		let ctx_with_settings =
+			CommandContext::new(Vec::new()).with_settings(Arc::new(TestAppSettings {
 				core: core.clone(),
 				contacts: ContactSettings::default(),
-			},
-		));
+			}));
 		let from_ctx =
 			resolve_runserver_trusted_upstreams(&ctx_with_settings, Some(temp.path())).unwrap();
 		assert!(from_ctx.is_trusted(&"192.0.2.7".parse().unwrap()));
 		assert!(!from_ctx.is_trusted(&"10.1.2.3".parse().unwrap()));
 
 		core.security.trusted_upstreams.clear();
-		let ctx_with_empty = CommandContext::new(Vec::new()).with_settings(Arc::new(
-			TestAppSettings {
+		let ctx_with_empty =
+			CommandContext::new(Vec::new()).with_settings(Arc::new(TestAppSettings {
 				core,
 				contacts: ContactSettings::default(),
-			},
-		));
+			}));
 		let empty =
 			resolve_runserver_trusted_upstreams(&ctx_with_empty, Some(temp.path())).unwrap();
 		assert!(!empty.has_trusted_upstreams());

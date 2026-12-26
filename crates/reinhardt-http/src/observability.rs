@@ -32,8 +32,8 @@ mod trace_context;
 mod trusted_upstreams;
 
 pub use access_log::{ACCESS_LOG_TARGET, AccessLog, ERROR_DETAIL_TARGET};
-pub(crate) use entry::{MatchedRoute, RequestSpan};
 pub use entry::{EnteredRequest, REQUEST_TRACING_TARGET, RequestEntry, RequestSpanHook};
+pub(crate) use entry::{MatchedRoute, RequestSpan};
 pub use request_id::{REQUEST_ID_HEADER, RequestId, RequestIdPolicy, RequestIdValidator};
 pub use trace_context::{TRACEPARENT_HEADER, TRACESTATE_HEADER, TraceContext};
 pub use trusted_upstreams::{InvalidTrustedUpstream, TrustedUpstreams};

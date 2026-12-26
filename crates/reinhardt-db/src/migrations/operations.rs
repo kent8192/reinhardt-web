@@ -7356,9 +7356,7 @@ impl Operation {
 			Operation::Sequence { .. }
 			| Operation::Identity { .. }
 			| Operation::Privilege { .. }
-			| Operation::RowSecurity { .. } => {
-				OperationStatement::DialectOperation(Box::new(self.clone()))
-			}
+			| Operation::RowSecurity { .. } => OperationStatement::DialectOperation(Box::new(self.clone())),
 			Operation::CreateTable {
 				name,
 				columns,

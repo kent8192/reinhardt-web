@@ -1558,8 +1558,7 @@ impl OAuthServerStore for MemoryOAuthStore {
 			.values()
 			.filter(|f| {
 				f.user_id == user_id
-					&& !f.revoked
-					&& f.absolute_expires_at > now
+					&& !f.revoked && f.absolute_expires_at > now
 					&& active_families.contains(f.family_id.as_str())
 			})
 			.cloned()
