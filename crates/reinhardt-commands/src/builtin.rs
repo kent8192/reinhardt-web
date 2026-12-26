@@ -11568,7 +11568,7 @@ port = 5432
 
 	#[cfg(feature = "server")]
 	#[test]
-	#[serial(builtin_env)]
+	#[serial_test::serial(builtin_env)]
 	fn resolve_runserver_trusted_upstreams_prefers_ctx_settings_and_deep_merges_fallback() {
 		use reinhardt_conf::settings::contacts::ContactSettings;
 		use reinhardt_conf::settings::core_settings::CoreSettings;
