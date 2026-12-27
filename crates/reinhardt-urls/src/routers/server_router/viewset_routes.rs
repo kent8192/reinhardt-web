@@ -22,7 +22,7 @@ pub(crate) struct MountedViewSet {
 }
 
 impl MountedViewSet {
-	pub fn new(viewset: Arc<dyn ViewSet>) -> Self {
+	pub(crate) fn new(viewset: Arc<dyn ViewSet>) -> Self {
 		Self {
 			viewset,
 			marker_actions: Vec::new(),
@@ -30,7 +30,7 @@ impl MountedViewSet {
 	}
 
 	/// Add the actions registered under a marker's type name.
-	pub fn with_marker_actions(mut self, marker_type: &str) -> Self {
+	pub(crate) fn with_marker_actions(mut self, marker_type: &str) -> Self {
 		self.marker_actions = get_registered_actions(marker_type);
 		self.marker_actions
 			.extend(get_actions_for_viewset(marker_type));
@@ -38,7 +38,7 @@ impl MountedViewSet {
 	}
 
 	/// The ViewSet's own custom actions, then those of the marker.
-	pub fn custom_actions(&self) -> Vec<ActionMetadata> {
+	pub(crate) fn custom_actions(&self) -> Vec<ActionMetadata> {
 		let mut actions = self.viewset.get_extra_actions();
 		for action in &self.marker_actions {
 			// A marker that is itself the ViewSet type reports its actions twice.
