@@ -469,7 +469,11 @@ impl MySqlQueryBuilder {
 		match condition {
 			// A chain without effective sub-conditions is a constant truth value.
 			ResolvedCondition::Constant(value) => {
-				let keyword = if *value { Keyword::True } else { Keyword::False };
+				let keyword = if *value {
+					Keyword::True
+				} else {
+					Keyword::False
+				};
 				writer.push(keyword.as_str());
 			}
 			ResolvedCondition::Chain {
