@@ -506,8 +506,8 @@ fn parse_single_operation(expr: &Expr) -> Option<super::Operation> {
 				// Kept rather than dropped so the executor can reject it: its code
 				// is never compiled, so it can never run. Never drop it even when
 				// `code` uses `.into()`, `.to_owned()`, or a non-literal expression.
-				let code = extract_run_rust_string_field(&expr_struct.fields, "code")
-					.unwrap_or_default();
+				let code =
+					extract_run_rust_string_field(&expr_struct.fields, "code").unwrap_or_default();
 				let reverse_code =
 					extract_optional_run_rust_string_field(&expr_struct.fields, "reverse_code");
 				#[allow(deprecated)] // Parsed so the executor can reject it.
@@ -654,8 +654,7 @@ fn extract_run_rust_string(expr: &Expr) -> Option<String> {
 		&& matches!(
 			method_call.method.to_string().as_str(),
 			"to_string" | "to_owned" | "into"
-		)
-	{
+		) {
 		return extract_run_rust_string(&method_call.receiver);
 	}
 	if let Expr::Call(expr_call) = expr
