@@ -112,7 +112,7 @@ impl SqlWriter {
 	}
 
 	/// Create a new SQL writer (inheriting any pending subquery lexical context
-	/// registered on the current thread by [`SqlWriter::with_pending_subquery`]).
+	/// registered on the current thread by `SqlWriter::with_pending_subquery`).
 	pub fn new() -> Self {
 		PENDING_SUBQUERY_WRITER
 			.with(|slot| slot.borrow_mut().take())
