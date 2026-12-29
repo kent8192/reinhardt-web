@@ -286,10 +286,10 @@ pub use performance::{
 };
 #[cfg(feature = "postgres")]
 #[allow(deprecated)]
-// Compatibility re-export for deprecated ConnectionPoolManager (aligned with #7065).
+// Compatibility re-export for deprecated ConnectionPoolManager.
 pub use pool_manager::ConnectionPoolManager;
 #[allow(deprecated)]
-// Compatibility re-export for deprecated default_pool_config (aligned with #7065).
+// Compatibility re-export for deprecated default_pool_config.
 pub use pool_manager::default_pool_config;
 pub use queryset_integration::{CacheAwareSaveContext, SaveContext, SerializerSaveMixin};
 pub use relation_fields_orm::{
