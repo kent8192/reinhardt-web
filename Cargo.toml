@@ -43,6 +43,10 @@ name = "di_request_scope_route_integration"
 required-features = ["minimal", "di"]
 
 [[test]]
+name = "route_inject_cache_integration"
+required-features = ["minimal", "di"]
+
+[[test]]
 name = "route_body_cache_integration"
 required-features = ["minimal", "di"]
 
@@ -514,6 +518,7 @@ serial_test = { workspace = true }
 tokio = { workspace = true, features = ["full"] }
 chrono = { workspace = true }
 tempfile = { workspace = true }
+tracing = { workspace = true }
 
 [workspace]
 resolver = "3"

@@ -52,6 +52,13 @@ impl Injectable for ManualSession {
 	async fn inject(_ctx: &InjectionContext) -> DiResult<Self> {
 		Ok(ManualSession { user_id: 7 })
 	}
+
+	async fn inject_uncached(ctx: &InjectionContext) -> DiResult<Self> {
+		let calls = ctx.get_singleton::<AtomicU32>().unwrap();
+		Ok(Self {
+			user_id: i64::from(calls.fetch_add(1, Ordering::SeqCst)) + 101,
+		})
+	}
 }
 
 /// Factory output that downstream code reads via `ctx.resolve` — proves
@@ -91,6 +98,65 @@ async fn derived_depends_user_factory(
 	KeyedFactoryOutput::new(DerivedDependsUser {
 		user_id: session.user_id,
 	})
+}
+
+struct FreshUserKey;
+
+impl InjectableKey for FreshUserKey {}
+
+#[injectable(scope = "transient")]
+async fn fresh_user_factory(
+	#[inject(cache = false)] session: ManualSession,
+) -> KeyedFactoryOutput<FreshUserKey, DerivedUser> {
+	KeyedFactoryOutput::new(DerivedUser {
+		user_id: session.user_id,
+	})
+}
+
+#[rstest]
+#[case::request(reinhardt_di::DependencyScope::Request)]
+#[case::singleton(reinhardt_di::DependencyScope::Singleton)]
+#[serial(di_registry)]
+#[tokio::test]
+async fn registered_injectable_factory_honors_uncached_override(
+	#[case] scope: reinhardt_di::DependencyScope,
+) {
+	// Arrange
+	let registry = Arc::new(reinhardt_di::DependencyRegistry::new());
+	registry.register::<ManualSession>(
+		scope,
+		reinhardt_di::InjectableFactory::<ManualSession>::new(),
+	);
+	let ctx = InjectionContext::builder(Arc::new(SingletonScope::new()))
+		.with_registry(registry)
+		.build();
+	ctx.set_singleton(AtomicU32::new(0));
+	let cached = ctx.resolve::<ManualSession>().await.unwrap();
+
+	// Act
+	let first = ctx
+		.resolve::<KeyedFactoryOutput<FreshUserKey, DerivedUser>>()
+		.await
+		.unwrap();
+	let second = ctx
+		.resolve::<KeyedFactoryOutput<FreshUserKey, DerivedUser>>()
+		.await
+		.unwrap();
+
+	// Assert
+	assert_eq!(cached.user_id, 7);
+	assert_eq!(first.as_ref().as_ref().user_id, 101);
+	assert_eq!(second.as_ref().as_ref().user_id, 102);
+	assert!(Arc::ptr_eq(
+		&cached,
+		&ctx.resolve::<ManualSession>().await.unwrap()
+	));
+	assert_eq!(
+		ctx.get_singleton::<AtomicU32>()
+			.unwrap()
+			.load(Ordering::SeqCst),
+		2
+	);
 }
 
 #[rstest]
@@ -276,6 +342,19 @@ struct FreshLazyReportKey;
 
 impl InjectableKey for FreshLazyReportKey {}
 
+struct CachedLazyReportKey;
+
+impl InjectableKey for CachedLazyReportKey {}
+
+#[injectable(scope = "transient")]
+async fn cached_lazy_report_factory(
+	#[inject] config: FreshFactoryOnlyConfig,
+) -> KeyedFactoryOutput<CachedLazyReportKey, FreshLazyReport> {
+	KeyedFactoryOutput::new(FreshLazyReport {
+		page_size: config.page_size,
+	})
+}
+
 #[injectable(scope = "transient")]
 async fn fresh_lazy_report_factory(
 	#[inject(cache = false)] config: FreshFactoryOnlyConfig,
@@ -289,7 +368,10 @@ async fn fresh_lazy_report_factory(
 #[serial(di_registry)]
 #[tokio::test]
 async fn factory_cache_false_bypasses_custom_wrapper_inner_cache() {
-	// Arrange
+	// Arrange — prewarm the inner request-scoped dependency in `ctx` BEFORE
+	// calling the outer factories so `#[inject(cache = false)]` is strictly
+	// discriminated from hardcoded `true` even on bases where factory contexts
+	// snapshot the request cache on clone.
 	FRESH_WRAPPER_COUNTER.store(0, Ordering::SeqCst);
 	let registry = global_registry();
 	let _guard = registry
@@ -303,20 +385,55 @@ async fn factory_cache_false_bypasses_custom_wrapper_inner_cache() {
 	let scope = Arc::new(SingletonScope::new());
 	let ctx = InjectionContext::builder(scope).build();
 
-	// Act
-	let first = ctx
+	// Prewarm the request cache (counter: 0 -> 1).
+	let prewarmed = ctx
+		.resolve::<KeyedFactoryOutput<FactoryOnlyConfigKey, FactoryOnlyConfig>>()
+		.await
+		.expect("prewarm resolution must succeed");
+	assert_eq!(
+		prewarmed.as_ref().as_ref(),
+		&FactoryOnlyConfig { page_size: 1 }
+	);
+	assert_eq!(FRESH_WRAPPER_COUNTER.load(Ordering::SeqCst), 1);
+
+	// Act — cached control receives prewarmed value (counter stays 1), while
+	// cache=false bypasses the prewarmed entry twice (counter: 1 -> 2 -> 3)
+	// without overwriting the cached entry.
+	let cached_control = ctx
+		.resolve::<KeyedFactoryOutput<CachedLazyReportKey, FreshLazyReport>>()
+		.await
+		.expect("cached control factory must reuse prewarmed value");
+	let first_uncached = ctx
 		.resolve::<KeyedFactoryOutput<FreshLazyReportKey, FreshLazyReport>>()
 		.await
 		.expect("cache=false custom wrapper parameter must resolve");
-	let second = ctx
+	let second_uncached = ctx
 		.resolve::<KeyedFactoryOutput<FreshLazyReportKey, FreshLazyReport>>()
 		.await
 		.expect("cache=false custom wrapper parameter must resolve again");
+	let cached_after = ctx
+		.resolve::<KeyedFactoryOutput<FactoryOnlyConfigKey, FactoryOnlyConfig>>()
+		.await
+		.expect("prewarmed cached entry must remain intact");
 
 	// Assert
-	assert_eq!(first.as_ref().as_ref(), &FreshLazyReport { page_size: 1 });
-	assert_eq!(second.as_ref().as_ref(), &FreshLazyReport { page_size: 2 });
-	assert_eq!(FRESH_WRAPPER_COUNTER.load(Ordering::SeqCst), 2);
+	assert_eq!(
+		cached_control.as_ref().as_ref(),
+		&FreshLazyReport { page_size: 1 }
+	);
+	assert_eq!(
+		first_uncached.as_ref().as_ref(),
+		&FreshLazyReport { page_size: 2 }
+	);
+	assert_eq!(
+		second_uncached.as_ref().as_ref(),
+		&FreshLazyReport { page_size: 3 }
+	);
+	assert_eq!(
+		cached_after.as_ref().as_ref(),
+		&FactoryOnlyConfig { page_size: 1 }
+	);
+	assert_eq!(FRESH_WRAPPER_COUNTER.load(Ordering::SeqCst), 3);
 }
 
 #[derive(Clone, Debug, PartialEq)]
