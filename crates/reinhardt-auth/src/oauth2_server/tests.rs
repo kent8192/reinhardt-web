@@ -604,7 +604,7 @@ async fn postgres_single_use_and_cross_instance_replay() {
 		.apply_migrations(&PostgresOAuthStore::migrations())
 		.await
 		.unwrap();
-	assert_eq!(applied.applied.len(), 4);
+	assert_eq!(applied.applied.len(), 6);
 	// The published migration identities remain applied after the SQL representation changes.
 	let repeated = executor
 		.apply_migrations(&PostgresOAuthStore::migrations())
