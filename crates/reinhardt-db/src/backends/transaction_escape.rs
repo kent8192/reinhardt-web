@@ -140,6 +140,8 @@ impl std::fmt::Debug for AtomicScopeDatabase {
 }
 
 impl AtomicScopeDatabase {
+	// Matches its callers: the ORM transaction scopes and the PostgreSQL session locks.
+	#[cfg(any(test, feature = "orm", feature = "postgres"))]
 	pub(crate) fn of(backend: &Arc<dyn DatabaseBackend>) -> Self {
 		Self(Arc::downgrade(backend))
 	}
