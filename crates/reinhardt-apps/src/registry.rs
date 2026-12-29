@@ -180,15 +180,27 @@ pub fn get_models_for_app(app_label: &str) -> Vec<&'static ModelMetadata> {
 /// }
 /// ```
 pub fn find_model(qualified_name: &str) -> Option<&'static ModelMetadata> {
-	let parts: Vec<&str> = qualified_name.split('.').collect();
-	if parts.len() != 2 {
-		return None;
-	}
-
-	let (app_label, model_name) = (parts[0], parts[1]);
-	MODELS
+	let mut matches = MODELS
 		.iter()
-		.find(|m| m.app_label == app_label && m.model_name == model_name)
+		.filter(|m| match qualified_name.split_once('.') {
+			Some((app, name)) => (m.app_label, m.model_name) == (app, name),
+			None => m.model_name == qualified_name,
+		});
+	let first = matches.next()?;
+	matches.next().is_none().then_some(first)
+}
+
+pub(crate) fn relationship_snapshot()
+-> &'static reinhardt_core::relationship_registry::RegistrySnapshot {
+	use reinhardt_core::relationship_registry::RegistrySnapshot;
+	static SNAPSHOT: OnceLock<RegistrySnapshot> = OnceLock::new();
+	SNAPSHOT.get_or_init(|| {
+		RegistrySnapshot::linked().with_app_models(
+			MODELS
+				.iter()
+				.map(|m| (m.app_label, m.model_name, m.table_name)),
+		)
+	})
 }
 
 pub use reinhardt_core::relationship_registry::{
@@ -280,24 +292,37 @@ static REVERSE_RELATIONS: OnceLock<HashMap<String, Vec<ReverseRelationMetadata>>
 ///
 /// Returns [`crate::AppError::RegistryState`] if called after `finalize_reverse_relations()`.
 pub fn register_reverse_relation(relation: ReverseRelationMetadata) -> Result<(), crate::AppError> {
+	let mut builder = REVERSE_RELATIONS_BUILDER
+		.write()
+		.unwrap_or_else(PoisonError::into_inner);
 	if REVERSE_RELATIONS.get().is_some() {
 		return Err(crate::AppError::RegistryState(
 			"Cannot register reverse relations after finalization".to_string(),
 		));
 	}
-	// Recover from poisoned lock to prevent cascading panics
+	builder.push(relation);
+	Ok(())
+}
+
+// Multiple application instances may discover the same immutable graph.
+pub(crate) fn register_discovered(relations: Vec<ReverseRelationMetadata>) {
 	let mut builder = REVERSE_RELATIONS_BUILDER
 		.write()
 		.unwrap_or_else(PoisonError::into_inner);
-	builder.push(relation);
-	Ok(())
+	if REVERSE_RELATIONS.get().is_none() {
+		for relation in relations {
+			if !builder.contains(&relation) {
+				builder.push(relation);
+			}
+		}
+	}
 }
 
 /// Finalizes the reverse relations, making them immutable.
 ///
 /// This function should be called at the end of `Apps::populate()` after all
 /// reverse relations have been registered. After this call, `register_reverse_relation()`
-/// will panic if called again.
+/// will return an error if called again.
 pub fn finalize_reverse_relations() {
 	if REVERSE_RELATIONS.get().is_some() {
 		return;
@@ -331,7 +356,17 @@ pub fn finalize_reverse_relations() {
 pub fn get_reverse_relations_for_model(model_name: &str) -> Vec<ReverseRelationMetadata> {
 	REVERSE_RELATIONS
 		.get()
-		.and_then(|m| m.get(model_name))
+		.and_then(
+			|m| match relationship_snapshot().resolve_model(model_name) {
+				Ok(model) => m.get(model.qualified_name).or_else(|| m.get(model_name)),
+				Err(
+					reinhardt_core::relationship_registry::RelationshipLookupError::ModelNotFound {
+						..
+					},
+				) => m.get(model_name),
+				Err(_) => None,
+			},
+		)
 		.cloned()
 		.unwrap_or_default()
 }
@@ -391,6 +426,9 @@ mod tests {
 		model_name: "Post",
 		table_name: "blog_posts",
 	};
+
+	#[distributed_slice(MODELS)]
+	static TEST_TAG_MODEL: ModelMetadata = ModelMetadata::new("blog", "Tag", "blog_tags");
 
 	#[distributed_slice(MODELS)]
 	static TEST_COMMENT_MODEL: ModelMetadata = ModelMetadata {

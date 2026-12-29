@@ -489,6 +489,11 @@ impl Apps {
 	/// apps.populate().expect("Failed to populate apps");
 	/// ```
 	pub fn populate(&self) -> AppResult<()> {
+		#[cfg(native)]
+		for warning in crate::validation::validate_linked_models()?.warnings {
+			tracing::warn!("{warning}");
+		}
+
 		// Mark as apps_ready
 		*self
 			.apps_ready

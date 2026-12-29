@@ -18,6 +18,17 @@ use std::collections::HashSet;
 
 // Test model registrations for integration tests
 #[distributed_slice(MODELS)]
+static TEST_TAG_MODEL: ModelMetadata = ModelMetadata::new("blog", "Tag", "blog_tags");
+#[distributed_slice(MODELS)]
+static TEST_PROFILE_MODEL: ModelMetadata =
+	ModelMetadata::new("profiles", "UserProfile", "profiles_users");
+#[distributed_slice(MODELS)]
+static TEST_ARTICLE_MODEL: ModelMetadata = ModelMetadata::new("blog", "Article", "blog_articles");
+#[distributed_slice(MODELS)]
+static TEST_CATEGORY_MODEL: ModelMetadata =
+	ModelMetadata::new("blog", "Category", "blog_categories");
+
+#[distributed_slice(MODELS)]
 static TEST_USER_MODEL: ModelMetadata = ModelMetadata {
 	app_label: "auth",
 	model_name: "User",
@@ -55,10 +66,13 @@ fn test_get_registered_models() {
 #[serial(app_registry)]
 fn test_get_models_for_app() {
 	let blog_models = get_models_for_app("blog");
-	assert_eq!(blog_models.len(), 2);
+	assert_eq!(blog_models.len(), 5);
 
 	let model_names: HashSet<&str> = blog_models.iter().map(|m| m.model_name).collect();
-	assert_eq!(model_names, HashSet::from(["Post", "Comment"]));
+	assert_eq!(
+		model_names,
+		HashSet::from(["Post", "Comment", "Tag", "Article", "Category"])
+	);
 
 	let auth_models = get_models_for_app("auth");
 	assert_eq!(auth_models.len(), 1);
@@ -70,11 +84,11 @@ fn test_get_models_for_app() {
 fn test_get_models_for_app_cached() {
 	// First call - initializes cache (with OnceLock, this is lazy and permanent)
 	let models1 = get_models_for_app("blog");
-	assert_eq!(models1.len(), 2);
+	assert_eq!(models1.len(), 5);
 
 	// Second call - should use same cached data
 	let models2 = get_models_for_app("blog");
-	assert_eq!(models2.len(), 2);
+	assert_eq!(models2.len(), 5);
 
 	// Results should be the same
 	assert_eq!(models1.len(), models2.len());

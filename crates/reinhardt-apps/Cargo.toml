@@ -36,6 +36,7 @@ reinhardt-conf = { workspace = true, features = ["settings"] }
 reinhardt-utils = { workspace = true }
 reinhardt-di = { workspace = true, optional = true }
 tokio = { workspace = true }
+tracing = { workspace = true }
 hyper = { workspace = true }
 hyper-util = { version = "0.1", features = ["tokio"] }
 http-body-util = { workspace = true }
