@@ -1612,6 +1612,7 @@ mod tests {
 			FieldType::Integer,
 			false,
 			ForeignKeyInfo {
+				deferrable: None,
 				referenced_table: "accounts_user".to_string(),
 				referenced_column: "id".to_string(),
 				on_delete: ForeignKeyAction::Cascade,
@@ -1851,6 +1852,7 @@ mod tests {
 			fields: vec!["user_id".to_string()],
 			expression: None,
 			foreign_key_info: Some(ForeignKeyConstraintInfo {
+				deferrable: None,
 				referenced_table: "users".to_string(),
 				referenced_columns: vec!["id".to_string()],
 				on_delete: ForeignKeyAction::Cascade,

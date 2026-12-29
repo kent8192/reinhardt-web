@@ -380,19 +380,152 @@ where
 	}
 }
 
+use crate::orm::{DynamicRecord, ExecutionContextId};
+use reinhardt_query::Value;
+use std::sync::{OnceLock, PoisonError, RwLock};
+
+#[derive(Clone)]
+struct CachedRelationEntry {
+	context: ExecutionContextId,
+	key: Vec<Value>,
+	record: Option<DynamicRecord>,
+}
+
+#[derive(Default)]
+struct RelationFieldCache(OnceLock<RwLock<Option<CachedRelationEntry>>>);
+
+// Preserve the original PhantomData wire representation. A cache is local to
+// this process and execution scope, so deserialization always starts empty.
+impl serde::Serialize for RelationFieldCache {
+	fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+		serializer.serialize_unit()
+	}
+}
+
+impl<'de> serde::Deserialize<'de> for RelationFieldCache {
+	fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+		<() as serde::Deserialize>::deserialize(deserializer)?;
+		Ok(Self::default())
+	}
+}
+
+impl Clone for RelationFieldCache {
+	fn clone(&self) -> Self {
+		let copy = Self::default();
+		if let Some(lock) = self.0.get() {
+			let entry = lock.read().unwrap_or_else(PoisonError::into_inner).clone();
+			copy.0.get_or_init(|| RwLock::new(entry));
+		}
+		copy
+	}
+}
+
+macro_rules! relation_marker {
+	($(#[$doc:meta])* $marker:ident) => {
+		$(#[$doc])*
+		#[derive(serde::Serialize, serde::Deserialize)]
+		#[serde(bound = "", transparent)]
+		pub struct $marker<T, K = ()> {
+			#[serde(skip)]
+			target: PhantomData<(T, K)>,
+			cache: RelationFieldCache,
+		}
+
+		impl<T, K> $marker<T, K> {
+			/// Creates an empty relationship marker.
+			pub const fn new() -> Self {
+				Self { target: PhantomData, cache: RelationFieldCache(OnceLock::new()) }
+			}
+
+			#[doc(hidden)]
+			pub fn get_cached(
+				&self,
+				context: Option<ExecutionContextId>,
+				key: &[Value],
+			) -> Option<Option<DynamicRecord>> {
+				let context = context?;
+				let guard = self
+					.cache
+					.0
+					.get()?
+					.read()
+					.unwrap_or_else(PoisonError::into_inner);
+				guard
+					.as_ref()
+					.filter(|entry| entry.context == context && entry.key == key)
+					.map(|entry| entry.record.clone())
+			}
+
+			#[doc(hidden)]
+			pub fn set_cached(
+				&self,
+				context: Option<ExecutionContextId>,
+				key: Vec<Value>,
+				record: Option<DynamicRecord>,
+			) {
+				let Some(context) = context else {
+					self.clear_cache();
+					return;
+				};
+				let lock = self.cache.0.get_or_init(|| RwLock::new(None));
+				*lock.write().unwrap_or_else(PoisonError::into_inner) = Some(CachedRelationEntry {
+					context,
+					key,
+					record,
+				});
+			}
+
+			#[doc(hidden)]
+			pub fn clear_cache(&self) {
+				if let Some(lock) = self.cache.0.get() {
+					*lock.write().unwrap_or_else(PoisonError::into_inner) = None;
+				}
+			}
+		}
+		impl<T, K> Default for $marker<T, K> {
+			fn default() -> Self {
+				Self::new()
+			}
+		}
+		impl<T, K> Clone for $marker<T, K> {
+			fn clone(&self) -> Self {
+				Self { target: PhantomData, cache: self.cache.clone() }
+			}
+		}
+		impl<T, K> std::fmt::Debug for $marker<T, K> {
+			fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+				f.write_str(stringify!($marker))
+			}
+		}
+		impl<T, K> PartialEq for $marker<T, K> {
+			fn eq(&self, _: &Self) -> bool {
+				true
+			}
+		}
+		impl<T, K> Eq for $marker<T, K> {}
+		impl<T, K> std::hash::Hash for $marker<T, K> {
+			fn hash<H: std::hash::Hasher>(&self, _: &mut H) {}
+		}
+	};
+}
+
+relation_marker! {
 /// Marker type for ForeignKey relationship fields.
 ///
 /// This type is used as the field type for `#[rel(foreign_key, ...)]` attributes.
 /// It represents a many-to-one relationship where multiple instances of the
 /// containing model can reference a single instance of `T`.
 ///
-/// The type parameter:
-/// - `T`: The target model type (the related model)
+/// Type parameters:
+/// - `T` is the model type or a model name string in `#[model]`.
+/// - `K` is the stored key type. It is required for string targets.
 ///
 /// When using this type, the macro automatically:
 /// - Generates a `{field_name}_id` column for the foreign key value
 /// - Infers the target model from `T` (no need for `to = Model` attribute)
-/// - Generates lazy load accessor method `{field_name}(&self, &mut executor)` -> `Result<Option<T>>`
+/// - Generates `{field_name}` and `reload_{field_name}` methods taking a mutable
+///   executor. Typed targets return `Result<Option<T>>`. String targets return
+///   `Result<Option<DynamicRecord>>` on native builds (P0).
 ///
 /// # Example
 ///
@@ -410,40 +543,27 @@ where
 ///     pub author: ForeignKeyField<User>,
 /// }
 /// ```
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
-#[serde(bound = "")]
-pub struct ForeignKeyField<T>(PhantomData<T>);
-
-impl<T> Default for ForeignKeyField<T> {
-	fn default() -> Self {
-		Self(PhantomData)
-	}
+ForeignKeyField
 }
 
-impl<T> ForeignKeyField<T> {
-	/// Creates a new ForeignKeyField marker.
-	///
-	/// This constructor hides the internal `PhantomData` implementation.
-	#[inline]
-	pub const fn new() -> Self {
-		Self(PhantomData)
-	}
-}
-
+relation_marker! {
 /// Marker type for OneToOne relationship fields.
 ///
 /// This type is used as the field type for `#[rel(one_to_one, ...)]` attributes.
 /// It represents a one-to-one relationship where each instance of the
 /// containing model references exactly one instance of `T`.
 ///
-/// The type parameter:
-/// - `T`: The target model type (the related model)
+/// Type parameters:
+/// - `T` is the model type or a model name string in `#[model]`.
+/// - `K` is the stored key type. It is required for string targets.
 ///
 /// When using this type, the macro automatically:
 /// - Generates a `{field_name}_id` column for the foreign key value
 /// - Infers the target model from `T` (no need for `to = Model` attribute)
-/// - Generates lazy load accessor method `{field_name}(&self, &mut executor)` -> `Result<Option<T>>`
-/// - Adds UNIQUE constraint to the generated column
+/// - Generates `{field_name}` and `reload_{field_name}` methods taking a mutable
+///   executor. Typed targets return `Result<Option<T>>`. String targets return
+///   `Result<Option<DynamicRecord>>` on native builds (P0).
+/// - Adds uniqueness over the shared columns and the generated column
 ///
 /// # Example
 ///
@@ -461,24 +581,7 @@ impl<T> ForeignKeyField<T> {
 ///     pub user: OneToOneField<User>,
 /// }
 /// ```
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
-#[serde(bound = "")]
-pub struct OneToOneField<T>(PhantomData<T>);
-
-impl<T> Default for OneToOneField<T> {
-	fn default() -> Self {
-		Self(PhantomData)
-	}
-}
-
-impl<T> OneToOneField<T> {
-	/// Creates a new OneToOneField marker.
-	///
-	/// This constructor hides the internal `PhantomData` implementation.
-	#[inline]
-	pub const fn new() -> Self {
-		Self(PhantomData)
-	}
+OneToOneField
 }
 
 /// Marker type for OneToMany relationship fields (reverse of ForeignKey).

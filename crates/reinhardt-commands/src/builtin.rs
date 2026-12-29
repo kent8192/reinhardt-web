@@ -10485,6 +10485,7 @@ name = "db.sqlite3"
 				FieldType::Integer,
 				false,
 				ForeignKeyInfo {
+					deferrable: None,
 					referenced_table: referenced.to_string(),
 					referenced_column: "id".to_string(),
 					on_delete: ForeignKeyAction::Cascade,

@@ -73,6 +73,15 @@ pub struct NullableJob {
 	pub profile: reinhardt::db::associations::OneToOneField<Project>,
 }
 
+#[model(app_label = "jobs")]
+pub struct ExternalReference {
+	#[field(primary_key = true)]
+	pub id: i64,
+
+	#[rel(foreign_key)]
+	pub owner: reinhardt::db::associations::ForeignKeyField<"accounts.Owner", String>,
+}
+
 #[model(app_label = "forms", table_name = "forms", form = true, info = false)]
 #[derive(Clone, Serialize, Deserialize)]
 #[form(validate = validate_form_project)]
@@ -413,6 +422,17 @@ mod tests {
 	};
 	use rstest::rstest;
 	use wasm_bindgen_test::wasm_bindgen_test;
+
+	#[rstest]
+	#[cfg_attr(all(target_family = "wasm", target_os = "unknown"), wasm_bindgen_test)]
+	fn external_reference_info_round_trips_without_the_target() {
+		let value = serde_json::json!({"id": 5, "owner": {"id": "alice"}});
+
+		let info: ExternalReferenceInfo = serde_json::from_value(value.clone()).unwrap();
+
+		assert_eq!(info.owner.id(), "alice");
+		assert_eq!(serde_json::to_value(info).unwrap(), value);
+	}
 
 	#[rstest]
 	#[case::null(None)]

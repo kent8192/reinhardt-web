@@ -1,0 +1,5 @@
+error: relationship 'owner': source shared field 'tenant' must be non-nullable
+ --> tests/ui/model/fail/nullable_shared_field.rs:8:2
+  |
+8 |     tenant: Option<i64>,
+  |     ^^^^^^

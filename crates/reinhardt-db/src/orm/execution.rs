@@ -436,7 +436,7 @@ pub(crate) fn query_value_to_json(value: &SV) -> serde_json::Value {
 	}
 }
 
-fn build_select_for_backend(
+pub(super) fn build_select_for_backend(
 	stmt: &SelectStatement,
 	backend: DatabaseBackend,
 	is_cockroachdb: bool,

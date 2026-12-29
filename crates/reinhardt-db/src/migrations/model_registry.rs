@@ -175,6 +175,14 @@ impl ModelMetadata {
 		self.to_model_state_with_registry(global_registry())
 	}
 
+	pub(crate) fn relation_column(&self, logical: Option<&str>) -> Option<(&str, &FieldMetadata)> {
+		let (name, field) = self.fields.iter().find(|(name, field)| match logical {
+			Some(key) => field.params.get("logical_name").unwrap_or(name).as_str() == key,
+			None => field.params.get("primary_key").map(String::as_str) == Some("true"),
+		})?;
+		Some((field.params.get("db_column").unwrap_or(name), field))
+	}
+
 	fn to_model_state_with_registry(&self, registry: &ModelRegistry) -> ModelState {
 		let mut model_state = ModelState::new(&self.app_label, &self.model_name);
 
@@ -209,12 +217,37 @@ impl ModelMetadata {
 			if let Some(fk_info) = &mut foreign_key
 				&& let (Some(target_app), Some(target_model)) = (
 					field_meta.params.get("fk_target_app"),
-					field_meta.params.get("fk_target_model"),
+					field_meta
+						.params
+						.get("fk_target")
+						.or_else(|| field_meta.params.get("fk_target_model")),
 				) {
-				fk_info.referenced_table = registry
-					.get_model(target_app, target_model)
-					.map(|metadata| metadata.table_name)
-					.unwrap_or_else(|| format!("{}_{}", target_app, to_snake_case(target_model)));
+				if let Some(target) = registry.get_model(target_app, target_model) {
+					fk_info.referenced_table.clone_from(&target.table_name);
+					if let Some((column, field)) = target.relation_column(
+						field_meta.params.get("fk_target_field").map(String::as_str),
+					) {
+						fk_info.referenced_column = column.into();
+						if field_meta.params.contains_key("fk_target") {
+							field_state
+								.params
+								.insert("fk_target_column".into(), column.into());
+							field_state.field_type = field.field_type.clone();
+						}
+					}
+					if let Some(shared) = field_meta.params.get("fk_shared_fields") {
+						for ((_, referenced), key) in
+							fk_info.shared_columns.iter_mut().zip(shared.split(','))
+						{
+							if let Some((column, _)) = target.relation_column(Some(key)) {
+								*referenced = column.into();
+							}
+						}
+					}
+				} else if !field_meta.params.contains_key("fk_target") {
+					fk_info.referenced_table =
+						format!("{}_{}", target_app, to_snake_case(target_model));
+				}
 			}
 			field_state.foreign_key = foreign_key;
 			model_state.add_field(field_state);
@@ -375,6 +408,8 @@ impl ModelMetadata {
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub struct FieldMetadata {
+	rust_type_id: Option<std::any::TypeId>,
+	rust_type_name: Option<&'static str>,
 	/// Field type (e.g., CharField, IntegerField, ForeignKey)
 	pub field_type: super::FieldType,
 	/// Whether this field is nullable (`NULL` is allowed).
@@ -394,6 +429,23 @@ pub struct FieldMetadata {
 }
 
 impl FieldMetadata {
+	/// Records the Rust type of the stored value before optional wrapping.
+	pub fn with_rust_type<T: 'static>(mut self) -> Self {
+		self.rust_type_id = Some(std::any::TypeId::of::<T>());
+		self.rust_type_name = Some(std::any::type_name::<T>());
+		self
+	}
+
+	/// Returns the underlying Rust type identity for key compatibility checks.
+	pub fn rust_type_id(&self) -> Option<std::any::TypeId> {
+		self.rust_type_id
+	}
+
+	/// Returns the Rust type name for diagnostics.
+	pub fn rust_type_name(&self) -> Option<&'static str> {
+		self.rust_type_name
+	}
+
 	/// Declares a structured PostgreSQL identity sequence on this field.
 	pub fn with_identity(mut self, identity: super::IdentityDefinition) -> Self {
 		self.params.insert(
@@ -415,6 +467,8 @@ impl FieldMetadata {
 	pub fn new(field_type: super::FieldType) -> Self {
 		Self {
 			field_type,
+			rust_type_id: None,
+			rust_type_name: None,
 			nullable: false,
 			params: HashMap::new(),
 			generated: None,
@@ -1357,6 +1411,7 @@ mod tests {
 
 		let mut metadata = ModelMetadata::new("comments", "Comment", "comments");
 		let foreign_key = crate::migrations::autodetector::ForeignKeyInfo {
+			deferrable: None,
 			referenced_table: "post".to_string(),
 			referenced_column: "id".to_string(),
 			on_delete: crate::migrations::autodetector::ForeignKeyAction::Cascade,
@@ -1406,6 +1461,7 @@ mod tests {
 		let registry = ModelRegistry::new();
 		let mut metadata = ModelMetadata::new("comments", "Comment", "comments_comment");
 		let foreign_key = crate::migrations::autodetector::ForeignKeyInfo {
+			deferrable: None,
 			referenced_table: "user".to_string(),
 			referenced_column: "id".to_string(),
 			on_delete: crate::migrations::autodetector::ForeignKeyAction::Cascade,
@@ -1582,6 +1638,7 @@ mod tests {
 		metadata.add_field(
 			"x_uniq".to_string(),
 			FieldMetadata::new(FieldType::Integer).with_foreign_key(ForeignKeyInfo {
+				deferrable: None,
 				referenced_table: "users".to_string(),
 				referenced_column: "id".to_string(),
 				on_delete: crate::migrations::ForeignKeyAction::Cascade,

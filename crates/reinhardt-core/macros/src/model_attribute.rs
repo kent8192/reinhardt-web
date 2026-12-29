@@ -3,21 +3,87 @@
 use crate::crate_paths::get_reinhardt_crate;
 use crate::model_derive::{generate_named_model_form_contract, parse_model_attributes};
 use proc_macro2::TokenStream;
-use quote::quote;
+use quote::{ToTokens, quote};
 use syn::parse::Parser;
 use syn::{Attribute, Field, ItemStruct, Result, Type};
 
-/// Extract target type from ForeignKeyField<T> or OneToOneField<T>
-fn extract_fk_target_type(ty: &Type) -> Option<&Type> {
-	if let Type::Path(type_path) = ty
-		&& let Some(last_segment) = type_path.path.segments.last()
-		&& (last_segment.ident == "ForeignKeyField" || last_segment.ident == "OneToOneField")
-		&& let syn::PathArguments::AngleBracketed(args) = &last_segment.arguments
-		&& let Some(syn::GenericArgument::Type(inner_ty)) = args.args.first()
-	{
-		return Some(inner_ty);
+/// Rewrite the literal before Rust checks generic arguments. Keep the caller's
+/// marker path so imports and facade aliases continue to work.
+fn normalize_reference(
+	field: &mut Field,
+	app: Option<&str>,
+	root: &TokenStream,
+) -> Result<Option<Type>> {
+	let Type::Path(path) = &mut field.ty else {
+		return Ok(None);
+	};
+	let Some(segment) = path.path.segments.last_mut() else {
+		return Ok(None);
+	};
+	if segment.ident != "ForeignKeyField" && segment.ident != "OneToOneField" {
+		return Ok(None);
 	}
-	None
+	let syn::PathArguments::AngleBracketed(args) = &mut segment.arguments else {
+		return Err(syn::Error::new_spanned(
+			segment,
+			"expected a relationship target",
+		));
+	};
+	use syn::GenericArgument::{Const, Type as Ty};
+	match args.args.iter().collect::<Vec<_>>().as_slice() {
+		[Ty(target)] => Ok(Some(
+			syn::parse_quote!(<#target as #root::model_info::InfoModel>::PrimaryKey),
+		)),
+		[Ty(_), Ty(key)] => Ok(Some(key.clone())),
+		[
+			Const(syn::Expr::Lit(syn::ExprLit {
+				lit: syn::Lit::Str(target),
+				..
+			})),
+			Ty(key),
+		] => {
+			let value = target.value();
+			let valid = |part: &str| {
+				let mut chars = part.chars();
+				chars
+					.next()
+					.is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+					&& chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
+			};
+			let qualified = match value.split_once('.') {
+				Some((app, model)) if valid(app) && valid(model) => value,
+				None if valid(&value) => {
+					let app = app.ok_or_else(|| {
+						syn::Error::new(
+							target.span(),
+							"app_label is required for an unqualified relationship",
+						)
+					})?;
+					format!("{app}.{value}")
+				}
+				_ => {
+					return Err(syn::Error::new(
+						target.span(),
+						"expected a relationship target of the form Model or app_label.Model",
+					));
+				}
+			};
+			let key = key.clone();
+			field
+				.attrs
+				.push(syn::parse_quote!(#[reinhardt_internal_rel_target(#qualified)]));
+			args.args[0] = Ty(syn::parse_quote!(()));
+			Ok(Some(key))
+		}
+		[Const(_)] => Err(syn::Error::new_spanned(
+			args,
+			"string relationship targets require an explicit key type",
+		)),
+		_ => Err(syn::Error::new_spanned(
+			args,
+			"expected Target, Target with a key type, or a model string with a key type",
+		)),
+	}
 }
 
 pub(crate) fn model_attribute_impl(
@@ -53,40 +119,32 @@ pub(crate) fn model_attribute_impl(
 		false
 	});
 
-	// Detect serde derives visible at this point and forward as bare flags for
-	// generated companion types. When `#[model]` appears before
-	// `#[derive(Serialize)]` in source, the attribute macro can see the derive.
-	// When `#[derive]` comes first, attrs will be empty because Rust processes
-	// outer attributes top-to-bottom. Fixture registration is independent of
-	// these flags because Model carries the required serde bounds.
-	let has_serialize = has_derive_trait(&input.attrs, "Serialize");
-	let has_deserialize = has_derive_trait(&input.attrs, "Deserialize");
-
-	let serde_flags: TokenStream = {
-		let mut flags = Vec::new();
-		if has_serialize {
-			flags.push(quote!(serde_serialize));
-		}
-		if has_deserialize {
-			flags.push(quote!(serde_deserialize));
-		}
-		if flags.is_empty() {
-			quote! {}
-		} else if args.is_empty() {
-			quote! { #(#flags),* }
-		} else {
-			quote! { , #(#flags),* }
+	let core = crate::crate_paths::get_reinhardt_core_crate();
+	let derive_serde = model_attributes.serde.unwrap_or(true);
+	let serialize = has_derive_trait(&input.attrs, "Serialize");
+	let deserialize = has_derive_trait(&input.attrs, "Deserialize");
+	let has_serde = derive_serde || serialize || deserialize;
+	let add_serde = |input: &mut ItemStruct| {
+		if derive_serde && !(serialize && deserialize) {
+			let mut derives = Vec::new();
+			if !serialize {
+				derives.push(quote!(#core::__private_serde::Serialize));
+			}
+			if !deserialize {
+				derives.push(quote!(#core::__private_serde::Deserialize));
+			}
+			input
+				.attrs
+				.insert(0, syn::parse_quote!(#[derive(#(#derives),*)]));
+			if !input.attrs.iter().any(|a| {
+				a.path().is_ident("serde") && a.meta.to_token_stream().to_string().contains("crate")
+			}) {
+				let path = quote!(#core::__private_serde).to_string();
+				input.attrs.push(syn::parse_quote!(#[serde(crate = #path)]));
+			}
 		}
 	};
-
-	// Create a #[model_config(...)] helper attribute with the original arguments.
-	// `get_latest_by` is resolved against the generated model fields by the derive macro.
-	// Using model_config instead of model to avoid name collision with the attribute macro
-	let config_attr: Attribute = if args.is_empty() && serde_flags.is_empty() {
-		syn::parse_quote! { #[model_config] }
-	} else {
-		syn::parse_quote! { #[model_config(#args #serde_flags)] }
-	};
+	let config_attr: Attribute = syn::parse_quote! { #[model_config(#args)] };
 
 	/// Check if a specific trait is already in `#[derive(...)]` attributes
 	fn has_derive_trait(attrs: &[Attribute], trait_name: &str) -> bool {
@@ -110,56 +168,6 @@ pub(crate) fn model_attribute_impl(
 		})
 	}
 
-	/// Check if field has `#[rel(foreign_key, ...)]` or `#[rel(one_to_one, ...)]` attribute
-	fn has_fk_or_one_to_one_rel(attrs: &[Attribute]) -> bool {
-		attrs.iter().any(|attr| {
-			if attr.path().is_ident("rel")
-				&& let syn::Meta::List(meta_list) = &attr.meta
-			{
-				let tokens_str = meta_list.tokens.to_string();
-				return tokens_str.contains("foreign_key") || tokens_str.contains("one_to_one");
-			}
-			false
-		})
-	}
-
-	fn relation_is_nullable(attrs: &[Attribute]) -> syn::Result<bool> {
-		for attr in attrs.iter().filter(|attr| attr.path().is_ident("rel")) {
-			if crate::rel::RelAttribute::from_attribute(attr)?.null == Some(true) {
-				return Ok(true);
-			}
-		}
-		Ok(false)
-	}
-
-	fn relation_db_column(attrs: &[Attribute]) -> Option<syn::LitStr> {
-		attrs.iter().find_map(|attr| {
-			if !attr.path().is_ident("rel") {
-				return None;
-			}
-			let syn::Meta::List(meta_list) = &attr.meta else {
-				return None;
-			};
-			let values = meta_list
-				.parse_args_with(
-					syn::punctuated::Punctuated::<syn::Meta, syn::Token![,]>::parse_terminated,
-				)
-				.ok()?;
-			values.into_iter().find_map(|value| match value {
-				syn::Meta::NameValue(name_value) if name_value.path.is_ident("db_column") => {
-					match name_value.value {
-						syn::Expr::Lit(syn::ExprLit {
-							lit: syn::Lit::Str(value),
-							..
-						}) => Some(value),
-						_ => None,
-					}
-				}
-				_ => None,
-			})
-		})
-	}
-
 	// Collect existing field names to avoid duplicates
 	let existing_field_names: std::collections::HashSet<String> =
 		if let syn::Fields::Named(ref fields) = input.fields {
@@ -172,76 +180,52 @@ pub(crate) fn model_attribute_impl(
 			std::collections::HashSet::new()
 		};
 
-	// Validate that users have not manually defined _id fields for relationships
-	if let syn::Fields::Named(ref fields) = input.fields {
-		for field in fields.named.iter() {
-			if has_fk_or_one_to_one_rel(&field.attrs)
-				&& let Some(field_name) = &field.ident
-			{
-				let id_field_name_str = format!("{}_id", field_name);
-				if existing_field_names.contains(&id_field_name_str) {
-					return Err(syn::Error::new_spanned(
-						field,
-						format!(
-							"Field '{}' must not be manually defined. It will be auto-generated from the '{}' relationship field.",
-							id_field_name_str, field_name
-						),
-					));
-				}
-			}
-		}
-	}
-
-	// Collect FK fields and generate corresponding _id fields
-	// Only generate _id fields for fields with #[rel(foreign_key, ...)] or #[rel(one_to_one, ...)]
 	let mut fk_id_fields: Vec<Field> = Vec::new();
-	// Track generated _id field names to prevent duplicates
-	let mut generated_id_field_names: std::collections::HashSet<String> =
-		std::collections::HashSet::new();
-
-	if let syn::Fields::Named(ref fields) = input.fields {
-		for field in fields.named.iter() {
-			// Check if this field has #[rel(foreign_key, ...)] or #[rel(one_to_one, ...)]
-			if has_fk_or_one_to_one_rel(&field.attrs)
-				&& let Some(field_name) = &field.ident
-				&& let Some(target_ty) = extract_fk_target_type(&field.ty)
-			{
-				let id_field_name_str = format!("{}_id", field_name);
-				let db_column = relation_db_column(&field.attrs);
-
-				// Only add if not already defined by user OR already generated
-				if !existing_field_names.contains(&id_field_name_str)
-					&& !generated_id_field_names.contains(&id_field_name_str)
-				{
-					let id_field_name = syn::Ident::new(&id_field_name_str, field_name.span());
-
-					// Generate _id field with the target model's primary-key type.
-					// `InfoModel` is target-neutral, so generated DTO companions can
-					// compile on WASM without the native ORM surface.
-					let db_column_attr = db_column.map(|column| {
-						quote! { #[field(db_column = #column)] }
-					});
-					// The id field is the relation's stored value, so it is as
-					// visible as the relation field that declares it.
-					let vis = &field.vis;
-					let new_field: Field = if relation_is_nullable(&field.attrs)? {
-						syn::parse_quote! {
-							#[serde(default)]
-							#db_column_attr
-							#vis #id_field_name: ::core::option::Option<<#target_ty as #reinhardt::model_info::InfoModel>::PrimaryKey>
-						}
-					} else {
-						syn::parse_quote! {
-							#[serde(default)]
-							#db_column_attr
-							#vis #id_field_name: <#target_ty as #reinhardt::model_info::InfoModel>::PrimaryKey
-						}
-					};
-
-					fk_id_fields.push(new_field);
-					generated_id_field_names.insert(id_field_name_str);
-				}
+	if let syn::Fields::Named(fields) = &mut input.fields {
+		for field in &mut fields.named {
+			let Some(attr) = field.attrs.iter().find(|a| a.path().is_ident("rel")) else {
+				continue;
+			};
+			let rel = crate::rel::RelAttribute::from_attribute(attr)?;
+			if !matches!(
+				rel.rel_type,
+				crate::rel::RelationType::ForeignKey | crate::rel::RelationType::OneToOne
+			) {
+				continue;
 			}
+			let Some(key) =
+				normalize_reference(field, model_attributes.app_label.as_deref(), &reinhardt)?
+			else {
+				continue;
+			};
+			let Some(name) = &field.ident else {
+				continue;
+			};
+			let id = quote::format_ident!("{}_id", name);
+			if existing_field_names.contains(&id.to_string()) {
+				return Err(syn::Error::new_spanned(
+					&*field,
+					format!(
+						"Field '{id}' must not be manually defined. It will be auto-generated from the '{name}' relationship field."
+					),
+				));
+			}
+			let db_column = rel
+				.db_column
+				.map(|column| quote!(#[field(db_column = #column)]));
+			let ty = if rel.null == Some(true) {
+				quote!(::core::option::Option<#key>)
+			} else {
+				quote!(#key)
+			};
+			let default = has_serde.then(|| quote!(#[serde(default)]));
+			let vis = &field.vis;
+			fk_id_fields.push(syn::parse_quote! {
+			 #[fk_id_field]
+			 #default
+			 #db_column
+			 #vis #id: #ty
+			});
 		}
 	}
 
@@ -261,9 +245,9 @@ pub(crate) fn model_attribute_impl(
 			});
 
 			// Check if this is a ForeignKey or OneToOne field
-			let is_fk_field = extract_fk_target_type(&field.ty).is_some();
+			let is_fk_field = matches!(&field.ty, Type::Path(p) if p.path.segments.last().is_some_and(|s| s.ident=="ForeignKeyField" || s.ident=="OneToOneField"));
 
-			if has_many_to_many || is_fk_field {
+			if has_serde && (has_many_to_many || is_fk_field) {
 				// Check if #[serde(skip)] already exists
 				let has_serde_skip = field.attrs.iter().any(|attr| {
 					if attr.path().is_ident("serde")
@@ -297,6 +281,7 @@ pub(crate) fn model_attribute_impl(
 		// The active attribute is removed before the derive runs, so forward it
 		// through the registered helper attribute after relation normalization.
 		input.attrs.insert(derive_model_idx + 1, config_attr);
+		add_serde(&mut input);
 		return Ok(if let Some(contract) = named_contract_output {
 			quote! {
 				#contract
@@ -319,10 +304,6 @@ pub(crate) fn model_attribute_impl(
 	// - Not all types implement Eq/Hash (e.g., f64, f32)
 	// - Most models don't need these traits for database operations
 	// - Users can manually add them when needed
-	// Note: Serialize and Deserialize are NOT included by default because:
-	// - They require serde to be in scope at the call site
-	// - The derive attribute's scope doesn't inherit the caller's imports
-	// - Users should manually add #[derive(Serialize, Deserialize)] when needed
 	let required_traits = ["Debug", "Clone", "PartialEq"];
 
 	let mut additional_traits = Vec::new();
@@ -383,12 +364,7 @@ pub(crate) fn model_attribute_impl(
 	};
 	input.attrs.insert(config_insert_pos, config_attr);
 
-	// Note: We don't generate auto-imports here because:
-	// 1. Each #[model] usage would generate duplicate imports in the same module
-	// 2. The Model derive macro uses absolute paths (::reinhardt::db::orm::Model etc.)
-	// 3. derive(Serialize, Deserialize) doesn't require explicit use statements
-	// Users should import serde traits themselves if needed for non-derive usage
-
+	add_serde(&mut input);
 	Ok(if let Some(contract) = named_contract_output {
 		quote! {
 			#contract
@@ -398,4 +374,40 @@ pub(crate) fn model_attribute_impl(
 	} else {
 		quote! { #input }
 	})
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[rstest::rstest]
+	#[case("")]
+	#[case("a.")]
+	#[case(".a")]
+	#[case("a.b.c")]
+	#[case("a. B")]
+	#[case("a.1")]
+	#[case("a-b")]
+	fn malformed_target_is_rejected(#[case] target: &str) {
+		let model = syn::parse_quote! {
+		 struct Source {
+		  #[rel(foreign_key)]
+		  item: ForeignKeyField<#target, i32>
+		 }
+		};
+		let error = model_attribute_impl(quote!(app_label = "test"), model).unwrap_err();
+		assert!(error.to_string().contains("app_label.Model"));
+	}
+
+	#[rstest::rstest]
+	#[case(quote!(#[rel(foreign_key)] item: ForeignKeyField<"a.B">), "explicit key type")]
+	#[case(quote!(#[rel(one_to_one,to = Other)] item: OneToOneField<"a.B", i32>), "does not accept 'to'")]
+	fn incomplete_or_conflicting_reference_is_rejected(
+		#[case] field: TokenStream,
+		#[case] message: &str,
+	) {
+		let model = syn::parse_quote! { struct Source { #field } };
+		let error = model_attribute_impl(quote!(app_label = "test"), model).unwrap_err();
+		assert!(error.to_string().contains(message), "{error}");
+	}
 }

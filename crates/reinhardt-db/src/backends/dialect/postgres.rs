@@ -647,6 +647,7 @@ fn transaction_poisoned_error() -> DatabaseError {
 /// This struct wraps a SQLx `Transaction` to ensure all queries
 /// within a transaction run on the same physical database connection.
 pub struct PgTransactionExecutor {
+	context_id: crate::backends::types::ExecutionContextId,
 	tx: Option<PgTransactionConnection>,
 	poisoned: Arc<AtomicBool>,
 }
@@ -655,6 +656,7 @@ impl PgTransactionExecutor {
 	/// Creates a new instance.
 	pub fn new(tx: Transaction<'static, Postgres>) -> Self {
 		Self {
+			context_id: crate::backends::types::ExecutionContextId::next(),
 			tx: Some(PgTransactionConnection::Pooled(tx)),
 			poisoned: Arc::new(AtomicBool::new(false)),
 		}
@@ -664,6 +666,7 @@ impl PgTransactionExecutor {
 	#[cfg(feature = "orm")]
 	pub(crate) fn pinned(transaction: PinnedTransaction) -> Self {
 		Self {
+			context_id: crate::backends::types::ExecutionContextId::next(),
 			tx: Some(PgTransactionConnection::Pinned(transaction)),
 			poisoned: Arc::new(AtomicBool::new(false)),
 		}
@@ -898,6 +901,10 @@ impl PostgresBackend {
 
 #[async_trait]
 impl TransactionExecutor for PgTransactionExecutor {
+	fn execution_context_id(&self) -> Option<crate::backends::types::ExecutionContextId> {
+		Some(self.context_id)
+	}
+
 	fn event_hooks(
 		&self,
 	) -> Option<std::sync::Arc<dyn crate::backends::events::ConnectionEventHooks>> {
@@ -1362,6 +1369,7 @@ mod tests {
 	#[test]
 	fn test_transaction_executor_reports_postgres_backend() {
 		let executor = PgTransactionExecutor {
+			context_id: crate::backends::types::ExecutionContextId::next(),
 			tx: None,
 			poisoned: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
 		};

@@ -89,6 +89,7 @@ standard = [
 
 # Individual feature flags for fine-grained control
 database = [
+  "reinhardt-core/serde",
   "reinhardt-db",
   "reinhardt-db/orm",
   "reinhardt-db/migrations",

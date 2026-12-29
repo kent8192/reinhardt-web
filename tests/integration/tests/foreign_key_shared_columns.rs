@@ -63,6 +63,7 @@ fn expected_constraint() -> ConstraintDefinition {
 		fields: vec!["owner_tenant".to_string(), "task_id".to_string()],
 		expression: None,
 		foreign_key_info: Some(ForeignKeyConstraintInfo {
+			deferrable: None,
 			referenced_table: "shared_fk_tasks".to_string(),
 			referenced_columns: vec!["tenant_name".to_string(), "id".to_string()],
 			on_delete: ForeignKeyAction::Cascade,

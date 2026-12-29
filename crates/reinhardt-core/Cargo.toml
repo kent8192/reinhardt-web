@@ -65,6 +65,7 @@ fluent-bundle = { version = "0.15", optional = true }
 
 # Server-side dependencies (not available on WASM)
 [target.'cfg(not(all(target_family = "wasm", target_os = "unknown")))'.dependencies]
+linkme = { workspace = true }
 tokio = { workspace = true, features = ["rt", "sync", "time"] }
 hyper = { workspace = true }
 jsonschema = { version = "0.26", optional = true }

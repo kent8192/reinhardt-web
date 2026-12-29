@@ -178,6 +178,58 @@ pub trait FieldSelector: Clone {
 /// A new associated type `Fields` has been added. It provides a type-safe field selector.
 /// When using the `#[model(...)]` macro, this implementation is automatically generated.
 pub trait Model: Serialize + for<'de> Deserialize<'de> + Send + Sync + Clone {
+	/// Original model name, independent of Rust import aliases.
+	fn model_name() -> &'static str {
+		std::any::type_name::<Self>()
+			.rsplit("::")
+			.next()
+			.unwrap_or_default()
+	}
+
+	#[doc(hidden)]
+	fn __relation_key_snapshot(
+		&self,
+		field: &str,
+	) -> reinhardt_core::exception::Result<Option<Vec<super::QueryBuilderValue>>> {
+		Err(Error::Validation(format!(
+			"Unknown relationship {}.{field}",
+			Self::model_name()
+		)))
+	}
+	#[doc(hidden)]
+	fn __get_cached_relation_value(
+		&self,
+		_field: &str,
+		_context: Option<super::ExecutionContextId>,
+		_key: &[super::QueryBuilderValue],
+	) -> Option<Option<super::DynamicRecord>> {
+		None
+	}
+	#[doc(hidden)]
+	fn __cache_relation_value(
+		&self,
+		_field: &str,
+		_context: Option<super::ExecutionContextId>,
+		_key: Vec<super::QueryBuilderValue>,
+		_record: Option<super::DynamicRecord>,
+	) {
+	}
+	#[doc(hidden)]
+	fn __clear_relation_cache(&self, _field: &str) {}
+	#[doc(hidden)]
+	fn __database_input_name(field: &str) -> &str {
+		field
+	}
+
+	#[doc(hidden)]
+	fn __relation_public_data(&self) -> Result<serde_json::Value, String> {
+		Err(format!(
+			"{}.{} has no serializable Info companion",
+			Self::app_label(),
+			Self::model_name()
+		))
+	}
+
 	/// The primary key type
 	type PrimaryKey: Send + Sync + Clone + std::fmt::Display;
 

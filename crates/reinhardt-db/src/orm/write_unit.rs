@@ -55,6 +55,7 @@ pub(crate) trait SavepointHost: OrmExecutor {
 
 /// A write unit backed by a savepoint on a host executor.
 pub(crate) struct SavepointWriteUnit<'a, H: SavepointHost + ?Sized> {
+	context_id: crate::orm::ExecutionContextId,
 	host: &'a mut H,
 	savepoint: String,
 	scope: Option<EventScope>,
@@ -80,6 +81,7 @@ impl<'a, H: SavepointHost + ?Sized> SavepointWriteUnit<'a, H> {
 			.as_ref()
 			.map(AtomicTransactionOutcome::pending_with_parent);
 		Ok(Self {
+			context_id: crate::orm::ExecutionContextId::next(),
 			host,
 			savepoint,
 			scope,
@@ -133,6 +135,10 @@ impl<H: SavepointHost + ?Sized> WriteUnit for SavepointWriteUnit<'_, H> {
 
 #[async_trait]
 impl<H: SavepointHost + ?Sized> OrmExecutor for SavepointWriteUnit<'_, H> {
+	fn execution_context_id(&self) -> Option<crate::orm::ExecutionContextId> {
+		Some(self.context_id)
+	}
+
 	fn event_scope(&self) -> Option<EventScope> {
 		self.scope.clone()
 	}
@@ -439,6 +445,10 @@ impl SavepointHost for TransactionExecutorOrm<'_> {
 
 #[async_trait]
 impl OrmExecutor for TransactionExecutorOrm<'_> {
+	fn execution_context_id(&self) -> Option<crate::orm::ExecutionContextId> {
+		self.inner.execution_context_id()
+	}
+
 	fn event_scope(&self) -> Option<EventScope> {
 		EventScope::from_hooks(self.inner.event_hooks(), 0)
 	}

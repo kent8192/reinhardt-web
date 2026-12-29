@@ -473,6 +473,8 @@ fn validate_postgres_index_key_kinds(
 /// Foreign key constraint
 #[derive(Debug, Clone, PartialEq)]
 pub struct ForeignKeyInfo {
+	/// Initial constraint timing when deferral is enabled.
+	pub deferrable: Option<super::operations::DeferrableOption>,
 	/// Constraint name
 	pub name: String,
 	/// Columns in this table
@@ -1075,6 +1077,7 @@ impl PostgresIntrospector {
 			let entry = fk_map
 				.entry(constraint_name.clone())
 				.or_insert_with(|| ForeignKeyInfo {
+					deferrable: None,
 					name: constraint_name,
 					columns: Vec::new(),
 					referenced_table: ref_table,
@@ -1805,6 +1808,7 @@ impl MySQLIntrospector {
 			let entry = fk_map
 				.entry(constraint_name.clone())
 				.or_insert_with(|| ForeignKeyInfo {
+					deferrable: None,
 					name: constraint_name,
 					columns: Vec::new(),
 					referenced_table: ref_table,
@@ -2091,6 +2095,7 @@ impl SQLiteIntrospector {
 				.unwrap_or_else(|| format!("fk_{}_{}", table_name, fk_id));
 
 			foreign_keys.push(ForeignKeyInfo {
+				deferrable: None,
 				name,
 				columns,
 				referenced_table,
@@ -3363,6 +3368,7 @@ mod builder_tests {
 			operator_class_is_default: false,
 		};
 		let foreign_key = ForeignKeyInfo {
+			deferrable: None,
 			name: "accounts_owner_fk".to_string(),
 			columns: vec!["owner_id".to_string()],
 			referenced_table: "owners".to_string(),

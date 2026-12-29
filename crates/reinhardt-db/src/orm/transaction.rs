@@ -653,6 +653,7 @@ impl Default for Transaction {
 /// transaction is a transaction escape, handled by the
 /// [`TransactionEscapePolicy`](crate::backends::TransactionEscapePolicy).
 pub struct AtomicTransaction {
+	context_id: crate::orm::ExecutionContextId,
 	executor: Option<Box<dyn TransactionExecutor>>,
 	database: Option<AtomicScopeDatabase>,
 	backend: DatabaseBackend,
@@ -673,6 +674,7 @@ impl AtomicTransaction {
 		let backend = DatabaseBackend::from(executor.backend());
 		let is_cockroachdb = executor.is_cockroachdb();
 		Self {
+			context_id: crate::orm::ExecutionContextId::next(),
 			executor: Some(executor),
 			database: None,
 			backend,
@@ -1064,6 +1066,10 @@ impl super::write_unit::WriteUnit for AtomicTransaction {
 
 #[async_trait::async_trait]
 impl OrmExecutor for AtomicTransaction {
+	fn execution_context_id(&self) -> Option<crate::orm::ExecutionContextId> {
+		Some(self.context_id)
+	}
+
 	fn event_scope(&self) -> Option<super::events::EventScope> {
 		super::events::EventScope::from_hooks(
 			self.executor_ref()
@@ -1378,6 +1384,10 @@ impl OrmExecutor for AtomicTransaction {
 // to the closure-scoped `AtomicTransaction` API.
 #[async_trait::async_trait]
 impl TransactionExecutor for AtomicTransaction {
+	fn execution_context_id(&self) -> Option<crate::orm::ExecutionContextId> {
+		Some(self.context_id)
+	}
+
 	fn event_hooks(
 		&self,
 	) -> Option<std::sync::Arc<dyn crate::backends::events::ConnectionEventHooks>> {
@@ -1760,6 +1770,21 @@ mod tests {
 				Ok(())
 			}
 		}
+	}
+
+	#[rstest::rstest]
+	fn execution_context_id_is_scoped_to_the_atomic_transaction() {
+		let new_transaction = || {
+			AtomicTransaction::new(Box::new(MockTransactionExecutor {
+				failure_plan: FailurePlan::default(),
+				calls: Arc::new(Mutex::new(Vec::new())),
+			}))
+		};
+		let first = new_transaction();
+		let second = new_transaction();
+		let id = OrmExecutor::execution_context_id(&first).unwrap();
+		assert_eq!(TransactionExecutor::execution_context_id(&first), Some(id));
+		assert_ne!(OrmExecutor::execution_context_id(&second).unwrap(), id);
 	}
 
 	#[test]

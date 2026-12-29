@@ -3,8 +3,8 @@ use reinhardt_macros::model;
 use serde::{Deserialize, Serialize};
 
 #[cfg(feature = "db-mysql")]
-#[derive(Serialize, Deserialize)]
 #[model(app_label = "test", table_name = "articles")]
+#[derive(Serialize, Deserialize)]
 struct Article {
 	#[field(primary_key = true)]
 	id: Option<i32>,

@@ -5,8 +5,8 @@
 use reinhardt::model;
 use serde::{Deserialize, Serialize};
 
-#[derive(Serialize, Deserialize)]
 #[model(app_label = "test", table_name = "no_info_items", info = false)]
+#[derive(Serialize, Deserialize)]
 struct NoInfoItem {
     #[field(primary_key = true)]
     id: Option<i64>,

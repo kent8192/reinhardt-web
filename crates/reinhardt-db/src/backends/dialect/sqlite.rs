@@ -515,13 +515,17 @@ impl DatabaseBackend for SqliteBackend {
 
 /// SQLite transaction executor
 pub struct SqliteTransactionExecutor {
+	context_id: crate::backends::types::ExecutionContextId,
 	tx: Option<Transaction<'static, Sqlite>>,
 }
 
 impl SqliteTransactionExecutor {
 	/// Creates a new SQLite transaction executor.
 	pub fn new(tx: Transaction<'static, Sqlite>) -> Self {
-		Self { tx: Some(tx) }
+		Self {
+			context_id: crate::backends::types::ExecutionContextId::next(),
+			tx: Some(tx),
+		}
 	}
 
 	fn bind_value<'q>(
@@ -672,6 +676,10 @@ impl SqliteTransactionExecutor {
 
 #[async_trait]
 impl TransactionExecutor for SqliteTransactionExecutor {
+	fn execution_context_id(&self) -> Option<crate::backends::types::ExecutionContextId> {
+		Some(self.context_id)
+	}
+
 	fn event_hooks(
 		&self,
 	) -> Option<std::sync::Arc<dyn crate::backends::events::ConnectionEventHooks>> {
@@ -1016,12 +1024,16 @@ impl<T: CloseOnDrop> Drop for CloseOnDropGuard<T> {
 }
 
 struct SqliteRawTransactionExecutor {
+	context_id: crate::backends::types::ExecutionContextId,
 	conn: Option<CloseOnDropGuard<PoolConnection<Sqlite>>>,
 }
 
 impl SqliteRawTransactionExecutor {
 	fn new(conn: CloseOnDropGuard<PoolConnection<Sqlite>>) -> Self {
-		Self { conn: Some(conn) }
+		Self {
+			context_id: crate::backends::types::ExecutionContextId::next(),
+			conn: Some(conn),
+		}
 	}
 
 	fn connection_mut(&mut self) -> Result<&mut PoolConnection<Sqlite>> {
@@ -1040,6 +1052,10 @@ impl Drop for SqliteRawTransactionExecutor {
 
 #[async_trait]
 impl TransactionExecutor for SqliteRawTransactionExecutor {
+	fn execution_context_id(&self) -> Option<crate::backends::types::ExecutionContextId> {
+		Some(self.context_id)
+	}
+
 	fn event_hooks(
 		&self,
 	) -> Option<std::sync::Arc<dyn crate::backends::events::ConnectionEventHooks>> {
@@ -1416,7 +1432,10 @@ mod tests {
 
 	#[test]
 	fn test_transaction_executor_reports_sqlite_backend() {
-		let executor = SqliteTransactionExecutor { tx: None };
+		let executor = SqliteTransactionExecutor {
+			context_id: crate::backends::types::ExecutionContextId::next(),
+			tx: None,
+		};
 
 		assert_eq!(executor.backend(), DatabaseType::Sqlite);
 	}

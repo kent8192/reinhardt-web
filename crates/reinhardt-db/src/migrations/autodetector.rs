@@ -119,6 +119,8 @@ pub fn to_pascal_case(name: &str) -> String {
 /// ForeignKey reference information
 #[derive(Debug, Clone, PartialEq)]
 pub struct ForeignKeyInfo {
+	/// Initial constraint timing when deferral is enabled.
+	pub deferrable: Option<super::operations::DeferrableOption>,
 	/// Referenced table name
 	pub referenced_table: String,
 	/// Referenced column name (usually "id")
@@ -654,6 +656,8 @@ pub struct ConstraintDefinition {
 /// ForeignKey constraint information
 #[derive(Debug, Clone, PartialEq)]
 pub struct ForeignKeyConstraintInfo {
+	/// Initial constraint timing when deferral is enabled.
+	pub deferrable: Option<super::operations::DeferrableOption>,
 	/// Referenced table name
 	pub referenced_table: String,
 	/// Referenced columns (usually ["id"])
@@ -754,7 +758,7 @@ impl ConstraintDefinition {
 						referenced_columns: fk_info.referenced_columns.clone(),
 						on_delete: fk_info.on_delete,
 						on_update: fk_info.on_update,
-						deferrable: None,
+						deferrable: fk_info.deferrable,
 					}
 				} else {
 					// Fallback if foreign_key_info is missing
@@ -782,7 +786,7 @@ impl ConstraintDefinition {
 							.unwrap_or_else(|| "id".to_string()),
 						on_delete: fk_info.on_delete,
 						on_update: fk_info.on_update,
-						deferrable: None,
+						deferrable: fk_info.deferrable,
 					}
 				} else {
 					// Fallback
@@ -1044,6 +1048,7 @@ impl ModelState {
 				fields,
 				expression: None,
 				foreign_key_info: Some(ForeignKeyConstraintInfo {
+					deferrable: fk_info.deferrable,
 					referenced_table: fk_info.referenced_table.clone(),
 					referenced_columns,
 					on_delete: fk_info.on_delete,
@@ -1868,6 +1873,7 @@ impl ProjectState {
 			.params
 			.insert("not_null".to_string(), "true".to_string());
 		from_field.foreign_key = Some(ForeignKeyInfo {
+			deferrable: None,
 			referenced_table: source_table_name.to_string(),
 			referenced_column: "id".to_string(),
 			on_delete: ForeignKeyAction::Cascade,
@@ -1883,6 +1889,7 @@ impl ProjectState {
 			.params
 			.insert("not_null".to_string(), "true".to_string());
 		to_field.foreign_key = Some(ForeignKeyInfo {
+			deferrable: None,
 			referenced_table: target_table_name,
 			referenced_column: "id".to_string(),
 			on_delete: ForeignKeyAction::Cascade,
@@ -2568,13 +2575,14 @@ impl ProjectState {
 				referenced_columns,
 				on_delete,
 				on_update,
-				..
+				deferrable,
 			} => ConstraintDefinition {
 				name: name.clone(),
 				constraint_type: "foreign_key".to_string(),
 				fields: columns.clone(),
 				expression: None,
 				foreign_key_info: Some(ForeignKeyConstraintInfo {
+					deferrable: *deferrable,
 					referenced_table: referenced_table.clone(),
 					referenced_columns: referenced_columns.clone(),
 					on_delete: *on_delete,
@@ -2607,13 +2615,14 @@ impl ProjectState {
 				referenced_column,
 				on_delete,
 				on_update,
-				..
+				deferrable,
 			} => ConstraintDefinition {
 				name: name.clone(),
 				constraint_type: "one_to_one".to_string(),
 				fields: vec![column.clone()],
 				expression: None,
 				foreign_key_info: Some(ForeignKeyConstraintInfo {
+					deferrable: *deferrable,
 					referenced_table: referenced_table.clone(),
 					referenced_columns: vec![referenced_column.clone()],
 					on_delete: *on_delete,
@@ -2837,6 +2846,20 @@ impl ProjectState {
 				fields,
 				expression: None,
 				foreign_key_info: Some(ForeignKeyConstraintInfo {
+					deferrable: {
+						let timing = clauses
+							.split_whitespace()
+							.collect::<Vec<_>>()
+							.join(" ")
+							.to_ascii_uppercase();
+						if timing.contains("NOT DEFERRABLE") || !timing.contains("DEFERRABLE") {
+							None
+						} else if timing.contains("INITIALLY DEFERRED") {
+							Some(super::operations::DeferrableOption::Deferred)
+						} else {
+							Some(super::operations::DeferrableOption::Immediate)
+						}
+					},
 					referenced_table,
 					referenced_columns,
 					on_delete: Self::foreign_key_action_from_clause(clauses, "ON DELETE")
@@ -13135,6 +13158,7 @@ mod tests {
 				fields: vec!["account_id".to_string()],
 				expression: None,
 				foreign_key_info: Some(ForeignKeyConstraintInfo {
+					deferrable: None,
 					referenced_table: "crm_account".to_string(),
 					referenced_columns: vec!["id".to_string()],
 					on_delete: ForeignKeyAction::Cascade,
@@ -13674,6 +13698,7 @@ mod tests {
 	fn many_to_many_foreign_key_field(name: &str, referenced_table: &str) -> FieldState {
 		let mut field = FieldState::new(name, super::super::FieldType::Integer, false);
 		field.foreign_key = Some(ForeignKeyInfo {
+			deferrable: None,
 			referenced_table: referenced_table.to_string(),
 			referenced_column: "id".to_string(),
 			on_delete: ForeignKeyAction::Cascade,
@@ -14555,6 +14580,7 @@ mod tests {
 			fields: vec!["user_id".to_string()],
 			expression: None,
 			foreign_key_info: Some(ForeignKeyConstraintInfo {
+				deferrable: None,
 				referenced_table: "user".to_string(),
 				referenced_columns: vec!["id".to_string()],
 				on_delete: ForeignKeyAction::Cascade,
@@ -18956,6 +18982,7 @@ mod tests {
 			fields: vec!["user_id".to_string()],
 			expression: None,
 			foreign_key_info: Some(ForeignKeyConstraintInfo {
+				deferrable: None,
 				referenced_table: "users".to_string(),
 				referenced_columns: vec!["id".to_string()],
 				on_delete: ForeignKeyAction::Cascade,
@@ -19130,6 +19157,7 @@ mod tests {
 			super::super::FieldType::Integer,
 			false,
 			ForeignKeyInfo {
+				deferrable: None,
 				referenced_table: referenced_table.to_string(),
 				referenced_column: "id".to_string(),
 				on_delete: ForeignKeyAction::Cascade,
@@ -19432,6 +19460,7 @@ mod state_builder_tests {
 
 	fn foreign_key() -> ForeignKeyInfo {
 		ForeignKeyInfo {
+			deferrable: None,
 			referenced_table: "owners".to_string(),
 			referenced_column: "id".to_string(),
 			on_delete: ForeignKeyAction::Cascade,
@@ -19451,6 +19480,7 @@ mod state_builder_tests {
 			FieldType::Uuid,
 			false,
 			ForeignKeyInfo {
+				deferrable: Some(crate::migrations::DeferrableOption::Deferred),
 				referenced_table: "tasks".to_string(),
 				referenced_column: "id".to_string(),
 				on_delete: ForeignKeyAction::Cascade,
@@ -19472,6 +19502,7 @@ mod state_builder_tests {
 				fields: vec!["tenant".to_string(), "task_id".to_string()],
 				expression: None,
 				foreign_key_info: Some(ForeignKeyConstraintInfo {
+					deferrable: Some(crate::migrations::DeferrableOption::Deferred),
 					referenced_table: "tasks".to_string(),
 					referenced_columns: vec!["tenant".to_string(), "id".to_string()],
 					on_delete: ForeignKeyAction::Cascade,

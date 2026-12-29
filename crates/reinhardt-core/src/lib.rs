@@ -77,7 +77,17 @@
 //! | `i18n` | disabled | Internationalization with Fluent |
 
 pub mod apply_update;
+#[doc(hidden)]
+pub use ::serde as __private_serde;
+#[doc(hidden)]
+pub use ::serde_json as __private_serde_json;
 pub use apply_update::ApplyUpdate;
+#[cfg(native)]
+#[doc(hidden)]
+pub use linkme as __private_linkme;
+#[cfg(native)]
+pub mod relationships;
+
 /// HTTP endpoint routing and handler registration.
 #[cfg(native)]
 pub mod endpoint;
@@ -97,10 +107,14 @@ pub mod model_info {
 
 	/// Minimal model identity needed by generated `{Model}Info` companion types.
 	///
-	/// Unlike the ORM `Model` trait, this trait is available on WASM and only
-	/// exposes the primary-key type required for generated foreign-key `*_id`
-	/// fields.
+	/// P2 identity and key metadata are available on native and WASM targets.
 	pub trait InfoModel {
+		/// Declaring application label.
+		const APP_LABEL: &'static str = "";
+		/// Original model name, independent of import aliases.
+		const MODEL_NAME: &'static str = "";
+		/// Canonical app-qualified model name.
+		const QUALIFIED_NAME: &'static str = "";
 		/// Primary-key type used by generated DTO companion fields.
 		type PrimaryKey;
 
@@ -279,8 +293,50 @@ pub mod model_info {
 		}
 	}
 
+	/// Reference with an explicit key and no dependency on the target model.
+	///
+	/// P2 on native and WASM. Serde uses the same single `id` property as [`RelationInfo`].
+	#[derive(Debug, Clone, PartialEq, Eq, Hash, Default)]
+	#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+	pub struct RelationKeyInfo<K> {
+		/// Stored reference value.
+		pub id: K,
+	}
+
+	impl<K> RelationKeyInfo<K> {
+		/// Wraps a stored key.
+		pub const fn new(id: K) -> Self {
+			Self { id }
+		}
+		/// Borrows the stored key.
+		pub const fn id(&self) -> &K {
+			&self.id
+		}
+		/// Returns the stored key.
+		pub fn into_id(self) -> K {
+			self.id
+		}
+	}
+
 	#[cfg(test)]
 	mod tests {
+		#[cfg(feature = "serde")]
+		#[rstest::rstest]
+		fn explicit_key_preserves_relation_wire_format() {
+			let json = serde_json::to_value(super::RelationKeyInfo::new(7_i64)).unwrap();
+			assert_eq!(json, serde_json::json!({"id":7}));
+			assert_eq!(
+				json,
+				serde_json::to_value(RelationInfo::<Post>::new(7)).unwrap()
+			);
+			assert_eq!(
+				serde_json::from_value::<super::RelationKeyInfo<i64>>(json)
+					.unwrap()
+					.into_id(),
+				7
+			);
+		}
+
 		use super::{InfoModel, ManyToManyInfo, RelationInfo};
 
 		#[derive(Debug)]

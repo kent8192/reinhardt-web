@@ -4,8 +4,8 @@ use reinhardt_db::orm::Model as ModelTrait;
 use reinhardt_macros::model;
 use serde::{Deserialize, Serialize};
 
-#[derive(Serialize, Deserialize)]
 #[model(app_label = "test_app", table_name = "products")]
+#[derive(Serialize, Deserialize)]
 struct Product {
 	#[field(primary_key = true)]
 	id: i64,
@@ -44,8 +44,8 @@ fn test_constraint_metadata() {
 
 #[test]
 fn test_multiple_constraints() {
-	#[derive(Serialize, Deserialize)]
 	#[model(app_label = "test_app", table_name = "users")]
+	#[derive(Serialize, Deserialize)]
 	struct User {
 		#[field(primary_key = true)]
 		id: i64,
@@ -71,8 +71,8 @@ fn test_multiple_constraints() {
 
 #[test]
 fn test_no_constraints() {
-	#[derive(Serialize, Deserialize)]
 	#[model(app_label = "test_app", table_name = "simple_model")]
+	#[derive(Serialize, Deserialize)]
 	struct SimpleModel {
 		#[field(primary_key = true)]
 		id: i64,
@@ -87,8 +87,8 @@ fn test_no_constraints() {
 
 #[test]
 fn test_constraint_with_complex_expression() {
-	#[derive(Serialize, Deserialize)]
 	#[model(app_label = "test_app", table_name = "complex_constraints")]
+	#[derive(Serialize, Deserialize)]
 	struct ComplexConstraints {
 		#[field(primary_key = true)]
 		id: i64,

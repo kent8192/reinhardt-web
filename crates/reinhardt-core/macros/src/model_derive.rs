@@ -76,9 +76,9 @@ fn is_model_form_csrf_field_name(field_name: &str) -> bool {
 }
 
 use crate::crate_paths::{
-	get_dependency_crate, get_linkme_crate, get_reinhardt_apps_crate, get_reinhardt_core_crate,
-	get_reinhardt_crate, get_reinhardt_db_crate, get_reinhardt_forms_crate,
-	get_reinhardt_migrations_crate, get_reinhardt_orm_crate, get_serde_crate, get_serde_json_crate,
+	get_dependency_crate, get_reinhardt_core_crate, get_reinhardt_crate, get_reinhardt_db_crate,
+	get_reinhardt_forms_crate, get_reinhardt_migrations_crate, get_reinhardt_orm_crate,
+	get_serde_crate, get_serde_json_crate,
 };
 use crate::identifier_case::to_snake_case;
 use crate::rel::RelAttribute;
@@ -103,7 +103,9 @@ struct UniqueConstraintMetadata {
 
 /// Parsed model attributes (intermediate representation)
 pub(crate) struct ModelAttributesParsed {
-	app_label: Option<String>,
+	pub(crate) app_label: Option<String>,
+	pub(crate) serde: Option<bool>,
+	info_serde: Option<bool>,
 	table_name: Option<String>,
 	get_latest_by: Option<Vec<String>>,
 	constraints: Option<Vec<ConstraintSpec>>,
@@ -118,11 +120,6 @@ pub(crate) struct ModelAttributesParsed {
 	/// Whether to generate target-neutral model-form schema and payload types.
 	pub(crate) form: bool,
 	pub(crate) named_form: Option<NamedModelFormConfig>,
-	/// Whether the original model has `#[derive(serde::Serialize)]`.
-	/// Passed from the attribute macro since derive macros cannot see `#[derive()]`.
-	serde_serialize: bool,
-	/// Whether the original model has `#[derive(serde::Deserialize)]`.
-	serde_deserialize: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -484,10 +481,7 @@ struct ModelConfig {
 	///
 	/// Retained separately because named output uses the declared type and ordered fields.
 	named_form: Option<NamedModelFormConfig>,
-	/// Whether the original model derives `serde::Serialize`.
-	serde_serialize: bool,
-	/// Whether the original model derives `serde::Deserialize`.
-	serde_deserialize: bool,
+	info_serde: bool,
 }
 
 /// Model-form configuration from struct-level `#[form(...)]` attributes.
@@ -533,8 +527,7 @@ impl ModelConfig {
 		let mut server_only = false;
 		let mut form = false;
 		let mut named_form = None;
-		let mut serde_serialize = false;
-		let mut serde_deserialize = false;
+		let mut info_serde = true;
 
 		for attr in attrs {
 			// Accept both #[model(...)] and #[model_config(...)] helper attributes
@@ -608,12 +601,7 @@ impl ModelConfig {
 				}
 				named_form = Some(model_named_form);
 			}
-			if model_attr.serde_serialize {
-				serde_serialize = true;
-			}
-			if model_attr.serde_deserialize {
-				serde_deserialize = true;
-			}
+			info_serde = model_attr.info_serde.or(model_attr.serde).unwrap_or(true);
 		}
 
 		let app_label = app_label.ok_or_else(|| {
@@ -636,8 +624,7 @@ impl ModelConfig {
 			server_only,
 			form: form || named_form.is_some(),
 			named_form,
-			serde_serialize,
-			serde_deserialize,
+			info_serde,
 		})
 	}
 }
@@ -657,30 +644,14 @@ pub(crate) fn parse_model_attributes(
 	let mut server_only = false;
 	let mut form = false;
 	let mut named_form = None;
-	let mut serde_serialize = false;
-	let mut serde_deserialize = false;
+	let mut serde = None;
+	let mut info_serde = None;
 
 	while !input.is_empty() {
 		let ident: Ident = input.parse()?;
 
 		// Bare flags (no `= value`)
-		if ident == "serde_serialize" {
-			serde_serialize = true;
-			if input.peek(Token![,]) {
-				input.parse::<Token![,]>()?;
-			} else {
-				break;
-			}
-			continue;
-		} else if ident == "serde_deserialize" {
-			serde_deserialize = true;
-			if input.peek(Token![,]) {
-				input.parse::<Token![,]>()?;
-			} else {
-				break;
-			}
-			continue;
-		} else if ident == "server_only" {
+		if ident == "server_only" {
 			server_only = true;
 			if input.peek(Token![,]) {
 				input.parse::<Token![,]>()?;
@@ -725,6 +696,10 @@ pub(crate) fn parse_model_attributes(
 				// Custom object manager type: `manager = MyManager` (Issue #3980).
 				let path: syn::Path = input.parse()?;
 				manager = Some(path);
+			} else if ident == "serde" {
+				serde = Some(input.parse::<LitBool>()?.value);
+			} else if ident == "info_serde" {
+				info_serde = Some(input.parse::<LitBool>()?.value);
 			} else if ident == "info" {
 				let value: LitBool = input.parse()?;
 				info = Some(value.value());
@@ -788,8 +763,8 @@ pub(crate) fn parse_model_attributes(
 		server_only,
 		form,
 		named_form,
-		serde_serialize,
-		serde_deserialize,
+		serde,
+		info_serde,
 	})
 }
 
@@ -2104,13 +2079,17 @@ fn lower_model_fields(fields: &Punctuated<syn::Field, Token![,]>) -> Result<Lowe
 	let mut fk_id_field_names = Vec::new();
 
 	for field in fields {
-		let is_fk_id_field = field.ident.as_ref().is_some_and(|field_name| {
-			let name = ident_to_wire_name(field_name);
-			let ty = field.ty.to_token_stream().to_string();
-			name.ends_with("_id")
-				&& (ty.contains("InfoModel") || ty.contains("Model"))
-				&& ty.contains("PrimaryKey")
-		});
+		let is_fk_id_field = field
+			.attrs
+			.iter()
+			.any(|attr| attr.path().is_ident("fk_id_field"))
+			|| field.ident.as_ref().is_some_and(|field_name| {
+				let name = ident_to_wire_name(field_name);
+				let ty = field.ty.to_token_stream().to_string();
+				name.ends_with("_id")
+					&& (ty.contains("InfoModel") || ty.contains("Model"))
+					&& ty.contains("PrimaryKey")
+			});
 		if is_fk_id_field {
 			fk_id_field_names.extend(field.ident.iter().cloned());
 		}
@@ -2133,12 +2112,20 @@ fn lower_model_fields(fields: &Punctuated<syn::Field, Token![,]>) -> Result<Lowe
 			.filter(|attr| attr.path().is_ident("serde"))
 			.cloned()
 			.collect();
-		let rel = field
+		let mut rel = field
 			.attrs
 			.iter()
 			.find(|attr| attr.path().is_ident("rel"))
 			.map(RelAttribute::from_attribute)
 			.transpose()?;
+		if let Some(rel) = &mut rel
+			&& let Some(attr) = field
+				.attrs
+				.iter()
+				.find(|a| a.path().is_ident("reinhardt_internal_rel_target"))
+		{
+			rel.string_target = Some(attr.parse_args::<LitStr>()?.value());
+		}
 		if let Some(rel_attr) = &rel {
 			rel_fields.push((name.clone(), rel_attr.clone()));
 		}
@@ -2169,6 +2156,7 @@ struct ForeignKeyFieldInfo {
 	/// Original field name (e.g., "author")
 	field_name: syn::Ident,
 	/// Target model type (e.g., User)
+	key_type: Option<Type>,
 	target_type: Type,
 	/// Generated ID column name (e.g., "author_id" or custom via db_column)
 	id_column_name: String,
@@ -3388,14 +3376,23 @@ fn model_form_relation_id_kind(
 	field_infos: &[FieldInfo],
 ) -> Result<TokenStream> {
 	let core_crate = get_reinhardt_core_crate();
-	let relation = model_form_relation_id_target_type(field, field_infos)?;
+	let marker = model_form_relation_marker(field, field_infos)?;
+	if explicit_relation_key(&marker.ty).is_some() {
+		return model_form_kind(field);
+	}
+	let relation = extract_fk_target_type(&marker.ty).ok_or_else(|| {
+		syn::Error::new_spanned(
+			&marker.name,
+			"generated relation id field has no foreign-key target",
+		)
+	})?;
 	Ok(quote!(<#relation as #core_crate::model_form::ModelFormPrimaryKey>::FIELD_KIND))
 }
 
-fn model_form_relation_id_target_type<'a>(
+fn model_form_relation_marker<'a>(
 	field: &FieldInfo,
 	field_infos: &'a [FieldInfo],
-) -> Result<&'a Type> {
+) -> Result<&'a FieldInfo> {
 	let field_name = ident_to_wire_name(&field.name);
 	let relation_name = field_name.strip_suffix("_id").ok_or_else(|| {
 		syn::Error::new_spanned(
@@ -3406,7 +3403,6 @@ fn model_form_relation_id_target_type<'a>(
 	field_infos
 		.iter()
 		.find(|candidate| candidate.name == relation_name)
-		.and_then(|candidate| extract_fk_target_type(&candidate.ty))
 		.ok_or_else(|| {
 			syn::Error::new_spanned(
 				&field.name,
@@ -3765,7 +3761,20 @@ fn generate_model_form_support(
 		.filter(|field| field.is_fk_id_field)
 		.map(|field| {
 			let name = LitStr::new(&ident_to_wire_name(&field.name), field.name.span());
-			let target = model_form_relation_id_target_type(field, field_infos)?;
+			let marker = model_form_relation_marker(field, field_infos)?;
+			if marker
+				.rel
+				.as_ref()
+				.is_some_and(|rel| rel.string_target.is_some())
+			{
+				return Ok(quote!(#name => false));
+			}
+			let target = extract_fk_target_type(&marker.ty).ok_or_else(|| {
+				syn::Error::new_spanned(
+					&marker.name,
+					"generated relation id field has no foreign-key target",
+				)
+			})?;
 			Ok(
 				quote!(#name => ::core::any::TypeId::of::<T>() == ::core::any::TypeId::of::<#target>()),
 			)
@@ -7114,6 +7123,9 @@ fn generate_relation_traversal_accessors(
 			let source_pk = quote! { <#struct_name as #orm_crate::Model>::primary_key_column() };
 			let (target_ty, steps) = match rel.rel_type {
 				RelationType::ForeignKey | RelationType::OneToOne => {
+					if rel.string_target.is_some() {
+						return None;
+					}
 					let target_ty = extract_fk_target_type(&field.ty)?;
 					let source_column = rel
 						.db_column
@@ -7491,124 +7503,135 @@ fn generate_m2m_accessor_methods(
 	}
 }
 
-/// Generate accessor methods for ForeignKey and OneToOne relationships.
-///
-/// The generated accessor method loads the related instance from the database
-/// using the FK _id field value.
-///
-/// # Generated Code Characteristics
-///
-/// - **Method naming**: `{field_name}()`
-/// - **Visibility**: `pub` (same as model)
-/// - **Return type**: `Option<Target>`
-/// - **Documentation**: Auto-generated with field name
+/// Generate direct and explicit reload methods for single-valued relationships.
 fn generate_fk_accessor_methods(
-	struct_name: &syn::Ident,
-	field_infos: &[FieldInfo],
+	struct_name: &Ident,
+	fields: &[ForeignKeyFieldInfo],
 ) -> TokenStream {
-	let orm_crate = get_reinhardt_orm_crate();
-	let core_crate = get_reinhardt_core_crate();
-
-	let accessor_methods: Vec<_> = field_infos
-		.iter()
-		// Filter only ForeignKeyField and OneToOneField
-		.filter(|field| {
-			is_foreign_key_field_type(&field.ty) || is_one_to_one_field_type(&field.ty)
-		})
-		.map(|field| {
-			let field_name = &field.name;
-			let field_name_str = ident_to_wire_name(field_name);
-
-			// FK _id field name (e.g., user → user_id)
-			let fk_id_field_name = syn::Ident::new(
-				&format!("{}_id", ident_to_wire_name(field_name)),
-				field_name.span()
-			);
-
-			// Method name: {field_name}
-			let method_name = field_name;
-
-			// Extract Target from ForeignKeyField<Target> or OneToOneField<Target>
-			let target_ty = extract_foreign_key_target_type(&field.ty);
-			let nullable = field_infos
-				.iter()
-				.find(|candidate| candidate.name == fk_id_field_name)
-				.is_some_and(|candidate| extract_option_type(&candidate.ty).0);
-			let target_column = field.rel.as_ref().and_then(|relation| {
-				relation.to_field.as_ref().map(|target_field| {
-					let target_field_name = target_field.clone();
-					quote! {
-						<#target_ty as #orm_crate::Model>::field_metadata()
-							.into_iter()
-							.find_map(|field_info| {
-								if field_info.name == #target_field {
-									Some(field_info.db_column.unwrap_or(field_info.name))
-								} else {
-									None
-								}
-							})
-							.unwrap_or_else(|| #target_field_name.to_string())
-					}
-				})
-			});
-			let target_column = target_column.unwrap_or_else(|| {
-				quote! { <#target_ty as #orm_crate::Model>::primary_key_column() }
-			});
-			let doc_comment = format!(
-				"Load the related '{}' instance from the database",
-				field_name_str
-			);
-			let load_foreign_key = if nullable {
-				quote! {
-					let Some(fk_id) = self.#fk_id_field_name() else {
-						return ::core::result::Result::Ok(::core::option::Option::None);
-					};
-				}
-			} else {
-				quote! {
-					let fk_id = self.#fk_id_field_name();
-				}
-			};
-
-				quote! {
-					#[doc = #doc_comment]
-					pub async fn #method_name<E>(
-						&self,
-						db: &mut E
-					) -> #core_crate::exception::Result<Option<#target_ty>>
-					where
-						E: #orm_crate::connection::OrmExecutor,
-					{
-					// Get FK _id value.
-					#load_foreign_key
-
-					// Query the target model through the relation's configured target field.
-					<#target_ty as #orm_crate::Model>::objects()
-						.filter(#orm_crate::Filter::new(
-							#target_column,
-							#orm_crate::FilterOperator::Eq,
-							#orm_crate::FilterValue::Typed(
-								<<#target_ty as #orm_crate::Model>::PrimaryKey as #orm_crate::IntoFieldValue<
-									<#target_ty as #orm_crate::Model>::PrimaryKey
-								>>::into_field_value(fk_id)
-							)
-						))
-						.first_with_db(db)
-						.await
-				}
-			}
-		})
-		.collect();
-
-	if accessor_methods.is_empty() {
-		quote! {}
-	} else {
+	let orm = get_reinhardt_orm_crate();
+	let core = get_reinhardt_core_crate();
+	let methods = fields.iter().map(|field| {
+		let name = &field.field_name;
+		let logical = ident_to_wire_name(name);
+		let reload = quote::format_ident!("reload_{}", name);
+		let target = &field.target_type;
+		let (ty, convert) = if field.rel_attr.string_target.is_some() {
+			(quote!(#orm::DynamicRecord), quote!(Ok(record)))
+		} else {
+			(quote!(#target), quote!(record.map(|value| value.try_into_model::<#target>()).transpose()))
+		};
 		quote! {
-			impl #struct_name {
-				#(#accessor_methods)*
+			/// Loads the related row, reusing a hit or miss for this key and execution scope.
+			pub async fn #name<E: #orm::connection::OrmExecutor>(&self, db: &mut E) -> #core::exception::Result<::core::option::Option<#ty>> {
+				let record = #orm::registry::load_relation(self, #logical, db, false).await?;
+				#convert
+			}
+			/// Replaces the cached result with a fresh lookup.
+			pub async fn #reload<E: #orm::connection::OrmExecutor>(&self, db: &mut E) -> #core::exception::Result<::core::option::Option<#ty>> {
+				let record = #orm::registry::load_relation(self, #logical, db, true).await?;
+				#convert
 			}
 		}
+	});
+	quote! { impl #struct_name { #(#methods)* } }
+}
+
+/// All reads share the same ordered snapshot and marker storage, including
+/// reads through the runtime descriptor.
+fn generate_relation_hooks(
+	fields: &[ForeignKeyFieldInfo],
+	all: &[FieldInfo],
+) -> Result<TokenStream> {
+	if fields.is_empty() {
+		return Ok(quote! {});
 	}
+	let orm = get_reinhardt_orm_crate();
+	let core = get_reinhardt_core_crate();
+	let names: Vec<_> = fields.iter().map(|f| &f.field_name).collect();
+	let labels: Vec<_> = names.iter().map(|name| ident_to_wire_name(name)).collect();
+	let mut snapshots = Vec::new();
+	for (field, label) in fields.iter().zip(&labels) {
+		let id = quote::format_ident!("{}_id", field.field_name);
+		let key = if field.rel_attr.null == Some(true) {
+			quote! { let Some(key) = self.#id.as_ref() else { return Ok(None); }; }
+		} else {
+			quote!(let key = &self.#id;)
+		};
+		let mut names = Vec::new();
+		for shared in &field.rel_attr.shared_fields {
+			let source = shared_field(all, field, shared)?;
+			names.push(&source.name);
+		}
+		snapshots.push(quote! {
+			#label => {
+				#key
+				Ok(Some(vec![#(#orm::registry::relation_value(&self.#names)?,)* #orm::registry::relation_value(key)?]))
+			}
+		});
+	}
+	Ok(quote! {
+		fn __relation_key_snapshot(
+			&self, field: &str,
+		) -> #core::exception::Result<::core::option::Option<::std::vec::Vec<#orm::QueryBuilderValue>>> {
+			match field {
+				#(#snapshots,)*
+				_ => Err(#core::exception::Error::Validation(format!("Unknown relationship {field}"))),
+			}
+		}
+
+		fn __get_cached_relation_value(
+			&self, field: &str, context: ::core::option::Option<#orm::ExecutionContextId>,
+			key: &[#orm::QueryBuilderValue],
+		) -> ::core::option::Option<::core::option::Option<#orm::DynamicRecord>> {
+			match field {
+				#(#labels => self.#names.get_cached(context, key),)*
+				_ => None,
+			}
+		}
+
+		fn __cache_relation_value(
+			&self, field: &str, context: ::core::option::Option<#orm::ExecutionContextId>,
+			key: ::std::vec::Vec<#orm::QueryBuilderValue>, record: ::core::option::Option<#orm::DynamicRecord>,
+		) {
+			match field {
+				#(#labels => self.#names.set_cached(context, key, record),)*
+				_ => {},
+			}
+		}
+
+		fn __clear_relation_cache(&self, field: &str) {
+			match field {
+				#(#labels => self.#names.clear_cache(),)*
+				_ => {},
+			}
+		}
+	})
+}
+
+fn shared_field<'a>(
+	fields: &'a [FieldInfo],
+	fk: &ForeignKeyFieldInfo,
+	shared: &str,
+) -> Result<&'a FieldInfo> {
+	let name = &fk.field_name;
+	let source = fields.iter().find(|field| {
+		ident_to_wire_name(&field.name) == shared
+			&& field.rel.is_none()
+			&& !field.config.skip
+			&& !is_relationship_field_type(&field.ty)
+	}).ok_or_else(|| {
+		let message = format!(
+			"relationship '{name}': 'shared_fields' entry '{shared}' must name a non-relationship field of this model (source)"
+		);
+		syn::Error::new(fk.rel_attr.span, message)
+	})?;
+	if extract_option_type(&source.ty).0 || source.config.null == Some(true) {
+		return Err(syn::Error::new_spanned(
+			&source.name,
+			format!("relationship '{name}': source shared field '{shared}' must be non-nullable"),
+		));
+	}
+	Ok(source)
 }
 
 /// Generate static accessor methods for ForeignKey relationships.
@@ -7649,6 +7672,7 @@ fn generate_fk_static_accessor_methods(
 
 	let accessor_methods: Vec<_> = field_infos
 		.iter()
+ .filter(|field| !field.rel.as_ref().is_some_and(|r| r.string_target.is_some()))
 		// Filter only ForeignKeyField and OneToOneField
 		.filter(|field| {
 			is_foreign_key_field_type(&field.ty) || is_one_to_one_field_type(&field.ty)
@@ -7948,6 +7972,7 @@ pub(crate) fn model_derive_impl(mut input: DeriveInput) -> Result<TokenStream> {
 				fk_field_infos.push(ForeignKeyFieldInfo {
 					field_name: field_info.name.clone(),
 					target_type: target_type.clone(),
+					key_type: explicit_relation_key(&field_info.ty).cloned(),
 					id_column_name,
 					related_name: rel_attr.related_name.clone(),
 					is_one_to_one,
@@ -8370,7 +8395,8 @@ pub(crate) fn model_derive_impl(mut input: DeriveInput) -> Result<TokenStream> {
 	let m2m_accessor_methods = generate_m2m_accessor_methods(struct_name, &field_infos);
 
 	// Generate ForeignKey and OneToOne accessor methods
-	let fk_accessor_methods = generate_fk_accessor_methods(struct_name, &field_infos);
+	let fk_accessor_methods = generate_fk_accessor_methods(struct_name, &fk_field_infos);
+	let relation_hooks = generate_relation_hooks(&fk_field_infos, &field_infos)?;
 
 	// Generate relationship metadata
 	let relationship_metadata = generate_relationship_metadata(
@@ -8436,10 +8462,14 @@ pub(crate) fn model_derive_impl(mut input: DeriveInput) -> Result<TokenStream> {
 			}
 		}
 	};
+	let model_name = ident_to_wire_name(struct_name);
 	let info_model_impl = if model_config.server_only {
 		quote! {
 			#[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
 			impl #info_impl_generics #reinhardt::model_info::InfoModel for #struct_name #info_ty_generics #info_where_clause {
+				const APP_LABEL: &'static str = #app_label;
+				const MODEL_NAME: &'static str = #model_name;
+				const QUALIFIED_NAME: &'static str = concat!(#app_label, ".", #model_name);
 				type PrimaryKey = #pk_type;
 				fn table_name() -> &'static str {
 					#table_name
@@ -8449,6 +8479,9 @@ pub(crate) fn model_derive_impl(mut input: DeriveInput) -> Result<TokenStream> {
 	} else {
 		quote! {
 			impl #info_impl_generics #reinhardt::model_info::InfoModel for #struct_name #info_ty_generics #info_where_clause {
+				const APP_LABEL: &'static str = #app_label;
+				const MODEL_NAME: &'static str = #model_name;
+				const QUALIFIED_NAME: &'static str = concat!(#app_label, ".", #model_name);
 				type PrimaryKey = #pk_type;
 				fn table_name() -> &'static str {
 					#table_name
@@ -8467,8 +8500,7 @@ pub(crate) fn model_derive_impl(mut input: DeriveInput) -> Result<TokenStream> {
 			generics,
 			&field_infos,
 			&fk_field_infos,
-			model_config.serde_serialize,
-			model_config.serde_deserialize,
+			model_config.info_serde,
 		)?
 	} else {
 		quote! {}
@@ -8696,6 +8728,52 @@ pub(crate) fn model_derive_impl(mut input: DeriveInput) -> Result<TokenStream> {
 		});
 
 	// Generate the Model implementation
+	let input_names: Vec<_> = database_codec_fields
+		.iter()
+		.filter_map(|field| {
+			let name = ident_to_wire_name(&field.name);
+			field.serde_attrs.iter().find_map(|attr| {
+				let rules = attr
+					.parse_args_with(Punctuated::<syn::Meta, Token![,]>::parse_terminated)
+					.ok()?;
+				rules.iter().find_map(|rule| {
+					if !rule.path().is_ident("rename") {
+						return None;
+					}
+					let item = match rule {
+						syn::Meta::NameValue(item) => item.clone(),
+						syn::Meta::List(list) => list
+							.parse_args_with(
+								Punctuated::<syn::MetaNameValue, Token![,]>::parse_terminated,
+							)
+							.ok()?
+							.into_iter()
+							.find(|arg| arg.path.is_ident("deserialize"))?,
+						_ => return None,
+					};
+					let value = item.value;
+					Some(quote!(#name => #value))
+				})
+			})
+		})
+		.collect();
+	let input_mapping = (!input_names.is_empty()).then(|| {
+		quote! {
+			fn __database_input_name(field: &str) -> &str {
+				match field { #(#input_names,)* _ => field }
+			}
+		}
+	});
+	let public_info = (model_config.info && !model_config.server_only && model_config.info_serde)
+		.then(|| {
+			let info = quote::format_ident!("{}Info", struct_name);
+			quote! {
+				fn __relation_public_data(&self) -> ::core::result::Result<#core_crate::__private_serde_json::Value, ::std::string::String> {
+					#core_crate::__private_serde_json::to_value(#info::from(self.clone()))
+						.map_err(|error| error.to_string())
+				}
+			}
+		});
 	let expanded = quote! {
 			// Generate composite PK type definition if needed
 			#composite_pk_type_def
@@ -8760,6 +8838,12 @@ pub(crate) fn model_derive_impl(mut input: DeriveInput) -> Result<TokenStream> {
 			fn new_fields() -> Self::Fields {
 				#field_selector_name::new()
 			}
+
+			#input_mapping
+			#public_info
+			#relation_hooks
+
+			fn model_name() -> &'static str { #model_name }
 
 			fn app_label() -> &'static str {
 				#app_label
@@ -9376,8 +9460,9 @@ fn generate_fixture_validation(
 		quote! {}
 	};
 
+	let fixture_serde_path = quote!(#orm_crate::serde).to_string();
 	quote! {
-	fn validate_fixture_fields(
+		fn validate_fixture_fields(
 			fields: &#orm_crate::FixtureFields,
 		) -> ::std::result::Result<(), ::std::string::String> {
 			#(#defaulted_fixture_field_validators)*
@@ -9388,6 +9473,7 @@ fn generate_fixture_validation(
 			// This projection is deserialized only to validate fixture input.
 			#[allow(dead_code)]
 			#[derive(#orm_crate::serde::Deserialize)]
+			#[serde(crate = #fixture_serde_path)]
 			struct __ReinhardtFixtureProjection #generics #where_clause {
 				#(#projection_fields,)*
 				#marker_field
@@ -9851,14 +9937,14 @@ fn generate_field_metadata(
 			let column = &fk_info.id_column_name;
 			quote! { Some(#column.to_string()) }
 		};
-		let target_type = &fk_info.target_type;
+		let key_ty = fk_info.key_ty();
 		let nullable = fk_info.rel_attr.null.unwrap_or(false);
-		let unique = fk_info.is_one_to_one; // OneToOne fields have UNIQUE constraint
+		let unique = fk_info.is_one_to_one && fk_info.rel_attr.shared_fields.is_empty();
 		let db_index = fk_info.rel_attr.db_index.unwrap_or(true); // FK fields are indexed by default
 
 		// Derive both the field type and storage kind from the target primary key.
 		let storage_kind = quote! {
-			<<<#target_type as #orm_crate::Model>::PrimaryKey as #orm_crate::DatabaseField>::Storage as #orm_crate::DatabaseScalar>::STORAGE_KIND
+			<<#key_ty as #orm_crate::DatabaseField>::Storage as #orm_crate::DatabaseScalar>::STORAGE_KIND
 		};
 		let field_type_storage_kind = storage_kind.clone();
 
@@ -9981,7 +10067,8 @@ fn generate_registration_code(input: RegistrationCodeInput<'_>) -> Result<TokenS
 	} = input;
 	let migrations_crate = get_reinhardt_migrations_crate();
 	let orm_crate = get_reinhardt_orm_crate();
-	let model_name = struct_name.to_string();
+	let model_name = ident_to_wire_name(struct_name);
+	let ctor = crate::crate_paths::get_ctor_crate();
 	let register_fn_name = syn::Ident::new(
 		&format!(
 			"__register_{}_model",
@@ -9991,6 +10078,7 @@ fn generate_registration_code(input: RegistrationCodeInput<'_>) -> Result<TokenS
 	);
 	let fixture_registration = if generics.params.is_empty() {
 		quote! {
+			#orm_crate::registry::global_model_registry().register_runtime::<#struct_name>();
 			// Register type-erased fixture handlers for dumpdata/loaddata.
 			#orm_crate::fixtures::global_fixture_registry().register_model::<#struct_name>();
 		}
@@ -10027,6 +10115,7 @@ fn generate_registration_code(input: RegistrationCodeInput<'_>) -> Result<TokenS
 	for field_info in &regular_fields {
 		let field_name = ident_to_wire_name(&field_info.name);
 		let field_ty = &field_info.ty;
+		let (_, underlying_ty) = extract_option_type(field_ty);
 		let field_type = map_type_to_field_type(&field_info.ty, &field_info.config)?;
 		let config = &field_info.config;
 		let resolved_column = config
@@ -10179,22 +10268,12 @@ fn generate_registration_code(input: RegistrationCodeInput<'_>) -> Result<TokenS
 		let fk_registration = if let Some(fk_spec) = &config.foreign_key {
 			match fk_spec {
 				ForeignKeySpec::Type(ty) => {
-					// Preserve the registry identity using the final Rust path segment.
-					let type_name = if let Type::Path(type_path) = ty {
-						type_path
-							.path
-							.segments
-							.last()
-							.map(|segment| segment.ident.to_string())
-							.unwrap_or_else(|| quote! { #ty }.to_string())
-					} else {
-						quote! { #ty }.to_string()
-					};
 					quote! {
 						.with_foreign_key({
-							let referenced_table = #migrations_crate::to_snake_case(#type_name);
+							let referenced_table = <#ty as #orm_crate::Model>::table_name().to_owned();
 
 							#migrations_crate::ForeignKeyInfo {
+								deferrable: None,
 								referenced_table,
 								referenced_column: "id".to_string(),
 								on_delete: #migrations_crate::ForeignKeyAction::Cascade,
@@ -10206,7 +10285,7 @@ fn generate_registration_code(input: RegistrationCodeInput<'_>) -> Result<TokenS
 						// Obtain the app label from the target's Model implementation so
 						// qualified and imported types resolve to their registered app.
 						.with_param("fk_target_app", <#ty as #orm_crate::Model>::app_label())
-						.with_param("fk_target_model", #type_name)
+						.with_param("fk_target_model", <#ty as #orm_crate::Model>::model_name())
 					}
 				}
 				ForeignKeySpec::ModelName(model_name) => {
@@ -10214,6 +10293,7 @@ fn generate_registration_code(input: RegistrationCodeInput<'_>) -> Result<TokenS
 						.with_param("fk_target_app", #app_label)
 						.with_param("fk_target_model", #model_name)
 						.with_foreign_key(#migrations_crate::ForeignKeyInfo {
+							deferrable: None,
 							referenced_table: #migrations_crate::to_snake_case(#model_name),
 							referenced_column: "id".to_string(),
 							on_delete: #migrations_crate::ForeignKeyAction::Cascade,
@@ -10231,6 +10311,7 @@ fn generate_registration_code(input: RegistrationCodeInput<'_>) -> Result<TokenS
 						.with_param("fk_target_app", #app_label)
 						.with_param("fk_target_model", #model_name)
 						.with_foreign_key(#migrations_crate::ForeignKeyInfo {
+							deferrable: None,
 							referenced_table: #migrations_crate::to_snake_case(#model_name),
 							referenced_column: "id".to_string(),
 							on_delete: #migrations_crate::ForeignKeyAction::Cascade,
@@ -10252,6 +10333,7 @@ fn generate_registration_code(input: RegistrationCodeInput<'_>) -> Result<TokenS
 			metadata.add_field(
 				#resolved_column.to_string(),
 				#migrations_crate::model_registry::FieldMetadata::new(#field_type)
+					.with_rust_type::<#underlying_ty>()
 					#(#params)*
 					.with_param("field_name", #field_name)
 					.with_param("logical_name", #field_name)
@@ -10283,7 +10365,7 @@ fn generate_registration_code(input: RegistrationCodeInput<'_>) -> Result<TokenS
 		let Some(target_ty) = target_ty else {
 			continue;
 		};
-		let target_model_name = relation_target_model_name(&target_ty);
+		let target_model_name = quote!(<#target_ty as #orm_crate::Model>::model_name());
 		let target_model_label = quote! {
 			format!(
 				"{}.{}",
@@ -10340,7 +10422,7 @@ fn generate_registration_code(input: RegistrationCodeInput<'_>) -> Result<TokenS
 		let rust_field_name = ident_to_wire_name(&fk_info.field_name);
 		let logical_field_name = format!("{}_id", ident_to_wire_name(&fk_info.field_name));
 		let nullable = fk_info.rel_attr.null.unwrap_or(false);
-		let unique = fk_info.is_one_to_one; // OneToOne fields have UNIQUE constraint
+		let unique = fk_info.is_one_to_one && fk_info.rel_attr.shared_fields.is_empty();
 		let db_index = fk_info.rel_attr.db_index.unwrap_or(true); // FK fields are indexed by default
 		let skip_info = if fk_info.skip_info {
 			quote! { .with_param("skip_info", "true") }
@@ -10351,40 +10433,45 @@ fn generate_registration_code(input: RegistrationCodeInput<'_>) -> Result<TokenS
 		let unique_str = unique.to_string();
 		let db_index_str = db_index.to_string();
 		let target_ty = &fk_info.target_type;
-		let fk_target_column = fk_info.rel_attr.to_field.as_ref().map_or_else(
-			|| quote! { <#target_ty as #orm_crate::Model>::primary_key_column() },
-			|target_field| {
-				quote! {
-					<#target_ty as #orm_crate::Model>::field_metadata()
-						.into_iter()
-						.find_map(|field_info| {
-							if field_info.name == #target_field {
-								Some(field_info.db_column.unwrap_or(field_info.name))
-							} else {
-								None
-							}
-						})
-						.unwrap_or_else(|| #target_field.to_string())
-				}
-			},
-		);
-		let target_type = &fk_info.target_type;
-		let referenced_column = fk_info.rel_attr.to_field.as_ref().map_or_else(
-			|| quote! { <#target_type as #orm_crate::Model>::primary_key_column().to_string() },
-			|target_field| {
-				quote! {
-					<#target_type as #orm_crate::Model>::field_metadata()
-						.into_iter()
-						.find_map(|field_info| {
-							if field_info.name == #target_field {
-								Some(field_info.db_column.unwrap_or(field_info.name))
-							} else {
-								None
-							}
-						})
-						.unwrap_or_else(|| #target_field.to_string())
-				}
-			},
+		let key_ty = fk_info.key_ty();
+		let (target_app, target_name, table, target_column) =
+			if let Some(target) = &fk_info.rel_attr.string_target {
+				let (app, name) = target.split_once('.').ok_or_else(|| {
+					syn::Error::new(
+						fk_info.rel_attr.span,
+						"expected qualified relationship target",
+					)
+				})?;
+				let fallback = format!("{}_{}", app, to_snake_case(name));
+				let column = fk_info.rel_attr.to_field.as_deref().unwrap_or("id");
+				(
+					quote!(#app),
+					quote!(#name),
+					quote!(#fallback),
+					quote!(#column.to_owned()),
+				)
+			} else {
+				let column = fk_info.rel_attr.to_field.as_ref().map_or_else(
+					|| quote!(<#target_ty as #orm_crate::Model>::primary_key_column().to_owned()),
+					|name| {
+						quote! {
+						 <#target_ty as #orm_crate::Model>::field_metadata().into_iter()
+						  .find(|field_info|field_info.name == #name)
+						  .map(|field_info|field_info.db_column.unwrap_or(field_info.name))
+						  .unwrap_or_else(||#name.to_owned())
+						}
+					},
+				);
+				(
+					quote!(<#target_ty as #orm_crate::Model>::app_label()),
+					quote!(<#target_ty as #orm_crate::Model>::model_name()),
+					quote!(<#target_ty as #orm_crate::Model>::table_name()),
+					column,
+				)
+			};
+		let timing = fk_info.rel_attr.deferrable.as_ref().map_or_else(
+			|| quote!(None),
+			|mode| quote!(Some(#migrations_crate::DeferrableOption::#mode)),
 		);
 		let foreign_key_action = |action| match action {
 			crate::rel::CascadeAction::Cascade => {
@@ -10405,100 +10492,44 @@ fn generate_registration_code(input: RegistrationCodeInput<'_>) -> Result<TokenS
 		};
 		let on_delete = foreign_key_action(fk_info.rel_attr.on_delete);
 		let on_update = foreign_key_action(fk_info.rel_attr.on_update);
-		let shared_columns = fk_info
-			.rel_attr
-			.shared_fields
-			.iter()
-			.map(|shared| {
-				let local = field_infos
-					.iter()
-					.find(|field| ident_to_wire_name(&field.name) == *shared)
-					.filter(|field| field.rel.is_none() && !is_relationship_field_type(&field.ty))
-					.ok_or_else(|| {
-						syn::Error::new(
-							fk_info.rel_attr.span,
-							format!(
-								"'shared_fields' entry '{shared}' must name a non-relationship field of this model"
-							),
-						)
-					})?;
-				let local_column = local
-					.config
-					.db_column
-					.clone()
-					.unwrap_or_else(|| ident_to_wire_name(&local.name));
-				Ok(quote! {
-					(
-						#local_column.to_string(),
-						<#target_type as #orm_crate::Model>::field_metadata()
-							.into_iter()
-							.find_map(|field_info| {
-								if field_info.name == #shared {
-									Some(field_info.db_column.unwrap_or(field_info.name))
-								} else {
-									None
-								}
-							})
-							.unwrap_or_else(|| #shared.to_string()),
-					)
-				})
-			})
-			.collect::<Result<Vec<_>>>()?;
+		let mut shared_columns = Vec::new();
+		let mut local_columns = Vec::new();
+		for shared in &fk_info.rel_attr.shared_fields {
+			let local = shared_field(field_infos, fk_info, shared)?;
+			let column = local.config.db_column.as_deref().unwrap_or(shared);
+			let remote = if fk_info.rel_attr.string_target.is_some() {
+				quote!(#shared.to_owned())
+			} else {
+				quote! {
+					<#target_ty as #orm_crate::Model>::field_metadata().into_iter()
+						.find(|field| field.name == #shared)
+						.map(|field| field.db_column.unwrap_or(field.name))
+						.unwrap_or_else(|| #shared.to_owned())
+				}
+			};
+			shared_columns.push(quote!((#column.to_owned(),#remote)));
+			local_columns.push(column);
+		}
+		let shared = fk_info.rel_attr.shared_fields.join(",");
+		let shared_param =
+			(!shared.is_empty()).then(|| quote!(.with_param("fk_shared_fields",#shared)));
+		let scoped_unique = (fk_info.is_one_to_one && !local_columns.is_empty()).then(|| {
+			let name = format!("{table_name}_{id_column_name}_uniq");
+			quote! {
+				metadata.add_constraint(#migrations_crate::ConstraintDefinition {
+					name: #name.to_owned(),
+					constraint_type: "unique".to_owned(),
+					fields: vec![#(#local_columns.to_owned(),)* #id_column_name.to_owned()],
+					expression: None,
+					foreign_key_info: None,
+				});
+			}
+		});
 		let constraint_name = fk_info.rel_attr.db_constraint.as_ref().map_or_else(
 			|| quote! { ::core::option::Option::None },
 			|name| quote! { ::core::option::Option::Some(#name.to_string()) },
 		);
 
-		// Extract "User" from ForeignKeyField<User>
-		let target_model_name = if let Type::Path(type_path) = target_ty {
-			type_path
-				.path
-				.segments
-				.last()
-				.map(|seg| seg.ident.to_string())
-				.unwrap_or_else(|| "Unknown".to_string())
-		} else {
-			"Unknown".to_string()
-		};
-
-		// `fk_target_app` is sourced from the FK target type itself via
-		// `<TargetType as Model>::app_label()` — the model's
-		// authoritative app label, which respects `#[app_label = "..."]`
-		// overrides and any future remapping. The macro deliberately
-		// does NOT try to guess the app label from the syntactic path
-		// the user wrote: a path like `reinhardt_auth::User` is just a
-		// crate / module name and can diverge from the registered app
-		// label (e.g. crate `reinhardt_auth` registering its app as
-		// `"auth"` via `#[app_label("auth")]`), and a bare ident
-		// `User` can come from a `use`-import out of another crate.
-		// Reading `app_label()` off the type sidesteps both pitfalls.
-		//
-		// The qualified lookup at FK resolution time uses this value,
-		// so the qualifier always matches the registry key regardless
-		// of whether the target is referenced by a bare ident, a
-		// `use`-imported ident, or an absolute path. The user can
-		// disambiguate same-name models across apps by writing a
-		// path-typed FK target (`ForeignKeyField<reinhardt_auth::User>`)
-		// or by relying on Rust's normal scoping — Rust resolves the
-		// type and the macro reads the type's own app label.
-		//
-		// We only emit `fk_target_app` for `Type::Path` target types
-		// (the common case for `ForeignKeyField<T>`). Other shapes
-		// (`fn` types, trait objects, etc.) cannot be FK targets and
-		// don't reach this branch in practice.
-		//
-		// See issue #4436 and PR #4440 review threads on
-		// `model_derive.rs` line 2863 and `operations.rs` line 2836.
-		let fk_target_app_chain = if let Type::Path(_) = &fk_info.target_type {
-			quote! {
-				.with_param(
-					"fk_target_app",
-					<#target_ty as #orm_crate::Model>::app_label(),
-				)
-			}
-		} else {
-			quote! {}
-		};
 		let fk_target_field_chain = fk_info.rel_attr.to_field.as_ref().map_or_else(
 			|| quote! {},
 			|target_field| {
@@ -10508,28 +10539,17 @@ fn generate_registration_code(input: RegistrationCodeInput<'_>) -> Result<TokenS
 			},
 		);
 
-		// The `FieldType::Uuid` value here is a placeholder. The real column
-		// type is resolved at migration-generation time by looking up the
-		// target model's primary key in the global `ModelRegistry`
-		// (see `ColumnDefinition::from_field_state`). The placeholder is
-		// required because the target model's PK type is not knowable at
-		// macro-expansion time (the registry is populated at runtime via
-		// `#[ctor::ctor]`).
-		//
-		// `nullable` is set on the structured `FieldMetadata.nullable`
-		// field (single source of truth — `FieldMetadata::to_model_state`
-		// reads it directly when constructing `FieldState`). `not_null`
-		// is still emitted as a parameter because `ColumnDefinition::from_field_state`
-		// reads `params["not_null"]` to set its boolean. Reflects the
-		// non-`Option<_>` nullability of `ForeignKeyField<T>` (issue #4431).
-		// Follow-up tracked in #4436 to migrate `from_field_state` to
-		// derive `not_null` from `FieldState.nullable` and drop this param.
 		fk_id_registrations.push(quote! {
+			let target_column = #target_column;
+			let storage_kind = <<#key_ty as #orm_crate::DatabaseField>::Storage as #orm_crate::DatabaseScalar>::STORAGE_KIND;
+			let key_type = match storage_kind {
+				#orm_crate::DatabaseStorageKind::String => #migrations_crate::FieldType::Text,
+				other => #orm_crate::inspection::database_storage_field_type(other, None),
+			};
 			metadata.add_field(
-				#id_column_name.to_string(),
-				#migrations_crate::model_registry::FieldMetadata::new(
-					#migrations_crate::FieldType::Uuid
-				)
+				#id_column_name.to_owned(),
+				#migrations_crate::model_registry::FieldMetadata::new(key_type)
+					.with_rust_type::<#key_ty>()
 					.with_nullable(#nullable)
 					.with_param("rust_field_name", #rust_field_name)
 					.with_param("not_null", #not_null_str)
@@ -10538,20 +10558,22 @@ fn generate_registration_code(input: RegistrationCodeInput<'_>) -> Result<TokenS
 					.with_param("logical_name", #logical_field_name)
 					.with_param("db_column", #id_column_name)
 					#skip_info
-					.with_param("fk_target", #target_model_name)
-					.with_param("fk_target_column", #fk_target_column)
-					#fk_target_app_chain
+					.with_param("fk_target", #target_name)
+					.with_param("fk_target_column", &target_column)
+					.with_param("fk_target_app", #target_app)
 					#fk_target_field_chain
+					#shared_param
 					.with_foreign_key(#migrations_crate::ForeignKeyInfo {
-						referenced_table: <#target_type as #orm_crate::Model>::table_name()
-							.to_string(),
-						referenced_column: #referenced_column,
+						deferrable: #timing,
+						referenced_table: #table.to_owned(),
+						referenced_column: target_column,
 						on_delete: #on_delete,
 						on_update: #on_update,
 						shared_columns: ::std::vec![#(#shared_columns),*],
 						constraint_name: #constraint_name,
 					})
 			);
+			#scoped_unique
 		});
 	}
 
@@ -10673,7 +10695,7 @@ fn generate_registration_code(input: RegistrationCodeInput<'_>) -> Result<TokenS
 
 	let code = quote! {
 		#[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
-		#[::ctor::ctor]
+		#[#ctor::ctor(crate_path = #ctor)]
 		fn #register_fn_name() {
 			use #migrations_crate::model_registry::ModelMetadata;
 
@@ -10710,255 +10732,60 @@ fn generate_registration_code(input: RegistrationCodeInput<'_>) -> Result<TokenS
 	Ok(code)
 }
 
-/// Generate relationship registration code for RELATIONSHIPS registry
-///
-/// This function scans all fields in the model and detects relationship fields
-/// (ForeignKeyField, OneToOneField, ManyToManyField) automatically, then generates
-/// linkme distributed_slice registration code for each relationship.
-///
-/// For ForeignKey and OneToOne fields with `related_name`, this also generates
-/// reverse relationship registrations for building reverse accessors at runtime.
-///
-/// # Arguments
-///
-/// * `struct_name` - The name of the model struct
-/// * `app_label` - The app label for the model
-/// * `field_infos` - All field information including relationship fields
-/// * `fk_field_infos` - Extracted ForeignKey field information
-///
-/// # Returns
-///
-/// TokenStream containing linkme distributed_slice registrations for all relationships
+/// Each declaration has one forward entry. Reverse accessors are derived by apps.
 fn generate_relationship_registrations(
-	struct_name: &syn::Ident,
+	struct_name: &Ident,
 	app_label: &str,
-	field_infos: &[FieldInfo],
-	fk_field_infos: &[ForeignKeyFieldInfo],
+	fields: &[FieldInfo],
+	fks: &[ForeignKeyFieldInfo],
 ) -> TokenStream {
-	let apps = get_reinhardt_apps_crate();
-	let _orm_crate = get_reinhardt_orm_crate();
-	// Fixes #793: Use dynamic crate path resolution instead of hardcoded ::linkme
-	let linkme = get_linkme_crate();
-	let mut registrations = Vec::new();
-	let model_name = struct_name.to_string();
-
-	// Process ForeignKey and OneToOne fields
-	for fk_info in fk_field_infos {
-		let field_name = &fk_info.field_name;
-		let field_name_str = ident_to_wire_name(field_name);
-		let is_one_to_one = fk_info.is_one_to_one;
-
-		// Extract target model name from Type
-		let target_model_name = if let Type::Path(type_path) = &fk_info.target_type {
-			type_path
-				.path
-				.segments
-				.last()
-				.map(|seg| seg.ident.to_string())
-				.unwrap_or_else(|| "Unknown".to_string())
+	let core = get_reinhardt_core_crate();
+	let root = get_reinhardt_crate();
+	let linkme = quote!(#core::__private_linkme);
+	let model = ident_to_wire_name(struct_name);
+	let registrations = fields.iter().filter_map(|field| {
+		let name = ident_to_wire_name(&field.name);
+		let (target, kind, column) = if let Some(fk) = fks.iter().find(|fk| fk.field_name == field.name) {
+			let ty = &fk.target_type;
+			let target = fk.rel_attr.string_target.as_ref().map_or_else(
+				|| quote!(<#ty as #root::model_info::InfoModel>::QUALIFIED_NAME),
+				|qualified| quote!(#qualified),
+			);
+			let kind = if fk.is_one_to_one { quote!(OneToOne) } else { quote!(ForeignKey) };
+			let column = &fk.id_column_name;
+			(target, kind, quote!(Some(#column)))
+		} else if is_many_to_many_field_type(&field.ty) {
+			let target = extract_m2m_target_type(&field.ty)?;
+			(
+				quote!(<#target as #root::model_info::InfoModel>::QUALIFIED_NAME),
+				quote!(ManyToMany),
+				quote!(None),
+			)
 		} else {
-			"Unknown".to_string()
+			return None;
 		};
-
-		// Get related_name from RelAttribute if present
-		let related_name_opt = fk_info.rel_attr.related_name.as_ref();
-		let related_name = related_name_opt
-			.map(|r| quote! { Some(#r) })
-			.unwrap_or(quote! { None });
-
-		// Get db_column from RelAttribute if present, otherwise use "{field_name}_id"
-		let db_column = fk_info
-			.rel_attr
-			.db_column
-			.as_ref()
-			.map(|c| quote! { Some(#c) })
-			.unwrap_or_else(|| {
-				let default_db_column = format!("{}_id", field_name_str);
-				quote! { Some(#default_db_column) }
-			});
-
-		// Determine relationship type
-		let relationship_type = if is_one_to_one {
-			quote! { #apps::registry::RelationshipType::OneToOne }
-		} else {
-			quote! { #apps::registry::RelationshipType::ForeignKey }
-		};
-
-		// Generate unique static variable name for forward relationship
-		let static_var_name = syn::Ident::new(
-			&format!(
-				"__REL_{}_{}_TO_{}",
-				model_name.to_uppercase(),
-				field_name_str.to_uppercase(),
-				target_model_name.to_uppercase()
-			),
-			struct_name.span(),
-		);
-
-		// Generate registration code for forward relationship
-		registrations.push(quote! {
-			#[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
-			#[#linkme::distributed_slice(#apps::registry::RELATIONSHIPS)]
-			static #static_var_name: #apps::registry::RelationshipMetadata =
-				#apps::registry::RelationshipMetadata {
-					from_model: concat!(#app_label, ".", #model_name),
-					to_model: #target_model_name,
-					relationship_type: #relationship_type,
-					field_name: #field_name_str,
-					related_name: #related_name,
-					db_column: #db_column,
-					through_table: None,
+		let rel = field.rel.as_ref();
+		let optional = |s: Option<&String>| s.map_or_else(|| quote!(None), |name| quote!(Some(#name)));
+		let related = optional(rel.and_then(|r| r.related_name.as_ref()));
+		let through = optional(rel.and_then(|r| r.through.as_ref()));
+		Some(quote! {
+			#[cfg(not(all(target_family = "wasm",target_os = "unknown")))]
+			const _: () = {
+				#[#linkme::distributed_slice(#core::relationships::RELATIONSHIPS)]
+				#[linkme(crate = #linkme)]
+				static RELATION: #core::relationships::RelationshipMetadata = #core::relationships::RelationshipMetadata {
+					from_model: concat!(#app_label, ".", #model),
+					to_model: #target,
+					relationship_type: #core::relationships::RelationshipType::#kind,
+					field_name: #name,
+					related_name: #related,
+					db_column: #column,
+					through_table: #through,
 				};
-		});
-
-		// Generate reverse relationship registration if related_name is present
-		if let Some(related_name_str) = related_name_opt {
-			// Determine reverse relationship type
-			let reverse_relationship_type = if is_one_to_one {
-				quote! { #apps::registry::RelationshipType::OneToOne }
-			} else {
-				// ForeignKey reverse is also ForeignKey (direction determined by from_model/to_model)
-				quote! { #apps::registry::RelationshipType::ForeignKey }
 			};
-
-			// Generate unique static variable name for reverse relationship
-			let reverse_static_var_name = syn::Ident::new(
-				&format!(
-					"__REL_REVERSE_{}_{}_TO_{}",
-					target_model_name.to_uppercase(),
-					related_name_str.to_uppercase(),
-					model_name.to_uppercase()
-				),
-				struct_name.span(),
-			);
-
-			// Generate registration code for reverse relationship
-			registrations.push(quote! {
-				#[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
-				#[#linkme::distributed_slice(#apps::registry::RELATIONSHIPS)]
-				static #reverse_static_var_name: #apps::registry::RelationshipMetadata =
-					#apps::registry::RelationshipMetadata {
-						from_model: #target_model_name,
-						to_model: concat!(#app_label, ".", #model_name),
-						relationship_type: #reverse_relationship_type,
-						field_name: #related_name_str,
-						related_name: Some(#field_name_str),
-						db_column: None,
-						through_table: None,
-					};
-			});
-		}
-	}
-
-	// Process ManyToMany fields
-	for field_info in field_infos {
-		// Check if this is a ManyToMany field
-		if !is_many_to_many_field_type(&field_info.ty) {
-			continue;
-		}
-
-		let field_name = &field_info.name;
-		let field_name_str = ident_to_wire_name(field_name);
-
-		// Extract target model name from ManyToManyField<Source, Target>
-		let target_model_name = if let Some(target_ty) = extract_m2m_target_type(&field_info.ty) {
-			if let Type::Path(type_path) = target_ty {
-				type_path
-					.path
-					.segments
-					.last()
-					.map(|seg| seg.ident.to_string())
-					.unwrap_or_else(|| "Unknown".to_string())
-			} else {
-				continue; // Skip if cannot extract target type
-			}
-		} else {
-			continue; // Skip if no target type
-		};
-
-		// Get relationship attributes from RelAttribute if present
-		let (related_name, through_table, related_name_opt) = if let Some(rel) = &field_info.rel {
-			let related_name_str = rel.related_name.as_ref();
-			let related_name = related_name_str
-				.map(|r| quote! { Some(#r) })
-				.unwrap_or(quote! { None });
-
-			let through_table = rel
-				.through
-				.as_ref()
-				.map(|t| {
-					let through_str = quote! { #t }.to_string();
-					quote! { Some(#through_str) }
-				})
-				.unwrap_or(quote! { None });
-
-			(related_name, through_table, related_name_str)
-		} else {
-			(quote! { None }, quote! { None }, None)
-		};
-
-		// Generate unique static variable name for forward M2M relationship
-		let static_var_name = syn::Ident::new(
-			&format!(
-				"__REL_M2M_{}_{}_TO_{}",
-				model_name.to_uppercase(),
-				field_name_str.to_uppercase(),
-				target_model_name.to_uppercase()
-			),
-			struct_name.span(),
-		);
-
-		// Generate registration code for forward M2M relationship
-		registrations.push(quote! {
-			#[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
-			#[#linkme::distributed_slice(#apps::registry::RELATIONSHIPS)]
-			static #static_var_name: #apps::registry::RelationshipMetadata =
-				#apps::registry::RelationshipMetadata {
-					from_model: concat!(#app_label, ".", #model_name),
-					to_model: #target_model_name,
-					relationship_type: #apps::registry::RelationshipType::ManyToMany,
-					field_name: #field_name_str,
-					related_name: #related_name,
-					db_column: None,
-					through_table: #through_table,
-				};
-		});
-
-		// Generate reverse M2M relationship registration if related_name is present
-		if let Some(related_name_str) = related_name_opt {
-			// Generate unique static variable name for reverse M2M relationship
-			let reverse_static_var_name = syn::Ident::new(
-				&format!(
-					"__REL_M2M_REVERSE_{}_{}_TO_{}",
-					target_model_name.to_uppercase(),
-					related_name_str.to_uppercase(),
-					model_name.to_uppercase()
-				),
-				struct_name.span(),
-			);
-
-			// Generate registration code for reverse M2M relationship
-			registrations.push(quote! {
-				#[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
-				#[#linkme::distributed_slice(#apps::registry::RELATIONSHIPS)]
-				static #reverse_static_var_name: #apps::registry::RelationshipMetadata =
-					#apps::registry::RelationshipMetadata {
-						from_model: #target_model_name,
-						to_model: concat!(#app_label, ".", #model_name),
-						relationship_type: #apps::registry::RelationshipType::ManyToMany,
-						field_name: #related_name_str,
-						related_name: Some(#field_name_str),
-						db_column: None,
-						through_table: #through_table,
-					};
-			});
-		}
-	}
-
-	// Combine all registrations
-	quote! {
-		#(#registrations)*
-	}
+		})
+	});
+	quote! {#(#registrations)*}
 }
 
 /// Generate composite primary key implementation
@@ -11232,8 +11059,14 @@ fn generate_relationship_metadata(
 								.map_or_else(
 									|| quote! { "" },
 									|target| {
-										let target = relation_target_model_name(target);
-										quote! { #target }
+										// Inspection exposes a short M2M name. The registry uses the qualified identity.
+										let name = match target {
+											Type::Path(path) => path.path.segments.last()
+												.map(|segment| ident_to_wire_name(&segment.ident))
+												.unwrap_or_default(),
+											other => quote!(#other).to_string(),
+										};
+										quote!(#name)
 									},
 								)
 						},
@@ -11244,9 +11077,9 @@ fn generate_relationship_metadata(
 					)
 				},
 				|field| {
-					let target = relation_target_model_name(&field.target_type);
+					if let Some(target) = &field.rel_attr.string_target { return quote!(#target.to_owned()); }
 					let target_ty = &field.target_type;
-					quote! { format!("{}.{}", <#target_ty as #orm_crate::Model>::app_label(), #target) }
+					quote! { format!("{}.{}", <#target_ty as #orm_crate::Model>::app_label(), <#target_ty as #orm_crate::Model>::model_name()) }
 				},
 			);
 
@@ -11307,16 +11140,6 @@ fn generate_relationship_metadata(
 			]
 		}
 	}
-}
-
-fn relation_target_model_name(ty: &Type) -> String {
-	if let Type::Path(type_path) = ty
-		&& let Some(segment) = type_path.path.segments.last()
-	{
-		return segment.ident.to_string();
-	}
-
-	quote! { #ty }.to_string()
 }
 
 /// Check if a type is Uuid or `Option<Uuid>`.
@@ -11464,7 +11287,35 @@ fn is_one_to_one_field_type(ty: &Type) -> bool {
 	false
 }
 
-/// Extract target type from ForeignKeyField<T> or OneToOneField<T>
+/// Extract the optional explicit key from a single-valued relationship.
+fn explicit_relation_key(ty: &Type) -> Option<&Type> {
+	let Type::Path(path) = ty else {
+		return None;
+	};
+	let segment = path.path.segments.last()?;
+	if segment.ident != "ForeignKeyField" && segment.ident != "OneToOneField" {
+		return None;
+	}
+	let syn::PathArguments::AngleBracketed(args) = &segment.arguments else {
+		return None;
+	};
+	match args.args.get(1)? {
+		syn::GenericArgument::Type(key) => Some(key),
+		_ => None,
+	}
+}
+
+impl ForeignKeyFieldInfo {
+	fn key_ty(&self) -> TokenStream {
+		let target = &self.target_type;
+		let root = get_reinhardt_crate();
+		self.key_type.as_ref().map_or_else(
+			|| quote!(<#target as #root::model_info::InfoModel>::PrimaryKey),
+			|ty| quote!(#ty),
+		)
+	}
+}
+
 fn extract_fk_target_type(ty: &Type) -> Option<&Type> {
 	if let Type::Path(type_path) = ty
 		&& let Some(last_segment) = type_path.path.segments.last()
@@ -12126,6 +11977,19 @@ fn generate_build_function(
 
 		// Setter signature + body depend on the field kind.
 		let (setter_sig, value_expr): (TokenStream, TokenStream) = match &r.kind {
+			SetterKind::ForeignKey { setter_name, .. }
+				if field_infos
+					.iter()
+					.any(|f| f.name == *setter_name && explicit_relation_key(&f.ty).is_some()) =>
+			{
+				(
+					quote! {
+						/// Sets the explicit relation key.
+						pub fn #setter_name(self, value: #storage_ty) -> #builder_name<#(#output_states),*>
+					},
+					quote!(value),
+				)
+			}
 			SetterKind::ForeignKey {
 				related_type,
 				setter_name,
@@ -12316,18 +12180,30 @@ fn generate_build_function(
 				let related_field = field_infos.iter().find(|field| ident_to_wire_name(&field.name) == *fk_name)
 					.expect("generated relation ID has a source field");
 				let setter_name = &related_field.name;
-				let related_type = extract_foreign_key_target_type(&related_field.ty);
-				quote! {
-					/// Set a present nullable relation using its model or raw primary key.
-					/// To store NULL, omit this setter or pass `None` to the generated ID setter.
-					pub fn #setter_name<__FkArg>(mut self, value: __FkArg) -> Self
-					where __FkArg: #orm_crate::IntoPrimaryKey<#related_type>,
-					{
-						self.#name = ::core::option::Option::Some(::core::option::Option::Some(value.into_primary_key()));
-						self
+				if let Some(key) = explicit_relation_key(&related_field.ty) {
+					quote! {
+						/// Sets a present reference using its explicit key.
+						pub fn #setter_name(mut self, value: #key) -> Self {
+							self.#name = Some(Some(value));
+							self
+						}
+					}
+				} else {
+					let related_type = extract_foreign_key_target_type(&related_field.ty);
+					quote! {
+						/// Set a present nullable relation using its model or raw primary key.
+						/// To store NULL, omit this setter or pass `None` to the generated ID setter.
+						pub fn #setter_name<__FkArg>(mut self, value: __FkArg) -> Self
+						where __FkArg: #orm_crate::IntoPrimaryKey<#related_type>,
+						{
+							self.#name = ::core::option::Option::Some(::core::option::Option::Some(value.into_primary_key()));
+							self
+						}
 					}
 				}
-			} else { quote! {} };
+			} else {
+				quote! {}
+			};
 			quote! {
 				#[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
 				impl #state_param_list #builder_name #state_param_list {
@@ -12560,6 +12436,7 @@ fn generate_field_selector_struct(
 
 #[derive(Clone)]
 enum InfoSetterKind {
+	ExplicitKey { key: Type, nullable: bool },
 	Plain,
 	String,
 	Relation { target_ty: TokenStream },
@@ -12659,8 +12536,7 @@ fn generate_info_struct(
 	generics: &syn::Generics,
 	field_infos: &[FieldInfo],
 	fk_field_infos: &[ForeignKeyFieldInfo],
-	serde_serialize: bool,
-	serde_deserialize: bool,
+	info_serde: bool,
 ) -> Result<TokenStream> {
 	let orm_crate = get_reinhardt_orm_crate();
 	let reinhardt = get_reinhardt_crate();
@@ -12699,28 +12575,39 @@ fn generate_info_struct(
 				.iter()
 				.find(|candidate| candidate.name == id_name)
 				.is_some_and(|candidate| extract_option_type(&candidate.ty).0);
-			let ty = if nullable {
-				quote! { ::core::option::Option<#reinhardt::model_info::RelationInfo<#target_ty>> }
+			let (wrapper, setter_kind) = if let Some(key) = &fk.key_type {
+				(
+					quote!(#reinhardt::model_info::RelationKeyInfo<#key>),
+					InfoSetterKind::ExplicitKey {
+						key: key.clone(),
+						nullable,
+					},
+				)
 			} else {
-				quote! { #reinhardt::model_info::RelationInfo<#target_ty> }
+				let setter = if nullable {
+					InfoSetterKind::NullableRelation {
+						target_ty: target_ty.clone(),
+					}
+				} else {
+					InfoSetterKind::Relation {
+						target_ty: target_ty.clone(),
+					}
+				};
+				(
+					quote!(#reinhardt::model_info::RelationInfo<#target_ty>),
+					setter,
+				)
 			};
-			let setter_kind = if nullable {
-				InfoSetterKind::NullableRelation {
-					target_ty: target_ty.clone(),
-				}
+			let (ty, from_model) = if nullable {
+				(
+					quote!(::core::option::Option<#wrapper>),
+					quote!(#name: model.#id_name.map(<#wrapper>::new),),
+				)
 			} else {
-				InfoSetterKind::Relation {
-					target_ty: target_ty.clone(),
-				}
-			};
-			let from_model = if nullable {
-				quote! {
-					#name: model.#id_name.map(#reinhardt::model_info::RelationInfo::new),
-				}
-			} else {
-				quote! {
-					#name: #reinhardt::model_info::RelationInfo::new(model.#id_name),
-				}
+				(
+					quote!(#wrapper),
+					quote!(#name: <#wrapper>::new(model.#id_name),),
+				)
 			};
 			info_fields.push(InfoFieldSpec {
 				name: name.clone(),
@@ -12784,7 +12671,7 @@ fn generate_info_struct(
 		.map(|f| {
 			let name = &f.name;
 			let ty = &f.ty;
-			let serde_attrs = &f.serde_attrs;
+			let serde_attrs = f.serde_attrs.iter().filter(|_| info_serde);
 			let validate_attrs = &f.validate_attrs;
 			quote! {
 				#(#serde_attrs)*
@@ -12794,23 +12681,14 @@ fn generate_info_struct(
 		})
 		.collect();
 
-	// Propagate serde derives detected by the attribute macro via model_config flags.
-	// Derive macros cannot see #[derive()] attributes (stripped by rustc), so the
-	// attribute macro detects them and passes serde_serialize/serde_deserialize bare
-	// flags through #[model_config(...)].
-	let mut extra_derives = Vec::new();
-	if serde_serialize {
-		extra_derives.push(quote!(serde::Serialize));
-	}
-	if serde_deserialize {
-		extra_derives.push(quote!(serde::Deserialize));
-	}
-
-	let extra_derives_tokens = if extra_derives.is_empty() {
-		quote! {}
-	} else {
-		quote! { , #(#extra_derives),* }
-	};
+	let core_crate = get_reinhardt_core_crate();
+	let serde_path = quote!(#core_crate::__private_serde).to_string();
+	let serde_derive = info_serde.then(|| {
+		quote! {
+		 #[derive(#core_crate::__private_serde::Serialize, #core_crate::__private_serde::Deserialize)]
+		 #[serde(crate = #serde_path)]
+		}
+	});
 
 	// Conditionally add Validate derive if any field has validation. OpenAPI
 	// Schema remains explicit so non-OpenAPI REST users do not pull the OpenAPI
@@ -12840,7 +12718,7 @@ fn generate_info_struct(
 			{
 				let relation_name = &fk.field_name;
 				if extract_option_type(&f.ty).0 {
-					quote! { #name: info.#relation_name.map(#reinhardt::model_info::RelationInfo::into_id), }
+					quote! { #name: info.#relation_name.map(|reference|reference.into_id()), }
 				} else {
 					quote! { #name: info.#relation_name.into_id(), }
 				}
@@ -12863,7 +12741,8 @@ fn generate_info_struct(
 	Ok(quote! {
 		#[doc = #info_doc]
 		#[allow(missing_docs)]
-		#[derive(Debug, Clone, PartialEq #extra_derives_tokens)]
+		#[derive(Debug, Clone, PartialEq)]
+		#serde_derive
 		#validate_derive
 		pub struct #info_name #impl_generics #where_clause {
 			#(#info_field_defs)*
@@ -13049,9 +12928,27 @@ fn generate_info_builder(
 				.collect();
 
 			match &f.setter_kind {
+				InfoSetterKind::ExplicitKey { key, nullable } => {
+					let (arg, value) = if *nullable {
+						(quote!(::core::option::Option<#key>), quote!(value.map(#reinhardt::model_info::RelationKeyInfo::new)))
+					} else {
+						(quote!(#key), quote!(#reinhardt::model_info::RelationKeyInfo::new(value)))
+					};
+					quote! {
+						impl<#(#free_state_params),*> #builder_name<#(#input_states),*> {
+							/// Sets the explicit relation key.
+							pub fn #name(mut self, value: #arg) -> #builder_name<#(#output_states),*> {
+								self.#name = Some(#value);
+								#builder_name {
+									#(#field_names: self.#field_names,)*
+									_state: ::std::marker::PhantomData,
+								}
+							}
+						}
+					}
+				}
 				InfoSetterKind::Relation { target_ty } => {
 					quote! {
-						#[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
 						#[allow(missing_docs)]
 						impl<#(#free_state_params),*> #builder_name<#(#input_states),*> {
 							pub fn #name<__FkArg>(mut self, value: __FkArg)
@@ -13072,7 +12969,6 @@ fn generate_info_builder(
 				}
 				InfoSetterKind::NullableRelation { target_ty } => {
 					quote! {
-						#[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
 						#[allow(missing_docs)]
 						impl<#(#free_state_params),*> #builder_name<#(#input_states),*> {
 							pub fn #name(
@@ -13092,7 +12988,6 @@ fn generate_info_builder(
 				}
 				InfoSetterKind::ManyToMany { target_ty } => {
 					quote! {
-						#[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
 						#[allow(missing_docs)]
 						impl<#(#free_state_params),*> #builder_name<#(#input_states),*> {
 							pub fn #name<__Ids>(mut self, value: __Ids)
@@ -13115,7 +13010,6 @@ fn generate_info_builder(
 				}
 				InfoSetterKind::String => {
 					quote! {
-						#[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
 						#[allow(missing_docs)]
 						impl<#(#free_state_params),*> #builder_name<#(#input_states),*> {
 							pub fn #name(mut self, value: impl ::std::convert::Into<String>)
@@ -13132,7 +13026,6 @@ fn generate_info_builder(
 				}
 				InfoSetterKind::Plain => {
 					quote! {
-						#[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
 						#[allow(missing_docs)]
 						impl<#(#free_state_params),*> #builder_name<#(#input_states),*> {
 							pub fn #name(mut self, value: #ty)
@@ -13170,7 +13063,10 @@ fn generate_info_builder(
 			}
 		}
 
-		#(#setter_methods)*
+		#(
+			#[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
+			#setter_methods
+		)*
 
 		#[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
 		#[allow(missing_docs)]
@@ -13925,20 +13821,10 @@ mod tests {
 		let output = model_derive_impl(syn::parse2(input).unwrap()).unwrap();
 		let compact = output.to_string().replace(' ', "");
 
-		assert!(compact.contains("IntoFieldValue"));
-		assert!(compact.contains("into_field_value(fk_id)"));
+		assert!(compact.contains("relation_value(key)"));
+		assert!(compact.contains("letkey=&self.owner_id"));
 		assert!(compact.contains("primary_key_column()"));
-		let target_column_registration = compact
-			.split("\"fk_target_column\"")
-			.nth(1)
-			.and_then(|registration| registration.split("\"fk_target_app\"").next())
-			.expect("foreign-key registration must include the target column");
-		assert_eq!(
-			target_column_registration
-				.matches("primary_key_column()")
-				.count(),
-			1
-		);
+		assert!(compact.contains("try_into_model::<Account>()"));
 		assert!(!compact.contains("fk_id.to_string()"));
 	}
 
@@ -13962,26 +13848,11 @@ mod tests {
 			.and_then(|output| output.split("pub fn owner_accessor").next())
 			.expect("foreign-key accessor must be generated");
 
-		assert!(accessor.contains("field_info . name == \"external_key\""));
-		assert!(accessor.contains("field_info . db_column . unwrap_or (field_info . name)"));
-		assert!(!accessor.contains("primary_key_column"));
-		let target_column_registration = output
-			.split("\"fk_target_column\"")
-			.nth(1)
-			.and_then(|registration| registration.split("\"fk_target_app\"").next())
-			.expect("foreign-key registration must include the target column");
-		assert_eq!(
-			target_column_registration
-				.matches("field_info . name == \"external_key\"")
-				.count(),
-			1
-		);
-		assert_eq!(
-			target_column_registration
-				.matches("field_info . db_column . unwrap_or (field_info . name)")
-				.count(),
-			1
-		);
+		assert!(accessor.contains("load_relation"));
+		assert!(accessor.contains("reload_owner"));
+		assert!(output.contains("field_info . name == \"external_key\""));
+		assert!(output.contains("field_info . db_column . unwrap_or (field_info . name)"));
+		assert!(output.contains("with_param (\"fk_target_field\" , \"external_key\")"));
 	}
 
 	#[test]
@@ -14122,6 +13993,7 @@ mod tests {
 	#[test]
 	fn test_foreign_key_metadata_uses_target_primary_key_storage_kind() {
 		let field_info = ForeignKeyFieldInfo {
+			key_type: None,
 			field_name: parse_quote! { owner },
 			target_type: parse_quote! { User },
 			id_column_name: "owner_id".to_string(),
@@ -14168,6 +14040,7 @@ mod tests {
 	#[test]
 	fn test_foreign_key_registration_preserves_to_field() {
 		let field_info = ForeignKeyFieldInfo {
+			key_type: None,
 			field_name: parse_quote! { owner },
 			target_type: parse_quote! { User },
 			id_column_name: "owner_id".to_string(),
@@ -15866,8 +15739,7 @@ mod tests {
 				.name,
 			"FixtureCreateForm"
 		);
-		assert!(config.serde_serialize);
-		assert!(config.serde_deserialize);
+		assert!(config.info_serde);
 	}
 
 	#[test]

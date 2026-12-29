@@ -716,3 +716,9 @@ pub use orm::Json;
 
 #[cfg(feature = "pool")]
 pub use pool::{ConnectionPool, PoolConfig, PoolError};
+
+/// Forward relationship declarations from all linked models (P0, native only).
+#[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
+pub mod relationships {
+	pub use reinhardt_core::relationships::*;
+}

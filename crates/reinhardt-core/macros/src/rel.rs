@@ -107,6 +107,10 @@ pub(crate) struct RelAttribute {
 	pub on_delete: CascadeAction,
 	/// Cascade action for UPDATE
 	pub on_update: CascadeAction,
+	/// Explicit initial check timing.
+	pub deferrable: Option<Ident>,
+	/// Qualified string target after attribute normalization.
+	pub string_target: Option<String>,
 	/// Whether the field is nullable
 	pub null: Option<bool>,
 	/// Whether to create a database index
@@ -150,6 +154,8 @@ impl Default for RelAttribute {
 			related_name: None,
 			on_delete: CascadeAction::default(),
 			on_update: CascadeAction::default(),
+			deferrable: None,
+			string_target: None,
 			null: None,
 			db_index: None,
 			db_column: None,
@@ -206,6 +212,17 @@ impl RelAttribute {
 				let ident: Ident = meta.value()?.parse()?;
 				result.on_delete = CascadeAction::from_ident(&ident)
 					.ok_or_else(|| syn::Error::new(ident.span(), "Invalid on_delete value"))?;
+			} else if path.is_ident("deferrable") {
+				let timing: Ident = meta.value()?.parse()?;
+				if timing != "Immediate" && timing != "Deferred" {
+					return Err(syn::Error::new(
+						timing.span(),
+						"deferrable must be Immediate or Deferred",
+					));
+				}
+				if result.deferrable.replace(timing).is_some() {
+					return Err(meta.error("duplicate deferrable option"));
+				}
 			} else if path.is_ident("on_update") {
 				let ident: Ident = meta.value()?.parse()?;
 				result.on_update = CascadeAction::from_ident(&ident)
@@ -269,10 +286,13 @@ impl RelAttribute {
 		if self.shared_fields.is_empty() {
 			return Ok(());
 		}
-		if self.rel_type != RelationType::ForeignKey {
+		if !matches!(
+			self.rel_type,
+			RelationType::ForeignKey | RelationType::OneToOne
+		) {
 			return Err(syn::Error::new(
 				self.span,
-				"'shared_fields' is only supported by #[rel(foreign_key, ...)]",
+				"'shared_fields' requires foreign_key or one_to_one",
 			));
 		}
 		// PostgreSQL applies SET NULL and SET DEFAULT to every referencing
@@ -309,6 +329,16 @@ impl RelAttribute {
 	/// Validate the parsed attribute based on relationship type.
 	fn validate(&self) -> syn::Result<()> {
 		self.validate_shared_fields()?;
+		if let Some(timing) = &self.deferrable
+			&& !matches!(
+				self.rel_type,
+				RelationType::ForeignKey | RelationType::OneToOne
+			) {
+			return Err(syn::Error::new(
+				timing.span(),
+				"deferrable requires foreign_key or one_to_one",
+			));
+		}
 		match self.rel_type {
 			RelationType::ForeignKey | RelationType::OneToOne => {
 				// ForeignKey/OneToOne uses ForeignKeyField<T>/OneToOneField<T> type parameters.
@@ -464,19 +494,24 @@ mod tests {
 		assert_eq!(rel.shared_fields, vec!["tenant", "region"]);
 	}
 
-	#[test]
-	fn test_shared_fields_require_foreign_key() {
-		// Arrange
-		let attr: syn::Attribute =
-			syn::parse_quote!(#[rel(one_to_one, shared_fields = ["tenant"])]);
+	#[rstest::rstest]
+	fn scoped_one_to_one_allows_deferral() {
+		let attr = syn::parse_quote!(#[rel(one_to_one, shared_fields = ["tenant"], deferrable = Deferred)]);
+		let rel = RelAttribute::from_attribute(&attr).unwrap();
+		assert_eq!(rel.shared_fields, ["tenant"]);
+		assert_eq!(rel.deferrable.unwrap(), "Deferred");
+	}
 
-		// Act
-		let error = RelAttribute::from_attribute(&attr).expect_err("one_to_one must reject it");
-
-		// Assert
-		assert_eq!(
-			error.to_string(),
-			"'shared_fields' is only supported by #[rel(foreign_key, ...)]"
+	#[rstest::rstest]
+	#[case(syn::parse_quote!(#[rel(many_to_many, shared_fields = ["tenant"])]), "shared_fields")]
+	#[case(syn::parse_quote!(#[rel(many_to_many, deferrable = Deferred)]), "deferrable")]
+	#[case(syn::parse_quote!(#[rel(foreign_key, deferrable = Later)]), "Immediate or Deferred")]
+	fn invalid_relation_options(#[case] attr: syn::Attribute, #[case] expected: &str) {
+		assert!(
+			RelAttribute::from_attribute(&attr)
+				.unwrap_err()
+				.to_string()
+				.contains(expected)
 		);
 	}
 

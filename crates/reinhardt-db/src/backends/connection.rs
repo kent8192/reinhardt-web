@@ -118,6 +118,7 @@ pub struct DatabaseConnection {
 type EventHooksSlot = Arc<std::sync::OnceLock<Arc<dyn ConnectionEventHooks>>>;
 
 struct FlavoredTransactionExecutor {
+	context_id: crate::backends::types::ExecutionContextId,
 	inner: Box<dyn TransactionExecutor>,
 	is_cockroachdb: bool,
 	row_lock_capabilities: Option<RowLockCapabilities>,
@@ -157,6 +158,7 @@ pub(crate) async fn open_pinned_transaction(
 ) -> Result<(Box<dyn TransactionExecutor>, Arc<AtomicBool>)> {
 	let commit_rolled_back = Arc::new(AtomicBool::new(false));
 	let mut executor = FlavoredTransactionExecutor {
+		context_id: crate::backends::types::ExecutionContextId::next(),
 		inner,
 		is_cockroachdb,
 		row_lock_capabilities,
@@ -195,6 +197,10 @@ pub(crate) async fn open_pinned_transaction(
 
 #[async_trait::async_trait]
 impl TransactionExecutor for FlavoredTransactionExecutor {
+	fn execution_context_id(&self) -> Option<crate::backends::types::ExecutionContextId> {
+		Some(self.context_id)
+	}
+
 	fn fetch_stream_generated<'a>(
 		&'a mut self,
 		built: (String, reinhardt_query::Values),
@@ -1442,6 +1448,7 @@ impl DatabaseConnection {
 		atomic_scope: Option<AtomicScopeDatabase>,
 	) -> Result<Box<dyn super::types::TransactionExecutor>> {
 		let mut executor = FlavoredTransactionExecutor {
+			context_id: crate::backends::types::ExecutionContextId::next(),
 			inner,
 			is_cockroachdb: self.is_cockroachdb,
 			row_lock_capabilities: self.row_lock_capabilities,
