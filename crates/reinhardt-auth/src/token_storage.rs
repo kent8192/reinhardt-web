@@ -3098,6 +3098,14 @@ mod database_storage {
 					.execute(&bad_pg_pool)
 					.await
 					.unwrap();
+				// The same SELECT returns TEXT in one schema and VARCHAR in the other.
+				// Clear the single connection's plans between schemas, keeping normal
+				// statement caching for all operations within each case.
+				sqlx::Connection::clear_cached_statements(
+					&mut *bad_pg_pool.acquire().await.unwrap(),
+				)
+				.await
+				.unwrap();
 				bad_pg_storage.initialize().await.unwrap_or_else(|e| {
 					panic!("expected {good_pg_label} to pass initialize(): {e}")
 				});
