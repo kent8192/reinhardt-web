@@ -118,11 +118,8 @@ pub(crate) struct ModelAttributesParsed {
 	/// Whether to generate target-neutral model-form schema and payload types.
 	pub(crate) form: bool,
 	pub(crate) named_form: Option<NamedModelFormConfig>,
-	/// Whether the original model has `#[derive(serde::Serialize)]`.
-	/// Passed from the attribute macro since derive macros cannot see `#[derive()]`.
-	serde_serialize: bool,
-	/// Whether the original model has `#[derive(serde::Deserialize)]`.
-	serde_deserialize: bool,
+	pub(crate) serde: Option<bool>,
+	info_serde: Option<bool>,
 }
 
 #[derive(Debug, Clone)]
@@ -484,10 +481,8 @@ struct ModelConfig {
 	///
 	/// Retained separately because named output uses the declared type and ordered fields.
 	named_form: Option<NamedModelFormConfig>,
-	/// Whether the original model derives `serde::Serialize`.
-	serde_serialize: bool,
-	/// Whether the original model derives `serde::Deserialize`.
-	serde_deserialize: bool,
+	/// Automatic Serde derives on the companion type.
+	info_serde: bool,
 }
 
 /// Model-form configuration from struct-level `#[form(...)]` attributes.
@@ -533,8 +528,7 @@ impl ModelConfig {
 		let mut server_only = false;
 		let mut form = false;
 		let mut named_form = None;
-		let mut serde_serialize = false;
-		let mut serde_deserialize = false;
+		let mut info_serde = false;
 
 		for attr in attrs {
 			// Accept both #[model(...)] and #[model_config(...)] helper attributes
@@ -608,12 +602,7 @@ impl ModelConfig {
 				}
 				named_form = Some(model_named_form);
 			}
-			if model_attr.serde_serialize {
-				serde_serialize = true;
-			}
-			if model_attr.serde_deserialize {
-				serde_deserialize = true;
-			}
+			info_serde = model_attr.info_serde.or(model_attr.serde).unwrap_or(true);
 		}
 
 		let app_label = app_label.ok_or_else(|| {
@@ -636,8 +625,7 @@ impl ModelConfig {
 			server_only,
 			form: form || named_form.is_some(),
 			named_form,
-			serde_serialize,
-			serde_deserialize,
+			info_serde,
 		})
 	}
 }
@@ -657,30 +645,14 @@ pub(crate) fn parse_model_attributes(
 	let mut server_only = false;
 	let mut form = false;
 	let mut named_form = None;
-	let mut serde_serialize = false;
-	let mut serde_deserialize = false;
+	let mut serde = None;
+	let mut info_serde = None;
 
 	while !input.is_empty() {
 		let ident: Ident = input.parse()?;
 
 		// Bare flags (no `= value`)
-		if ident == "serde_serialize" {
-			serde_serialize = true;
-			if input.peek(Token![,]) {
-				input.parse::<Token![,]>()?;
-			} else {
-				break;
-			}
-			continue;
-		} else if ident == "serde_deserialize" {
-			serde_deserialize = true;
-			if input.peek(Token![,]) {
-				input.parse::<Token![,]>()?;
-			} else {
-				break;
-			}
-			continue;
-		} else if ident == "server_only" {
+		if ident == "server_only" {
 			server_only = true;
 			if input.peek(Token![,]) {
 				input.parse::<Token![,]>()?;
@@ -725,6 +697,18 @@ pub(crate) fn parse_model_attributes(
 				// Custom object manager type: `manager = MyManager` (Issue #3980).
 				let path: syn::Path = input.parse()?;
 				manager = Some(path);
+			} else if ident == "serde" || ident == "info_serde" {
+				let option = if ident == "serde" {
+					&mut serde
+				} else {
+					&mut info_serde
+				};
+				if option.replace(input.parse::<LitBool>()?.value()).is_some() {
+					return Err(syn::Error::new_spanned(
+						ident,
+						"duplicate serialization option",
+					));
+				}
 			} else if ident == "info" {
 				let value: LitBool = input.parse()?;
 				info = Some(value.value());
@@ -788,8 +772,8 @@ pub(crate) fn parse_model_attributes(
 		server_only,
 		form,
 		named_form,
-		serde_serialize,
-		serde_deserialize,
+		serde,
+		info_serde,
 	})
 }
 
@@ -5672,7 +5656,7 @@ fn named_model_form_canonical_scalar_type(path: &syn::Path) -> Option<TokenStrea
 		let chrono_crate = get_dependency_crate("chrono");
 		Some(quote!(#chrono_crate::DateTime<#chrono_crate::Utc>))
 	} else if path_has_exact_segments(path, &["serde_json", "Value"]) {
-		let serde_json_crate = get_dependency_crate("serde_json");
+		let serde_json_crate = get_serde_json_crate();
 		Some(quote!(#serde_json_crate::Value))
 	} else {
 		None
@@ -8467,8 +8451,7 @@ pub(crate) fn model_derive_impl(mut input: DeriveInput) -> Result<TokenStream> {
 			generics,
 			&field_infos,
 			&fk_field_infos,
-			model_config.serde_serialize,
-			model_config.serde_deserialize,
+			model_config.info_serde,
 		)?
 	} else {
 		quote! {}
@@ -9376,6 +9359,7 @@ fn generate_fixture_validation(
 		quote! {}
 	};
 
+	let serde_path = quote!(#orm_crate::serde).to_string();
 	quote! {
 	fn validate_fixture_fields(
 			fields: &#orm_crate::FixtureFields,
@@ -9388,6 +9372,7 @@ fn generate_fixture_validation(
 			// This projection is deserialized only to validate fixture input.
 			#[allow(dead_code)]
 			#[derive(#orm_crate::serde::Deserialize)]
+			#[serde(crate = #serde_path)]
 			struct __ReinhardtFixtureProjection #generics #where_clause {
 				#(#projection_fields,)*
 				#marker_field
@@ -12659,8 +12644,7 @@ fn generate_info_struct(
 	generics: &syn::Generics,
 	field_infos: &[FieldInfo],
 	fk_field_infos: &[ForeignKeyFieldInfo],
-	serde_serialize: bool,
-	serde_deserialize: bool,
+	info_serde: bool,
 ) -> Result<TokenStream> {
 	let orm_crate = get_reinhardt_orm_crate();
 	let reinhardt = get_reinhardt_crate();
@@ -12784,7 +12768,7 @@ fn generate_info_struct(
 		.map(|f| {
 			let name = &f.name;
 			let ty = &f.ty;
-			let serde_attrs = &f.serde_attrs;
+			let serde_attrs = info_serde.then_some(&f.serde_attrs).into_iter().flatten();
 			let validate_attrs = &f.validate_attrs;
 			quote! {
 				#(#serde_attrs)*
@@ -12794,23 +12778,14 @@ fn generate_info_struct(
 		})
 		.collect();
 
-	// Propagate serde derives detected by the attribute macro via model_config flags.
-	// Derive macros cannot see #[derive()] attributes (stripped by rustc), so the
-	// attribute macro detects them and passes serde_serialize/serde_deserialize bare
-	// flags through #[model_config(...)].
-	let mut extra_derives = Vec::new();
-	if serde_serialize {
-		extra_derives.push(quote!(serde::Serialize));
-	}
-	if serde_deserialize {
-		extra_derives.push(quote!(serde::Deserialize));
-	}
-
-	let extra_derives_tokens = if extra_derives.is_empty() {
-		quote! {}
-	} else {
-		quote! { , #(#extra_derives),* }
-	};
+	let serde_derives = info_serde.then(|| {
+		let serde = get_serde_crate();
+		let path = serde.to_string();
+		quote! {
+			#[derive(#serde::Serialize, #serde::Deserialize)]
+			#[serde(crate = #path)]
+		}
+	});
 
 	// Conditionally add Validate derive if any field has validation. OpenAPI
 	// Schema remains explicit so non-OpenAPI REST users do not pull the OpenAPI
@@ -12819,7 +12794,7 @@ fn generate_info_struct(
 
 	let validate_derive = if has_any_validation {
 		quote! {
-			#[cfg_attr(native, derive(#reinhardt::Validate))]
+			#[cfg_attr(not(all(target_family = "wasm", target_os = "unknown")), derive(#reinhardt::Validate))]
 		}
 	} else {
 		quote! {}
@@ -12863,7 +12838,8 @@ fn generate_info_struct(
 	Ok(quote! {
 		#[doc = #info_doc]
 		#[allow(missing_docs)]
-		#[derive(Debug, Clone, PartialEq #extra_derives_tokens)]
+		#[derive(Debug, Clone, PartialEq)]
+		#serde_derives
 		#validate_derive
 		pub struct #info_name #impl_generics #where_clause {
 			#(#info_field_defs)*
@@ -12929,21 +12905,21 @@ fn generate_validate_attrs(config: &FieldConfig, ty: &Type) -> Vec<TokenStream> 
 			parts.push(quote!(max = #max));
 		}
 		attrs.push(quote! {
-			#[cfg_attr(native, validate(length(#(#parts),*)))]
+			#[cfg_attr(not(all(target_family = "wasm", target_os = "unknown")), validate(length(#(#parts),*)))]
 		});
 	}
 
 	// Email validation
 	if config.email == Some(true) {
 		attrs.push(quote! {
-			#[cfg_attr(native, validate(email))]
+			#[cfg_attr(not(all(target_family = "wasm", target_os = "unknown")), validate(email))]
 		});
 	}
 
 	// URL validation
 	if config.url == Some(true) {
 		attrs.push(quote! {
-			#[cfg_attr(native, validate(url))]
+			#[cfg_attr(not(all(target_family = "wasm", target_os = "unknown")), validate(url))]
 		});
 	}
 
@@ -12960,7 +12936,7 @@ fn generate_validate_attrs(config: &FieldConfig, ty: &Type) -> Vec<TokenStream> 
 			parts.push(quote!(max = #max));
 		}
 		attrs.push(quote! {
-			#[cfg_attr(native, validate(range(#(#parts),*)))]
+			#[cfg_attr(not(all(target_family = "wasm", target_os = "unknown")), validate(range(#(#parts),*)))]
 		});
 	}
 
@@ -15866,8 +15842,7 @@ mod tests {
 				.name,
 			"FixtureCreateForm"
 		);
-		assert!(config.serde_serialize);
-		assert!(config.serde_deserialize);
+		assert!(config.info_serde);
 	}
 
 	#[test]
@@ -16305,7 +16280,7 @@ mod tests {
 		// A suffixed bound would pin `MinValueValidator<T>` / `MaxValueValidator<T>`
 		// to `i64` and make the `Option<i32>` field fail to compile with E0308.
 		let expected = quote! {
-			#[cfg_attr(native, validate(range(min = 0, max = 2147483647)))]
+			#[cfg_attr(not(all(target_family = "wasm", target_os = "unknown")), validate(range(min = 0, max = 2147483647)))]
 		}
 		.to_string();
 
@@ -16342,7 +16317,7 @@ mod tests {
 		// Assert: the String field retains its validator, while storage values
 		// remain governed by their existing storage-specific length checks.
 		let expected = quote! {
-			#[cfg_attr(native, validate(length(max = 100u64)))]
+			#[cfg_attr(not(all(target_family = "wasm", target_os = "unknown")), validate(length(max = 100u64)))]
 		}
 		.to_string();
 		assert_eq!(cfg_attrs, vec![expected]);
@@ -16376,7 +16351,7 @@ mod tests {
 
 		// Assert
 		let expected = quote! {
-			#[cfg_attr(native, validate(length(min = 3u64, max = 100u64)))]
+			#[cfg_attr(not(all(target_family = "wasm", target_os = "unknown")), validate(length(min = 3u64, max = 100u64)))]
 		}
 		.to_string();
 		assert_eq!(cfg_attrs, vec![expected]);

@@ -6,8 +6,8 @@ use reinhardt::db::orm::UniqueFieldRef;
 use reinhardt::model;
 use serde::{Deserialize, Serialize};
 
-#[derive(Serialize, Deserialize)]
 #[model(app_label = "events", table_name = "events")]
+#[derive(Serialize, Deserialize)]
 struct Event {
 	#[field(primary_key = true)]
 	id: i64,

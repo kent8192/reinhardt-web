@@ -139,8 +139,8 @@ fn test_info_serde_mirrored() {
 
 // --- Field exclusion ---
 
-#[derive(Serialize, Deserialize)]
 #[model(app_label = "test", table_name = "users_with_secrets")]
+#[derive(Serialize, Deserialize)]
 struct UserWithSecret {
 	#[field(primary_key = true)]
 	id: Option<i64>,

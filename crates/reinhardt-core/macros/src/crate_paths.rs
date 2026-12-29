@@ -21,14 +21,32 @@ pub(crate) fn get_dependency_crate(package_name: &str) -> TokenStream {
 	}
 }
 
+// Resolve the consumer's own dependency first, including Cargo renames.
+// Otherwise emit a path through a crate the consumer can actually name.
+fn support_crate(name: &str, providers: &[&str]) -> TokenStream {
+	if proc_macro_crate::crate_name(name).is_err() {
+		for provider in providers {
+			if proc_macro_crate::crate_name(provider).is_ok() {
+				let root = get_dependency_crate(provider);
+				let module = syn::Ident::new(name, proc_macro2::Span::call_site());
+				return quote!(#root::#module);
+			}
+		}
+	}
+	get_dependency_crate(name)
+}
+
 /// Resolves the path to the `serde` crate dynamically.
 pub(crate) fn get_serde_crate() -> TokenStream {
-	get_dependency_crate("serde")
+	support_crate("serde", &["reinhardt", "reinhardt-web", "reinhardt-core"])
 }
 
 /// Resolves the path to the `serde_json` crate dynamically.
 pub(crate) fn get_serde_json_crate() -> TokenStream {
-	get_dependency_crate("serde_json")
+	support_crate(
+		"serde_json",
+		&["reinhardt", "reinhardt-web", "reinhardt-core"],
+	)
 }
 
 /// Resolves the path to the Reinhardt crate dynamically.

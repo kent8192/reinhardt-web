@@ -6,12 +6,12 @@ use reinhardt::db::orm::{Model, OrderingField, UniqueFieldRef};
 use reinhardt::model;
 use serde::{Deserialize, Serialize};
 
-#[derive(Serialize, Deserialize)]
 #[model(
 	app_label = "events",
 	table_name = "events",
 	get_latest_by = ("created_at", "id")
 )]
+#[derive(Serialize, Deserialize)]
 struct Event {
 	#[field(primary_key = true)]
 	id: i64,

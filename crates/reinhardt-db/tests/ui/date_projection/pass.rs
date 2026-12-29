@@ -8,8 +8,8 @@ use reinhardt_core::macros::model;
 use reinhardt_db::orm::{DateProjectionOrder, DateTimeTruncKind, DateTruncKind, Model};
 use serde::{Deserialize, Serialize};
 
-#[derive(Serialize, Deserialize)]
 #[model(app_label = "default", table_name = "projection_events")]
+#[derive(Serialize, Deserialize)]
 struct ProjectionEvent {
 	#[field(primary_key = true)]
 	id: i64,

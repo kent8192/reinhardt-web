@@ -7,8 +7,8 @@ use reinhardt::db::orm::CustomManager;
 use reinhardt::{Model, model};
 use serde::{Deserialize, Serialize};
 
-#[derive(Serialize, Deserialize)]
 #[model(app_label = "typed_upsert", table_name = "tags")]
+#[derive(Serialize, Deserialize)]
 struct Tag {
 	#[field(primary_key = true)]
 	id: Option<i64>,
@@ -16,8 +16,8 @@ struct Tag {
 	slug: String,
 }
 
-#[derive(Serialize, Deserialize)]
 #[model(app_label = "typed_upsert", table_name = "users")]
+#[derive(Serialize, Deserialize)]
 struct User {
 	#[field(primary_key = true)]
 	id: Option<i64>,

@@ -6,8 +6,8 @@ use reinhardt::db::orm::custom_manager::CustomManager;
 use reinhardt::model;
 use serde::{Deserialize, Serialize};
 
-#[derive(Serialize, Deserialize)]
 #[model(app_label = "test", table_name = "other")]
+#[derive(Serialize, Deserialize)]
 pub(crate) struct Other {
 	#[field(primary_key = true)]
 	pub id: i64,
@@ -26,8 +26,8 @@ impl CustomManager for OtherManager {
 
 // `OtherManager::Model = Other`, but it is attached to `User`, so the
 // `type Objects: CustomManager<Model = Self>` bound fails.
-#[derive(Serialize, Deserialize)]
 #[model(app_label = "test", table_name = "users", manager = OtherManager)]
+#[derive(Serialize, Deserialize)]
 pub(crate) struct User {
 	#[field(primary_key = true)]
 	pub id: i64,

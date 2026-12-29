@@ -111,18 +111,15 @@ pub mod model_info {
 	}
 
 	/// Lightweight relationship reference used by generated `{Model}Info` fields (Issue #5272).
-	#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-	#[cfg_attr(
-		feature = "serde",
-		serde(bound(
-			serialize = "T::PrimaryKey: serde::Serialize",
-			deserialize = "T::PrimaryKey: serde::Deserialize<'de>"
-		))
-	)]
+	#[derive(serde::Serialize, serde::Deserialize)]
+	#[serde(bound(
+		serialize = "T::PrimaryKey: serde::Serialize",
+		deserialize = "T::PrimaryKey: serde::Deserialize<'de>"
+	))]
 	pub struct RelationInfo<T: InfoModel> {
 		/// Primary key of the related model.
 		pub id: T::PrimaryKey,
-		#[cfg_attr(feature = "serde", serde(skip))]
+		#[serde(skip)]
 		_model: PhantomData<T>,
 	}
 
@@ -189,18 +186,15 @@ pub mod model_info {
 	}
 
 	/// Lightweight many-to-many relationship payload for generated `{Model}Info` (Issue #5272).
-	#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-	#[cfg_attr(
-		feature = "serde",
-		serde(bound(
-			serialize = "Target::PrimaryKey: serde::Serialize",
-			deserialize = "Target::PrimaryKey: serde::Deserialize<'de>"
-		))
-	)]
+	#[derive(serde::Serialize, serde::Deserialize)]
+	#[serde(bound(
+		serialize = "Target::PrimaryKey: serde::Serialize",
+		deserialize = "Target::PrimaryKey: serde::Deserialize<'de>"
+	))]
 	pub struct ManyToManyInfo<Source, Target: InfoModel> {
 		/// Primary keys of related target models.
 		pub target_ids: Vec<Target::PrimaryKey>,
-		#[cfg_attr(feature = "serde", serde(skip))]
+		#[serde(skip)]
 		_source: PhantomData<Source>,
 	}
 
@@ -357,9 +351,11 @@ pub use async_trait::async_trait;
 #[cfg(native)]
 pub use tokio;
 
-/// Re-export of serde serialization types and serde_json.
-#[cfg(feature = "serde")]
+#[doc(hidden)]
+pub use {::serde as __serde, ::serde_json};
+
+/// Re-export of Serde and serde_json on both targets (P2).
 pub mod serde {
-	pub use ::serde::{Deserialize, Deserializer, Serialize, Serializer, de, ser};
+	pub use ::serde::*;
 	pub use ::serde_json as json;
 }

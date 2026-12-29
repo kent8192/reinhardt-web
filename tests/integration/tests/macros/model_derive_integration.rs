@@ -23,8 +23,8 @@ use reinhardt_macros::model;
 use rstest::rstest;
 use serde::{Deserialize, Serialize};
 
-#[derive(Serialize, Deserialize)]
 #[model(app_label = "test_app", table_name = "test_users")]
+#[derive(Serialize, Deserialize)]
 struct TestUser {
 	#[field(primary_key = true)]
 	id: Option<i32>,
@@ -42,8 +42,8 @@ struct TestUser {
 	is_active: bool,
 }
 
-#[derive(Serialize, Deserialize)]
 #[model(app_label = "metadata_test", table_name = "metadata_targets")]
+#[derive(Serialize, Deserialize)]
 struct MetadataTarget {
 	#[field(primary_key = true)]
 	id: Option<i64>,
@@ -247,8 +247,8 @@ struct JsonSettings {
 	theme: String,
 }
 
-#[derive(Serialize, Deserialize)]
 #[model(app_label = "test_app", table_name = "json_models")]
+#[derive(Serialize, Deserialize)]
 struct JsonModel {
 	#[field(primary_key = true)]
 	id: Option<i64>,
@@ -260,8 +260,8 @@ struct JsonModel {
 	raw: Option<Json<serde_json::Value>>,
 }
 
-#[derive(Serialize, Deserialize)]
 #[model(app_label = "generated_app", table_name = "generated_users")]
+#[derive(Serialize, Deserialize)]
 struct GeneratedUser {
 	#[field(primary_key = true)]
 	id: Option<i32>,
@@ -340,8 +340,8 @@ struct FixtureProjectionFile {
 mod registered_models {
 	use reinhardt_macros::model;
 
-	#[derive(serde::Serialize, serde::Deserialize)]
 	#[model(app_label = "inventory", table_name = "inventory_items")]
+	#[derive(serde::Serialize, serde::Deserialize)]
 	pub(crate) struct InventoryItem {
 		#[field(primary_key = true)]
 		pub id: i64,
@@ -986,8 +986,8 @@ fn test_primary_key_access() {
 #[test]
 fn test_multiple_models_registration() {
 	// Define another model to ensure multiple models can be registered
-	#[derive(Serialize, Deserialize)]
 	#[model(app_label = "test_app", table_name = "test_posts")]
+	#[derive(Serialize, Deserialize)]
 	#[allow(dead_code)]
 	struct TestPost {
 		#[field(primary_key = true)]

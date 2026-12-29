@@ -1,6 +1,6 @@
 //! Attribute macro implementation for `#[model(...)]`
 
-use crate::crate_paths::get_reinhardt_crate;
+use crate::crate_paths::{get_reinhardt_crate, get_serde_crate};
 use crate::model_derive::{generate_named_model_form_contract, parse_model_attributes};
 use proc_macro2::TokenStream;
 use quote::quote;
@@ -53,40 +53,38 @@ pub(crate) fn model_attribute_impl(
 		false
 	});
 
-	// Detect serde derives visible at this point and forward as bare flags for
-	// generated companion types. When `#[model]` appears before
-	// `#[derive(Serialize)]` in source, the attribute macro can see the derive.
-	// When `#[derive]` comes first, attrs will be empty because Rust processes
-	// outer attributes top-to-bottom. Fixture registration is independent of
-	// these flags because Model carries the required serde bounds.
-	let has_serialize = has_derive_trait(&input.attrs, "Serialize");
-	let has_deserialize = has_derive_trait(&input.attrs, "Deserialize");
-
-	let serde_flags: TokenStream = {
-		let mut flags = Vec::new();
-		if has_serialize {
-			flags.push(quote!(serde_serialize));
+	// Earlier derives have already expanded. Those and handwritten implementations
+	// opt out with `serde = false`. Preserve any derives still visible here.
+	let automatic = model_attributes.serde.unwrap_or(true);
+	let serialize = has_derive_trait(&input.attrs, "Serialize");
+	let deserialize = has_derive_trait(&input.attrs, "Deserialize");
+	let model_serde = automatic || serialize || deserialize;
+	if automatic && (!serialize || !deserialize) {
+		let serde = get_serde_crate();
+		let mut derives = Vec::new();
+		if !serialize {
+			derives.push(quote!(#serde::Serialize));
 		}
-		if has_deserialize {
-			flags.push(quote!(serde_deserialize));
+		if !deserialize {
+			derives.push(quote!(#serde::Deserialize));
 		}
-		if flags.is_empty() {
-			quote! {}
-		} else if args.is_empty() {
-			quote! { #(#flags),* }
-		} else {
-			quote! { , #(#flags),* }
-		}
-	};
-
-	// Create a #[model_config(...)] helper attribute with the original arguments.
-	// `get_latest_by` is resolved against the generated model fields by the derive macro.
-	// Using model_config instead of model to avoid name collision with the attribute macro
-	let config_attr: Attribute = if args.is_empty() && serde_flags.is_empty() {
-		syn::parse_quote! { #[model_config] }
-	} else {
-		syn::parse_quote! { #[model_config(#args #serde_flags)] }
-	};
+		input
+			.attrs
+			.push(syn::parse_quote!(#[derive(#(#derives),*)]));
+	}
+	if model_serde
+		&& !input.attrs.iter().any(|attr| {
+			attr.path().is_ident("serde")
+				&& attr
+					.parse_args_with(
+						syn::punctuated::Punctuated::<syn::Meta, syn::Token![,]>::parse_terminated,
+					)
+					.is_ok_and(|items| items.iter().any(|m| m.path().is_ident("crate")))
+		}) {
+		let path = get_serde_crate().to_string();
+		input.attrs.push(syn::parse_quote!(#[serde(crate = #path)]));
+	}
+	let config_attr: Attribute = syn::parse_quote! { #[model_config(#args)] };
 
 	/// Check if a specific trait is already in `#[derive(...)]` attributes
 	fn has_derive_trait(attrs: &[Attribute], trait_name: &str) -> bool {
@@ -224,15 +222,16 @@ pub(crate) fn model_attribute_impl(
 					// The id field is the relation's stored value, so it is as
 					// visible as the relation field that declares it.
 					let vis = &field.vis;
+					let default_attr = model_serde.then(|| quote!(#[serde(default)]));
 					let new_field: Field = if relation_is_nullable(&field.attrs)? {
 						syn::parse_quote! {
-							#[serde(default)]
+							#default_attr
 							#db_column_attr
 							#vis #id_field_name: ::core::option::Option<<#target_ty as #reinhardt::model_info::InfoModel>::PrimaryKey>
 						}
 					} else {
 						syn::parse_quote! {
-							#[serde(default)]
+							#default_attr
 							#db_column_attr
 							#vis #id_field_name: <#target_ty as #reinhardt::model_info::InfoModel>::PrimaryKey
 						}
@@ -263,7 +262,7 @@ pub(crate) fn model_attribute_impl(
 			// Check if this is a ForeignKey or OneToOne field
 			let is_fk_field = extract_fk_target_type(&field.ty).is_some();
 
-			if has_many_to_many || is_fk_field {
+			if model_serde && (has_many_to_many || is_fk_field) {
 				// Check if #[serde(skip)] already exists
 				let has_serde_skip = field.attrs.iter().any(|attr| {
 					if attr.path().is_ident("serde")
@@ -318,11 +317,6 @@ pub(crate) fn model_attribute_impl(
 	// Note: Eq and Hash are NOT included by default because:
 	// - Not all types implement Eq/Hash (e.g., f64, f32)
 	// - Most models don't need these traits for database operations
-	// - Users can manually add them when needed
-	// Note: Serialize and Deserialize are NOT included by default because:
-	// - They require serde to be in scope at the call site
-	// - The derive attribute's scope doesn't inherit the caller's imports
-	// - Users should manually add #[derive(Serialize, Deserialize)] when needed
 	let required_traits = ["Debug", "Clone", "PartialEq"];
 
 	let mut additional_traits = Vec::new();
