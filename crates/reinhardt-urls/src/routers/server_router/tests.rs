@@ -3852,12 +3852,12 @@ fn viewset_custom_actions_with_several_methods_have_distinct_operation_names() {
 	let operations: Vec<_> = topology
 		.operations
 		.iter()
-		.filter(|operation| operation.function_name == "publish")
+		.filter(|operation| operation.endpoint.function_name == "publish")
 		.map(|operation| {
 			(
-				operation.method.as_str(),
-				operation.resolved_path.as_str(),
-				operation.name.as_deref(),
+				operation.endpoint.method.as_str(),
+				operation.endpoint.resolved_path.as_str(),
+				operation.endpoint.name.as_deref(),
 			)
 		})
 		.collect();
@@ -3954,7 +3954,7 @@ async fn viewset_catchall_custom_action_compiles_and_serves() {
 		topology
 			.operations
 			.iter()
-			.any(|op| op.resolved_path == "/articles/files/{<path:asset>}")
+			.any(|op| op.endpoint.resolved_path == "/articles/files/{<path:asset>}")
 	);
 }
 
