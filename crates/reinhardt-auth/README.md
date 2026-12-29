@@ -1376,7 +1376,10 @@ across all backends and use byte-exact, non-null primary keys (`VARCHAR(255)
 NOT NULL PRIMARY KEY` in PostgreSQL and SQLite; `VARBINARY(255) NOT NULL
 PRIMARY KEY` in MySQL so case variants and trailing spaces remain distinct
 even under case-insensitive database collations). `initialize()` validates
-pre-existing MySQL and SQLite schemas and rejects unsafe legacy definitions.
+existing schemas and token keys on all three backends. PostgreSQL requires
+a deterministic collation and either `TEXT` or `VARCHAR` with room for at least
+255 characters. MySQL requires `VARBINARY` or `VARCHAR` with
+`utf8mb4_0900_bin` and capacity for at least 255 ASCII characters.
 Tokens support an optional expiration timestamp and string metadata (stored as
 `JSONB` in PostgreSQL, `JSON` in MySQL, and JSON `TEXT` in SQLite), including
 an empty metadata map.
