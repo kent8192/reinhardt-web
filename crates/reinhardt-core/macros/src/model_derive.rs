@@ -7672,11 +7672,8 @@ fn generate_fk_static_accessor_methods(
 
 	let accessor_methods: Vec<_> = field_infos
 		.iter()
- .filter(|field| !field.rel.as_ref().is_some_and(|r| r.string_target.is_some()))
-		// Filter only ForeignKeyField and OneToOneField
-		.filter(|field| {
-			is_foreign_key_field_type(&field.ty) || is_one_to_one_field_type(&field.ty)
-		})
+		.filter(|field| field.rel.as_ref().is_none_or(|r| r.string_target.is_none()))
+		.filter(|field| is_foreign_key_field_type(&field.ty) || is_one_to_one_field_type(&field.ty))
 		.map(|field| {
 			let field_name = &field.name;
 			let field_name_str = ident_to_wire_name(field_name);
@@ -10550,6 +10547,7 @@ fn generate_registration_code(input: RegistrationCodeInput<'_>) -> Result<TokenS
 				#id_column_name.to_owned(),
 				#migrations_crate::model_registry::FieldMetadata::new(key_type)
 					.with_rust_type::<#key_ty>()
+					.with_domain_opt(<#key_ty as #orm_crate::DatabaseField>::domain())
 					.with_nullable(#nullable)
 					.with_param("rust_field_name", #rust_field_name)
 					.with_param("not_null", #not_null_str)

@@ -119,19 +119,17 @@ impl Relation {
 					&format!("nullable {side} shared field {local}"),
 				));
 			}
-			if let (Some(a), Some(b)) = (local_field.rust_type_id(), remote_field.rust_type_id())
-				&& a != b
-			{
-				return Err(invalid(
-					source,
-					field,
-					&format!(
-						"incompatible key types for {local} and {}.{}",
-						identity(&target),
-						right.physical
-					),
-				));
-			}
+			let context = format!(
+				"{}.{}.{field}: {local} -> {}.{}.{}",
+				source.app_label,
+				source.model_name,
+				target.app_label,
+				target.model_name,
+				right.physical
+			);
+			global_registry()
+				.validate_key_pair(local_field, remote_field, &context)
+				.map_err(|error| Error::Validation(error.to_string()))?;
 			source_columns.push(left);
 			target_columns.push(right);
 		}
