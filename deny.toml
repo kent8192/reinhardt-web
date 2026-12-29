@@ -139,6 +139,11 @@ skip = [
   { crate = "deadpool-runtime@0.1.4", reason = "Duplicate line retained by upstream dependency constraints in the full feature graph." },
   { crate = "derive_more@0.99.20", reason = "Duplicate line retained by upstream dependency constraints in the full feature graph." },
   { crate = "dtor@0.1.1", reason = "Duplicate line retained by upstream dependency constraints in the full feature graph." },
+  # Temporary: lettre 0.11.27 requires email_address 0.3 while jsonschema 0.26
+  # still requires the incompatible 0.2 line (issue #7085).
+  # Remove this entry once jsonschema is upgraded to a release using email_address 0.3.
+  # Ideal: no email_address entry in bans.skip.
+  { crate = "email_address:>=0.2,<0.3", reason = "jsonschema 0.26 requires email_address 0.2 while lettre 0.11.27 uses the incompatible 0.3 line; tracked in issue #7085." },
   { crate = "foldhash@0.1.5", reason = "Duplicate line retained by upstream dependency constraints in the full feature graph." },
   { crate = "getrandom@0.2.17", reason = "Duplicate line retained by upstream dependency constraints in the full feature graph." },
   { crate = "getrandom@0.3.4", reason = "Duplicate line retained by upstream dependency constraints in the full feature graph." },
