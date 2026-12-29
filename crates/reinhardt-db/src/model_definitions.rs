@@ -13,9 +13,13 @@ impl<T> Default for Definitions<T> {
 
 impl<T> Definitions<T> {
 	pub(crate) fn insert(&mut self, path: String, origin: String, id: Option<TypeId>, value: T) {
-		if self.0.iter().any(|(other, site, type_id, _)| {
+		// A new snapshot of the same definition can carry edited field
+		// metadata. Refresh only that definition, preserving other claims.
+		if let Some(existing) = self.0.iter_mut().find(|(other, site, type_id, _)| {
 			(*other == path && *site == origin) || (id.is_some() && id == *type_id)
 		}) {
+			existing.2 = existing.2.or(id);
+			existing.3 = value;
 			return;
 		}
 		self.0.push((path, origin, id, value));
