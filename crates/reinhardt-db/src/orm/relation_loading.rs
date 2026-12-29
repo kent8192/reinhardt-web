@@ -1,5 +1,3 @@
-//! Resolve logical relationship endpoints once for direct and eager reads.
-
 use crate::migrations::model_registry::{FieldMetadata, ModelMetadata, global_registry};
 use crate::naming::to_snake_case;
 use reinhardt_core::exception::{Error, Result};
@@ -252,7 +250,6 @@ impl Relation {
 	}
 }
 
-// Reserve real fields and explicit names before deriving stable names and short aliases.
 fn reverse_accessor(target: &ModelMetadata, field: &str) -> Result<&'static RelationshipMetadata> {
 	let name = identity(target);
 	let mut incoming: Vec<_> = RELATIONSHIPS

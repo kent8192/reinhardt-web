@@ -1,5 +1,3 @@
-//! Read-only access to related rows without linking the target type (P0).
-
 use super::{Model, QueryRow};
 #[cfg(feature = "migrations")]
 use super::{OrmExecutor, registry::global_model_registry};
@@ -147,7 +145,6 @@ impl DynamicRecord {
 	}
 }
 
-/// Loads one reference from qualified metadata, with an instance-local hit or miss.
 #[cfg(feature = "migrations")]
 pub(super) async fn load<M: Model, E: OrmExecutor>(
 	source: &M,

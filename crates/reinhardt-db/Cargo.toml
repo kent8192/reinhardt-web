@@ -311,3 +311,6 @@ sqlx = { workspace = true, features = ["runtime-tokio", "postgres"] }
 tokio = { workspace = true, features = ["full", "macros", "rt", "test-util", "time"]}
 testcontainers = { workspace = true }
 testcontainers-modules = { workspace = true }
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(native)', 'cfg(wasm)'] }

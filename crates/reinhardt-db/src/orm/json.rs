@@ -119,8 +119,6 @@ pub(crate) fn deserialize_model_row<M: Model>(
 			.map_err(|error| FieldCodecError::Serialization(error.to_string()));
 	};
 
-	// A Serde name can equal a later column's physical name. Finish reading
-	// the source row before inserting decoded values under their input names.
 	let mut decoded = serde_json::Map::new();
 	let mut decoded_nulls = HashSet::new();
 	for field in M::field_metadata() {

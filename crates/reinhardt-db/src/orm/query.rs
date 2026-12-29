@@ -49,8 +49,6 @@ mod aggregate;
 mod hydration;
 #[cfg(feature = "migrations")]
 mod loading;
-#[cfg(all(test, feature = "migrations", feature = "associations"))]
-mod loading_tests;
 pub use aggregate::AggregateInput;
 
 pub use reinhardt_query::query::{ExplainFormat, ExplainOptions};
@@ -5768,8 +5766,6 @@ where
 	}
 
 	fn add_relation_paths(&mut self, paths: &[impl AsRef<str>], joined: bool) {
-		// Registered paths are resolved together at query compilation. Only
-		// handwritten models need the legacy builder-time validation.
 		#[cfg(feature = "migrations")]
 		let registered = crate::migrations::model_registry::global_registry()
 			.get_model(T::app_label(), T::model_name())

@@ -394,17 +394,15 @@ struct CachedRelationEntry {
 #[derive(Default)]
 struct RelationFieldCache(OnceLock<RwLock<Option<CachedRelationEntry>>>);
 
-// Preserve the original PhantomData wire representation. A cache is local to
-// this process and execution scope, so deserialization always starts empty.
 impl serde::Serialize for RelationFieldCache {
 	fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-		serializer.serialize_unit()
+		PhantomData::<()>.serialize(serializer)
 	}
 }
 
 impl<'de> serde::Deserialize<'de> for RelationFieldCache {
 	fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-		<() as serde::Deserialize>::deserialize(deserializer)?;
+		<PhantomData<()> as serde::Deserialize>::deserialize(deserializer)?;
 		Ok(Self::default())
 	}
 }

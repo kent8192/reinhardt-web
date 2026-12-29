@@ -189,7 +189,6 @@ pub fn check_circular_relationships() -> Vec<ValidationError> {
 	let relationships = get_registered_relationships();
 	let mut errors = Vec::new();
 
-	// Both relationship kinds create foreign key dependencies.
 	let mut graph: HashMap<&str, Vec<&str>> = HashMap::new();
 	for rel in relationships {
 		if matches!(
@@ -272,7 +271,6 @@ pub fn validate_registry() -> Vec<ValidationError> {
 
 	errors.extend(check_duplicate_model_names());
 	errors.extend(check_duplicate_table_names());
-	// Cycles are a diagnostic. Invalid declarations fail during resolution.
 
 	errors
 }

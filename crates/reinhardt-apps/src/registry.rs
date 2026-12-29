@@ -298,8 +298,6 @@ pub fn register_reverse_relation(relation: ReverseRelationMetadata) -> Result<()
 	Ok(())
 }
 
-// Population can be repeated by independent Apps instances. Discovery is
-// deterministic, so publish the complete batch once, after validation succeeds.
 pub(crate) fn register_discovered_relations(
 	models: impl IntoIterator<Item = String>,
 	relations: Vec<ReverseRelationMetadata>,
@@ -310,7 +308,6 @@ pub(crate) fn register_discovered_relations(
 	if REVERSE_RELATIONS.get().is_some() {
 		return;
 	}
-	// Include models with no incoming references when resolving short names.
 	for model in models {
 		builder.entry(model).or_default();
 	}
@@ -392,7 +389,6 @@ pub fn reset_global_registry() {
 	use std::sync::PoisonError;
 
 	reset_relationship_cache();
-	// Clear the builder
 	let mut builder = REVERSE_RELATIONS_BUILDER
 		.write()
 		.unwrap_or_else(PoisonError::into_inner);

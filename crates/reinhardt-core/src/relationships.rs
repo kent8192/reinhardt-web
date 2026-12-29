@@ -155,7 +155,6 @@ impl RelationshipMetadata {
 
 /// Global distributed slice for relationship registration
 ///
-/// This is the global registry where all relationships are collected at compile time.
 /// Relationships can be registered by adding items to this slice using the `#[distributed_slice]`
 /// attribute from the `linkme` crate.
 ///
@@ -189,8 +188,6 @@ pub fn reset_relationship_cache() {
 		.unwrap_or_else(PoisonError::into_inner) = None;
 }
 
-/// Get all registered relationships
-///
 /// This function returns a slice of all relationships that have been registered
 /// in the global relationship registry.
 ///
@@ -228,10 +225,7 @@ pub fn get_relationships_for_model(model: &str) -> Vec<&'static RelationshipMeta
 	cache.get(model).cloned().unwrap_or_default()
 }
 
-/// Find relationships by target model
-///
 /// This function returns all relationships that point to the specified target model.
-/// Useful for discovering reverse relationships.
 ///
 /// # Examples
 ///

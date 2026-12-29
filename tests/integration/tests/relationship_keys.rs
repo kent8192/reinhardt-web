@@ -1,5 +1,3 @@
-//! Applications authorize key pairs after both independently owned types are linked.
-
 use reinhardt::{ModelEnum, model};
 use reinhardt_db::{
 	associations::ForeignKeyField,
@@ -196,7 +194,6 @@ async fn registered_keys_cannot_override_shared_constraints_or_storage(
 		}
 		InvalidKey::Width => "Resource",
 	};
-	// Select one actual target declaration per run, leaving the source unchanged.
 	let mut resource = registry.get_model("scopes", target).unwrap();
 	resource.model_name = "Resource".into();
 	registry.remove_model("scopes", "Resource");

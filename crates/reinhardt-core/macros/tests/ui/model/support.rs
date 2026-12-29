@@ -1706,7 +1706,6 @@ pub mod db {
 		}
 		#[derive(Debug, Clone, PartialEq)]
 		pub struct ForeignKeyInfo {
-			/// Initial constraint timing when deferral is enabled.
 			pub deferrable: Option<DeferrableOption>,
 			pub referenced_table: String,
 			pub referenced_column: String,

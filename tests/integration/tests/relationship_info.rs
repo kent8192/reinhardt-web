@@ -1,5 +1,3 @@
-//! A linked model's Info serialization is the entire public dynamic surface.
-
 use chrono::{DateTime, Utc};
 use reinhardt::{Argon2Hasher, model, user};
 use reinhardt_db::orm::{QueryRow, registry::global_model_registry};

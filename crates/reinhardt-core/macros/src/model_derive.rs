@@ -7503,7 +7503,6 @@ fn generate_m2m_accessor_methods(
 	}
 }
 
-/// Generate direct and explicit reload methods for single-valued relationships.
 fn generate_fk_accessor_methods(
 	struct_name: &Ident,
 	fields: &[ForeignKeyFieldInfo],
@@ -7536,8 +7535,6 @@ fn generate_fk_accessor_methods(
 	quote! { impl #struct_name { #(#methods)* } }
 }
 
-/// All reads share the same ordered snapshot and marker storage, including
-/// reads through the runtime descriptor.
 fn generate_relation_hooks(
 	fields: &[ForeignKeyFieldInfo],
 	all: &[FieldInfo],
@@ -10730,7 +10727,6 @@ fn generate_registration_code(input: RegistrationCodeInput<'_>) -> Result<TokenS
 	Ok(code)
 }
 
-/// Each declaration has one forward entry. Reverse accessors are derived by apps.
 fn generate_relationship_registrations(
 	struct_name: &Ident,
 	app_label: &str,
@@ -11057,7 +11053,6 @@ fn generate_relationship_metadata(
 								.map_or_else(
 									|| quote! { "" },
 									|target| {
-										// Inspection exposes a short M2M name. The registry uses the qualified identity.
 										let name = match target {
 											Type::Path(path) => path.path.segments.last()
 												.map(|segment| ident_to_wire_name(&segment.ident))
@@ -11285,7 +11280,6 @@ fn is_one_to_one_field_type(ty: &Type) -> bool {
 	false
 }
 
-/// Extract the optional explicit key from a single-valued relationship.
 fn explicit_relation_key(ty: &Type) -> Option<&Type> {
 	let Type::Path(path) = ty else {
 		return None;

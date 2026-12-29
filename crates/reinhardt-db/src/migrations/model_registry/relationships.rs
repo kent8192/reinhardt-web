@@ -1,5 +1,3 @@
-//! Resolve declarations only after all linked model constructors have run.
-
 use super::{FieldMetadata, ModelMetadata, ModelRegistry};
 use crate::migrations::{DeferrableOption, FieldType, ForeignKeyAction, MigrationError, Result};
 use reinhardt_core::relationships::{RelationshipContext, RelationshipValidator};
@@ -186,8 +184,6 @@ impl ModelRegistry {
 		right: &FieldMetadata,
 		context: &str,
 	) -> Result<()> {
-		// String relationship markers carry an unsized storage kind. The
-		// selected target supplies its width, unless the source specifies one.
 		let inferred_string = left.params.contains_key("fk_target")
 			&& left.field_type == FieldType::Text
 			&& matches!(right.field_type, FieldType::VarChar(_) | FieldType::Char(_));

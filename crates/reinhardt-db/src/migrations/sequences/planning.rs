@@ -591,7 +591,6 @@ pub(crate) fn owned_sequence_restore_sql(
 	Ok((before, after))
 }
 
-/// Defers cyclic foreign keys and cross-app ownership until their providers exist.
 pub(crate) fn staged_migrations(
 	to: &ProjectState,
 	mut by_app: BTreeMap<String, Vec<Operation>>,

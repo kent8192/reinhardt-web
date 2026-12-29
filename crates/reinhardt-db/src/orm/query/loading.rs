@@ -1,5 +1,3 @@
-//! A finite, breadth-first plan shared by the SQL projection and row decoder.
-
 use super::{Model, QuerySet};
 use crate::migrations::model_registry::{ModelMetadata, global_registry};
 use crate::orm::registry::{ModelRuntimeDescriptor, global_model_registry};
@@ -233,8 +231,6 @@ impl Hop {
 }
 
 impl Plan {
-	// The preview API has root PKs only. Walk from those rows in SQL when a
-	// foreign key or a shared component cannot be derived from the PK alone.
 	pub(super) fn preview(
 		&self,
 		root: &ModelMetadata,
@@ -291,3 +287,6 @@ impl Plan {
 		Some(stmt)
 	}
 }
+
+#[cfg(all(test, feature = "migrations", feature = "associations"))]
+mod tests;

@@ -480,7 +480,6 @@ mod tests {
 		allow_children: bool,
 		child_fields: Option<Vec<&str>>,
 	) -> FieldsContext {
-		// The model constructors above register the complete physical field metadata.
 		let owner = BackendsConnection::connect_sqlite("sqlite::memory:")
 			.await
 			.unwrap();

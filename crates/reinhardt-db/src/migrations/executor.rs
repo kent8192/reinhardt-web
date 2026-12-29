@@ -83,7 +83,6 @@ fn covered_history_keys(
 
 type MigrationNames<'a> = HashSet<(&'a str, &'a str)>;
 
-// The read-only backend preflight and the executor must choose the same chain.
 fn select_history<'a>(
 	migrations: &'a [Migration],
 	applied_record_keys: &[(String, String)],
@@ -92,9 +91,6 @@ fn select_history<'a>(
 		.iter()
 		.map(|(app, name)| (app.as_str(), name.as_str()))
 		.collect();
-	// A partly applied original history must continue on the original chain.
-	// Once every original is recorded (or no original is recorded), select the
-	// replacement so the normal reconciliation path can reduce it to one row.
 	let partial_replacements: HashSet<_> = migrations
 		.iter()
 		.filter(|migration| {
@@ -592,8 +588,6 @@ impl DatabaseMigrationExecutor {
 	}
 
 	fn validate_models(migrations: &[Migration]) -> Result<()> {
-		// The CLI validates the complete application. A library executor can
-		// also run a standalone plan with unrelated, partially linked apps.
 		let apps = migrations
 			.iter()
 			.map(|m| m.app_label.clone())
@@ -622,7 +616,6 @@ impl DatabaseMigrationExecutor {
 		if self.db_type != DatabaseType::Mysql {
 			return Ok(());
 		}
-		// Probe without bootstrapping the recorder on an unsupported plan.
 		let applied: Vec<_> = self
 			.recorder
 			.get_applied_migrations_if_present()

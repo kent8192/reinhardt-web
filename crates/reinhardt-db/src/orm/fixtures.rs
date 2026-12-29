@@ -2206,7 +2206,6 @@ fn fixture_foreign_key_referenced_column(
 	field: &crate::migrations::model_registry::FieldMetadata,
 	target_metadata: &crate::migrations::model_registry::ModelMetadata,
 ) -> String {
-	// Older metadata records an explicit physical target only on ForeignKeyInfo.
 	let selected = field.params.get("fk_target_field").map(String::as_str);
 	let legacy_column = field
 		.foreign_key

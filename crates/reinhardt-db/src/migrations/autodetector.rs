@@ -1922,7 +1922,6 @@ impl ProjectState {
 		if let Some((app, model)) = reference.split_once('.') {
 			return (app.into(), model.into());
 		}
-		// Preserve legacy local names. Cross-app short names must be unique.
 		let mut matches = self.models.keys().filter(|(_, model)| model == reference);
 		let app = match (matches.next(), matches.next()) {
 			(Some((app, _)), None) => app.clone(),
@@ -3311,7 +3310,6 @@ fn topological_sort_model_keys(
 			.filter(|node| !ordered.contains(node))
 			.collect();
 		remaining.sort();
-		// Table-level ordering splits cyclic constraints after model emission.
 		ordered.extend(remaining);
 	}
 

@@ -107,9 +107,7 @@ pub(crate) struct RelAttribute {
 	pub on_delete: CascadeAction,
 	/// Cascade action for UPDATE
 	pub on_update: CascadeAction,
-	/// Explicit initial check timing.
 	pub deferrable: Option<Ident>,
-	/// Qualified string target after attribute normalization.
 	pub string_target: Option<String>,
 	/// Whether the field is nullable
 	pub null: Option<bool>,

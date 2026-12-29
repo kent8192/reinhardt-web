@@ -1,6 +1,3 @@
-//! Target key evidence. Offline evidence is advisory. Execution reads the
-//! catalog through the same editor that applied the preceding statements.
-
 use super::{
 	Migration, MigrationError, Operation, ProjectState, Result, SchemaEditor, split_sql_statements,
 };
@@ -71,8 +68,6 @@ impl Evidence {
 		if column.unique {
 			self.add_key(table, &column.name, std::slice::from_ref(&column.name));
 		}
-		// ColumnDefinition carries typed FKs as separate table constraints.
-		// Legacy custom column types may embed a REFERENCES clause instead.
 		if let FieldType::Custom(sql) = &column.type_definition {
 			self.reference_sql(&tokenize(sql));
 		}
@@ -366,7 +361,6 @@ pub(super) async fn verify_targets(
 	statement: Option<&str>,
 ) -> Result<()> {
 	let mut evidence = Evidence::default();
-	// A raw SQL batch can create an index just before adding the reference.
 	if let (Operation::RunSQL { .. }, Some(sql)) = (operation, statement) {
 		evidence.statement(sql.trim().trim_end_matches(';'));
 	} else {
@@ -388,7 +382,6 @@ pub(super) async fn verify_targets(
 	Ok(())
 }
 
-// These are backend catalog queries, bound to the in-flight schema editor.
 // Preserve every index key slot so expressions and MySQL prefix indexes
 // cannot accidentally prove uniqueness of a shorter list of columns.
 async fn physical_key_exists(

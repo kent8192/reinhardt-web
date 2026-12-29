@@ -1,6 +1,6 @@
-use super::QuerySet;
 use crate::associations::{ForeignKeyField, ManyToManyField, OneToOneField};
 use crate::backends::types::{QueryResult, QueryValue, Row, TransactionExecutor};
+use crate::orm::query::QuerySet;
 use crate::orm::{
 	DatabaseField, ExecutionContextId, FieldCodecContext, FieldCodecError, Model,
 	write_unit::TransactionExecutorOrm,
@@ -198,7 +198,7 @@ async fn joined_rows_cache_hits_misses_and_nested_models() {
 
 	// Act
 	let roots = ChannelAttachment::objects()
-		.select_related(&["object", "object__owner__manager"])
+		.select_related(["object", "object__owner__manager"])
 		.all_with_db(&mut tx.db())
 		.await
 		.unwrap();

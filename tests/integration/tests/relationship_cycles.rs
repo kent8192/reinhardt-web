@@ -1,5 +1,3 @@
-//! Run unedited, generated cyclic migration plans through each backend.
-
 use reinhardt::model;
 use reinhardt_db::{
 	associations::{ForeignKeyField, OneToOneField},

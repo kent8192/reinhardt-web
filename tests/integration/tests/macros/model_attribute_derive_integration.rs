@@ -61,7 +61,6 @@ fn test_auto_derive_all_traits() {
 //   pub struct User { ... }
 //
 // The #[model] macro will automatically add Debug, Clone, PartialEq.
-// Explicit Serde derives may follow the attribute. Earlier derives require serde = false.
 
 #[test]
 fn test_model_first_derive_second() {

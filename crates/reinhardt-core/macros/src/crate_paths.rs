@@ -1014,7 +1014,6 @@ pub(crate) fn get_hyper_crate() -> TokenStream {
 	quote!(::hyper)
 }
 
-/// Uses the consumer's ctor dependency or the database facade's re-export.
 pub(crate) fn get_ctor_crate() -> TokenStream {
 	for package in ["ctor", "reinhardt", "reinhardt-web"] {
 		if proc_macro_crate::crate_name(package).is_ok() {

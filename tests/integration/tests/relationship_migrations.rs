@@ -1,5 +1,3 @@
-//! The target spelling must not become part of a project's migration history.
-
 #[path = "relationships/project.rs"]
 mod support;
 
@@ -87,7 +85,6 @@ fn install(registry: &ModelRegistryGuard, app: &str) -> [ModelState; 2] {
 		if model.app_label == "execution" {
 			models.register_model(model.clone());
 		} else if model.app_label == app {
-			// Both declarations run in one process. Give the selected one the same project identity.
 			let mut source = model.clone();
 			source.app_label = "chat".into();
 			models.register_model(source);

@@ -1,5 +1,3 @@
-//! Count SQL sent to a real SQLite connection and its transactional executor.
-
 use reinhardt::model;
 use reinhardt_core::exception::Result;
 use reinhardt_db::{

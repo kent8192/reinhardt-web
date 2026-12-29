@@ -1,5 +1,3 @@
-//! Decode physical rows, load each requested prefix once, then attach leaves first.
-
 use super::loading::{Hop, Plan};
 use super::{Model, OrmExecutor, QueryRow, QuerySet};
 use crate::backends::types::{QueryValue, Row};
@@ -86,8 +84,6 @@ impl<T: Model> Parent<'_, T> {
 	}
 }
 
-// Value includes floating-point and other non-Hash types. Bucket common
-// scalar keys, then compare complete typed tuples even on a hash collision.
 #[derive(Default)]
 struct Keys {
 	distinct: Vec<Key>,
@@ -131,7 +127,6 @@ impl Keys {
 
 #[derive(Default)]
 struct Batch {
-	// Joined batches preserve root row positions, including unmatched rows.
 	records: Vec<Option<DynamicRecord>>,
 	links: Vec<(usize, Key, Option<usize>)>,
 }
@@ -263,8 +258,6 @@ impl Plan {
 				}
 			}
 		}
-		// Child caches live on the retained models. Complete them before
-		// cloning any of the records into their parents' markers.
 		for hop in self.hops.iter().rev() {
 			let batch = batches.pop().expect("one batch per hop");
 			if hop.relation.collection() {

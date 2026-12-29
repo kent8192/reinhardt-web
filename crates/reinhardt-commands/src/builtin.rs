@@ -259,8 +259,6 @@ impl BaseCommand for MigrateCommand {
 				})?;
 
 				let recorder = DatabaseMigrationRecorder::new(connection.clone());
-				// Only fake execution needs to create the recorder here. Real
-				// execution preflights the entire plan before any DDL.
 				let applied = probe_applied_migrations(&connection, &recorder).await?;
 				if is_fake && !is_plan {
 					recorder
@@ -2165,7 +2163,6 @@ pub(crate) async fn prepare_makemigrations_state(
 	database_url: Option<&str>,
 	dependency_context: &reinhardt_db::migrations::DependencyResolutionContext,
 ) -> Result<reinhardt_db::migrations::ProjectState, crate::CommandError> {
-	// A temporary database source can execute migrations during preparation.
 	validate_model_relationships(ctx)?;
 	match source {
 		MigrationStateSource::Files => {
@@ -9994,7 +9991,6 @@ name = "db.sqlite3"
 		assert!(result.is_ok(), "Failed with: {:?}", result.err());
 	}
 
-	// Invalid or replaced declarations cannot share the process registry with unrelated tests.
 	#[cfg(feature = "migrations")]
 	fn in_isolated_registry(test: &str) -> bool {
 		const CHILD: &str = "REINHARDT_ISOLATED_REGISTRY_TEST";
@@ -10035,8 +10031,6 @@ name = "db.sqlite3"
 		std::fs::write(project.path().join("src/bin/manage.rs"), "fn main() {}").unwrap();
 		let _cwd = CurrentDirGuard::enter(project.path());
 
-		// The two declaration forms differ in how much the constructor knows
-		// about the remote table and its physical column names.
 		let register = |typed: bool| {
 			let registry = global_registry();
 			let int = || FieldMetadata::new(FieldType::Integer).with_rust_type::<i32>();

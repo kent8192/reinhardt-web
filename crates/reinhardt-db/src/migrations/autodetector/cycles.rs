@@ -1,4 +1,3 @@
-//! Split only back edges of the create-table graph (or its per-app projection).
 use crate::migrations::{Constraint, Operation};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -103,8 +102,6 @@ fn split(operations: &mut [Operation], defer: impl Fn(&str, &str) -> bool) -> Ve
 	deferred
 }
 
-// Reordering tables can leave an index before its table, or after the
-// FK which needs it. Move only those indexes whose order became invalid.
 pub(super) fn order_indexes(operations: &mut Vec<Operation>) {
 	let mut created = BTreeMap::new();
 	let mut first_reference = BTreeMap::new();
