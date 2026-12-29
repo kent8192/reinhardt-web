@@ -61,6 +61,16 @@ impl DynamicRecord {
 		})
 	}
 
+	#[cfg(feature = "migrations")]
+	pub(super) fn retained(&self) -> Result<&(dyn Any + Send + Sync)> {
+		self.retained_model.as_deref().ok_or_else(|| {
+			Error::Validation(format!(
+				"Missing retained model for {}",
+				self.qualified_model_name()
+			))
+		})
+	}
+
 	/// Returns the declaring application.
 	pub fn app_label(&self) -> &str {
 		&self.app_label
@@ -165,72 +175,20 @@ pub(super) async fn load<M: Model, E: OrmExecutor>(
 	let owner = registry
 		.get_model(M::app_label(), M::model_name())
 		.ok_or_else(|| invalid("unregistered source"))?;
-	let id = format!("{field}_id");
-	let (_, reference) = owner
-		.relation_column(Some(&id))
-		.ok_or_else(|| invalid("missing reference column"))?;
-	let app = reference
-		.params
-		.get("fk_target_app")
-		.ok_or_else(|| invalid("missing target app"))?;
-	let name = reference
-		.params
-		.get("fk_target")
-		.ok_or_else(|| invalid("missing target model"))?;
-	let missing = || invalid(&format!("unregistered target {app}.{name}"));
-	let target = registry.get_model(app, name).ok_or_else(missing)?;
+	let relation = super::relation_loading::Relation::forward(&owner, field)?;
+	let target = &relation.target;
 	let runtime = global_model_registry()
-		.runtime(app, name)
-		.ok_or_else(missing)?;
+		.runtime(&target.app_label, &target.model_name)
+		.ok_or_else(|| invalid("missing target decoder"))?;
+	if key.len() != relation.target_columns.len() {
+		return Err(invalid("unexpected reference key components"));
+	}
 	let mut stmt = Query::select();
 	stmt.column(ColumnRef::Asterisk)
 		.from(Alias::new(&target.table_name))
 		.limit(1);
-	let shared = reference
-		.params
-		.get("fk_shared_fields")
-		.into_iter()
-		.flat_map(|names| names.split(','));
-	let pairs = shared
-		.map(|name| (name, Some(name)))
-		.chain(std::iter::once((
-			id.as_str(),
-			reference.params.get("fk_target_field").map(String::as_str),
-		)));
-	let mut values = key.iter();
-	for (local, remote) in pairs {
-		let value = values
-			.next()
-			.ok_or_else(|| invalid("incomplete reference key"))?;
-		let (_, left) = owner
-			.relation_column(Some(local))
-			.ok_or_else(|| invalid(&format!("missing source field {local}")))?;
-		let (column, right) = target.relation_column(remote).ok_or_else(|| {
-			invalid(&format!(
-				"missing target field {} on {app}.{name}",
-				remote.unwrap_or("primary key")
-			))
-		})?;
-		if local != id && (left.is_nullable() || right.is_nullable()) {
-			let side = if left.is_nullable() {
-				"source"
-			} else {
-				"target"
-			};
-			return Err(invalid(&format!("nullable {side} shared field {local}")));
-		}
-		if left.rust_type_id().is_some()
-			&& right.rust_type_id().is_some()
-			&& left.rust_type_id() != right.rust_type_id()
-		{
-			return Err(invalid(&format!(
-				"incompatible key types for {local} and {app}.{name}.{column}"
-			)));
-		}
-		stmt.and_where(Expr::col(Alias::new(column)).eq(Expr::val(value.clone())));
-	}
-	if values.next().is_some() {
-		return Err(invalid("unexpected reference key components"));
+	for (column, value) in relation.target_columns.iter().zip(&key) {
+		stmt.and_where(Expr::col(Alias::new(&column.physical)).eq(Expr::val(value.clone())));
 	}
 	let built =
 		super::execution::build_select_for_backend(&stmt, db.backend(), db.is_cockroachdb())

@@ -1,0 +1,712 @@
+use super::QuerySet;
+use crate::associations::{ForeignKeyField, ManyToManyField, OneToOneField};
+use crate::backends::types::{QueryResult, QueryValue, Row, TransactionExecutor};
+use crate::orm::{
+	DatabaseField, ExecutionContextId, FieldCodecContext, FieldCodecError, Model,
+	write_unit::TransactionExecutorOrm,
+};
+use reinhardt_core::{exception::Result, macros::model};
+use reinhardt_query::prelude::{PostgresQueryBuilder, QueryStatementBuilder};
+use rstest::rstest;
+use serde::{Deserialize, Serialize};
+use std::collections::VecDeque;
+use uuid::Uuid;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+struct Tenant(i64);
+
+impl DatabaseField for Tenant {
+	type Storage = i64;
+
+	fn encode_database(&self) -> std::result::Result<i64, FieldCodecError> {
+		Ok(self.0 + 100)
+	}
+
+	fn decode_database(
+		value: i64,
+		_: &FieldCodecContext,
+	) -> std::result::Result<Self, FieldCodecError> {
+		Ok(Self(value - 100))
+	}
+}
+
+#[model(app_label = "eager", table_name = "attachments")]
+struct ChannelAttachment {
+	#[field(primary_key = true)]
+	id: i64,
+	#[field(db_column = "local_scope")]
+	tenant: Tenant,
+	#[rel(foreign_key, shared_fields = ["tenant"], to_field = "code", db_column = "blob_ref", null = true, related_name = "attachments")]
+	object: ForeignKeyField<"storage.Blob", Uuid>,
+}
+
+#[model(app_label = "storage", table_name = "stored_blobs")]
+struct Blob {
+	#[field(primary_key = true, db_column = "blob_pk")]
+	id: i64,
+	#[field(db_column = "scope")]
+	tenant: Tenant,
+	#[field(db_column = "external_id")]
+	code: Uuid,
+	#[rel(foreign_key, to_field = "name", db_column = "owner_name")]
+	owner: ForeignKeyField<"eager.Person", String>,
+}
+
+#[model(app_label = "eager", table_name = "people")]
+struct Person {
+	#[field(primary_key = true, db_column = "person_pk")]
+	id: i64,
+	#[field(max_length = 64, db_column = "handle")]
+	name: String,
+	#[rel(foreign_key, null = true)]
+	manager: ForeignKeyField<"Person", i64>,
+	#[rel(
+		many_to_many,
+		through = "teams_people",
+		source_field = "member",
+		target_field = "team",
+		related_name = "members"
+	)]
+	teams: ManyToManyField<Person, Team>,
+}
+
+#[model(app_label = "eager", table_name = "teams")]
+struct Team {
+	#[field(primary_key = true)]
+	id: i64,
+	#[rel(one_to_one)]
+	lead: OneToOneField<"Person", i64>,
+}
+
+struct Recording {
+	scope: Option<ExecutionContextId>,
+	replies: VecDeque<Vec<Row>>,
+	calls: Vec<(String, Vec<QueryValue>)>,
+}
+
+impl Recording {
+	fn new(replies: impl IntoIterator<Item = Vec<Row>>) -> Self {
+		Self {
+			scope: Some(ExecutionContextId::next()),
+			replies: replies.into_iter().collect(),
+			calls: Vec::new(),
+		}
+	}
+
+	fn db(&mut self) -> TransactionExecutorOrm<'_> {
+		TransactionExecutorOrm::new(self)
+	}
+}
+
+#[async_trait::async_trait]
+impl TransactionExecutor for Recording {
+	fn execution_context_id(&self) -> Option<ExecutionContextId> {
+		self.scope
+	}
+
+	fn event_hooks(
+		&self,
+	) -> Option<std::sync::Arc<dyn crate::backends::events::ConnectionEventHooks>> {
+		None
+	}
+
+	async fn fetch_all(&mut self, sql: &str, params: Vec<QueryValue>) -> Result<Vec<Row>> {
+		self.calls.push((sql.to_owned(), params));
+		Ok(self
+			.replies
+			.pop_front()
+			.unwrap_or_else(|| panic!("Unexpected query {sql}")))
+	}
+
+	async fn fetch_optional(&mut self, sql: &str, params: Vec<QueryValue>) -> Result<Option<Row>> {
+		Ok(self.fetch_all(sql, params).await?.pop())
+	}
+
+	async fn fetch_one(&mut self, _: &str, _: Vec<QueryValue>) -> Result<Row> {
+		unreachable!()
+	}
+
+	async fn execute(&mut self, _: &str, _: Vec<QueryValue>) -> Result<QueryResult> {
+		unreachable!()
+	}
+
+	async fn commit(self: Box<Self>) -> Result<()> {
+		unreachable!()
+	}
+
+	async fn rollback(self: Box<Self>) -> Result<()> {
+		unreachable!()
+	}
+}
+
+const CODE: Uuid = Uuid::from_u128(42);
+
+fn attachment(id: i64, tenant: i64, code: Option<Uuid>) -> Row {
+	let mut row = Row::new();
+	row.insert("id".into(), id.into());
+	row.insert("local_scope".into(), tenant.into());
+	row.insert(
+		"blob_ref".into(),
+		code.map_or(QueryValue::Null, QueryValue::Uuid),
+	);
+	row
+}
+
+fn blob(id: i64, tenant: i64, owner: &str) -> Row {
+	let mut row = Row::new();
+	row.insert("blob_pk".into(), id.into());
+	row.insert("scope".into(), tenant.into());
+	row.insert("external_id".into(), CODE.into());
+	row.insert("owner_name".into(), owner.into());
+	row
+}
+
+fn person(id: i64, name: &str, manager: i64) -> Row {
+	let mut row = Row::new();
+	row.insert("person_pk".into(), id.into());
+	row.insert("handle".into(), name.into());
+	row.insert("manager_id".into(), manager.into());
+	row
+}
+
+fn join(root: &mut Row, hop: usize, row: Row) {
+	for (column, value) in row.data {
+		root.insert(format!("__sr_{hop}__{column}"), value);
+	}
+}
+
+#[rstest]
+#[tokio::test]
+async fn joined_rows_cache_hits_misses_and_nested_models() {
+	// Arrange
+	let mut rows = vec![];
+	for scope in [101, 102, 103] {
+		let mut root = attachment(scope, scope, Some(CODE));
+		let mut target = blob(scope + 10, scope, "alice");
+		let mut owner = person(9, "alice", 9);
+		if scope == 103 {
+			for value in target.data.values_mut().chain(owner.data.values_mut()) {
+				*value = QueryValue::Null;
+			}
+		}
+		join(&mut root, 0, target);
+		join(&mut root, 1, owner.clone());
+		join(&mut root, 2, owner);
+		rows.push(root);
+	}
+	let mut tx = Recording::new([rows]);
+
+	// Act
+	let roots = ChannelAttachment::objects()
+		.select_related(&["object", "object__owner__manager"])
+		.all_with_db(&mut tx.db())
+		.await
+		.unwrap();
+
+	// Assert
+	assert_eq!(roots.len(), 3);
+	assert_eq!(tx.calls.len(), 1);
+	let sql = &tx.calls[0].0;
+	assert_eq!(sql.matches("LEFT JOIN").count(), 3, "{sql}");
+	assert!(
+		sql.contains(r#""attachments"."local_scope" = "__sr_0"."scope""#),
+		"{sql}"
+	);
+	assert!(
+		sql.contains(r#""attachments"."blob_ref" = "__sr_0"."external_id""#),
+		"{sql}"
+	);
+	assert!(
+		sql.contains(r#""__sr_0"."owner_name" = "__sr_1"."handle""#),
+		"{sql}"
+	);
+	assert!(
+		sql.contains(r#""__sr_1"."manager_id" = "__sr_2"."person_pk""#),
+		"{sql}"
+	);
+	for root in &roots[..2] {
+		let target = root
+			.object(&mut tx.db())
+			.await
+			.unwrap()
+			.unwrap()
+			.try_into_model::<Blob>()
+			.unwrap();
+		assert_eq!((target.id, target.tenant), (root.id + 10, root.tenant));
+		let owner = target
+			.owner(&mut tx.db())
+			.await
+			.unwrap()
+			.unwrap()
+			.try_into_model::<Person>()
+			.unwrap();
+		let manager = owner.manager(&mut tx.db()).await.unwrap().unwrap();
+		assert_eq!(manager.get::<String>("name").unwrap(), "alice");
+	}
+	assert!(roots[2].object(&mut tx.db()).await.unwrap().is_none());
+	assert_eq!(tx.calls.len(), 1);
+}
+
+#[rstest]
+#[tokio::test]
+async fn batches_distinct_tenant_keys_and_shares_cyclic_prefixes() {
+	// Arrange
+	let roots = vec![
+		attachment(1, 101, Some(CODE)),
+		attachment(2, 102, Some(CODE)),
+		attachment(3, 103, Some(CODE)),
+		attachment(4, 101, None),
+		attachment(5, 101, Some(CODE)),
+	];
+	let mut tx = Recording::new([
+		roots,
+		vec![blob(20, 102, "bob"), blob(10, 101, "alice")],
+		vec![person(8, "alice", 9), person(9, "bob", 9)],
+		vec![person(9, "bob", 9)],
+	]);
+
+	// Act
+	let roots = ChannelAttachment::objects()
+		.prefetch_related(["object__owner", "object__owner__manager"])
+		.all_with_executor(&mut tx)
+		.await
+		.unwrap();
+
+	// Assert
+	assert_eq!(tx.calls.len(), 4);
+	let (sql, params) = &tx.calls[1];
+	assert_eq!(sql.matches(" OR ").count(), 2, "{sql}");
+	assert_eq!(sql.matches(" AND ").count(), 3, "{sql}");
+	assert_eq!(
+		params,
+		&vec![
+			101_i64.into(),
+			CODE.into(),
+			102_i64.into(),
+			CODE.into(),
+			103_i64.into(),
+			CODE.into()
+		]
+	);
+	assert!(tx.calls[2].0.contains(r#""handle" IN ("#));
+	assert_eq!(tx.calls[3].1, vec![QueryValue::from(9_i64)]);
+	let mut ids = vec![];
+	for root in roots {
+		let target = root.object(&mut tx.db()).await.unwrap();
+		ids.push(
+			target
+				.as_ref()
+				.map(|record| record.get::<i64>("id").unwrap()),
+		);
+		if let Some(record) = target {
+			let blob = record.try_as_model::<Blob>().unwrap();
+			let owner = blob.owner(&mut tx.db()).await.unwrap().unwrap();
+			let manager = owner
+				.try_as_model::<Person>()
+				.unwrap()
+				.manager(&mut tx.db())
+				.await
+				.unwrap()
+				.unwrap();
+			assert_eq!(manager.get::<i64>("id").unwrap(), 9);
+		}
+	}
+	assert_eq!(ids, vec![Some(10), Some(20), None, None, Some(10)]);
+	assert_eq!(tx.calls.len(), 4);
+}
+
+#[rstest]
+#[tokio::test]
+async fn first_prefetch_refreshes_misses_and_invalidates_on_key_or_context_change() {
+	// Arrange
+	let mut tx = Recording::new([
+		vec![attachment(1, 101, Some(CODE))],
+		vec![],
+		vec![blob(10, 101, "a")],
+		vec![blob(11, 102, "b")],
+		vec![],
+		vec![],
+		vec![],
+		vec![],
+	]);
+
+	// Act
+	let mut root = ChannelAttachment::objects()
+		.prefetch_related(["object"])
+		.first_with_db(&mut tx.db())
+		.await
+		.unwrap()
+		.unwrap();
+
+	// Assert
+	assert_eq!(tx.calls.len(), 2);
+	assert!(root.object(&mut tx.db()).await.unwrap().is_none());
+	assert_eq!(tx.calls.len(), 2);
+	root.reload_object(&mut tx.db()).await.unwrap();
+	assert_eq!(
+		root.object(&mut tx.db())
+			.await
+			.unwrap()
+			.unwrap()
+			.get::<i64>("id")
+			.unwrap(),
+		10
+	);
+	assert_eq!(tx.calls.len(), 3);
+	root.tenant = Tenant(2);
+	assert_eq!(
+		root.object(&mut tx.db())
+			.await
+			.unwrap()
+			.unwrap()
+			.get::<i64>("id")
+			.unwrap(),
+		11
+	);
+	assert_eq!(tx.calls.len(), 4);
+	root.object_id = Some(Uuid::nil());
+	assert!(root.object(&mut tx.db()).await.unwrap().is_none());
+	assert_eq!(tx.calls.len(), 5);
+	tx.scope = Some(ExecutionContextId::next());
+	assert!(root.object(&mut tx.db()).await.unwrap().is_none());
+	assert_eq!(tx.calls.len(), 6);
+	tx.scope = None;
+	for _ in 0..2 {
+		assert!(root.object(&mut tx.db()).await.unwrap().is_none());
+	}
+	assert_eq!(tx.calls.len(), 8);
+}
+
+#[rstest]
+#[tokio::test]
+async fn empty_and_null_only_roots_skip_downstream_sql() {
+	let mut tx = Recording::new([vec![], vec![attachment(1, 101, None)]]);
+	let query = QuerySet::<ChannelAttachment>::new().prefetch_related(["object__owner"]);
+	assert!(query.all_with_db(&mut tx.db()).await.unwrap().is_empty());
+	let root = query.first_with_db(&mut tx.db()).await.unwrap().unwrap();
+	assert!(root.object(&mut tx.db()).await.unwrap().is_none());
+	assert_eq!(tx.calls.len(), 2);
+}
+
+#[rstest]
+#[case("object__attachments")]
+#[case("object__owner__teams")]
+#[tokio::test]
+async fn select_rejects_collection_steps_before_sql(#[case] path: &str) {
+	let mut tx = Recording::new([]);
+	let error = ChannelAttachment::objects()
+		.select_related([path])
+		.all_with_db(&mut tx.db())
+		.await
+		.unwrap_err();
+	assert!(
+		matches!(error, reinhardt_core::exception::Error::Validation(ref message)
+        if message.contains(path) && message.contains("prefetch_related")),
+		"{error}"
+	);
+	assert!(tx.calls.is_empty());
+}
+
+#[rstest]
+#[case("eager_team_lead_set")]
+#[case("team_set")]
+fn reverse_one_to_one_uses_the_referencing_column(#[case] path: &str) {
+	let sql = QuerySet::<Person>::new()
+		.select_related([path])
+		.select_related_query()
+		.unwrap()
+		.build(PostgresQueryBuilder)
+		.0;
+	assert!(
+		sql.contains(
+			r#"LEFT JOIN "teams" AS "__sr_0" ON "people"."person_pk" = "__sr_0"."lead_id""#
+		),
+		"{sql}"
+	);
+}
+
+#[rstest]
+#[tokio::test]
+async fn reverse_and_through_collections_batch_once_per_shared_step() {
+	// Arrange
+	let mut team = Row::new();
+	team.insert("id".into(), 4_i64.into());
+	team.insert("lead_id".into(), 8_i64.into());
+	let mut tx = Recording::new([
+		vec![blob(20, 102, "bob"), blob(10, 101, "alice")],
+		vec![
+			attachment(1, 101, Some(CODE)),
+			attachment(2, 102, Some(CODE)),
+		],
+		vec![person(8, "alice", 9), person(9, "bob", 9)],
+		vec![blob(20, 102, "bob"), blob(10, 101, "alice")],
+		vec![team],
+		vec![person(8, "alice", 9)],
+		vec![person(9, "bob", 9)],
+	]);
+
+	// Act
+	QuerySet::<Blob>::new()
+		.prefetch_related(["attachments__object", "owner__teams__members__manager"])
+		.all_with_db(&mut tx.db())
+		.await
+		.unwrap();
+
+	// Assert
+	assert_eq!(tx.calls.len(), 7);
+	let (sql, params) = &tx.calls[1];
+	assert!(
+		sql.contains(r#""local_scope" = $1"#) && sql.contains(r#""blob_ref" = $2"#),
+		"{sql}"
+	);
+	assert_eq!(
+		params,
+		&vec![102_i64.into(), CODE.into(), 101_i64.into(), CODE.into()]
+	);
+	for (idx, column, key) in [(4, "member", 8), (5, "team", 4)] {
+		let (sql, params) = &tx.calls[idx];
+		assert!(sql.contains(r#"INNER JOIN "teams_people""#), "{sql}");
+		assert!(sql.contains(&format!(r#""{column}" IN ("#)), "{sql}");
+		assert_eq!(params[0], QueryValue::from(key as i64));
+	}
+	assert_eq!(tx.calls[6].1, vec![QueryValue::from(9_i64)]);
+}
+
+#[rstest]
+#[tokio::test]
+async fn joined_prefix_is_reused_by_sibling_batches() {
+	let mut root = person(1, "root", 2);
+	join(&mut root, 0, person(2, "lead", 3));
+	let mut tx = Recording::new([vec![root], vec![person(3, "director", 3)], vec![]]);
+
+	let root = Person::objects()
+		.select_related(["manager"])
+		.prefetch_related(["manager__manager", "manager__teams"])
+		.first_with_db(&mut tx.db())
+		.await
+		.unwrap()
+		.unwrap();
+
+	assert_eq!(tx.calls.len(), 3);
+	assert_eq!(tx.calls[1].1, vec![QueryValue::from(3_i64)]);
+	assert_eq!(tx.calls[2].1, vec![QueryValue::from(2_i64)]);
+	let manager = root
+		.manager(&mut tx.db())
+		.await
+		.unwrap()
+		.unwrap()
+		.try_into_model::<Person>()
+		.unwrap();
+	let director = manager.manager(&mut tx.db()).await.unwrap().unwrap();
+	assert_eq!(director.get::<String>("name").unwrap(), "director");
+	assert_eq!(tx.calls.len(), 3);
+}
+
+#[rstest]
+#[tokio::test]
+async fn unknown_context_never_reuses_eager_results() {
+	let mut tx = Recording::new([
+		vec![person(1, "root", 2)],
+		vec![person(2, "old", 2)],
+		vec![person(2, "new", 2)],
+		vec![],
+	]);
+	tx.scope = None;
+
+	let root = Person::objects()
+		.prefetch_related(["manager"])
+		.first_with_db(&mut tx.db())
+		.await
+		.unwrap()
+		.unwrap();
+
+	assert_eq!(tx.calls.len(), 2);
+	let fresh = root.manager(&mut tx.db()).await.unwrap().unwrap();
+	assert_eq!(fresh.get::<String>("name").unwrap(), "new");
+	assert!(root.manager(&mut tx.db()).await.unwrap().is_none());
+	assert_eq!(tx.calls.len(), 4);
+}
+
+#[rstest]
+#[case("missing")]
+#[case("object__")]
+#[case("object__missing")]
+#[tokio::test]
+async fn registered_paths_do_not_guess_missing_targets(#[case] path: &str) {
+	let mut tx = Recording::new([]);
+	for query in [
+		ChannelAttachment::objects().select_related([path]),
+		ChannelAttachment::objects().prefetch_related([path]),
+	] {
+		let error = query.all_with_db(&mut tx.db()).await.unwrap_err();
+		assert!(
+			matches!(error, reinhardt_core::exception::Error::Validation(ref message) if message.contains(path)),
+			"{error}"
+		);
+	}
+	assert!(tx.calls.is_empty());
+}
+
+#[rstest]
+fn prefetch_preview_follows_the_full_reference_from_root_ids() {
+	let queries = ChannelAttachment::objects()
+		.prefetch_related(["object__owner"])
+		.prefetch_related_queries(&[7, 9]);
+	assert_eq!(queries.len(), 1);
+	assert_eq!(queries[0].0, "object__owner");
+	let (sql, values) = queries[0].1.build(PostgresQueryBuilder);
+	assert_eq!(values.0, vec![7_i64.into(), 9_i64.into()]);
+	assert!(
+		sql.contains(r#"INNER JOIN "stored_blobs""#) && sql.contains(r#"INNER JOIN "people""#),
+		"{sql}"
+	);
+	assert!(
+		sql.contains(r#""root"."local_scope" = "__pf_0"."scope""#)
+			&& sql.contains(r#""root"."blob_ref" = "__pf_0"."external_id""#),
+		"{sql}"
+	);
+	assert!(
+		sql.contains(r#""__pf_0"."owner_name" = "__pf_1"."handle""#),
+		"{sql}"
+	);
+}
+
+#[cfg(feature = "sqlite")]
+#[rstest]
+#[serial_test::serial(sqlx_drivers)]
+#[tokio::test]
+async fn default_connection_keeps_nested_records_after_rows_change() {
+	use crate::orm::{
+		OrmExecutor,
+		manager::{get_connection, install_scoped_database},
+	};
+	use reinhardt_query::{ColumnDef, Query, QueryBuilder, SqliteQueryBuilder, Value};
+
+	// Arrange
+	let _scope = install_scoped_database("sqlite::memory:").await.unwrap();
+	let mut db = get_connection().await.unwrap();
+	let ddl = Query::create_table()
+		.table("people")
+		.col(ColumnDef::new("person_pk").integer().primary_key(true))
+		.col(ColumnDef::new("handle").text())
+		.col(ColumnDef::new("manager_id").integer())
+		.to_owned();
+	let (sql, _) = SqliteQueryBuilder.build_create_table(&ddl);
+	db.execute(&sql, vec![]).await.unwrap();
+	let insert = Query::insert()
+		.into_table("people")
+		.columns(["person_pk", "handle", "manager_id"])
+		.values_panic([Value::from(1), "a".into(), 2.into()])
+		.values_panic([Value::from(2), "b".into(), 1.into()])
+		.build(SqliteQueryBuilder);
+	db.execute_generated(insert, None).await.unwrap();
+
+	// Act
+	let joined = Person::objects()
+		.select_related(["manager__manager"])
+		.order_by(&["person_pk"])
+		.first()
+		.await
+		.unwrap()
+		.unwrap();
+	let prefetched = Person::objects()
+		.prefetch_related(["manager__manager"])
+		.order_by(&["person_pk"])
+		.all()
+		.await
+		.unwrap();
+	db.execute_generated(
+		Query::delete()
+			.from_table("people")
+			.build(SqliteQueryBuilder),
+		None,
+	)
+	.await
+	.unwrap();
+
+	// Assert
+	assert_eq!(joined.id, 1);
+	assert_eq!(prefetched.len(), 2);
+	for root in [&joined, &prefetched[0], &prefetched[1]] {
+		let manager = root
+			.manager(&mut db)
+			.await
+			.unwrap()
+			.unwrap()
+			.try_into_model::<Person>()
+			.unwrap();
+		assert_eq!(manager.id, 3 - root.id);
+		assert_eq!(
+			manager
+				.manager(&mut db)
+				.await
+				.unwrap()
+				.unwrap()
+				.get::<i64>("id")
+				.unwrap(),
+			root.id
+		);
+		assert!(root.reload_manager(&mut db).await.unwrap().is_none());
+	}
+}
+
+#[model(app_label = "eager", table_name = "folders")]
+struct Folder {
+	#[field(primary_key = true)]
+	id: i64,
+	#[field(db_column = "folder_scope")]
+	tenant: Tenant,
+	#[rel(
+		many_to_many,
+		through = "folder_contents",
+		source_field = "folder_ref",
+		target_field = "blob_ref",
+		related_name = "folders"
+	)]
+	contents: ManyToManyField<Folder, Blob>,
+}
+
+#[model(app_label = "eager", table_name = "folder_contents")]
+struct FolderContent {
+	#[field(primary_key = true)]
+	id: i64,
+	#[field(db_column = "link_scope")]
+	tenant: Tenant,
+	#[rel(foreign_key, shared_fields = ["tenant"], db_column = "folder_ref")]
+	folder: ForeignKeyField<"Folder", i64>,
+	#[rel(foreign_key, shared_fields = ["tenant"], to_field = "code", db_column = "blob_ref")]
+	object: ForeignKeyField<"storage.Blob", Uuid>,
+}
+
+#[rstest]
+#[tokio::test]
+async fn through_model_applies_both_shared_keys_in_both_directions() {
+	let mut folder = Row::new();
+	folder.insert("id".into(), 7_i64.into());
+	folder.insert("folder_scope".into(), 101_i64.into());
+	let mut tx = Recording::new([vec![folder.clone()], vec![blob(1, 101, "a")], vec![folder]]);
+
+	Folder::objects()
+		.prefetch_related(["contents__folders"])
+		.all_with_db(&mut tx.db())
+		.await
+		.unwrap();
+
+	assert_eq!(tx.calls.len(), 3);
+	let (sql, params) = &tx.calls[1];
+	assert_eq!(params, &vec![101_i64.into(), 7_i64.into()]);
+	assert!(
+		sql.contains(r#""__through"."link_scope" = "stored_blobs"."scope""#)
+			&& sql.contains(r#""__through"."blob_ref" = "stored_blobs"."external_id""#)
+			&& sql.contains(r#""__through"."folder_ref" = $2"#),
+		"{sql}"
+	);
+	let (sql, params) = &tx.calls[2];
+	assert_eq!(params, &vec![101_i64.into(), CODE.into()]);
+	assert!(
+		sql.contains(r#""__through"."link_scope" = "folders"."folder_scope""#)
+			&& sql.contains(r#""__through"."folder_ref" = "folders"."id""#)
+			&& sql.contains(r#""__through"."blob_ref" = $2"#),
+		"{sql}"
+	);
+}

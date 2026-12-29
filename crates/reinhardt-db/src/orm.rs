@@ -237,6 +237,8 @@ pub mod query_options;
 pub mod reflection;
 /// Registry module.
 pub mod registry;
+#[cfg(feature = "migrations")]
+mod relation_loading;
 pub mod relations;
 pub mod relationship;
 pub mod reverse_accessor;

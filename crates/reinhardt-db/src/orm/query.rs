@@ -45,6 +45,12 @@ use uuid::Uuid;
 
 #[path = "query/aggregate.rs"]
 mod aggregate;
+#[cfg(feature = "migrations")]
+mod hydration;
+#[cfg(feature = "migrations")]
+mod loading;
+#[cfg(all(test, feature = "migrations", feature = "associations"))]
+mod loading_tests;
 pub use aggregate::AggregateInput;
 
 pub use reinhardt_query::query::{ExplainFormat, ExplainOptions};
@@ -1771,41 +1777,11 @@ where
 	T: super::Model,
 {
 	fn apply_select_related(self, queryset: &mut QuerySet<T>) {
-		for field in self {
-			queryset
-				.validate_relation_path(field)
-				.expect("invalid relation path passed to select_related");
-		}
-		for field in self {
-			if !queryset
-				.select_related_fields
-				.iter()
-				.any(|item| item == field)
-			{
-				queryset.select_related_fields.push((*field).to_string());
-			}
-		}
+		queryset.add_relation_paths(self, true);
 	}
 
 	fn apply_prefetch_related(self, queryset: &mut QuerySet<T>) {
-		assert!(
-			T::composite_primary_key().is_none_or(|key| key.field_count() == 1),
-			"typed prefetch_related does not support composite primary-key roots"
-		);
-		for field in self {
-			queryset
-				.validate_relation_path(field)
-				.expect("invalid relation path passed to prefetch_related");
-		}
-		for field in self {
-			if !queryset
-				.prefetch_related_fields
-				.iter()
-				.any(|item| item == field)
-			{
-				queryset.prefetch_related_fields.push((*field).to_string());
-			}
-		}
+		queryset.add_relation_paths(self, false);
 	}
 }
 
@@ -1841,43 +1817,11 @@ where
 	S: AsRef<str>,
 {
 	fn apply_select_related(self, queryset: &mut QuerySet<T>) {
-		for field in self {
-			queryset
-				.validate_relation_path(field.as_ref())
-				.expect("invalid relation path passed to select_related");
-		}
-		for field in self {
-			let field = field.as_ref();
-			if !queryset
-				.select_related_fields
-				.iter()
-				.any(|item| item == field)
-			{
-				queryset.select_related_fields.push(field.to_string());
-			}
-		}
+		queryset.add_relation_paths(self, true);
 	}
 
 	fn apply_prefetch_related(self, queryset: &mut QuerySet<T>) {
-		assert!(
-			T::composite_primary_key().is_none_or(|key| key.field_count() == 1),
-			"typed prefetch_related does not support composite primary-key roots"
-		);
-		for field in self {
-			queryset
-				.validate_relation_path(field.as_ref())
-				.expect("invalid relation path passed to prefetch_related");
-		}
-		for field in self {
-			let field = field.as_ref();
-			if !queryset
-				.prefetch_related_fields
-				.iter()
-				.any(|item| item == field)
-			{
-				queryset.prefetch_related_fields.push(field.to_string());
-			}
-		}
+		queryset.add_relation_paths(self, false);
 	}
 }
 
@@ -5823,6 +5767,49 @@ where
 		)]
 	}
 
+	fn add_relation_paths(&mut self, paths: &[impl AsRef<str>], joined: bool) {
+		// Registered paths are resolved together at query compilation. Only
+		// handwritten models need the legacy builder-time validation.
+		#[cfg(feature = "migrations")]
+		let registered = crate::migrations::model_registry::global_registry()
+			.get_model(T::app_label(), T::model_name())
+			.is_some();
+		#[cfg(not(feature = "migrations"))]
+		let registered = false;
+		if !registered {
+			assert!(
+				joined || T::composite_primary_key().is_none_or(|key| key.field_count() == 1),
+				"typed prefetch_related does not support composite primary-key roots"
+			);
+			for path in paths {
+				let path = path.as_ref();
+				let method = if joined {
+					"select_related"
+				} else {
+					"prefetch_related"
+				};
+				if let Err(error) = self.validate_relation_path(path) {
+					panic!("invalid relation path passed to {method}: {error}");
+				}
+				assert!(
+					!path.is_empty() && !path.contains("__"),
+					"invalid relation path passed to {method}: {path}"
+				);
+			}
+		}
+		let destination = if joined {
+			&mut self.select_related_fields
+		} else {
+			&mut self.prefetch_related_fields
+		};
+		for field in paths {
+			let field = field.as_ref();
+			if !destination.iter().any(|name| name == field) {
+				destination.push(field.to_owned());
+			}
+		}
+	}
+
 	fn validate_relation_path(&self, path: &str) -> reinhardt_core::exception::Result<()> {
 		let relations = T::relationship_metadata();
 		if relations.is_empty() {
@@ -7135,9 +7122,10 @@ where
 	///
 	/// # Performance
 	///
-	/// Best for one-to-one and many-to-one relationships where JOIN won't create
-	/// significant data duplication. For one-to-many and many-to-many relationships,
-	/// consider using `prefetch_related()` instead.
+	/// Separate steps with `__`, as in `object__owner__manager`. Registered
+	/// relationships use left joins and cache both matches and missing rows
+	/// on forward fields. A collection at any step is a validation error.
+	/// Use [`Self::prefetch_related`] for paths containing collections.
 	///
 	/// # Examples
 	///
@@ -7233,6 +7221,18 @@ where
 		&self,
 		where_condition: Option<Condition>,
 	) -> reinhardt_core::exception::Result<SelectStatement> {
+		self.select_with_joins(
+			where_condition,
+			#[cfg(feature = "migrations")]
+			self.loading_plan()?.as_ref(),
+		)
+	}
+
+	fn select_with_joins(
+		&self,
+		where_condition: Option<Condition>,
+		#[cfg(feature = "migrations")] plan: Option<&loading::Plan>,
+	) -> reinhardt_core::exception::Result<SelectStatement> {
 		self.validate_selected_fields()?;
 		let table_name = T::table_name();
 		let root_alias = self.from_alias.as_deref().unwrap_or(table_name);
@@ -7263,7 +7263,27 @@ where
 		// Add LEFT JOIN for each legacy related field that is not already covered
 		// by a typed join. The typed graph owns its aliases and join order.
 		let mut selected_relation_aliases = Vec::new();
-		for related_field in &self.select_related_fields {
+		#[cfg(feature = "migrations")]
+		if let Some(plan) = plan {
+			plan.select(self, &mut stmt);
+		}
+		#[cfg(feature = "migrations")]
+		let legacy = plan.is_none();
+		#[cfg(not(feature = "migrations"))]
+		let legacy = true;
+		for related_field in self.select_related_fields.iter().filter(|_| legacy) {
+			use super::relationship::RelationshipType;
+			if T::relationship_metadata().iter().any(|rel| {
+				rel.name == *related_field
+					&& matches!(
+						rel.relationship_type,
+						RelationshipType::OneToMany | RelationshipType::ManyToMany
+					)
+			}) {
+				return Err(Error::Validation(format!(
+					"select_related path '{related_field}' is a collection. Use prefetch_related instead"
+				)));
+			}
 			if let Some(alias) = relation_joins
 				.joins()
 				.iter()
@@ -7347,7 +7367,10 @@ where
 	///
 	/// Best for one-to-many and many-to-many relationships where JOINs would create
 	/// data duplication (e.g., a post with 100 comments would duplicate post data 100 times).
-	/// Uses 1 + N queries where N is the number of prefetch_related fields.
+	/// Registered paths share prefixes. Each step with at least one non-null
+	/// key runs one batch query after the root query. Forward fields retain
+	/// hits and misses for the same key and execution context. Collection
+	/// steps supply the models for subsequent steps in a path.
 	///
 	/// # Examples
 	///
@@ -7401,7 +7424,8 @@ where
 	/// Generate SELECT queries for prefetch_related fields
 	///
 	/// Returns a vector of (field_name, SelectStatement) tuples, one for each prefetch field.
-	/// Each query fetches related objects using IN clause with collected primary keys.
+	/// Registered paths follow joins from the supplied root primary keys.
+	/// Execution uses the actual key tuples from the decoded parents instead.
 	///
 	/// # Examples
 	///
@@ -7450,6 +7474,25 @@ where
 		for relation in &self.typed_prefetch_related {
 			let stmt = self.typed_prefetch_query(relation, pk_values);
 			queries.push((relation.field.clone(), stmt));
+		}
+
+		#[cfg(feature = "migrations")]
+		if let Some(root) = crate::migrations::model_registry::global_registry()
+			.get_model(T::app_label(), T::model_name())
+		{
+			if let Ok(Some(plan)) = self.loading_plan() {
+				for path in &self.prefetch_related_fields {
+					if !self
+						.typed_prefetch_related
+						.iter()
+						.any(|typed| typed.field == *path)
+						&& let Some(stmt) = plan.preview(&root, path, pk_values)
+					{
+						queries.push((path.clone(), stmt));
+					}
+				}
+			}
+			return queries;
 		}
 
 		for related_field in &self.prefetch_related_fields {
@@ -8802,8 +8845,25 @@ where
 		}
 		self.ensure_backend_annotations_supported(conn.backend())?;
 		self.ensure_not_locking_without_transaction()?;
+		self.fetch_models(conn).await
+	}
+
+	async fn fetch_models<E: OrmExecutor + ?Sized>(
+		&self,
+		conn: &mut E,
+	) -> reinhardt_core::exception::Result<Vec<T>> {
+		#[cfg(feature = "migrations")]
+		let plan = self.loading_plan()?;
 		let ((sql, values), context) = {
-			let stmt = self.build_select_statement()?;
+			let stmt = if self.has_select_related() {
+				self.select_with_joins(
+					self.build_where_condition()?,
+					#[cfg(feature = "migrations")]
+					plan.as_ref(),
+				)?
+			} else {
+				self.build_select_statement()?
+			};
 			let context = super::execution::pgvector_context_for_select(&stmt);
 			(
 				Self::build_select_for_backend(&stmt, conn.backend(), conn.is_cockroachdb())?,
@@ -8835,18 +8895,11 @@ where
 				return Err(error);
 			}
 		};
-		rows.into_iter()
-			.map(|row| {
-				QueryRow::from_backend_row(row)
-					.deserialize_model::<T>()
-					.map_err(|error| {
-						Error::from(DatabaseError::new(
-							DatabaseErrorKind::Serialization,
-							format!("Deserialization error: {error}"),
-						))
-					})
-			})
-			.collect()
+		#[cfg(feature = "migrations")]
+		if let Some(plan) = plan {
+			return plan.hydrate::<T, E>(rows, conn).await;
+		}
+		Self::decode_backend_rows(rows).map_err(Error::from)
 	}
 
 	/// Execute the queryset with an explicit database connection and return rows
@@ -9075,43 +9128,8 @@ where
 		}
 		self.ensure_backend_annotations_supported(Self::executor_backend(executor))?;
 		self.validate_select_for_update(executor.row_lock_capabilities(), executor.backend())?;
-		let ((sql, values), context) = {
-			let stmt = self.build_select_statement().map_err(executor_error)?;
-			let context = super::execution::pgvector_context_for_select(&stmt);
-			(
-				Self::build_select_for_backend(
-					&stmt,
-					Self::executor_backend(executor),
-					executor.is_cockroachdb(),
-				)?,
-				context,
-			)
-		};
-		let param_samples = values
-			.iter()
-			.map(|value| value.to_sql_literal())
-			.collect::<Vec<_>>();
-		let started = Instant::now();
-		let result = executor
-			.fetch_all_generated((sql.clone(), values), context)
-			.await
-			.map_err(executor_error);
-		let duration = started.elapsed();
-		let rows = match result {
-			Ok(rows) => {
-				super::instrumentation::instrumentation()
-					.orm_query_end_with_params(&sql, &param_samples, duration)
-					.await;
-				rows
-			}
-			Err(error) => {
-				super::instrumentation::instrumentation()
-					.orm_query_error(&sql, &format!("{error:?}"))
-					.await;
-				return Err(error);
-			}
-		};
-		Self::decode_backend_rows(rows)
+		let mut conn = super::write_unit::TransactionExecutorOrm::new(executor);
+		self.fetch_models(&mut conn).await.map_err(executor_error)
 	}
 
 	/// Executes the queryset through an active transaction and returns raw rows.
@@ -9325,8 +9343,18 @@ where
 			return Ok(None);
 		}
 
-		let mut results = self.all_with_db(conn).await?;
-		Ok(results.drain(..).next())
+		if (!self.select_related_fields.is_empty() || !self.prefetch_related_fields.is_empty())
+			&& self.limit.is_none()
+		{
+			return Ok(self
+				.clone()
+				.limit(1)
+				.all_with_db(conn)
+				.await?
+				.into_iter()
+				.next());
+		}
+		Ok(self.all_with_db(conn).await?.into_iter().next())
 	}
 
 	/// Execute the queryset and return the count of matching records
