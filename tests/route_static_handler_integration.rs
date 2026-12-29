@@ -32,6 +32,8 @@ thread_local! {
 	static COUNT_THIS_THREAD: Cell<bool> = const { Cell::new(false) };
 }
 
+// SAFETY: every operation is forwarded unchanged to `System`, and the counters
+// neither allocate nor unwind.
 unsafe impl GlobalAlloc for ThreadCountingAlloc {
 	unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
 		if COUNT_ACTIVE.load(Ordering::Relaxed)
@@ -39,10 +41,12 @@ unsafe impl GlobalAlloc for ThreadCountingAlloc {
 		{
 			ALLOC_COUNT.fetch_add(1, Ordering::Relaxed);
 		}
+		// SAFETY: the caller upholds `GlobalAlloc::alloc`'s contract for `layout`.
 		unsafe { System.alloc(layout) }
 	}
 
 	unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+		// SAFETY: `ptr` was returned by `System.alloc` above with the same `layout`.
 		unsafe { System.dealloc(ptr, layout) }
 	}
 }

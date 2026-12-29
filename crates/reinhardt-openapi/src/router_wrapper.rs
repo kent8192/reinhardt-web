@@ -900,7 +900,7 @@ mod tests {
 	}
 
 	impl Handler for EagerPrologueInnerHandler {
-		#[allow(clippy::needless_lifetimes, clippy::type_complexity)]
+		#[allow(clippy::needless_lifetimes, clippy::type_complexity)] // A manual impl is required because async_trait would defer the prologue.
 		fn handle<'life0, 'async_trait>(
 			&'life0 self,
 			_request: Request,
