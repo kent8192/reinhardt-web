@@ -1,13 +1,29 @@
 //! Forward relationship declarations shared by the ORM and apps (P0, native only).
 
 use linkme::distributed_slice;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::{PoisonError, RwLock};
 
-/// Metadata for a forward relationship
-///
-/// This structure contains information about a relationship field defined in a model.
-/// It is populated at compile time via derive macros and stored in the global RELATIONSHIPS slice.
+/// Linked model fields and cycle diagnostics for native app discovery (P0).
+#[doc(hidden)]
+#[derive(Default)]
+pub struct RelationshipContext {
+	/// Reserved field names by qualified model name.
+	pub fields: BTreeMap<String, BTreeSet<String>>,
+	/// Required cycles whose first rows may need deferred checks.
+	pub warnings: Vec<String>,
+}
+
+/// Native database validation hook for applications with a linked ORM (P0).
+#[doc(hidden)]
+pub struct RelationshipValidator {
+	/// Resolves all declarations before reverse accessors are published.
+	pub validate: fn() -> Result<RelationshipContext, String>,
+}
+
+inventory::collect!(RelationshipValidator);
+
+/// One forward declaration in [`RELATIONSHIPS`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RelationshipMetadata {
 	/// The model that owns this relationship (e.g., "blog.Post")
@@ -22,8 +38,9 @@ pub struct RelationshipMetadata {
 	/// The field name in the source model (e.g., "author", "tags")
 	pub field_name: &'static str,
 
-	/// The related name for reverse access (e.g., "posts", "authored_posts")
-	/// If None, will be auto-generated as "{model_name}_set"
+	/// Explicit reverse accessor, such as `authored_posts`. By default, discovery
+	/// derives `{app}_{model_snake}_{field}_set` and keeps the shorter
+	/// `{model_lower}_set` alias only when it is available and unambiguous.
 	pub related_name: Option<&'static str>,
 
 	/// The database column name (for ForeignKey fields)

@@ -2,8 +2,26 @@
 
 use super::{FieldMetadata, ModelMetadata, ModelRegistry};
 use crate::migrations::{DeferrableOption, FieldType, ForeignKeyAction, MigrationError, Result};
+use reinhardt_core::relationships::{RelationshipContext, RelationshipValidator};
 use std::any::TypeId;
 use std::collections::{BTreeMap, BTreeSet};
+
+inventory::submit! {
+	RelationshipValidator {
+		validate: || {
+			let registry = super::global_registry();
+			let warnings = registry.validate_relationships().map_err(|error| error.to_string())?;
+			let fields = registry.try_get_models().map_err(|error| error.to_string())?
+				.into_iter()
+				.map(|model| (model.qualified(), model.relationship_field_names()))
+				.collect();
+			Ok(RelationshipContext {
+				fields,
+				warnings: warnings.into_iter().map(|warning| warning.to_string()).collect(),
+			})
+		}
+	}
+}
 
 /// A required, immediately checked cycle can prevent inserting the first row.
 #[derive(Debug, Clone, PartialEq, Eq)]

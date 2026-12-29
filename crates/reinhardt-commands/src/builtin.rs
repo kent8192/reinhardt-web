@@ -23,12 +23,6 @@ use reinhardt_db::backends::{DatabaseConnection, DatabaseType};
 #[cfg(all(feature = "reinhardt-db", not(feature = "migrations")))]
 use reinhardt_db::backends::DatabaseConnection;
 
-#[cfg(all(
-	feature = "reinhardt-db",
-	not(all(target_family = "wasm", target_os = "unknown"))
-))]
-reinhardt_apps::register_database_relationships!();
-
 #[cfg(feature = "migrations")]
 fn validate_model_relationships(ctx: &CommandContext) -> CommandResult<()> {
 	let warnings = reinhardt_db::migrations::global_registry()

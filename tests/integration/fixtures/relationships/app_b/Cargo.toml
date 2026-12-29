@@ -1,0 +1,8 @@
+[package]
+name = "app_b"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+reinhardt.workspace = true

@@ -199,7 +199,7 @@ pub fn build_reverse_relations() -> Result<(), crate::AppError> {
 }
 
 pub(crate) fn publish_reverse_relations(
-	context: crate::validation::RelationshipContext,
+	context: reinhardt_core::relationships::RelationshipContext,
 ) -> Result<(), crate::AppError> {
 	for warning in &context.warnings {
 		eprintln!("Warning: {warning}");

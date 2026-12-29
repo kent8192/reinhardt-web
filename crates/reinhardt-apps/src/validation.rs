@@ -7,6 +7,7 @@
 use crate::registry::{
 	ModelMetadata, RelationshipType, get_registered_models, get_registered_relationships,
 };
+use reinhardt_core::relationships::{RelationshipContext, RelationshipValidator};
 use std::collections::{HashMap, HashSet};
 
 /// Validation error type
@@ -146,45 +147,6 @@ pub fn check_duplicate_table_names() -> Vec<ValidationError> {
 	}
 
 	errors
-}
-
-/// Adapter for applications linking both the native app and database registries.
-/// Keeps the app layer independent of database drivers.
-#[doc(hidden)]
-pub struct RelationshipValidator {
-	pub validate: fn() -> Result<RelationshipContext, String>,
-}
-
-#[doc(hidden)]
-#[derive(Default)]
-pub struct RelationshipContext {
-	pub fields: std::collections::BTreeMap<String, std::collections::BTreeSet<String>>,
-	pub warnings: Vec<String>,
-}
-
-inventory::collect!(RelationshipValidator);
-
-/// Connects the database model registry to native application startup (P0).
-/// Invoke once in applications linking the DB without admin or commands.
-/// Applications using a façade can pass the path to their global registry function.
-#[macro_export]
-macro_rules! register_database_relationships {
-	() => { $crate::register_database_relationships!(::reinhardt_db::migrations::global_registry); };
-	($registry:path) => {
-		$crate::inventory::submit! {
-			$crate::validation::RelationshipValidator {
-				validate: || {
-					let registry = $registry();
-					let warnings = registry.validate_relationships().map_err(|err| err.to_string())?;
-					let fields = registry.try_get_models().map_err(|err| err.to_string())?
-						.into_iter().map(|model| (format!("{}.{}", model.app_label, model.model_name), model.relationship_field_names())).collect();
-					Ok($crate::validation::RelationshipContext {
-						fields, warnings: warnings.into_iter().map(|warning| warning.to_string()).collect(),
-					})
-				}
-			}
-		}
-	};
 }
 
 pub(crate) fn validate_relationships() -> Result<RelationshipContext, crate::AppError> {

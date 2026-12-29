@@ -3,8 +3,6 @@
 //! This module provides database access layer for admin CRUD operations,
 //! integrating with reinhardt-orm's QuerySet API.
 
-reinhardt_apps::register_database_relationships!();
-
 use crate::core::admin_query::AdminQuery;
 use crate::types::{AdminError, AdminResult};
 use async_trait::async_trait;
