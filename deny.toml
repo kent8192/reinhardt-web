@@ -176,6 +176,12 @@ skip = [
   { crate = "toml@0.8.23", reason = "Duplicate line retained by upstream dependency constraints in the full feature graph." },
   { crate = "toml_datetime@0.6.11", reason = "Duplicate line retained by upstream dependency constraints in the full feature graph." },
   { crate = "toml_edit@0.22.27", reason = "Duplicate line retained by upstream dependency constraints in the full feature graph." },
+  # Temporary: reqwest 0.13.6 uses tower-http 0.7 while reqwest 0.12 still requires
+  # the incompatible 0.6 line (issue #7097).
+  # Remove this entry once no dependency resolves reqwest 0.12 and the workspace
+  # requirement moves to tower-http 0.7.
+  # Ideal: no tower-http entry in bans.skip.
+  { crate = "tower-http:>=0.6,<0.7", reason = "reqwest 0.12 (through crates_io_api and jsonschema) requires tower-http 0.6 while reqwest 0.13.6 uses the incompatible 0.7 line; tracked in issue #7097." },
   { crate = "typespec@0.9.1", reason = "Duplicate line retained by upstream dependency constraints in the full feature graph." },
   { crate = "typespec_client_core@0.8.1", reason = "Duplicate line retained by upstream dependency constraints in the full feature graph." },
   { crate = "typespec_macros@0.8.1", reason = "Duplicate line retained by upstream dependency constraints in the full feature graph." },
