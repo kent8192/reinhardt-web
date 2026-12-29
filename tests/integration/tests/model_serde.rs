@@ -8,13 +8,16 @@ use serde_json::{from_value, json, to_value};
 struct Automatic {
 	#[field(primary_key = true)]
 	id: i64,
+	#[field(max_length = 100)]
 	#[serde(rename = "display")]
 	name: String,
+	#[field(max_length = 100)]
 	#[serde(skip_serializing, default)]
 	token: String,
+	#[field(max_length = 100)]
 	#[serde(skip_deserializing)]
 	server_value: String,
-	#[field(skip_info = true)]
+	#[field(max_length = 100, skip_info = true)]
 	internal: String,
 }
 
