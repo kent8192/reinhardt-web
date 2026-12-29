@@ -467,3 +467,41 @@ fn key_inference_needs_a_concrete_anchor(
 	// Assert
 	assert_eq!(error.to_string(), expected);
 }
+
+#[rstest]
+fn missing_primary_key_reports_the_mutual_cycle() {
+	// Arrange
+	let registry = RegistrySnapshot::new(&[A, ModelDeclaration { fields: &[], ..B }]);
+	// Act
+	let error = registry.validate_registry().unwrap_err();
+	// Assert
+	assert_eq!(
+		error.to_string(),
+		"t.A.b -> t.B.a -> t.A: t.B has no primary key"
+	);
+}
+
+#[rstest]
+fn every_required_cycle_is_reported_once_in_field_order() {
+	// Arrange
+	const MULTIPLE: ModelDeclaration = ModelDeclaration {
+		relationships: &[fk("c", "t.C"), fk("b", "t.B"), fk("alternate", "t.B")],
+		..A
+	};
+	let registry = RegistrySnapshot::new(&[C, B, MULTIPLE]);
+	// Act
+	let report = registry.validate_registry().unwrap();
+	// Assert
+	assert_eq!(
+		report
+			.warnings
+			.iter()
+			.map(|warning| warning.cycle.to_string())
+			.collect::<Vec<_>>(),
+		[
+			"t.A.alternate -> t.B.a -> t.A",
+			"t.A.b -> t.B.a -> t.A",
+			"t.A.c -> t.C.a -> t.A",
+		]
+	);
+}

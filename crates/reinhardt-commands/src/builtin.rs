@@ -25,6 +25,18 @@ use reinhardt_db::backends::DatabaseConnection;
 
 // Import ShutdownCoordinator for runall command
 
+// Validate all linked declarations before filtering apps, connecting to a
+// database, reading migration files, or writing the first generated file.
+#[cfg(feature = "migrations")]
+fn validate_model_registry(ctx: &CommandContext) -> CommandResult<()> {
+	let report = reinhardt_apps::validation::validate_linked_models()
+		.map_err(|error| crate::CommandError::ExecutionError(error.to_string()))?;
+	for warning in report.warnings {
+		ctx.warning(&warning.to_string());
+	}
+	Ok(())
+}
+
 /// Database migration command
 pub struct MigrateCommand;
 
@@ -69,6 +81,8 @@ impl BaseCommand for MigrateCommand {
 	}
 
 	async fn execute(&self, ctx: &CommandContext) -> CommandResult<()> {
+		#[cfg(feature = "migrations")]
+		validate_model_registry(ctx)?;
 		ctx.info("Running migrations...");
 
 		let app_label = ctx.arg(0).map(|s| s.to_string());
@@ -2339,6 +2353,7 @@ pub(crate) async fn execute_makemigrations_with_state(
 	ctx: &CommandContext,
 	prepared_state: Option<reinhardt_db::migrations::ProjectState>,
 ) -> CommandResult<()> {
+	validate_model_registry(ctx)?;
 	let has_prepared_state = prepared_state.is_some();
 	use std::path::PathBuf;
 	ctx.info("Detecting model changes...");
