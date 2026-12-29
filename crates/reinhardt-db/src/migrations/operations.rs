@@ -6099,7 +6099,11 @@ fn resolve_foreign_key_column_type_with(
 	registry: &super::model_registry::ModelRegistry,
 ) -> Option<FieldType> {
 	let target_model = field_state.params.get("fk_target")?;
-	let target = match field_state.params.get("fk_target_app") {
+	let target = match field_state
+		.params
+		.get("fk_target_app")
+		.filter(|app| !app.is_empty())
+	{
 		Some(app) => registry.find_model_qualified(app, target_model),
 		None => registry.find_model_by_name(target_model),
 	};
@@ -14935,6 +14939,26 @@ mod tests {
 			assert_eq!(resolve_foreign_key_column_type_with(&fs, &registry), None);
 		}
 
+		#[rstest::rstest]
+		#[case(None)]
+		#[case(Some(""))]
+		#[case(Some("auth"))]
+		fn selected_field_uses_rust_name_and_legacy_unqualified_lookup(#[case] app: Option<&str>) {
+			let registry = ModelRegistry::new();
+			let mut user = target_model("auth", "User", "accounts", FieldType::Uuid);
+			user.add_field(
+				"external_code".into(),
+				FieldMetadata::new(FieldType::VarChar(32)).with_param("rust_field_name", "code"),
+			);
+			registry.register_model(user);
+			let mut field = fk_field_state("User", app);
+			field.params.insert("fk_target_field".into(), "code".into());
+
+			let resolved = resolve_foreign_key_column_type_with(&field, &registry);
+
+			assert_eq!(resolved, Some(FieldType::VarChar(32)));
+		}
+
 		#[test]
 		fn ambiguous_by_name_returns_none() {
 			// Arrange: two apps register the same model name.
@@ -14995,9 +15019,7 @@ mod tests {
 
 		#[test]
 		fn qualified_miss_with_ambiguous_by_name_returns_none() {
-			// Arrange: qualified lookup misses AND the by-name fallback
-			// is itself ambiguous. The resolver must still refuse to
-			// guess.
+			// A qualified miss must remain unresolved even with several namesakes.
 			let registry = ModelRegistry::new();
 			registry.register_model(target_model(
 				"auth",
@@ -15011,7 +15033,7 @@ mod tests {
 				"billing_user",
 				FieldType::Uuid,
 			));
-			let fs = fk_field_state("User", Some("blog")); // misses; falls back; ambiguous.
+			let fs = fk_field_state("User", Some("blog"));
 
 			// Act
 			let resolved = resolve_foreign_key_column_type_with(&fs, &registry);

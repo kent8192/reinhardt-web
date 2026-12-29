@@ -18,7 +18,11 @@ use super::autodetector::{
 use super::{ConstraintDefinition, GeneratedColumnDefinition};
 use crate::field_domain::FieldDomain;
 use crate::naming::{enum_domain_constraint_name, generated_unique_constraint_names};
+use std::any::TypeId;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+
+mod relationships;
+pub use relationships::RelationshipWarning;
 use std::sync::{Arc, RwLock};
 
 #[cfg_attr(doc, aquamarine::aquamarine)]
@@ -54,7 +58,7 @@ use std::sync::{Arc, RwLock};
 /// built with [`ModelMetadata::new`] and populated through
 /// [`ModelMetadata::add_field`], [`ModelMetadata::add_constraint`],
 /// [`ModelMetadata::add_index`], and the other mutation methods.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 pub struct ModelMetadata {
 	/// Application label (e.g., "auth", "blog")
@@ -175,15 +179,38 @@ impl ModelMetadata {
 		self.to_model_state_with_registry(global_registry())
 	}
 
-	pub(crate) fn relation_column(&self, logical: Option<&str>) -> Option<(&str, &FieldMetadata)> {
-		let (name, field) = self.fields.iter().find(|(name, field)| match logical {
-			Some(key) => field.params.get("logical_name").unwrap_or(name).as_str() == key,
-			None => field.params.get("primary_key").map(String::as_str) == Some("true"),
-		})?;
+	/// Finds a logical field or the primary key and returns its physical column.
+	pub fn relation_column(&self, logical: Option<&str>) -> Option<(&str, &FieldMetadata)> {
+		let ((_, name), field) = self
+			.fields
+			.iter()
+			.filter_map(|(name, field)| {
+				let priority = match logical {
+					Some(key) => [
+						field.params.get("logical_name"),
+						field.params.get("rust_field_name"),
+						Some(name),
+						field.params.get("db_column"),
+					]
+					.iter()
+					.position(|candidate| candidate.is_some_and(|value| value == key))?,
+					None if field
+						.params
+						.get("primary_key")
+						.is_some_and(|value| value == "true") =>
+					{
+						0
+					}
+					None => return None,
+				};
+				Some(((priority, name), field))
+			})
+			.min_by_key(|(key, _)| *key)?;
 		Some((field.params.get("db_column").unwrap_or(name), field))
 	}
 
-	fn to_model_state_with_registry(&self, registry: &ModelRegistry) -> ModelState {
+	/// Resolves available targets, leaving declarations intact in a partial registry.
+	pub fn to_model_state_with_registry(&self, registry: &ModelRegistry) -> ModelState {
 		let mut model_state = ModelState::new(&self.app_label, &self.model_name);
 
 		// Set the correct table name from metadata
@@ -211,45 +238,41 @@ impl ModelMetadata {
 			}
 			field_state.generated = field_meta.generated.clone();
 			field_state.domain = field_meta.domain.clone();
-			// Resolve qualified string FK targets after all model metadata has been
-			// registered so explicit table-name overrides are preserved (#5673).
-			let mut foreign_key = field_meta.foreign_key.clone();
-			if let Some(fk_info) = &mut foreign_key
-				&& let (Some(target_app), Some(target_model)) = (
-					field_meta.params.get("fk_target_app"),
-					field_meta
-						.params
-						.get("fk_target")
-						.or_else(|| field_meta.params.get("fk_target_model")),
-				) {
-				if let Some(target) = registry.get_model(target_app, target_model) {
-					fk_info.referenced_table.clone_from(&target.table_name);
+			field_state.foreign_key = field_meta.foreign_key.clone();
+			if let Some(fk) = &mut field_state.foreign_key {
+				if let Some(target) = registry.relationship_target(field_meta) {
+					fk.referenced_table.clone_from(&target.table_name);
 					if let Some((column, field)) = target.relation_column(
 						field_meta.params.get("fk_target_field").map(String::as_str),
 					) {
-						fk_info.referenced_column = column.into();
+						fk.referenced_column = column.into();
+						field_state.field_type = field.field_type.clone();
 						if field_meta.params.contains_key("fk_target") {
 							field_state
 								.params
 								.insert("fk_target_column".into(), column.into());
-							field_state.field_type = field.field_type.clone();
 						}
 					}
-					if let Some(shared) = field_meta.params.get("fk_shared_fields") {
-						for ((_, referenced), key) in
-							fk_info.shared_columns.iter_mut().zip(shared.split(','))
-						{
-							if let Some((column, _)) = target.relation_column(Some(key)) {
-								*referenced = column.into();
-							}
-						}
-					}
-				} else if !field_meta.params.contains_key("fk_target") {
-					fk_info.referenced_table =
-						format!("{}_{}", target_app, to_snake_case(target_model));
+					fk.shared_columns = field_meta
+						.shared_fields()
+						.map(|(local, remote)| {
+							(
+								self.relation_column(Some(local))
+									.map_or(local, |(column, _)| column)
+									.to_owned(),
+								target
+									.relation_column(Some(remote))
+									.map_or(remote, |(column, _)| column)
+									.to_owned(),
+							)
+						})
+						.collect();
+				} else if !field_meta.params.contains_key("fk_target")
+					&& let Some((Some(app), model)) = field_meta.target()
+				{
+					fk.referenced_table = format!("{}_{}", app, to_snake_case(model));
 				}
 			}
-			field_state.foreign_key = foreign_key;
 			model_state.add_field(field_state);
 		}
 
@@ -257,14 +280,15 @@ impl ModelMetadata {
 		model_state.options = self.options.clone();
 
 		// Generate ForeignKey constraints from fields
-		for (field_name, field_meta) in &self.fields {
-			if field_meta.foreign_key.is_some() {
-				let column_name = field_meta
-					.params
-					.get("db_column")
-					.map_or(field_name, |name| name);
-				model_state.add_foreign_key_constraint_from_field(column_name);
-			}
+		let mut references = model_state
+			.fields
+			.iter()
+			.filter(|(_, field)| field.foreign_key.is_some())
+			.map(|(column, _)| column.clone())
+			.collect::<Vec<_>>();
+		references.sort();
+		for column in references {
+			model_state.add_foreign_key_constraint_from_field(&column);
 		}
 
 		// Copy ManyToMany relationship metadata
@@ -405,7 +429,7 @@ impl ModelMetadata {
 /// build it with a struct literal (struct update syntax does not bypass this).
 /// Use [`FieldMetadata::new`] and the chained `with_*` builders; public fields
 /// stay readable and assignable after construction.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 pub struct FieldMetadata {
 	rust_type_id: Option<std::any::TypeId>,
@@ -708,8 +732,18 @@ impl ManyToManyMetadata {
 #[derive(Debug, Clone)]
 pub struct ModelRegistry {
 	/// Models: (app_label, model_name) -> ModelMetadata
-	models: Arc<RwLock<HashMap<(String, String), ModelMetadata>>>,
+	models: Arc<RwLock<Declarations>>,
+	compatible_keys: Arc<RwLock<BTreeSet<(TypeId, TypeId)>>>,
 	sequences: Arc<RwLock<BTreeMap<super::SequenceKey, super::SequenceMetadata>>>,
+}
+
+type ModelKey = (String, String);
+
+#[derive(Debug, Default)]
+struct Declarations {
+	entries: HashMap<ModelKey, ModelMetadata>,
+	origins: HashMap<ModelKey, &'static std::panic::Location<'static>>,
+	conflicts: BTreeMap<ModelKey, BTreeSet<String>>,
 }
 
 impl ModelRegistry {
@@ -742,7 +776,8 @@ impl ModelRegistry {
 	/// Creates a new instance.
 	pub fn new() -> Self {
 		Self {
-			models: Arc::new(RwLock::new(HashMap::new())),
+			models: Arc::default(),
+			compatible_keys: Arc::default(),
 			sequences: Arc::new(RwLock::new(BTreeMap::new())),
 		}
 	}
@@ -759,10 +794,33 @@ impl ModelRegistry {
 	///         # Handle conflicts...
 	///     app_models[model_name] = model
 	/// ```
+	#[track_caller]
 	pub fn register_model(&self, metadata: ModelMetadata) {
 		let key = (metadata.app_label.clone(), metadata.model_name.clone());
-		if let Ok(mut models) = self.models.write() {
-			models.insert(key, metadata);
+		let origin = std::panic::Location::caller();
+		let mut models = self
+			.models
+			.write()
+			.unwrap_or_else(std::sync::PoisonError::into_inner);
+		let describe = |model: &ModelMetadata, location: &std::panic::Location<'_>| {
+			let ty = model.options.get("type_path").unwrap_or(&model.model_name);
+			format!("{ty} (table {} at {location})", model.table_name)
+		};
+		if let Some(conflict) = models.conflicts.get_mut(&key) {
+			conflict.insert(describe(&metadata, origin));
+		} else if let Some(previous) = models.entries.get(&key) {
+			if previous != &metadata {
+				let conflict = BTreeSet::from([
+					describe(previous, models.origins[&key]),
+					describe(&metadata, origin),
+				]);
+				models.entries.remove(&key);
+				models.origins.remove(&key);
+				models.conflicts.insert(key, conflict);
+			}
+		} else {
+			models.origins.insert(key.clone(), origin);
+			models.entries.insert(key, metadata);
 		}
 	}
 
@@ -776,7 +834,7 @@ impl ModelRegistry {
 			super::MigrationError::InvalidMigration("model registry lock is poisoned".to_string())
 		})?;
 		let mut owners = HashMap::new();
-		for metadata in models.values() {
+		for metadata in models.entries.values() {
 			if let Some(previous_table) =
 				owners.insert(metadata.table_name.clone(), metadata.table_name.clone())
 			{
@@ -786,7 +844,7 @@ impl ModelRegistry {
 				)));
 			}
 		}
-		for metadata in models.values() {
+		for metadata in models.entries.values() {
 			for index in metadata.indexes() {
 				if index.name.is_empty() {
 					return Err(super::MigrationError::InvalidMigration(format!(
@@ -832,7 +890,7 @@ impl ModelRegistry {
 	/// ```
 	pub fn get_models(&self) -> Vec<ModelMetadata> {
 		if let Ok(models) = self.models.read() {
-			models.values().cloned().collect()
+			models.entries.values().cloned().collect()
 		} else {
 			Vec::new()
 		}
@@ -840,14 +898,16 @@ impl ModelRegistry {
 
 	/// Get all registered models or report a poisoned registry lock.
 	pub fn try_get_models(&self) -> super::Result<Vec<ModelMetadata>> {
-		self.models
-			.read()
-			.map(|models| models.values().cloned().collect())
-			.map_err(|_| {
-				super::MigrationError::InvalidMigration(
-					"model registry lock is poisoned".to_string(),
-				)
-			})
+		let models = self.models.read().map_err(|_| {
+			super::MigrationError::InvalidMigration("model registry lock is poisoned".into())
+		})?;
+		if let Some(((app, name), origins)) = models.conflicts.first_key_value() {
+			return Err(super::MigrationError::InvalidMigration(format!(
+				"duplicate model {app}.{name}: {}",
+				origins.iter().cloned().collect::<Vec<_>>().join(" and ")
+			)));
+		}
+		Ok(models.entries.values().cloned().collect())
 	}
 
 	/// Collect storage aliases referenced by semantic file fields.
@@ -891,6 +951,7 @@ impl ModelRegistry {
 	pub fn get_model(&self, app_label: &str, model_name: &str) -> Option<ModelMetadata> {
 		if let Ok(models) = self.models.read() {
 			models
+				.entries
 				.get(&(app_label.to_string(), model_name.to_string()))
 				.cloned()
 		} else {
@@ -934,7 +995,13 @@ impl ModelRegistry {
 	/// See issue #4436.
 	pub fn find_model_by_name(&self, model_name: &str) -> Option<ModelMetadata> {
 		let models = self.models.read().ok()?;
-		let mut matches = models.values().filter(|m| m.model_name == model_name);
+		if models.conflicts.keys().any(|(_, name)| name == model_name) {
+			return None;
+		}
+		let mut matches = models
+			.entries
+			.values()
+			.filter(|m| m.model_name == model_name);
 		let first = matches.next()?.clone();
 		if matches.next().is_some() {
 			tracing::warn!(
@@ -963,6 +1030,7 @@ impl ModelRegistry {
 	pub fn count_models_by_name(&self, model_name: &str) -> usize {
 		if let Ok(models) = self.models.read() {
 			models
+				.entries
 				.values()
 				.filter(|m| m.model_name == model_name)
 				.count()
@@ -975,6 +1043,7 @@ impl ModelRegistry {
 	pub fn get_app_models(&self, app_label: &str) -> Vec<ModelMetadata> {
 		if let Ok(models) = self.models.read() {
 			models
+				.entries
 				.iter()
 				.filter(|((app, _), _)| app == app_label)
 				.map(|(_, meta)| meta.clone())
@@ -986,10 +1055,10 @@ impl ModelRegistry {
 
 	/// Remove a model from the registry
 	pub fn remove_model(&self, app_label: &str, model_name: &str) -> bool {
+		let key = (app_label.to_owned(), model_name.to_owned());
 		if let Ok(mut models) = self.models.write() {
-			models
-				.remove(&(app_label.to_string(), model_name.to_string()))
-				.is_some()
+			models.origins.remove(&key);
+			models.entries.remove(&key).is_some() || models.conflicts.remove(&key).is_some()
 		} else {
 			false
 		}
@@ -1002,14 +1071,17 @@ impl ModelRegistry {
 		}
 
 		if let Ok(mut models) = self.models.write() {
-			models.clear();
+			*models = Declarations::default();
+		}
+		if let Ok(mut pairs) = self.compatible_keys.write() {
+			pairs.clear();
 		}
 	}
 
 	/// Get the count of registered models
 	pub fn count(&self) -> usize {
 		if let Ok(models) = self.models.read() {
-			models.len()
+			models.entries.len()
 		} else {
 			0
 		}

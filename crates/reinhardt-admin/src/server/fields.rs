@@ -383,7 +383,7 @@ mod tests {
 	use std::sync::Arc;
 
 	#[model(
-		app_label = "admin",
+		app_label = "admin_fields",
 		table_name = "fields_inline_parents",
 		form = true,
 		info = false
@@ -397,7 +397,7 @@ mod tests {
 	}
 
 	#[model(
-		app_label = "admin",
+		app_label = "admin_fields",
 		table_name = "fields_inline_children",
 		form = true,
 		info = false
@@ -415,7 +415,7 @@ mod tests {
 	}
 
 	#[model(
-		app_label = "admin",
+		app_label = "admin_fields",
 		table_name = "fields_inline_notes",
 		form = true,
 		info = false
@@ -474,49 +474,13 @@ mod tests {
 		]
 	}
 
-	fn register_field_metadata() {
-		let mut parent = ModelMetadata::new("admin", "Parent", "fields_inline_parents");
-		parent
-			.fields
-			.insert("id".to_owned(), FieldMetadata::new(DbFieldType::Integer));
-		parent.fields.insert(
-			"name".to_owned(),
-			FieldMetadata::new(DbFieldType::VarChar(100)),
-		);
-		global_registry().register_model(parent);
-
-		let mut child = ModelMetadata::new("admin", "Child", "fields_inline_children");
-		child.fields.insert(
-			"parent_id".to_owned(),
-			FieldMetadata::new(DbFieldType::Integer)
-				.with_param("fk_target", "Parent")
-				.with_param("fk_target_app", "admin"),
-		);
-		child.fields.insert(
-			"display_name".to_owned(),
-			FieldMetadata::new(DbFieldType::VarChar(100)),
-		);
-		child.fields.insert(
-			"position".to_owned(),
-			FieldMetadata::new(DbFieldType::BigInteger),
-		);
-		global_registry().register_model(child);
-
-		let mut note = ModelMetadata::new("admin", "Note", "fields_inline_notes");
-		note.fields.insert(
-			"body".to_owned(),
-			FieldMetadata::new(DbFieldType::VarChar(500)),
-		);
-		global_registry().register_model(note);
-	}
-
 	async fn fields_context_with(
 		inlines: Vec<InlineModelAdmin>,
 		register_children: bool,
 		allow_children: bool,
 		child_fields: Option<Vec<&str>>,
 	) -> FieldsContext {
-		register_field_metadata();
+		// The model constructors above register the complete physical field metadata.
 		let owner = BackendsConnection::connect_sqlite("sqlite::memory:")
 			.await
 			.unwrap();
