@@ -156,7 +156,7 @@ async fn warning_allows_startup_generation_and_execution() {
 		.unwrap();
 
 	// Assert
-	let connection = reinhardt::db::DatabaseConnection::connect_sqlite(&url)
+	let connection = reinhardt::db::backends::DatabaseConnection::connect_sqlite(&url)
 		.await
 		.unwrap();
 	let records = reinhardt::db::migrations::DatabaseMigrationRecorder::new(connection)
