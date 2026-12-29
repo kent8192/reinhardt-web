@@ -474,7 +474,11 @@ impl Apps {
 
 	/// Populate the registry with application configurations
 	///
-	/// This method initializes all registered applications by:
+	/// On native targets this validates all linked models before initialization.
+	/// Invalid declarations prevent startup. A cycle of required, immediately
+	/// checked references produces a warning about inserting initial data.
+	///
+	/// Initialization proceeds in four steps.
 	/// 1. Creating AppConfig instances for each installed app
 	/// 2. Calling the ready() method on each AppConfig
 	/// 3. Loading model definitions from the global registry

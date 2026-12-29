@@ -8,7 +8,7 @@
 //! ```rust
 //! use reinhardt_apps::registry::{ModelMetadata, get_registered_models};
 //!
-//! // Register a model (typically done via derive macro)
+//! // Register an app model manually.
 //! #[linkme::distributed_slice(reinhardt_apps::registry::MODELS)]
 //! static MY_MODEL: ModelMetadata = ModelMetadata {
 //!     app_label: "myapp",
@@ -18,7 +18,7 @@
 //!
 //! // Access registered models
 //! let models = get_registered_models();
-//! // Note: In doc tests, the model may not be visible due to linkme limitations
+//! assert!(models.contains(&MY_MODEL));
 //! ```
 
 use linkme::distributed_slice;
@@ -106,11 +106,12 @@ impl ModelMetadata {
 /// use reinhardt_apps::registry::{MODELS, ModelMetadata};
 ///
 /// #[linkme::distributed_slice(MODELS)]
-/// static MY_MODEL: ModelMetadata = ModelMetadata {
+/// static POST: ModelMetadata = ModelMetadata {
 ///     app_label: "myapp",
-///     model_name: "User",
-///     table_name: "users",
+///     model_name: "Post",
+///     table_name: "posts",
 /// };
+/// assert!(MODELS.contains(&POST));
 /// ```
 #[distributed_slice]
 pub static MODELS: [ModelMetadata];
