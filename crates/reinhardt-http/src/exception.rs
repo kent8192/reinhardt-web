@@ -60,9 +60,9 @@ pub trait ExceptionHandler: Send + Sync + 'static {
 	///
 	/// `request` carries the method, URI, version, headers, path parameters,
 	/// query parameters and extensions of the original request, which is
-	/// exactly what [`Request::clone_for_di`] preserves. Its body is empty
-	/// because the original request body has already been consumed by the
-	/// handler that produced the error.
+	/// exactly what [`Request::clone_for_exception`] preserves. Its body is
+	/// empty because exception snapshots omit the request payload rather than
+	/// retaining potentially large bodies on error paths.
 	async fn handle_exception(&self, request: &Request, error: Error) -> Response;
 }
 
@@ -149,14 +149,14 @@ impl ExceptionHandlingHandler {
 #[async_trait]
 impl Handler for ExceptionHandlingHandler {
 	async fn handle(&self, mut request: Request) -> Result<Response> {
-		// `Request` is not `Clone` because it owns parsed-body state. Capture the
-		// context with `clone_for_di`, which copies method, URI, version, headers,
-		// path parameters and query parameters, and shares the extensions store
-		// (auth state, DI context) through an internal `Arc`. This cost is paid
-		// only where a custom handler is installed, because this adapter is only
-		// constructed in that case.
+		// `Request` is not `Clone` because it owns parsed-body state. Capture a
+		// bodyless snapshot with `clone_for_exception`, which copies method,
+		// URI, version, headers, path parameters and query parameters, and
+		// shares the extensions store (auth state, DI context) through an
+		// internal `Arc`. This cost is paid only where a custom handler is
+		// installed, because this adapter is only constructed in that case.
 		request.install_exception_handler(Arc::clone(&self.exception_handler));
-		let mut context = request.clone_for_di();
+		let mut context = request.clone_for_exception();
 		match self.inner.handle(request).await {
 			Ok(response) => Ok(response),
 			Err(error) => {
@@ -191,6 +191,7 @@ mod tests {
 		request_id: Option<String>,
 		item_id: Option<String>,
 		di_marker: Option<&'static str>,
+		body: Bytes,
 	}
 
 	/// Exception handler that records the request context it receives.
@@ -210,6 +211,7 @@ mod tests {
 				request_id: request.get_header("x-request-id"),
 				item_id: request.path_params.get("id").map(str::to_owned),
 				di_marker,
+				body: request.body().clone(),
 			});
 
 			// Echo the error so the assertion can prove the error travelled through.
@@ -324,6 +326,7 @@ mod tests {
 		assert_eq!(observed[0].path, "/api/items/7");
 		assert_eq!(observed[0].request_id, Some("req-42".to_string()));
 		assert_eq!(observed[0].item_id, Some("7".to_string()));
+		assert!(observed[0].body.is_empty());
 	}
 
 	#[rstest]
