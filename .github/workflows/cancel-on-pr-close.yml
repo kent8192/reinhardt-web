@@ -7,7 +7,7 @@ on:
 
 concurrency:
   group: "${{ github.workflow }}"
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 permissions:
   actions: write
@@ -17,7 +17,9 @@ permissions:
 jobs:
   sweep-stale-runs:
     name: Sweep Stale PR Workflow Runs
-    runs-on: ubuntu-latest
+    # Only scheduled runs use the trusted default-branch workflow on the
+    # existing control runner. Manual dispatch can select a different ref.
+    runs-on: ${{ fromJSON(github.event_name == 'schedule' && '["self-hosted","linux","arm64","reinhardt-hotpath"]' || '["ubuntu-latest"]') }}
     timeout-minutes: 20
     steps:
       - name: Cancel and force-cancel stale runs

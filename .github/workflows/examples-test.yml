@@ -15,6 +15,10 @@ on:
 
 env:
   CARGO_TERM_COLOR: always
+  # The main release line and standalone examples resolve without a locked graph.
+  # Prefer dependencies compatible with the pinned Rust 1.96 toolchain in every
+  # Cargo subprocess (including cargo-make, install and WASM checks).
+  CARGO_RESOLVER_INCOMPATIBLE_RUST_VERSIONS: fallback
   RUST_BACKTRACE: 1
   CARGO_INCREMENTAL: 0
   CARGO_PROFILE_DEV_DEBUG: 0

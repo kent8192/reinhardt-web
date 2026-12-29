@@ -45,7 +45,7 @@ class ReleaseBaselineTests(unittest.TestCase):
         mock.write_text('''#!/usr/bin/env python3
 import json, os, pathlib, subprocess, sys
 args = sys.argv[1:]
-record = {"args": args}
+record = {"args": args, "resolver": os.environ.get("CARGO_RESOLVER_INCOMPATIBLE_RUST_VERSIONS")}
 if "--registry-manifest-path" in args:
     manifest = pathlib.Path(args[args.index("--registry-manifest-path") + 1])
     record["baseline"] = str(manifest.parent)
@@ -104,6 +104,15 @@ sys.exit(int(os.environ.get("RELEASE_TEST_EXIT_CODE", "0")))
         self.assertEqual(record["args"][0], "release-pr")
         self.assertFalse(Path(record["baseline"]).exists())
         self.assert_no_baseline_left()
+
+    def test_release_commands_enforce_msrv_aware_resolver_in_child_processes(self):
+        for command in ("release-pr", "update"):
+            with self.subTest(command=command):
+                result = self.invoke(command, CARGO_RESOLVER_INCOMPATIBLE_RUST_VERSIONS="allow")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                record = json.loads(self.capture.read_text())
+                self.assertEqual(record["resolver"], "fallback")
+                self.assert_no_baseline_left()
 
     def test_failure_keeps_exit_code_and_removes_baseline(self):
         result = self.invoke(RELEASE_TEST_EXIT_CODE="7")
