@@ -1,7 +1,7 @@
 //! Checks of test responses against a generated OpenAPI document.
 //!
 //! Route options such as `status_code` and `responses` document a handler
-//! without changing what it returns. [`OpenApiContract`](crate::openapi::OpenApiContract) catches drift
+//! without changing what it returns. [`OpenApiContract`] catches drift
 //! between the two: it finds the documented operation of a request and
 //! checks that the received status, and optionally the body, are declared.
 //!

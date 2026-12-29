@@ -483,8 +483,9 @@ async fn concurrent_network_redirect_does_not_taint_in_flight_post() {
 	}));
 
 	// Act: run a non-redirecting POST concurrently with a redirecting GET on the same client.
+	let payload = json!({});
 	let (post_res, get_res) = tokio::join!(
-		client.post("/slow/", &json!({}), "json"),
+		client.post("/slow/", &payload, "json"),
 		client.get("/redirect/"),
 	);
 
