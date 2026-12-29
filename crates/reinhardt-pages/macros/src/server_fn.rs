@@ -1611,12 +1611,17 @@ fn generate_server_handler(
 			.collect();
 
 		quote! {
-			// Get DI context from request and fork for per-request isolation
+			// Get DI context from request and fork for per-request isolation,
+			// sharing `__param_ctx` so any body bytes already decoded for regular
+			// server_fn arguments remain cached for `ServerFnBody` and DI extractors.
 			let __di_ctx = {
 				let __shared_ctx = __req.get_di_context::<::std::sync::Arc<#di_crate::InjectionContext>>()
 					.ok_or_else(|| "DI context not set. Ensure the router is configured with .with_di_context()".to_string())?;
 				let __di_request = __req.clone_for_di();
-				::std::sync::Arc::new((*__shared_ctx).fork_for_request(__di_request))
+				::std::sync::Arc::new((*__shared_ctx).fork_for_request_with_param_context(
+					__di_request,
+					::std::sync::Arc::clone(&__param_ctx),
+				))
 			};
 
 			// Resolve each #[inject] parameter
@@ -1720,10 +1725,7 @@ fn generate_server_handler(
 			.collect();
 
 		quote! {
-			// Build an empty ParamContext for extractor resolution
-			let __param_ctx = #di_crate::params::ParamContext::new();
-
-			// Resolve each FromRequest extractor parameter
+			// Resolve each FromRequest extractor parameter against the shared `__param_ctx`
 			#(#ext_resolutions)*
 		}
 	} else {
@@ -1933,6 +1935,21 @@ fn generate_server_handler(
 	let handler_signature = quote! {
 		pub async fn #handler_name(__req: #http_crate::Request) -> ::std::result::Result<#pages_crate::__private::bytes::Bytes, #pages_crate::__private::bytes::Bytes>
 	};
+	let shared_param_ctx_setup = if has_inject_or_extractor {
+		let di_crate = get_reinhardt_di_crate();
+		quote! {
+			let __param_ctx = ::std::sync::Arc::new(
+				#di_crate::params::ParamContext::with_path_params(__req.path_params.clone()),
+			);
+		}
+	} else {
+		quote! {}
+	};
+	let handler_body_read = if has_inject_or_extractor {
+		quote! { __param_ctx.read_body_cached(&__req) }
+	} else {
+		quote! { __req.read_body() }
+	};
 	let handler_body_extraction = if regular_params.is_empty() {
 		quote! {}
 	} else {
@@ -1974,7 +1991,7 @@ fn generate_server_handler(
 						.get(#pages_crate::__private::hyper::header::CONTENT_TYPE)
 						.and_then(|value| value.to_str().ok())
 						.unwrap_or("");
-					let body = __req.read_body()
+					let body = #handler_body_read
 						.map_err(|_| __invalid_request_error())?;
 					let __media_type = __content_type
 						.split(';')
@@ -2005,7 +2022,7 @@ fn generate_server_handler(
 					.get(#pages_crate::__private::hyper::header::CONTENT_TYPE)
 					.and_then(|value| value.to_str().ok())
 					.unwrap_or("");
-				let body = __req.read_body()
+				let body = #handler_body_read
 					.map_err(|_| __invalid_request_error())?;
 				let body = ::std::string::String::from_utf8(body.to_vec())
 					.map_err(|_| __invalid_request_error())?;
@@ -2955,14 +2972,28 @@ fn generate_server_handler(
 			}
 		}
 	});
+	let multipart_arguments_expr = if has_inject_or_extractor {
+		quote! {
+			#pages_crate::server_fn::MultipartArguments::from_request_with(&__req, |req| {
+				__param_ctx.read_body_cached(req)
+			})
+			.await
+			.map_err(|_| __invalid_request_error())?
+		}
+	} else {
+		quote! {
+			#pages_crate::server_fn::MultipartArguments::from_request(&__req)
+				.await
+				.map_err(|_| __invalid_request_error())?
+		}
+	};
 	let handler_execution = if uses_multipart {
 		quote! {
 			let __handler_result = async {
 				#invalid_request_error
+				#shared_param_ctx_setup
 
-				let mut arguments = #pages_crate::server_fn::MultipartArguments::from_request(&__req)
-					.await
-					.map_err(|_| __invalid_request_error())?;
+				let mut arguments = #multipart_arguments_expr;
 				#multipart_model_validation
 				#(#multipart_argument_extraction)*
 				arguments.finish().map_err(|_| __invalid_request_error())?;
@@ -2987,6 +3018,7 @@ fn generate_server_handler(
 			use ::serde::Deserialize;
 			let __handler_result = async {
 				#invalid_request_error
+				#shared_param_ctx_setup
 
 				#[derive(Deserialize)]
 				struct #args_struct_name {
