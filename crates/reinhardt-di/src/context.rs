@@ -812,7 +812,7 @@ impl InjectionContext {
 					other => crate::DiError::CircularDependency(other.to_string()),
 				})?;
 
-			registry.create::<T>(self).await
+			registry.create_with_cache::<T>(self, use_cache).await
 		})
 		.await
 	}

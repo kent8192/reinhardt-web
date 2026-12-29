@@ -52,6 +52,13 @@ impl Injectable for ManualSession {
 	async fn inject(_ctx: &InjectionContext) -> DiResult<Self> {
 		Ok(ManualSession { user_id: 7 })
 	}
+
+	async fn inject_uncached(ctx: &InjectionContext) -> DiResult<Self> {
+		let calls = ctx.get_singleton::<AtomicU32>().unwrap();
+		Ok(Self {
+			user_id: i64::from(calls.fetch_add(1, Ordering::SeqCst)) + 101,
+		})
+	}
 }
 
 /// Factory output that downstream code reads via `ctx.resolve` — proves
@@ -91,6 +98,65 @@ async fn derived_depends_user_factory(
 	KeyedFactoryOutput::new(DerivedDependsUser {
 		user_id: session.user_id,
 	})
+}
+
+struct FreshUserKey;
+
+impl InjectableKey for FreshUserKey {}
+
+#[injectable(scope = "transient")]
+async fn fresh_user_factory(
+	#[inject(cache = false)] session: ManualSession,
+) -> KeyedFactoryOutput<FreshUserKey, DerivedUser> {
+	KeyedFactoryOutput::new(DerivedUser {
+		user_id: session.user_id,
+	})
+}
+
+#[rstest]
+#[case::request(reinhardt_di::DependencyScope::Request)]
+#[case::singleton(reinhardt_di::DependencyScope::Singleton)]
+#[serial(di_registry)]
+#[tokio::test]
+async fn registered_injectable_factory_honors_uncached_override(
+	#[case] scope: reinhardt_di::DependencyScope,
+) {
+	// Arrange
+	let registry = Arc::new(reinhardt_di::DependencyRegistry::new());
+	registry.register::<ManualSession>(
+		scope,
+		reinhardt_di::InjectableFactory::<ManualSession>::new(),
+	);
+	let ctx = InjectionContext::builder(Arc::new(SingletonScope::new()))
+		.with_registry(registry)
+		.build();
+	ctx.set_singleton(AtomicU32::new(0));
+	let cached = ctx.resolve::<ManualSession>().await.unwrap();
+
+	// Act
+	let first = ctx
+		.resolve::<KeyedFactoryOutput<FreshUserKey, DerivedUser>>()
+		.await
+		.unwrap();
+	let second = ctx
+		.resolve::<KeyedFactoryOutput<FreshUserKey, DerivedUser>>()
+		.await
+		.unwrap();
+
+	// Assert
+	assert_eq!(cached.user_id, 7);
+	assert_eq!(first.as_ref().as_ref().user_id, 101);
+	assert_eq!(second.as_ref().as_ref().user_id, 102);
+	assert!(Arc::ptr_eq(
+		&cached,
+		&ctx.resolve::<ManualSession>().await.unwrap()
+	));
+	assert_eq!(
+		ctx.get_singleton::<AtomicU32>()
+			.unwrap()
+			.load(Ordering::SeqCst),
+		2
+	);
 }
 
 #[rstest]
