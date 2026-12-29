@@ -36,7 +36,8 @@ pub struct RelationshipMetadata {
 	pub field_name: &'static str,
 
 	/// The related name for reverse access (e.g., "posts", "authored_posts")
-	/// If None, will be auto-generated as "{model_name}_set"
+	/// Without an explicit name, derive `app_model_field_set` in snake case.
+	/// A unique, unreserved `model_set` remains available as an alias.
 	pub related_name: Option<&'static str>,
 
 	/// The database column name (for ForeignKey fields)

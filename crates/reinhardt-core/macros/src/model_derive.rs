@@ -9990,6 +9990,11 @@ fn generate_registration_code(input: RegistrationCodeInput<'_>) -> Result<TokenS
 		),
 		struct_name.span(),
 	);
+	let registration_id = if generics.params.is_empty() {
+		quote! { Some(::std::any::TypeId::of::<#struct_name>()) }
+	} else {
+		quote! { None }
+	};
 	let fixture_registration = if generics.params.is_empty() {
 		quote! {
 			// Register type-erased fixture handlers for dumpdata/loaddata.
@@ -10196,6 +10201,7 @@ fn generate_registration_code(input: RegistrationCodeInput<'_>) -> Result<TokenS
 						})
 						// Obtain the app label from the target's Model implementation so
 						// qualified and imported types resolve to their registered app.
+						.with_param("fk_target", <#ty as #orm_crate::Model>::model_name())
 						.with_param("fk_target_app", <#ty as #orm_crate::Model>::app_label())
 						.with_param("fk_target_model", <#ty as #orm_crate::Model>::model_name())
 					}
@@ -10634,16 +10640,18 @@ fn generate_registration_code(input: RegistrationCodeInput<'_>) -> Result<TokenS
 			#(#ordinary_index_registrations)*
 			#(#index_registrations)*
 
-			#migrations_crate::model_registry::global_registry().register_model(metadata);
+			let type_path = concat!(module_path!(), "::", stringify!(#struct_name));
+			let origin = concat!(file!(), ":", line!(), ":", column!());
+			#migrations_crate::model_registry::global_registry().register_declared(metadata, type_path, origin, #registration_id);
 
 			// Register in global model registry for foreign_key resolution
-			#orm_crate::registry::global_model_registry().register(
+			#orm_crate::registry::global_model_registry().register_declared(
 				#orm_crate::registry::ModelInfo {
 					app_label: #app_label.to_string(),
 					model_name: #model_name.to_string(),
-					type_path: concat!(module_path!(), "::", stringify!(#struct_name)).to_string(),
+					type_path: type_path.to_string(),
 					table_name: #table_name.to_string(),
-				}
+				}, Some(origin), #registration_id
 			);
 
 			#fixture_registration
@@ -10698,7 +10706,13 @@ fn generate_relationship_registrations(
 				name: #name, db_column: #column, is_primary_key: #primary, nullable: #nullable, key_type: #key,
 			}
 		});
-		let Some(target) = fk.or(m2m) else { continue };
+		let scalar = match &field.config.foreign_key {
+			Some(ForeignKeySpec::Type(target)) if rel.is_none() => Some(target),
+			_ => None,
+		};
+		let Some(target) = fk.or(m2m).or(scalar) else {
+			continue;
+		};
 		if fk.is_some() && rel.is_none() {
 			continue;
 		}
@@ -10715,9 +10729,15 @@ fn generate_relationship_registrations(
 		let timing = rel
 			.and_then(|r| r.deferrable.as_ref())
 			.map_or_else(|| quote!(None), |t| quote!(Some(#registry::Deferrable::#t)));
-		let required = rel.and_then(|r| r.null) != Some(true);
+		let required = if scalar.is_some() {
+			!nullable
+		} else {
+			rel.and_then(|r| r.null) != Some(true)
+		};
 		let (kind, column, reference) = if m2m.is_some() {
 			(quote!(ManyToMany), quote!(None), quote!(None))
+		} else if scalar.is_some() {
+			(quote!(ForeignKey), quote!(Some(#column)), quote!(#key))
 		} else {
 			let kind = if is_one_to_one_field_type(ty) {
 				quote!(OneToOne)
@@ -10990,14 +11010,19 @@ fn generate_relationship_metadata(
 	use crate::rel::RelationType;
 	let orm_crate = get_reinhardt_orm_crate();
 
-	if rel_fields.is_empty() {
-		return quote! {
-			fn relationship_metadata() -> Vec<#orm_crate::inspection::RelationInfo> {
-				Vec::new()
-			}
-		};
-	}
-
+	let scalar_relations = field_infos.iter().filter_map(|field| {
+		let ForeignKeySpec::Type(target) = field.config.foreign_key.as_ref()? else { return None; };
+		if field.rel.is_some() { return None; }
+		let name = ident_to_wire_name(&field.name);
+		let column = field.config.db_column.as_ref().unwrap_or(&name);
+		Some(quote! {
+			#orm_crate::inspection::RelationInfo::new(
+				#name,
+				#orm_crate::relationship::RelationshipType::ManyToOne,
+				format!("{}.{}", <#target as #orm_crate::Model>::app_label(), <#target as #orm_crate::Model>::model_name()),
+			).with_foreign_key(#column)
+		})
+	});
 	let foreign_keys: HashMap<String, &ForeignKeyFieldInfo> = fk_field_infos
 		.iter()
 		.map(|field| (ident_to_wire_name(&field.field_name), field))
@@ -11099,7 +11124,8 @@ fn generate_relationship_metadata(
 	quote! {
 		fn relationship_metadata() -> Vec<#orm_crate::inspection::RelationInfo> {
 			vec![
-				#(#relation_info_items),*
+				#(#relation_info_items,)*
+				#(#scalar_relations),*
 			]
 		}
 	}

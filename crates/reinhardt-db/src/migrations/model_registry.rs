@@ -17,9 +17,12 @@ use super::autodetector::{
 };
 use super::{ConstraintDefinition, GeneratedColumnDefinition};
 use crate::field_domain::FieldDomain;
+use crate::model_definitions::Definitions;
 use crate::naming::{enum_domain_constraint_name, generated_unique_constraint_names};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::{Arc, RwLock};
+
+type ModelDefinitions = HashMap<(String, String), Definitions<ModelMetadata>>;
 
 #[cfg_attr(doc, aquamarine::aquamarine)]
 /// Model metadata for registration
@@ -84,6 +87,8 @@ pub struct ModelMetadata {
 	/// externally-constructible struct does not break the public API.
 	/// Read via [`Self::indexes`]; write via [`Self::add_index`].
 	indexes: Vec<IndexDefinition>,
+	// Carry the constructor identity when metadata is cloned and re-registered.
+	declaration: Option<(&'static str, &'static str, Option<std::any::TypeId>)>,
 }
 
 impl ModelMetadata {
@@ -102,6 +107,7 @@ impl ModelMetadata {
 			many_to_many_fields: Vec::new(),
 			constraints: Vec::new(),
 			indexes: Vec::new(),
+			declaration: None,
 		}
 	}
 
@@ -654,7 +660,7 @@ impl ManyToManyMetadata {
 #[derive(Debug, Clone)]
 pub struct ModelRegistry {
 	/// Models: (app_label, model_name) -> ModelMetadata
-	models: Arc<RwLock<HashMap<(String, String), ModelMetadata>>>,
+	models: Arc<RwLock<ModelDefinitions>>,
 	sequences: Arc<RwLock<BTreeMap<super::SequenceKey, super::SequenceMetadata>>>,
 }
 
@@ -707,9 +713,33 @@ impl ModelRegistry {
 	/// ```
 	pub fn register_model(&self, metadata: ModelMetadata) {
 		let key = (metadata.app_label.clone(), metadata.model_name.clone());
+		let (path, origin, id) = match metadata.declaration {
+			Some((path, site, id)) => (path.to_owned(), site.to_owned(), id),
+			None => (
+				format!("{}.{}", key.0, key.1),
+				metadata.table_name.clone(),
+				None,
+			),
+		};
 		if let Ok(mut models) = self.models.write() {
-			models.insert(key, metadata);
+			models
+				.entry(key)
+				.or_default()
+				.insert(path, origin, id, metadata);
 		}
+	}
+
+	/// Register a typed declaration without overwriting a conflicting model.
+	#[doc(hidden)]
+	pub fn register_declared(
+		&self,
+		mut metadata: ModelMetadata,
+		path: &'static str,
+		origin: &'static str,
+		id: Option<std::any::TypeId>,
+	) {
+		metadata.declaration = Some((path, origin, id));
+		self.register_model(metadata);
 	}
 
 	/// Validates physical index names across all registered models.
@@ -718,11 +748,9 @@ impl ModelRegistry {
 	/// cannot safely declare the same physical name even when their tables
 	/// differ.
 	pub fn validate_physical_index_names(&self) -> super::Result<()> {
-		let models = self.models.read().map_err(|_| {
-			super::MigrationError::InvalidMigration("model registry lock is poisoned".to_string())
-		})?;
+		let models = self.try_get_models()?;
 		let mut owners = HashMap::new();
-		for metadata in models.values() {
+		for metadata in &models {
 			if let Some(previous_table) =
 				owners.insert(metadata.table_name.clone(), metadata.table_name.clone())
 			{
@@ -732,7 +760,7 @@ impl ModelRegistry {
 				)));
 			}
 		}
-		for metadata in models.values() {
+		for metadata in &models {
 			for index in metadata.indexes() {
 				if index.name.is_empty() {
 					return Err(super::MigrationError::InvalidMigration(format!(
@@ -778,22 +806,36 @@ impl ModelRegistry {
 	/// ```
 	pub fn get_models(&self) -> Vec<ModelMetadata> {
 		if let Ok(models) = self.models.read() {
-			models.values().cloned().collect()
+			models
+				.values()
+				.filter_map(Definitions::unique)
+				.cloned()
+				.collect()
 		} else {
 			Vec::new()
 		}
 	}
 
-	/// Get all registered models or report a poisoned registry lock.
+	/// Get all models or report conflicting definitions or an unavailable registry.
 	pub fn try_get_models(&self) -> super::Result<Vec<ModelMetadata>> {
-		self.models
-			.read()
-			.map(|models| models.values().cloned().collect())
-			.map_err(|_| {
-				super::MigrationError::InvalidMigration(
-					"model registry lock is poisoned".to_string(),
-				)
-			})
+		let models = self.models.read().map_err(|_| {
+			super::MigrationError::InvalidMigration("model registry lock is poisoned".to_string())
+		})?;
+		if let Some(((app, model), bucket)) = models
+			.iter()
+			.filter(|(_, defs)| defs.unique().is_none())
+			.min_by_key(|(key, _)| *key)
+		{
+			return Err(super::MigrationError::InvalidMigration(format!(
+				"Duplicate model {app}.{model}: {}",
+				bucket.sources()
+			)));
+		}
+		Ok(models
+			.values()
+			.filter_map(Definitions::unique)
+			.cloned()
+			.collect())
 	}
 
 	/// Collect storage aliases referenced by semantic file fields.
@@ -838,6 +880,7 @@ impl ModelRegistry {
 		if let Ok(models) = self.models.read() {
 			models
 				.get(&(app_label.to_string(), model_name.to_string()))
+				.and_then(Definitions::unique)
 				.cloned()
 		} else {
 			None
@@ -857,6 +900,17 @@ impl ModelRegistry {
 	/// "qualified lookup" intent explicit at call sites. See issue #4436.
 	pub fn find_model_qualified(&self, app_label: &str, model_name: &str) -> Option<ModelMetadata> {
 		self.get_model(app_label, model_name)
+	}
+
+	/// Resolve an explicit or separately stored app label exactly. A legacy
+	/// bare name is accepted only if it is unique across the registry.
+	pub fn resolve_target(&self, app: Option<&str>, target: &str) -> Option<ModelMetadata> {
+		match (app, target.split_once('.')) {
+			(Some(app), Some((prefix, _))) if app != prefix => None,
+			(_, Some((prefix, model))) => self.find_model_qualified(prefix, model),
+			(Some(app), None) => self.find_model_qualified(app, target),
+			(None, None) => self.find_model_by_name(target),
+		}
 	}
 
 	/// Find a model by `model_name` alone, without an app label.
@@ -880,7 +934,10 @@ impl ModelRegistry {
 	/// See issue #4436.
 	pub fn find_model_by_name(&self, model_name: &str) -> Option<ModelMetadata> {
 		let models = self.models.read().ok()?;
-		let mut matches = models.values().filter(|m| m.model_name == model_name);
+		let mut matches = models
+			.values()
+			.flat_map(Definitions::values)
+			.filter(|m| m.model_name == model_name);
 		let first = matches.next()?.clone();
 		if matches.next().is_some() {
 			tracing::warn!(
@@ -910,6 +967,7 @@ impl ModelRegistry {
 		if let Ok(models) = self.models.read() {
 			models
 				.values()
+				.flat_map(Definitions::values)
 				.filter(|m| m.model_name == model_name)
 				.count()
 		} else {
@@ -923,7 +981,7 @@ impl ModelRegistry {
 			models
 				.iter()
 				.filter(|((app, _), _)| app == app_label)
-				.map(|(_, meta)| meta.clone())
+				.filter_map(|(_, meta)| meta.unique().cloned())
 				.collect()
 		} else {
 			Vec::new()
@@ -955,7 +1013,7 @@ impl ModelRegistry {
 	/// Get the count of registered models
 	pub fn count(&self) -> usize {
 		if let Ok(models) = self.models.read() {
-			models.len()
+			models.values().map(|b| b.values().len()).sum()
 		} else {
 			0
 		}
@@ -990,6 +1048,102 @@ mod tests {
 	fn test_model_registry_new() {
 		let registry = ModelRegistry::new();
 		assert_eq!(registry.count(), 0);
+	}
+
+	#[cfg(feature = "orm")]
+	#[rstest]
+	#[case::in_order(false)]
+	#[case::reversed(true)]
+	fn typed_declarations_are_idempotent_and_conflicts_are_retained(#[case] reverse: bool) {
+		use crate::orm::registry::{GlobalModelRegistry, ModelInfo};
+		use std::any::TypeId;
+		// Arrange
+		let migrations = ModelRegistry::new();
+		let orm = GlobalModelRegistry::new();
+		let mut definitions = [
+			("a::User", "a.rs:1", TypeId::of::<u8>()),
+			("b::User", "b.rs:2", TypeId::of::<u16>()),
+		];
+		if reverse {
+			definitions.reverse();
+		}
+
+		// Act
+		for (path, site, id) in definitions {
+			for (origin, token) in [(site, Some(id)), ("same-type.rs:1", Some(id)), (site, None)] {
+				migrations.register_declared(
+					ModelMetadata::new("auth", "User", "users"),
+					path,
+					origin,
+					token,
+				);
+				orm.register_declared(
+					ModelInfo {
+						app_label: "auth".into(),
+						model_name: "User".into(),
+						type_path: path.into(),
+						table_name: "users".into(),
+					},
+					Some(origin),
+					token,
+				);
+			}
+		}
+
+		// Assert
+		assert_eq!((migrations.count(), orm.count()), (2, 2));
+		assert!(migrations.resolve_target(None, "auth.User").is_none());
+		assert!(orm.get("auth", "User").is_none());
+		assert!(
+			migrations
+				.try_get_models()
+				.unwrap_err()
+				.to_string()
+				.contains("a::User at a.rs:1, b::User at b.rs:2")
+		);
+	}
+
+	#[rstest]
+	fn cloned_typed_metadata_keeps_its_declaration_identity() {
+		// Arrange
+		let registry = ModelRegistry::new();
+		registry.register_declared(
+			ModelMetadata::new("auth", "User", "auth_users"),
+			"auth::User",
+			"auth.rs:1",
+			Some(std::any::TypeId::of::<u8>()),
+		);
+		// Act
+		registry.register_model(registry.get_model("auth", "User").unwrap());
+		// Assert
+		assert_eq!(registry.try_get_models().unwrap().len(), 1);
+	}
+
+	#[rstest]
+	fn qualified_and_legacy_model_targets_do_not_cross_apps() {
+		// Arrange
+		let registry = ModelRegistry::new();
+		registry.register_model(ModelMetadata::new("auth", "User", "auth_users"));
+		// Act
+		let missing = registry.resolve_target(Some("other"), "User");
+		let unique = registry.resolve_target(None, "User");
+		registry.register_model(ModelMetadata::new("sales", "User", "sales_users"));
+		// Assert
+		assert!(missing.is_none());
+		assert_eq!(unique.unwrap().app_label, "auth");
+		assert!(registry.resolve_target(None, "User").is_none());
+		assert!(
+			registry
+				.resolve_target(Some("sales"), "auth.User")
+				.is_none()
+		);
+		assert_eq!(
+			registry
+				.resolve_target(None, "sales.User")
+				.unwrap()
+				.table_name,
+			"sales_users"
+		);
 	}
 
 	#[test]

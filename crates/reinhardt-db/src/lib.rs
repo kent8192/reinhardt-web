@@ -631,6 +631,9 @@
 //! macro-generated metadata surfaces that need to compile on WASM without
 //! enabling ORM, migrations, connection pools, or database drivers.
 
+#[cfg(any(feature = "orm", feature = "migrations"))]
+mod model_definitions;
+
 pub mod naming;
 
 /// Read-only native queries over all linked model declarations (P0).

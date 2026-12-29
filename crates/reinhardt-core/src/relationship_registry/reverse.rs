@@ -40,7 +40,13 @@ impl RegistrySnapshot {
 			reserved.insert(edge.field_name.into());
 			if let Some(column) = edge.db_column {
 				reserved.insert(column.into());
-				reserved.insert(format!("{}_id", edge.field_name));
+				if !target
+					.fields
+					.iter()
+					.any(|f| f.name == edge.field_name && f.key_type.is_some())
+				{
+					reserved.insert(format!("{}_id", edge.field_name));
+				}
 			}
 		}
 		let mut names = BTreeMap::new();
