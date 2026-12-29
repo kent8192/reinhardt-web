@@ -25,11 +25,9 @@ pub struct Body(pub Vec<u8>);
 
 #[async_trait]
 impl FromRequest for Body {
-	async fn from_request(req: &Request, _ctx: &ParamContext) -> ParamResult<Self> {
-		// Extract raw body bytes from request
-		let body_bytes = req
-			.read_body()
-			.map_err(|e| ParamError::BodyError(format!("Failed to read body: {}", e)))?;
+	async fn from_request(req: &Request, ctx: &ParamContext) -> ParamResult<Self> {
+		// Read raw body bytes through ParamContext's shared per-request cache
+		let body_bytes = ctx.read_body_cached(req)?;
 
 		// Enforce body size limit to prevent memory exhaustion
 		if body_bytes.len() > DEFAULT_MAX_BODY_SIZE {

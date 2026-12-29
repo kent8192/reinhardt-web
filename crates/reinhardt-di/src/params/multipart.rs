@@ -65,7 +65,7 @@ impl Multipart {
 #[cfg(feature = "multipart")]
 #[async_trait]
 impl FromRequest for Multipart {
-	async fn from_request(req: &Request, _ctx: &ParamContext) -> ParamResult<Self> {
+	async fn from_request(req: &Request, ctx: &ParamContext) -> ParamResult<Self> {
 		// Extract boundary from Content-Type header
 		let content_type = req
 			.headers
@@ -92,10 +92,8 @@ impl FromRequest for Multipart {
 			))
 		})?;
 
-		// Read body
-		let body = req
-			.read_body()
-			.map_err(|e| ParamError::BodyError(format!("Failed to read body: {}", e)))?;
+		// Read body through ParamContext's shared per-request cache
+		let body = ctx.read_body_cached(req)?;
 
 		// Convert Bytes to Stream (multer expects a Stream)
 		let stream = once(ready(Ok::<_, std::io::Error>(body)));
