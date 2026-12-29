@@ -212,6 +212,14 @@ pub trait Model: Serialize + for<'de> Deserialize<'de> + Send + Sync + Clone {
 		"default"
 	}
 
+	/// Declared model name for native ORM metadata (P0).
+	fn model_name() -> &'static str {
+		std::any::type_name::<Self>()
+			.rsplit("::")
+			.next()
+			.unwrap_or_default()
+	}
+
 	/// Get the primary key field name
 	fn primary_key_field() -> &'static str {
 		"id"

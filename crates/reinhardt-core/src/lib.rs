@@ -91,16 +91,41 @@ pub mod messages;
 pub mod model_form;
 /// Document-level configuration for the generated OpenAPI document.
 pub mod openapi_document;
+/// Link-time declarations shared by apps and the ORM (P0, native only).
+#[cfg(all(native, feature = "relationship-registry"))]
+pub mod relationship_registry;
+#[cfg(all(native, feature = "relationship-registry"))]
+#[doc(hidden)]
+pub use linkme;
+
 /// Target-neutral metadata traits emitted by model macros.
 pub mod model_info {
 	use std::marker::PhantomData;
 
+	/// Uses declared identity when present, retaining legacy metadata otherwise (P2).
+	pub const fn resolve_qualified_target(
+		qualified: &'static str,
+		fallback: &'static str,
+	) -> &'static str {
+		if qualified.is_empty() {
+			fallback
+		} else {
+			qualified
+		}
+	}
+
 	/// Minimal model identity needed by generated `{Model}Info` companion types.
 	///
-	/// Unlike the ORM `Model` trait, this trait is available on WASM and only
-	/// exposes the primary-key type required for generated foreign-key `*_id`
-	/// fields.
+	/// Unlike the ORM `Model` trait, this trait is available on WASM and
+	/// shares declared identity and key types across targets (P2).
 	pub trait InfoModel {
+		/// Owning application (P2).
+		const APP_LABEL: &'static str = "default";
+		/// Struct name at its declaration, independent of imports (P2).
+		const MODEL_NAME: &'static str = "";
+		/// Declared `app.Model` identity (P2).
+		const QUALIFIED_NAME: &'static str = "";
+
 		/// Primary-key type used by generated DTO companion fields.
 		type PrimaryKey;
 

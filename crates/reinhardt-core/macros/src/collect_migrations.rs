@@ -107,9 +107,8 @@ pub(crate) fn collect_migrations_impl(input: TokenStream) -> Result<TokenStream,
 			}
 		}
 
-		// Use linkme's distributed_slice attribute directly
-		// Note: The calling crate must have `linkme` in dependencies for this to work
 		#[#linkme::distributed_slice(#migrations_crate::registry::global::MIGRATION_PROVIDERS)]
+		#[linkme(crate = #linkme)]
 		static #static_name: #migrations_crate::registry::global::MigrationProvider =
 			<#struct_name as #migrations_crate::MigrationProvider>::migrations;
 	};

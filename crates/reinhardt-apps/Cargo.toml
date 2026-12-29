@@ -28,6 +28,7 @@ pin-project = "1.1"
 # portable to `wasm32-unknown-unknown`, so they are gated here as well; source
 # sites that use them are guarded by `#[cfg(native)]`.
 [target.'cfg(not(all(target_family = "wasm", target_os = "unknown")))'.dependencies]
+reinhardt-core = { workspace = true, features = ["relationship-registry"] }
 linkme = "0.3"
 inventory = "0.3"
 reinhardt-server = { workspace = true }

@@ -792,40 +792,19 @@ pub(crate) fn get_reinhardt_admin_adapters_crate() -> TokenStream {
 ///
 /// Fixes #793: Use dynamic resolution instead of hardcoded `::linkme` path.
 pub(crate) fn get_linkme_crate() -> TokenStream {
-	use proc_macro_crate::{FoundCrate, crate_name};
+	support_crate(
+		"linkme",
+		&[
+			"reinhardt",
+			"reinhardt-web",
+			"reinhardt-db",
+			"reinhardt-core",
+		],
+	)
+}
 
-	// Try direct crate first
-	match crate_name("linkme") {
-		Ok(FoundCrate::Itself) => return quote!(crate),
-		Ok(FoundCrate::Name(name)) => {
-			let ident = syn::Ident::new(&name, proc_macro2::Span::call_site());
-			return quote!(::#ident);
-		}
-		Err(_) => {}
-	}
-
-	// Try via reinhardt crate (when used with `package = "reinhardt-web"`)
-	match crate_name("reinhardt") {
-		Ok(FoundCrate::Itself) => return quote!(crate::linkme),
-		Ok(FoundCrate::Name(name)) => {
-			let ident = syn::Ident::new(&name, proc_macro2::Span::call_site());
-			return quote!(::#ident::linkme);
-		}
-		Err(_) => {}
-	}
-
-	// Try via reinhardt-web (published package name)
-	match crate_name("reinhardt-web") {
-		Ok(FoundCrate::Itself) => return quote!(crate::linkme),
-		Ok(FoundCrate::Name(name)) => {
-			let ident = syn::Ident::new(&name, proc_macro2::Span::call_site());
-			return quote!(::#ident::linkme);
-		}
-		Err(_) => {}
-	}
-
-	// Final fallback
-	quote!(::linkme)
+pub(crate) fn get_ctor_crate() -> TokenStream {
+	support_crate("ctor", &["reinhardt", "reinhardt-web", "reinhardt-db"])
 }
 
 /// Resolves the path to the inventory crate dynamically.

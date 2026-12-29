@@ -659,6 +659,10 @@ pub mod pool;
 #[cfg(feature = "model-info")]
 pub use reinhardt_core::model_info;
 
+#[cfg(feature = "db-deps")]
+#[doc(hidden)]
+pub use {ctor, linkme};
+
 /// Prelude module for convenient imports
 ///
 /// Imports commonly used types from all modules.
