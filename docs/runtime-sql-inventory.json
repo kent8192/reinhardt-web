@@ -38219,6 +38219,29 @@
       "evidence": []
     },
     {
+      "id": "crates/reinhardt-db/src/migrations/privileges.rs::CheckBlock::as_owner::sql-literal#1",
+      "path": "crates/reinhardt-db/src/migrations/privileges.rs",
+      "symbol": "CheckBlock::as_owner",
+      "kind": "sql-literal",
+      "line": 911,
+      "fingerprint": "87fc0487b89b8676310004110af76a8c4fa4d467f470d3e5375c1baa9aaedaf2",
+      "conditions": [],
+      "test_only": false,
+      "category": "control",
+      "ownership": "framework",
+      "status": "pending",
+      "operation": "control",
+      "representation": "review-required",
+      "feature_reachability": [
+        "review-required"
+      ],
+      "rationale": "Framework-owned PL/pgSQL nested block opener that scopes the temporary switch to the checked object owner around one privilege statement; inherited feature reachability and typed representation remain a slice-review obligation with the rest of CheckBlock.",
+      "backends": [
+        "review-required"
+      ],
+      "evidence": []
+    },
+    {
       "id": "crates/reinhardt-db/src/migrations/privileges.rs::CheckBlock::expect_state::macro-sql-literal#1",
       "path": "crates/reinhardt-db/src/migrations/privileges.rs",
       "symbol": "CheckBlock::expect_state",
