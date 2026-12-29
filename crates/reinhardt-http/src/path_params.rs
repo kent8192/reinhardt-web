@@ -181,19 +181,22 @@ impl ExactSizeIterator for PathParamsIter<'_> {}
 ///
 /// # Storage Representation and Trade-offs
 ///
-/// Values up to 38 UTF-8 bytes (covering 36-byte canonical UUIDs and typical
-/// numeric/slug identifiers) are stored inline inside a 40-byte enum with zero
-/// heap allocation on insert or clone. Values longer than 38 UTF-8 bytes are
-/// stored as `Arc<str>`, turning clones across extractor setup,
-/// `Request::clone_for_di`, and `InjectionContext::fork_for_request` into O(1)
-/// atomic reference count increments.
+/// Values up to 38 UTF-8 bytes, including canonical UUIDs, are stored inline.
+/// Cloning a longer value increments the reference count of its `Arc<str>`.
+/// Neither operation allocates a value buffer. Names and the collection itself
+/// can allocate separately.
 ///
-/// Trade-off: consuming an uncloned long (`>= 39`-byte) value via
-/// [`PathParams::into_vec`] or `IntoIterator` allocates and copies into an
-/// owned `String` (because `Arc<str>` cannot transfer its allocation into
-/// `String` even with a single owner), whereas the previous `SmallVec<[u8; 32]>`
-/// transferred its spilled `Vec<u8>` buffer directly. Short (`<= 38`-byte)
-/// values allocate once on conversion to `String` under both layouts.
+/// For borrowed values passed to [`PathParams::from_shared_names`] and consumed
+/// without cloning via [`PathParams::into_vec`] or `IntoIterator`, the value
+/// allocations compare with the previous `SmallVec<[u8; 32]>` as follows:
+///
+/// - Empty values need no buffer in either layout.
+/// - 1–32 bytes allocate once on conversion to `String` in both layouts.
+/// - 33–38 bytes now allocate on conversion instead of construction. Previously
+///   the spilled buffer became the `String` directly. The total stays at one.
+/// - 39 bytes or more allocate on construction in both layouts. Conversion now
+///   adds one allocation and copy because even a uniquely owned `Arc<str>`
+///   cannot transfer its buffer to a `String`.
 ///
 /// # Example
 ///

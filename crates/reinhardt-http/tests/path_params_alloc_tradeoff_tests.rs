@@ -88,29 +88,40 @@ fn clone_of_short_inline_and_long_shared_params_avoids_value_reallocations() {
 }
 
 #[rstest]
-#[case(1)]
-#[case(4)]
-fn consuming_no_clone_long_utf8_params_documents_expected_string_copy_tradeoff(
+// UTF-8 bytes, parameter count, allocations on construction and consumption.
+#[case::empty(0, 1, 0, 2)]
+#[case::last_inline_in_both(32, 1, 0, 3)]
+#[case::first_previously_spilled(33, 1, 0, 3)]
+#[case::last_inline(38, 1, 0, 3)]
+#[case::first_shared(39, 1, 1, 3)]
+#[case::long_shared(49, 1, 1, 3)]
+#[case::multiple_shared(49, 4, 4, 9)]
+fn consuming_without_cloning_allocates_by_utf8_byte_length(
+	#[case] value_bytes: usize,
 	#[case] param_count: usize,
+	#[case] expected_construct: usize,
+	#[case] expected_consume: usize,
 ) {
-	// Arrange — build `param_count` distinct >=39-byte UTF-8 values with shared names.
+	// Arrange — keep the entries inline and prepare borrowed inputs outside measurement.
 	let names: Arc<[String]> = (0..param_count)
 		.map(|i| format!("param_{i}"))
 		.collect::<Vec<_>>()
 		.into();
 	let values: Vec<String> = (0..param_count)
-		.map(|i| format!("segment-{i}-{}", "あ".repeat(13)))
+		.map(|i| {
+			if value_bytes == 0 {
+				return String::new();
+			}
+			let mut value = format!("segment-{i}-");
+			let remaining = value_bytes - value.len();
+			value.push_str(&"あ".repeat(remaining / 3));
+			value.push_str(&"x".repeat(remaining % 3));
+			value
+		})
 		.collect();
-	for v in &values {
-		assert!(v.len() >= 39, "test value must spill into Arc<str>");
-	}
+	assert!(values.iter().all(|v| v.len() == value_bytes));
 
-	// Act — measure construction + immediate consuming `into_vec()` (no clone).
-	// Expected allocations:
-	// - construction: `param_count` allocations for `Arc<str>` values (entries fit inline <= 4)
-	// - `into_vec()`: 1 `Vec` buffer + `param_count` key `String` clones + `param_count`
-	//   value `String` copies from `Arc<str>::to_owned()` (the documented Item 6 trade-off
-	//   vs `SmallVec<[u8; 32]>::into_vec()` transferring its heap buffer without realloc).
+	// Act — measure construction separately from consuming the original params.
 	let (params, construct_allocs, construct_bytes) = measure_allocs(|| {
 		PathParams::from_shared_names(Arc::clone(&names), values.iter().map(String::as_str))
 	});
@@ -123,12 +134,12 @@ fn consuming_no_clone_long_utf8_params_documents_expected_string_copy_tradeoff(
 		assert_eq!(v, &values[i]);
 	}
 	assert_eq!(
-		construct_allocs, param_count,
-		"construction should allocate exactly one Arc<str> per >=39B value (got {construct_allocs}, {construct_bytes} B)"
+		construct_allocs, expected_construct,
+		"construction for {value_bytes}-byte values allocated {construct_bytes} B"
 	);
+	// Consumption includes one Vec, one String per shared name and one per nonempty value.
 	assert_eq!(
-		consume_allocs,
-		1 + 2 * param_count,
-		"consuming into_vec() allocates 1 Vec + param_count keys + param_count Arc<str>->String copies (got {consume_allocs}, {consume_bytes} B)"
+		consume_allocs, expected_consume,
+		"consumption for {value_bytes}-byte values allocated {consume_bytes} B"
 	);
 }
