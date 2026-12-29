@@ -1,5 +1,7 @@
 //! Migration autodetector
 
+pub(super) mod cycles;
+
 use petgraph::Undirected;
 use petgraph::graph::Graph;
 use petgraph::visit::EdgeRef;
@@ -1917,33 +1919,19 @@ impl ProjectState {
 	}
 
 	fn resolve_model_reference(&self, reference: &str, current_app: &str) -> (String, String) {
-		let parts: Vec<&str> = reference.split('.').collect();
-		match parts.as_slice() {
-			[app, model] => (app.to_string(), model.to_string()),
-			[model] => {
-				let model = model.to_string();
-				if self.get_model(current_app, &model).is_some() {
-					(current_app.to_string(), model)
-				} else {
-					let app = self
-						.models
-						.keys()
-						.find_map(|(app_label, model_name)| {
-							(model_name == &model).then(|| app_label.clone())
-						})
-						.or_else(|| {
-							super::model_registry::global_registry()
-								.get_models()
-								.iter()
-								.find(|metadata| metadata.model_name == model)
-								.map(|metadata| metadata.app_label.clone())
-						})
-						.unwrap_or_else(|| current_app.to_string());
-					(app, model)
-				}
-			}
-			_ => (current_app.to_string(), reference.to_string()),
+		if let Some((app, model)) = reference.split_once('.') {
+			return (app.into(), model.into());
 		}
+		// Preserve legacy local names. Cross-app short names must be unique.
+		let mut matches = self.models.keys().filter(|(_, model)| model == reference);
+		let app = match (matches.next(), matches.next()) {
+			(Some((app, _)), None) => app.clone(),
+			(None, _) => super::model_registry::global_registry()
+				.find_model_by_name(reference)
+				.map_or_else(|| current_app.into(), |model| model.app_label),
+			_ => current_app.into(),
+		};
+		(app, reference.into())
 	}
 
 	/// Load ProjectState from a list of migrations
@@ -3323,17 +3311,7 @@ fn topological_sort_model_keys(
 			.filter(|node| !ordered.contains(node))
 			.collect();
 		remaining.sort();
-		eprintln!(
-			"⚠️  Warning: Circular dependency detected in models: [{}]",
-			remaining
-				.iter()
-				.map(|(app, name)| format!("{app}.{name}"))
-				.collect::<Vec<_>>()
-				.join(", ")
-		);
-		eprintln!(
-			"    Falling back to lexicographic order for remaining models. Migration operations may need manual reordering."
-		);
+		// Table-level ordering splits cyclic constraints after model emission.
 		ordered.extend(remaining);
 	}
 
@@ -5249,20 +5227,6 @@ impl InteractiveAutodetector for MigrationAutodetector {
 
 		// Detect and order dependencies
 		self.detect_model_dependencies(&mut changes);
-
-		// Check for circular dependencies
-		if let Err(cycle) = changes.check_circular_dependencies() {
-			println!("\n⚠️  Warning: Circular dependency detected: {:?}", cycle);
-
-			let should_continue = dialoguer::Confirm::new()
-				.with_prompt("Continue anyway? (may require manual intervention)")
-				.default(false)
-				.interact()?;
-
-			if !should_continue {
-				return Err("Aborted due to circular dependency".into());
-			}
-		}
 
 		Ok(changes)
 	}
@@ -7839,6 +7803,7 @@ impl MigrationAutodetector {
 		// same migration.
 		sorted.extend(Self::topological_sort_create_tables(create_tables));
 		sorted.extend(operations);
+		cycles::order_indexes(&mut sorted);
 
 		super::sequences::order_operations(&mut sorted);
 		sorted
@@ -9999,44 +9964,16 @@ impl MigrationAutodetector {
 
 					// Add model dependencies
 					// The intermediate table depends on both source and target models
-					let target_app = self
-						.find_model_app(&m2m.to_model)
-						.unwrap_or_else(|| app_label.clone());
+					let target = self.resolve_model_reference(&m2m.to_model, app_label);
 
 					changes
 						.model_dependencies
 						.entry((app_label.clone(), through_table))
 						.or_default()
-						.extend(vec![
-							(app_label.clone(), model_name.clone()),
-							(target_app, m2m.to_model.clone()),
-						]);
+						.extend(vec![(app_label.clone(), model_name.clone()), target]);
 				}
 			}
 		}
-	}
-
-	/// Find the app_label for a given model name
-	///
-	/// Searches through to_state models to find the app that contains the model.
-	/// If not found in to_state, falls back to the global registry for cross-app references.
-	fn find_model_app(&self, model_name: &str) -> Option<String> {
-		// First, search in to_state
-		for (app_label, name) in self.to_state.models.keys() {
-			if name == model_name {
-				return Some(app_label.clone());
-			}
-		}
-
-		// If not found, search in global registry for cross-app references
-		// This is needed when generating migrations for one app that references models in another app
-		for model_meta in super::model_registry::global_registry().get_models() {
-			if model_meta.model_name == model_name {
-				return Some(model_meta.app_label.clone());
-			}
-		}
-
-		None
 	}
 
 	/// Detect model dependencies for proper migration ordering
@@ -10285,23 +10222,8 @@ impl MigrationAutodetector {
 	}
 
 	fn resolve_model_reference(&self, reference: &str, current_app: &str) -> (String, String) {
-		let parts: Vec<&str> = reference.split('.').collect();
-		match parts.as_slice() {
-			[app, model] => (app.to_string(), model.to_string()),
-			[model] => {
-				let model = model.to_string();
-				if self.to_state.get_model(current_app, &model).is_some() {
-					(current_app.to_string(), model)
-				} else {
-					(
-						self.find_model_app(&model)
-							.unwrap_or_else(|| current_app.to_string()),
-						model,
-					)
-				}
-			}
-			_ => (current_app.to_string(), reference.to_string()),
-		}
+		self.to_state
+			.resolve_model_reference(reference, current_app)
 	}
 
 	/// Apps whose tables are referenced by foreign keys in `operations`.
@@ -10360,6 +10282,9 @@ impl MigrationAutodetector {
 			super::Operation::CreateTable { constraints, .. } => {
 				Self::referenced_tables_from_constraints(constraints)
 			}
+			super::Operation::AddConstraintDefinition { constraint, .. } => {
+				Self::referenced_tables_from_constraints(std::slice::from_ref(constraint))
+			}
 			super::Operation::AddConstraint { constraint_sql, .. } => {
 				Self::referenced_tables_from_constraint_sql(constraint_sql)
 			}
@@ -10417,7 +10342,7 @@ impl MigrationAutodetector {
 		tables
 	}
 
-	fn order_create_tables_by_foreign_keys(operations: &mut [super::Operation]) {
+	fn order_create_tables_by_foreign_keys(operations: &mut Vec<super::Operation>) {
 		let create_indices: Vec<usize> = operations
 			.iter()
 			.enumerate()
@@ -10431,14 +10356,18 @@ impl MigrationAutodetector {
 			.iter()
 			.map(|&i| operations[i].clone())
 			.collect();
-		let sorted = Self::topological_sort_create_tables(create_ops);
+		let mut sorted = Self::topological_sort_create_tables(create_ops);
+		let deferred = sorted.split_off(create_indices.len());
+		let after_tables = create_indices[create_indices.len() - 1] + 1;
 		for (slot, op) in create_indices.into_iter().zip(sorted) {
 			operations[slot] = op;
 		}
+		operations.splice(after_tables..after_tables, deferred);
+		cycles::order_indexes(operations);
 	}
 
 	fn topological_sort_create_tables(
-		create_tables: Vec<super::Operation>,
+		mut create_tables: Vec<super::Operation>,
 	) -> Vec<super::Operation> {
 		use std::collections::{BTreeMap, BTreeSet};
 
@@ -10446,6 +10375,7 @@ impl MigrationAutodetector {
 			return create_tables;
 		}
 
+		let deferred = cycles::split_tables(&mut create_tables);
 		let names: Vec<String> = create_tables
 			.iter()
 			.filter_map(|op| match op {
@@ -10469,11 +10399,13 @@ impl MigrationAutodetector {
 				if referenced == *name || !name_set.contains(&referenced) {
 					continue;
 				}
-				*in_degree.entry(name.clone()).or_insert(0) += 1;
-				dependents
+				if dependents
 					.entry(referenced)
 					.or_default()
-					.insert(name.clone());
+					.insert(name.clone())
+				{
+					*in_degree.entry(name.clone()).or_insert(0) += 1;
+				}
 			}
 		}
 
@@ -10529,6 +10461,7 @@ impl MigrationAutodetector {
 			.collect();
 		sorted.extend(by_name.into_values());
 		sorted.extend(extras);
+		sorted.extend(deferred);
 		sorted
 	}
 
@@ -19407,8 +19340,7 @@ mod tests {
 
 	#[rstest]
 	fn generate_migrations_survives_circular_foreign_keys() {
-		// Arrange: A <-> B. Cycles must warn rather than panic, and both
-		// tables must still be created.
+		// Arrange a mutual reference whose two tables must both survive splitting.
 		let mut to_state = ProjectState::new();
 		to_state.add_model(model_with_table(
 			"cycles",

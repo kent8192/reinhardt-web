@@ -591,15 +591,16 @@ pub(crate) fn owned_sequence_restore_sql(
 	Ok((before, after))
 }
 
-/// Defers cross-app ownership until both the sequence and its owner exist.
+/// Defers cyclic foreign keys and cross-app ownership until their providers exist.
 pub(crate) fn staged_migrations(
 	to: &ProjectState,
-	by_app: BTreeMap<String, Vec<Operation>>,
+	mut by_app: BTreeMap<String, Vec<Operation>>,
 ) -> Vec<super::super::Migration> {
 	use super::super::Migration;
 	let mut creations = Vec::new();
 	let mut bases = Vec::new();
 	let mut deferred = Vec::new();
+	let mut foreign_keys = super::super::autodetector::cycles::split_apps(&mut by_app);
 	for (app, operations) in by_app {
 		let mut base = Migration::new("autodetected", &app);
 		let mut ownership = Migration::new("autodetected_ownership", &app);
@@ -645,6 +646,11 @@ pub(crate) fn staged_migrations(
 		}
 		if !base.operations.is_empty() {
 			bases.push(base);
+		}
+		if let Some(operations) = foreign_keys.remove(&app) {
+			let mut stage = Migration::new("autodetected_foreign_keys", &app);
+			stage.operations = operations;
+			deferred.push(stage);
 		}
 		if !ownership.operations.is_empty() {
 			deferred.push(ownership);
@@ -696,8 +702,15 @@ pub(crate) fn staged_migrations(
 		migration.dependencies.extend(dependencies);
 	}
 
+	let mut previous_stage = BTreeMap::new();
 	for migration in &mut deferred {
-		if base_apps.contains(&migration.app_label) {
+		if let Some(stage) =
+			previous_stage.insert(migration.app_label.clone(), migration.name.clone())
+		{
+			migration
+				.dependencies
+				.push((migration.app_label.clone(), stage));
+		} else if base_apps.contains(&migration.app_label) {
 			migration
 				.dependencies
 				.push((migration.app_label.clone(), "autodetected".into()));
