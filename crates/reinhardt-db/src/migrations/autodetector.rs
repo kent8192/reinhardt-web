@@ -1963,7 +1963,10 @@ impl ProjectState {
 	/// ```
 	pub fn from_migrations(migrations: &[super::migration::Migration]) -> Self {
 		let mut state = Self::new();
-		for migration in migrations {
+		for migration in migrations
+			.iter()
+			.filter(|migration| !migration.database_only)
+		{
 			state.apply_migration_operations(&migration.operations, &migration.app_label);
 		}
 		state
