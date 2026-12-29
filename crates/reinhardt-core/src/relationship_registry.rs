@@ -1,5 +1,19 @@
 //! Native relationship declarations. Only forward edges are registered.
 //! Reverse accessors are derived after the application has linked its models.
+mod reverse;
+mod snapshot;
+mod validation;
+
+pub use reverse::{ReverseAccessor, resolve_reverse_accessor, reverse_accessors_for_model};
+pub use snapshot::{
+	RegistrySnapshot, RelationshipLookupError, relationships_for_model, relationships_to_model,
+	resolve_model,
+};
+pub use validation::{
+	CycleSeedingWarning, RegistryValidationReport, RelationshipCycle, detect_relationship_cycles,
+	validate_registry,
+};
+
 use linkme::distributed_slice;
 use std::{any::TypeId, collections::HashMap, sync::OnceLock};
 
@@ -193,9 +207,22 @@ pub fn get_registered_relationships() -> &'static [RelationshipMetadata] {
 	&RELATIONSHIPS
 }
 
+// Hand-registered app relationships can predate typed declarations. Keep
+// their exact lookup, but never pick a winner for a conflicting identity.
+fn registered_name(model: &str) -> Option<&str> {
+	match resolve_model(model) {
+		Ok(declaration) => Some(declaration.qualified_name),
+		Err(RelationshipLookupError::ModelNotFound { .. }) => Some(model),
+		Err(_) => None,
+	}
+}
+
 /// Get all relationships originating from a specific model.
 pub fn get_relationships_for_model(model: &str) -> Vec<&'static RelationshipMetadata> {
-	relationship_cache().get(model).cloned().unwrap_or_default()
+	registered_name(model)
+		.and_then(|name| relationship_cache().get(name))
+		.cloned()
+		.unwrap_or_default()
 }
 
 /// Find relationships by target model
@@ -214,6 +241,9 @@ pub fn get_relationships_for_model(model: &str) -> Vec<&'static RelationshipMeta
 /// }
 /// ```
 pub fn get_relationships_to_model(target_model: &str) -> Vec<&'static RelationshipMetadata> {
+	let Some(target_model) = registered_name(target_model) else {
+		return Vec::new();
+	};
 	RELATIONSHIPS
 		.iter()
 		.filter(|r| r.to_model == target_model)
@@ -315,3 +345,6 @@ pub struct ModelDeclaration {
 /// All native model declarations, independent of installed app selection.
 #[distributed_slice]
 pub static MODEL_DECLARATIONS: [ModelDeclaration];
+
+#[cfg(test)]
+mod tests;

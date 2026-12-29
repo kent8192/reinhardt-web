@@ -633,6 +633,21 @@
 
 pub mod naming;
 
+/// Read-only native queries over all linked model declarations (P0).
+#[cfg(all(
+	feature = "db-deps",
+	not(all(target_family = "wasm", target_os = "unknown"))
+))]
+pub mod relationships {
+	pub use reinhardt_core::relationship_registry::{
+		CycleSeedingWarning, DeclaredField, DeclaredRelationshipEdge, Deferrable, KeyType,
+		ModelDeclaration, RegistrySnapshot, RegistryValidationReport, RelationshipCycle,
+		RelationshipLookupError, RelationshipMetadata, RelationshipType, ReverseAccessor,
+		detect_relationship_cycles, relationships_for_model, relationships_to_model, resolve_model,
+		resolve_reverse_accessor, reverse_accessors_for_model, validate_registry,
+	};
+}
+
 #[cfg(feature = "associations")]
 pub mod associations;
 #[cfg(feature = "backends")]

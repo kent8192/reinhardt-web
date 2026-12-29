@@ -10481,8 +10481,8 @@ fn generate_registration_code(input: RegistrationCodeInput<'_>) -> Result<TokenS
 					#skip_info
 					.with_param("fk_target", <#target_ty as #orm_crate::Model>::model_name())
 					.with_param("fk_target_model", <#target_ty as #orm_crate::Model>::model_name())
-					.with_param("fk_target_app", <#target_ty as #orm_crate::Model>::app_label())
 					.with_param("fk_target_column", #fk_target_column)
+					.with_param("fk_target_app", <#target_ty as #orm_crate::Model>::app_label())
 					#timing
 					#fk_target_field_chain
 					.with_foreign_key(#migrations_crate::ForeignKeyInfo {

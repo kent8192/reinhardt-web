@@ -557,6 +557,7 @@ pub mod db {
 		TRANSACTION_ESCAPE_TARGET, TransactionEscapePolicy, in_atomic_scope, independent,
 		set_transaction_escape_policy, transaction_escape_policy,
 	};
+	pub use reinhardt_db::relationships;
 
 	/// Validated pgvector value types.
 	#[cfg(feature = "db-pgvector")]
