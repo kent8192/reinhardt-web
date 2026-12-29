@@ -55,7 +55,7 @@ impl<T> Form<T> {
 	///
 	/// Note: This is an internal method. Use `Form<T>` with `FromRequest` trait instead.
 	#[cfg(feature = "multipart")]
-	async fn from_multipart_internal(req: &Request) -> ParamResult<Form<T>>
+	async fn from_multipart_internal(req: &Request, ctx: &ParamContext) -> ParamResult<Form<T>>
 	where
 		T: DeserializeOwned,
 	{
@@ -80,10 +80,8 @@ impl<T> Form<T> {
 			))
 		})?;
 
-		// Read body
-		let body = req
-			.read_body()
-			.map_err(|e| ParamError::BodyError(format!("Failed to read body: {}", e)))?;
+		// Read body through ParamContext's shared per-request cache
+		let body = ctx.read_body_cached(req)?;
 
 		// Enforce body size limit to prevent memory exhaustion
 		if body.len() > DEFAULT_MAX_FORM_BODY_SIZE {
@@ -157,7 +155,7 @@ impl<T> FromRequest for Form<T>
 where
 	T: DeserializeOwned + Send,
 {
-	async fn from_request(req: &Request, _ctx: &ParamContext) -> ParamResult<Self> {
+	async fn from_request(req: &Request, ctx: &ParamContext) -> ParamResult<Self> {
 		// Extract form data from request body
 		// Form data is typically sent as application/x-www-form-urlencoded
 
@@ -186,9 +184,7 @@ where
 
 		// Parse the body as form data
 		if content_type.contains("application/x-www-form-urlencoded") {
-			let body_bytes = req
-				.read_body()
-				.map_err(|e| ParamError::BodyError(format!("Failed to read body: {}", e)))?;
+			let body_bytes = ctx.read_body_cached(req)?;
 
 			// Enforce body size limit to prevent memory exhaustion
 			if body_bytes.len() > DEFAULT_MAX_FORM_BODY_SIZE {
@@ -213,7 +209,7 @@ where
 		} else if content_type.contains("multipart/form-data") {
 			#[cfg(feature = "multipart")]
 			{
-				Self::from_multipart_internal(req).await
+				Self::from_multipart_internal(req, ctx).await
 			}
 			#[cfg(not(feature = "multipart"))]
 			{
