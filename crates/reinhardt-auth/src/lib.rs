@@ -130,6 +130,7 @@ pub mod base_user_manager;
 pub mod basic;
 #[cfg(all(
 	feature = "database",
+	any(feature = "postgres", feature = "mysql", feature = "sqlite"),
 	any(feature = "jwt", feature = "token", feature = "oauth")
 ))]
 mod database_query;

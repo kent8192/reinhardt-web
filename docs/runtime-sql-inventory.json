@@ -13404,8 +13404,8 @@
       "path": "crates/reinhardt-conf/src/settings/database_index.rs",
       "symbol": "create_index",
       "kind": "execution-wrapper",
-      "line": 10,
-      "fingerprint": "ad8ffa6b3a2812f372fd31e278223bf8a6cbadd5d87f055e0d54f51b3fc76c02",
+      "line": 33,
+      "fingerprint": "af382ec44148d6ee515dd649578d85cceffd2ea47e1e30902989b1d9a4b439df",
       "conditions": [],
       "test_only": false,
       "category": "review-required",
@@ -13416,7 +13416,7 @@
       "feature_reachability": [
         "reinhardt-conf/dynamic-database"
       ],
-      "rationale": "Private index-execution helper receives typed CreateIndexStatement SQL from settings/audit initialization; it only narrows MySQL duplicate-index-name errors.",
+      "rationale": "Private index-execution helper receives typed CreateIndexStatement SQL from settings/audit initialization; it only narrows MySQL duplicate-index-name errors when the mysql feature is enabled.",
       "backends": [
         "postgres",
         "mysql",
@@ -13431,8 +13431,8 @@
       "path": "crates/reinhardt-conf/src/settings/database_index.rs",
       "symbol": "create_index",
       "kind": "executor",
-      "line": 10,
-      "fingerprint": "e505f8b1da5388e694328210c79e487eedb0b5ae9896a3a90673342385bf3465",
+      "line": 33,
+      "fingerprint": "d812e3c2aa628ea936ff925cbc00d9ffebf09911058ae2cc8bc556ed333dba4e",
       "conditions": [],
       "test_only": false,
       "category": "review-required",
@@ -13443,7 +13443,7 @@
       "feature_reachability": [
         "reinhardt-conf/dynamic-database"
       ],
-      "rationale": "Private index-execution helper receives typed CreateIndexStatement SQL from settings/audit initialization; it only narrows MySQL duplicate-index-name errors.",
+      "rationale": "Private index-execution helper receives typed CreateIndexStatement SQL from settings/audit initialization; it only narrows MySQL duplicate-index-name errors when the mysql feature is enabled.",
       "backends": [
         "postgres",
         "mysql",
@@ -38062,9 +38062,11 @@
       "path": "crates/reinhardt-db/src/migrations/operations.rs",
       "symbol": "OperationStatement::execute",
       "kind": "execution-wrapper",
-      "line": 7160,
+      "line": 7228,
       "fingerprint": "40d5e9080ee089f720c335c649599c42e488dc756673495b492485fb963959ba",
-      "conditions": [],
+      "conditions": [
+        "# [cfg (feature = \"postgres\")]"
+      ],
       "test_only": false,
       "category": "review-required",
       "ownership": "framework",
@@ -38072,6 +38074,7 @@
       "operation": "review-required",
       "representation": "review-required",
       "feature_reachability": [
+        "reinhardt-db/postgres; native PostgreSQL executor",
         "review-required"
       ],
       "rationale": "Conservative runtime candidate; caller ownership, inherited feature reachability and SQL representation require slice review.",
@@ -38085,9 +38088,11 @@
       "path": "crates/reinhardt-db/src/migrations/operations.rs",
       "symbol": "OperationStatement::execute",
       "kind": "executor",
-      "line": 7160,
+      "line": 7228,
       "fingerprint": "11588dc9657dad074bbfbd744327fd7867e9c11a6c3ed796056acfff223734b9",
-      "conditions": [],
+      "conditions": [
+        "# [cfg (feature = \"postgres\")]"
+      ],
       "test_only": false,
       "category": "review-required",
       "ownership": "framework",
@@ -38095,6 +38100,7 @@
       "operation": "review-required",
       "representation": "review-required",
       "feature_reachability": [
+        "reinhardt-db/postgres; native PostgreSQL executor",
         "review-required"
       ],
       "rationale": "Conservative runtime candidate; caller ownership, inherited feature reachability and SQL representation require slice review.",

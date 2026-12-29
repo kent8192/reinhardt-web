@@ -4,14 +4,14 @@
 //! subject mappings, login continuations, and signing-key state separate.
 
 mod http;
-#[cfg(feature = "database")]
+#[cfg(all(feature = "database", feature = "postgres"))]
 mod postgres;
 mod protocol;
 mod signer;
 mod store;
 
 pub use http::{OidcEndpoint, OidcHandler, OidcInteraction};
-#[cfg(feature = "database")]
+#[cfg(all(feature = "database", feature = "postgres"))]
 pub use postgres::PostgresOidcStore;
 pub use protocol::{
 	OidcAccountStatus, OidcAuthorizationDecision, OidcAuthorizationRequest, OidcConfig, OidcError,
