@@ -1013,7 +1013,7 @@ pub fn injectable(args: TokenStream, input: TokenStream) -> TokenStream {
 /// This provides a cleaner syntax by eliminating the need to explicitly write
 /// `#[derive(Model)]` on every model struct.
 ///
-/// # Relationship ID Fields
+/// # Declaring relationships with `#[rel]`
 ///
 /// `#[rel(foreign_key)]` and `#[rel(one_to_one)]` generate a `{field}_id` field
 /// with the visibility of the relationship. `ForeignKeyField<User>` uses
@@ -1021,9 +1021,19 @@ pub fn injectable(args: TokenStream, input: TokenStream) -> TokenStream {
 /// `to_field = "code"` for a string-valued alternate key. Set `null = true`
 /// to store an `Option` around the key.
 ///
-/// A string target such as `OneToOneField<"auth.User", i64>` or
-/// `ForeignKeyField<"User", i64>` requires a key type. An unqualified name
-/// selects the declaring app. The source crate can compile without the target.
+/// A string target lets the source crate compile without the target crate.
+/// Use `ForeignKeyField<"storage.Object", String>` with
+/// `#[rel(foreign_key, to_field = "code", null = true)]` to store the object's
+/// code in an `Option<String>`, even when its primary key is a UUID.
+/// The second argument must name the underlying key type. An unqualified
+/// name such as `"Object"` selects the declaring app.
+///
+/// The application links both crates. Before `Apps::populate()` validates
+/// their relationships, register distinct but compatible Rust key types with
+/// `global_registry().register_key_compatibility::<ExternalUserId, UserId>()?`.
+/// Each pair needs its own registration. Storage, domain and field constraints
+/// must still match.
+///
 /// On native builds, `row.owner(&mut db).await?` returns an optional read-only
 /// `DynamicRecord` for a string target or the concrete model for a typed target.
 /// Hits and misses are cached per instance, key and execution scope. Call
@@ -1032,12 +1042,20 @@ pub fn injectable(args: TokenStream, input: TokenStream) -> TokenStream {
 /// # Shared columns and deferral
 ///
 /// `shared_fields = ["tenant"]` matches the non-nullable tenant on both sides
-/// using each model's `db_column`. A scoped one-to-one enforces uniqueness on
-/// the complete referencing tuple. Migrate nullable shared fields to required
-/// fields before upgrading. The reference itself can remain optional.
+/// using each model's `db_column`. For example, a `user` field declared as
+/// `OneToOneField<"auth.User", i64>` with
+/// `#[rel(one_to_one, shared_fields = ["tenant"])]` enforces uniqueness on
+/// `(tenant, user_id)` and allows different tenants to reuse a user ID.
+/// Every shared field must be required on both models, even if a SQL check
+/// pairs the nullability of two columns. The reference itself can remain optional.
 /// `SetNull` and `SetDefault` would overwrite shared columns and are rejected.
-/// `db_constraint` names the constraint. `deferrable = Immediate` or
-/// `deferrable = Deferred` selects the initial timing of a deferrable constraint.
+///
+/// `db_constraint` names the constraint. On SQLite and PostgreSQL,
+/// `deferrable = Immediate` starts with immediate checks and allows a transaction
+/// to defer them. `deferrable = Deferred` checks at commit by default, so a
+/// transaction can insert both halves of a required cycle. MySQL rejects either
+/// explicit mode before applying the migration. Omit `deferrable` to keep the
+/// backend's default timing.
 ///
 /// # Info companion and serialization
 ///
