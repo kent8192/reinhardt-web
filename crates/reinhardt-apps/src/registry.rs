@@ -250,7 +250,9 @@ impl ReverseRelationMetadata {
 
 /// Builder storage used during initialization phase only.
 /// Reverse relations are added here before finalization.
-static REVERSE_RELATIONS_BUILDER: RwLock<Vec<ReverseRelationMetadata>> = RwLock::new(Vec::new());
+static REVERSE_RELATIONS_BUILDER: RwLock<
+	std::collections::BTreeMap<String, Vec<ReverseRelationMetadata>>,
+> = RwLock::new(std::collections::BTreeMap::new());
 
 /// Finalized map indexed by model name (read-only after initialization).
 /// This is populated by `finalize_reverse_relations()` and accessed by
@@ -289,15 +291,42 @@ pub fn register_reverse_relation(relation: ReverseRelationMetadata) -> Result<()
 	let mut builder = REVERSE_RELATIONS_BUILDER
 		.write()
 		.unwrap_or_else(PoisonError::into_inner);
-	builder.push(relation);
+	builder
+		.entry(relation.on_model.into())
+		.or_default()
+		.push(relation);
 	Ok(())
+}
+
+// Population can be repeated by independent Apps instances. Discovery is
+// deterministic, so publish the complete batch once, after validation succeeds.
+pub(crate) fn register_discovered_relations(
+	models: impl IntoIterator<Item = String>,
+	relations: Vec<ReverseRelationMetadata>,
+) {
+	let mut builder = REVERSE_RELATIONS_BUILDER
+		.write()
+		.unwrap_or_else(PoisonError::into_inner);
+	if REVERSE_RELATIONS.get().is_some() {
+		return;
+	}
+	// Include models with no incoming references when resolving short names.
+	for model in models {
+		builder.entry(model).or_default();
+	}
+	for relation in relations {
+		let entries = builder.entry(relation.on_model.into()).or_default();
+		if !entries.contains(&relation) {
+			entries.push(relation);
+		}
+	}
 }
 
 /// Finalizes the reverse relations, making them immutable.
 ///
 /// This function should be called at the end of `Apps::populate()` after all
 /// reverse relations have been registered. After this call, `register_reverse_relation()`
-/// will panic if called again.
+/// will return an error if called again.
 pub fn finalize_reverse_relations() {
 	if REVERSE_RELATIONS.get().is_some() {
 		return;
@@ -306,13 +335,10 @@ pub fn finalize_reverse_relations() {
 	let builder = REVERSE_RELATIONS_BUILDER
 		.read()
 		.unwrap_or_else(PoisonError::into_inner);
-	let mut indexed = HashMap::new();
-	for relation in builder.iter() {
-		indexed
-			.entry(relation.on_model.to_string())
-			.or_insert_with(Vec::new)
-			.push(relation.clone());
-	}
+	let indexed = builder
+		.iter()
+		.map(|(name, relations)| (name.clone(), relations.clone()))
+		.collect();
 	let _ = REVERSE_RELATIONS.set(indexed);
 }
 
@@ -329,18 +355,32 @@ pub fn finalize_reverse_relations() {
 /// }
 /// ```
 pub fn get_reverse_relations_for_model(model_name: &str) -> Vec<ReverseRelationMetadata> {
-	REVERSE_RELATIONS
-		.get()
-		.and_then(|m| m.get(model_name))
-		.cloned()
-		.unwrap_or_default()
+	let Some(index) = REVERSE_RELATIONS.get() else {
+		return Vec::new();
+	};
+	if let Some(exact) = index.get(model_name) {
+		return exact.clone();
+	}
+	if model_name.contains('.') {
+		return Vec::new();
+	}
+	let mut targets = index
+		.iter()
+		.filter(|(name, _)| name.rsplit('.').next() == Some(model_name));
+	let Some((_, matches)) = targets.next() else {
+		return Vec::new();
+	};
+	if targets.next().is_some() {
+		return Vec::new();
+	}
+	matches.clone()
 }
 
 /// Resets all global registry caches for test isolation.
 ///
 /// This clears the relationship index and the `MODEL_CACHE` and `REVERSE_RELATIONS`
 /// `OnceLock` instances so that each test can start with a clean slate.
-/// Also clears the `REVERSE_RELATIONS_BUILDER` `RwLock` vec.
+/// Also clears the reverse relation builder.
 ///
 /// # Safety
 ///
@@ -352,7 +392,7 @@ pub fn reset_global_registry() {
 	use std::sync::PoisonError;
 
 	reset_relationship_cache();
-	// Clear the builder vec
+	// Clear the builder
 	let mut builder = REVERSE_RELATIONS_BUILDER
 		.write()
 		.unwrap_or_else(PoisonError::into_inner);
@@ -475,6 +515,9 @@ mod tests {
 			ReverseRelationType::ReverseOneToOne
 		);
 	}
+
+	#[distributed_slice(MODELS)]
+	static TEST_TAG_MODEL: ModelMetadata = ModelMetadata::new("blog", "Tag", "blog_tags");
 
 	// Test relationship metadata
 	#[distributed_slice(RELATIONSHIPS)]

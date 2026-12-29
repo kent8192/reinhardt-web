@@ -549,7 +549,7 @@ impl Apps {
 		// The models are already registered via #[derive(Model)] macro
 		// which automatically registers them at construction time
 
-		// 4. Build reverse relations between models.
+		// 4. Validate linked models and build reverse relations before publishing readiness.
 		//    The discovery + registry layers depend on `linkme` distributed
 		//    slices and on server-only crates, so this step only runs on
 		//    native targets. On `wasm32-unknown-unknown`, model registration
@@ -560,7 +560,8 @@ impl Apps {
 			.lock()
 			.unwrap_or_else(PoisonError::into_inner)
 		{
-			crate::discovery::build_reverse_relations()?;
+			let context = crate::validation::validate_relationships()?;
+			crate::discovery::publish_reverse_relations(context)?;
 			// Finalize reverse relations to make them immutable
 			crate::registry::finalize_reverse_relations();
 		}

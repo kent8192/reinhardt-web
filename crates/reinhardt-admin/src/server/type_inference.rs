@@ -584,27 +584,21 @@ pub fn resolve_foreign_key_field_metadata(
 			relationship.field_name
 		))
 	})?;
-	let (qualified_app, target_model_name) = target
-		.split_once('.')
-		.map_or((None, target.as_str()), |(app, model)| (Some(app), model));
 	let target_app = field_metadata
 		.params
 		.get("fk_target_app")
-		.map(String::as_str)
-		.or(qualified_app);
-	let target_model = match target_app {
-		Some(app) => registry.find_model_qualified(app, target_model_name),
-		None => registry.find_model_by_name(target_model_name),
-	}
-	.ok_or_else(|| {
-		let qualified_target = target_app
-			.map(|app| format!("{app}.{target_model_name}"))
-			.unwrap_or_else(|| target_model_name.to_string());
-		AdminError::ValidationError(format!(
-			"Target model '{}' for field '{}' is not registered",
-			qualified_target, relationship.field_name
-		))
-	})?;
+		.filter(|app| !app.is_empty() && !target.contains('.'));
+	let target_model = registry
+		.relationship_target(&field_metadata)
+		.ok_or_else(|| {
+			let qualified_target = target_app
+				.map(|app| format!("{app}.{target}"))
+				.unwrap_or_else(|| target.clone());
+			AdminError::ValidationError(format!(
+				"Target model '{}' for field '{}' is not registered",
+				qualified_target, relationship.field_name
+			))
+		})?;
 
 	Ok(ForeignKeyFieldMetadata {
 		logical_name: relationship.field_name.to_string(),

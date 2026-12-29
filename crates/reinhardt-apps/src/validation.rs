@@ -85,10 +85,12 @@ pub fn check_duplicate_model_names() -> Vec<ValidationError> {
 	// Group models by app_label and model_name
 	let mut app_models: HashMap<(&str, &str), Vec<&ModelMetadata>> = HashMap::new();
 	for model in models {
-		app_models
+		let declarations = app_models
 			.entry((model.app_label, model.model_name))
-			.or_default()
-			.push(model);
+			.or_default();
+		if !declarations.contains(&model) {
+			declarations.push(model);
+		}
 	}
 
 	// Find duplicates
@@ -123,10 +125,10 @@ pub fn check_duplicate_table_names() -> Vec<ValidationError> {
 	// Group models by table_name
 	let mut table_models: HashMap<&str, Vec<&ModelMetadata>> = HashMap::new();
 	for model in models {
-		table_models
-			.entry(model.table_name)
-			.or_default()
-			.push(model);
+		let declarations = table_models.entry(model.table_name).or_default();
+		if !declarations.contains(&model) {
+			declarations.push(model);
+		}
 	}
 
 	// Find duplicates
@@ -146,9 +148,72 @@ pub fn check_duplicate_table_names() -> Vec<ValidationError> {
 	errors
 }
 
+/// Adapter for applications linking both the native app and database registries.
+/// Keeps the app layer independent of database drivers.
+#[doc(hidden)]
+pub struct RelationshipValidator {
+	pub validate: fn() -> Result<RelationshipContext, String>,
+}
+
+#[doc(hidden)]
+#[derive(Default)]
+pub struct RelationshipContext {
+	pub fields: std::collections::BTreeMap<String, std::collections::BTreeSet<String>>,
+	pub warnings: Vec<String>,
+}
+
+inventory::collect!(RelationshipValidator);
+
+/// Connects the database model registry to native application startup (P0).
+/// Invoke once in applications linking the DB without admin or commands.
+/// Applications using a façade can pass the path to their global registry function.
+#[macro_export]
+macro_rules! register_database_relationships {
+	() => { $crate::register_database_relationships!(::reinhardt_db::migrations::global_registry); };
+	($registry:path) => {
+		$crate::inventory::submit! {
+			$crate::validation::RelationshipValidator {
+				validate: || {
+					let registry = $registry();
+					let warnings = registry.validate_relationships().map_err(|err| err.to_string())?;
+					let fields = registry.try_get_models().map_err(|err| err.to_string())?
+						.into_iter().map(|model| (format!("{}.{}", model.app_label, model.model_name), model.relationship_field_names())).collect();
+					Ok($crate::validation::RelationshipContext {
+						fields, warnings: warnings.into_iter().map(|warning| warning.to_string()).collect(),
+					})
+				}
+			}
+		}
+	};
+}
+
+pub(crate) fn validate_relationships() -> Result<RelationshipContext, crate::AppError> {
+	if let Some(error) = check_duplicate_model_names().first() {
+		return Err(crate::AppError::RegistryState(error.to_string()));
+	}
+	let mut context = match inventory::iter::<RelationshipValidator>.into_iter().next() {
+		Some(provider) => (provider.validate)().map_err(crate::AppError::RegistryState)?,
+		None => RelationshipContext::default(),
+	};
+	for model in get_registered_models() {
+		context.fields.entry(model.qualified_name()).or_default();
+	}
+	for rel in get_registered_relationships() {
+		if context.fields.contains_key(rel.from_model) && !context.fields.contains_key(rel.to_model)
+		{
+			return Err(crate::AppError::RegistryState(format!(
+				"{}.{}: missing target {}",
+				rel.from_model, rel.field_name, rel.to_model
+			)));
+		}
+	}
+	Ok(context)
+}
+
 /// Check for circular relationships
 ///
-/// Detects circular foreign key relationships like A → B → C → A
+/// Reports declared cycles separately from validation errors. Required,
+/// immediately checked cycles produce startup warnings via the database registry.
 ///
 /// # Examples
 ///
@@ -162,10 +227,13 @@ pub fn check_circular_relationships() -> Vec<ValidationError> {
 	let relationships = get_registered_relationships();
 	let mut errors = Vec::new();
 
-	// Build adjacency list for ForeignKey relationships only
+	// Both relationship kinds create foreign key dependencies.
 	let mut graph: HashMap<&str, Vec<&str>> = HashMap::new();
 	for rel in relationships {
-		if matches!(rel.relationship_type, RelationshipType::ForeignKey) {
+		if matches!(
+			rel.relationship_type,
+			RelationshipType::ForeignKey | RelationshipType::OneToOne
+		) {
 			graph.entry(rel.from_model).or_default().push(rel.to_model);
 		}
 	}
@@ -242,7 +310,7 @@ pub fn validate_registry() -> Vec<ValidationError> {
 
 	errors.extend(check_duplicate_model_names());
 	errors.extend(check_duplicate_table_names());
-	errors.extend(check_circular_relationships());
+	// Cycles are a diagnostic. Invalid declarations fail during resolution.
 
 	errors
 }

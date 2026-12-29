@@ -3,6 +3,8 @@
 //! This module provides database access layer for admin CRUD operations,
 //! integrating with reinhardt-orm's QuerySet API.
 
+reinhardt_apps::register_database_relationships!();
+
 use crate::core::admin_query::AdminQuery;
 use crate::types::{AdminError, AdminResult};
 use async_trait::async_trait;
@@ -345,63 +347,13 @@ fn parse_sql_literal(value: &str) -> Option<serde_json::Value> {
 #[cfg(server)]
 fn field_type_for_value(table_name: &str, field_name: &str) -> Option<DbFieldType> {
 	let field = crate::server::type_inference::get_field_metadata(table_name, field_name)?;
-	let Some(target) = field.params.get("fk_target") else {
+	if !field.params.contains_key("fk_target") {
 		return Some(field.field_type);
-	};
-	let (qualified_app, target_model_name) = target
-		.split_once('.')
-		.map_or((None, target.as_str()), |(app, model)| (Some(app), model));
-	let target_app = field
-		.params
-		.get("fk_target_app")
-		.map(String::as_str)
-		.or(qualified_app);
-	let registry = global_registry();
-	let Some(target_model) = target_app
-		.and_then(|app| registry.find_model_qualified(app, target_model_name))
-		.or_else(|| registry.find_model_by_name(target_model_name))
-	else {
-		return Some(field.field_type);
-	};
-	let target_field = field
-		.params
-		.get("fk_target_field")
-		.cloned()
-		.or_else(|| {
-			target_model
-				.fields
-				.iter()
-				.find(|(_, metadata)| {
-					metadata
-						.params
-						.get("primary_key")
-						.is_some_and(|value| value == "true")
-				})
-				.map(|(name, _)| name.clone())
-		})
-		.unwrap_or_else(|| "id".to_string());
-	target_model
-		.fields
-		.get(&target_field)
-		.or_else(|| {
-			target_model
-				.fields
-				.values()
-				.find(|metadata| metadata.params.get("db_column") == Some(&target_field))
-		})
-		.or_else(|| {
-			target_model.fields.values().find(|metadata| {
-				metadata
-					.params
-					.get("rust_field_name")
-					.is_some_and(|name| name == &target_field)
-					|| metadata
-						.params
-						.get("logical_name")
-						.is_some_and(|name| name == &target_field)
-			})
-		})
-		.map(|metadata| metadata.field_type.clone())
+	}
+	let target = global_registry().relationship_target(&field)?;
+	target
+		.relation_column(field.params.get("fk_target_field").map(String::as_str))
+		.map(|(_, metadata)| metadata.field_type.clone())
 }
 
 fn string_value_for_field(s: String, field_type: Option<&DbFieldType>) -> Value {

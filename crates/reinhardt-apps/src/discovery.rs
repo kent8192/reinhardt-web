@@ -130,7 +130,8 @@ impl RelationMetadata {
 	/// Get the reverse relation name
 	///
 	/// Returns the related_name if specified, otherwise generates a default name
-	/// in the format `{from_model}_set` (e.g., "post_set" for a Post model).
+	/// in the format `{app}_{model}_{field}_set` for qualified models.
+	/// Legacy unqualified declarations use `{from_model}_set`.
 	///
 	/// # Examples
 	///
@@ -160,8 +161,7 @@ impl RelationMetadata {
 		if let Some(name) = self.related_name {
 			Cow::Borrowed(name)
 		} else {
-			// Generate default name: {model}_set (e.g., post_set)
-			Cow::Owned(format!("{}_set", self.from_model.to_lowercase()))
+			Cow::Owned(canonical_name(self.from_model, self.field_name))
 		}
 	}
 }
@@ -193,74 +193,117 @@ impl RelationMetadata {
 ///
 /// # Errors
 ///
-/// Returns [`crate::AppError::RegistryState`] if reverse relations have already been finalized.
+/// Returns [`crate::AppError::RegistryState`] for invalid or conflicting declarations.
 pub fn build_reverse_relations() -> Result<(), crate::AppError> {
-	// Step 1: Get all registered models
-	let models = get_registered_models();
+	publish_reverse_relations(crate::validation::validate_relationships()?)
+}
 
-	// Step 2: Collect all relationships
-	let mut relations = Vec::new();
-
-	for model in models {
-		let model_relations = extract_model_relations(model);
-		relations.extend(model_relations);
+pub(crate) fn publish_reverse_relations(
+	context: crate::validation::RelationshipContext,
+) -> Result<(), crate::AppError> {
+	for warning in &context.warnings {
+		eprintln!("Warning: {warning}");
 	}
-
-	// Step 3: Build reverse relation descriptors
-	for relation in &relations {
-		create_reverse_relation(relation)?;
-	}
-
+	let models: Vec<_> = context.fields.keys().cloned().collect();
+	let reverse = reverse_accessors(
+		crate::registry::get_registered_relationships(),
+		context.fields,
+	)?;
+	crate::registry::register_discovered_relations(models, reverse);
 	Ok(())
 }
 
-/// Extract relationship metadata from a model
-///
-/// This function retrieves all relationships originating from the specified model
-/// by looking up the model in the global RELATIONSHIPS registry.
-///
-/// # Implementation
-///
-/// This implementation uses Approach 1 from the architecture design:
-/// A separate distributed slice (`RELATIONSHIPS`) for relationship metadata that is
-/// populated at compile time via derive macros.
-///
-/// # Returns
-///
-/// A vector of `RelationMetadata` instances representing the relationships from this model.
-fn extract_model_relations(model: &ModelMetadata) -> Vec<RelationMetadata> {
-	use crate::registry::get_relationships_for_model;
+fn canonical_name(from: &str, field: &str) -> String {
+	let Some((app, model)) = from.split_once('.') else {
+		return format!("{}_set", from.to_lowercase());
+	};
+	let mut snake = String::new();
+	let mut chars = model.chars().peekable();
+	let mut previous: char = '_';
+	while let Some(ch) = chars.next() {
+		if ch.is_ascii_uppercase()
+			&& (previous.is_ascii_lowercase()
+				|| (previous.is_ascii_uppercase()
+					&& chars.peek().is_some_and(char::is_ascii_lowercase)))
+		{
+			snake.push('_');
+		}
+		if ch != '_' || (!snake.is_empty() && !snake.ends_with('_')) {
+			snake.push(ch.to_ascii_lowercase());
+		}
+		previous = ch;
+	}
+	format!("{app}_{}_{field}_set", snake.trim_end_matches('_'))
+}
 
-	// Get the qualified model name
-	let qualified_name = model.qualified_name();
+fn reverse_accessors(
+	relations: &[crate::registry::RelationshipMetadata],
+	mut reserved: std::collections::BTreeMap<String, std::collections::BTreeSet<String>>,
+) -> Result<Vec<ReverseRelationMetadata>, crate::AppError> {
+	use crate::registry::RelationshipType;
+	use std::collections::BTreeMap;
+	let mut declarations = relations.iter().collect::<Vec<_>>();
+	declarations.sort_by_key(|r| (r.to_model, r.from_model, r.field_name, r.related_name));
+	declarations.dedup();
+	let mut aliases = BTreeMap::new();
+	for rel in &declarations {
+		let fields = reserved.entry(rel.from_model.into()).or_default();
+		fields.insert(rel.field_name.into());
+		if let Some(column) = rel.db_column {
+			fields.insert(column.into());
+		}
+		let alias = format!("{}_set", rel.from_model_name().to_lowercase());
+		*aliases.entry((rel.to_model, alias)).or_insert(0) += 1;
+	}
+	for rel in &declarations {
+		if let Some(name) = rel.related_name
+			&& !reserved
+				.entry(rel.to_model.into())
+				.or_default()
+				.insert(name.into())
+		{
+			return Err(crate::AppError::RegistryState(format!(
+				"{}.{}: related_name '{name}' conflicts on {}",
+				rel.from_model, rel.field_name, rel.to_model
+			)));
+		}
+	}
 
-	// Look up relationships from the global registry
-	let relationships = get_relationships_for_model(&qualified_name);
-
-	// Convert RelationshipMetadata to RelationMetadata
-	relationships
-		.into_iter()
-		.map(|rel| {
-			// Map RelationshipType to RelationType
-			let relation_type = match rel.relationship_type {
-				crate::registry::RelationshipType::ForeignKey => RelationType::OneToMany,
-				crate::registry::RelationshipType::ManyToMany => RelationType::ManyToMany,
-				crate::registry::RelationshipType::OneToOne => RelationType::OneToOne,
-			};
-
-			// Extract model name from qualified name (e.g., "auth.User" -> "User")
-			let from_model = rel.from_model_name();
-			let to_model = rel.to_model_name();
-
-			RelationMetadata::new(
-				from_model,
-				to_model,
-				rel.field_name,
-				rel.related_name,
-				relation_type,
-			)
-		})
-		.collect()
+	let mut reverse = Vec::new();
+	let mut legacy = Vec::new();
+	for rel in declarations {
+		let kind = match rel.relationship_type {
+			RelationshipType::ForeignKey => ReverseRelationType::ReverseOneToMany,
+			RelationshipType::OneToOne => ReverseRelationType::ReverseOneToOne,
+			RelationshipType::ManyToMany => ReverseRelationType::ReverseManyToMany,
+		};
+		let descriptor = |name| {
+			ReverseRelationMetadata::new(rel.to_model, name, rel.from_model, kind, rel.field_name)
+		};
+		if let Some(name) = rel.related_name {
+			reverse.push(descriptor(name.into()));
+			continue;
+		}
+		let names = reserved.entry(rel.to_model.into()).or_default();
+		let base = canonical_name(rel.from_model, rel.field_name);
+		let mut name = base.clone();
+		let mut suffix = 2;
+		while !names.insert(name.clone()) {
+			name = format!("{base}_{suffix}");
+			suffix += 1;
+		}
+		reverse.push(descriptor(name));
+		let alias = format!("{}_set", rel.from_model_name().to_lowercase());
+		if aliases[&(rel.to_model, alias.clone())] == 1 {
+			legacy.push(descriptor(alias));
+		}
+	}
+	reverse.extend(
+		legacy
+			.into_iter()
+			.filter(|alias| !reserved[alias.on_model].contains(&alias.accessor_name)),
+	);
+	Ok(reverse)
 }
 
 /// Create a reverse relation descriptor and register it
@@ -271,7 +314,7 @@ fn extract_model_relations(model: &ModelMetadata) -> Vec<RelationMetadata> {
 /// # Reverse Accessor Naming
 ///
 /// - If `related_name` is specified, use that name
-/// - Otherwise, generate default name: `{from_model_lowercase}_set`
+/// - Qualified models use `{app}_{model}_{field}_set`. Legacy names use `{from_model_lowercase}_set`.
 ///   - Example: For Post.author -> User, reverse name is "post_set"
 ///
 /// # Relation Type Mapping
@@ -540,6 +583,80 @@ mod tests {
 	use linkme::distributed_slice;
 	use rstest::*;
 	use serial_test::serial;
+
+	#[rstest]
+	fn reverse_names_reserve_fields_and_explicit_names_before_allocating_aliases() {
+		use crate::registry::{RelationshipMetadata as Rel, RelationshipType::ForeignKey};
+		let mut declarations = [
+			Rel::new(
+				"files.HTTPPost",
+				"auth.User",
+				ForeignKey,
+				"author",
+				None,
+				None,
+				None,
+			),
+			Rel::new(
+				"files.HTTPPost",
+				"auth.User",
+				ForeignKey,
+				"editor",
+				None,
+				None,
+				None,
+			),
+			Rel::new(
+				"files.HttpPost",
+				"auth.User",
+				ForeignKey,
+				"editor",
+				None,
+				None,
+				None,
+			),
+			Rel::new(
+				"files.Story",
+				"auth.User",
+				ForeignKey,
+				"author",
+				None,
+				None,
+				None,
+			),
+			Rel::new(
+				"files.Article",
+				"auth.User",
+				ForeignKey,
+				"editor",
+				Some("files_http_post_author_set"),
+				None,
+				None,
+			),
+		];
+		let reverse = reverse_accessors(&declarations, Default::default()).unwrap();
+		declarations.reverse();
+
+		assert_eq!(
+			reverse_accessors(&declarations, Default::default()).unwrap(),
+			reverse
+		);
+		let names: std::collections::BTreeSet<_> =
+			reverse.iter().map(|r| r.accessor_name.as_str()).collect();
+		assert_eq!(names.len(), 6);
+		assert!(names.contains("files_http_post_author_set_2"));
+		assert!(names.contains("files_http_post_editor_set"));
+		assert!(names.contains("files_http_post_editor_set_2"));
+		assert!(names.contains("story_set"));
+		assert!(!names.contains("httppost_set"));
+		let reserved = std::collections::BTreeMap::from([(
+			"auth.User".into(),
+			std::collections::BTreeSet::from(["files_http_post_author_set".into()]),
+		)]);
+		assert!(reverse_accessors(&declarations, reserved).is_err());
+		declarations[1].related_name = declarations[0].related_name;
+		assert!(reverse_accessors(&declarations, Default::default()).is_err());
+	}
 
 	// Test models for discovery
 	#[distributed_slice(MODELS)]
