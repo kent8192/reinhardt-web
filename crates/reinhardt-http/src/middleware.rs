@@ -436,7 +436,7 @@ impl Handler for MiddlewareChain {
 			let Some(exception_handler) = exception_handler.as_ref() else {
 				return self.handler.as_ref().handle(request).await;
 			};
-			let mut context = request.clone_for_di();
+			let mut context = request.clone_for_exception();
 			return match self.handler.as_ref().handle(request).await {
 				Ok(response) => Ok(response),
 				Err(e) => {
@@ -609,16 +609,17 @@ impl Middleware for ExcludeMiddleware {
 /// Captures the request context an installed exception handler needs.
 ///
 /// Returns `None` when no handler is installed, so the default error path pays
-/// nothing. The context is produced by `Request::clone_for_di`, which copies
-/// method, URI, version, headers, path parameters and query parameters and
-/// shares the extensions store through an internal `Arc`.
+/// nothing. The context is produced by [`Request::clone_for_exception`], which
+/// copies method, URI, version, headers, path parameters and query parameters,
+/// omits the request body, and shares the extensions store through an internal
+/// `Arc`.
 fn capture_exception_context(
 	exception_handler: Option<&Arc<dyn ExceptionHandler>>,
 	request: &Request,
 ) -> Option<Request> {
 	// Bail out before cloning when no handler is installed.
 	exception_handler?;
-	Some(request.clone_for_di())
+	Some(request.clone_for_exception())
 }
 
 fn refresh_exception_context(context: &mut Option<Request>) {
@@ -1416,5 +1417,52 @@ mod tests {
 
 		// Assert: a chain with no middleware must not start swallowing errors
 		assert!(result.is_err());
+	}
+
+	/// Exception handler that records the body visible in its snapshot request.
+	struct BodyRecordingExceptionHandler {
+		observed_body: Arc<std::sync::Mutex<Option<Bytes>>>,
+	}
+
+	#[async_trait]
+	impl ExceptionHandler for BodyRecordingExceptionHandler {
+		async fn handle_exception(&self, request: &Request, _error: Error) -> Response {
+			*self.observed_body.lock().unwrap() = Some(request.body().clone());
+			Response::new(hyper::StatusCode::IM_A_TEAPOT).with_body("recorded")
+		}
+	}
+
+	#[rstest]
+	#[case::bare_chain(false)]
+	#[case::with_middleware(true)]
+	#[tokio::test]
+	async fn test_chain_exception_handler_receives_bodyless_snapshot(
+		#[case] with_middleware: bool,
+	) {
+		// Arrange
+		let observed_body = Arc::new(std::sync::Mutex::new(None));
+		let mut chain = MiddlewareChain::new(Arc::new(ErroringHandler)).with_exception_handler(
+			Arc::new(BodyRecordingExceptionHandler {
+				observed_body: Arc::clone(&observed_body),
+			}),
+		);
+		if with_middleware {
+			chain = chain.with_middleware(Arc::new(PassthroughMiddleware));
+		}
+		let request = Request::builder()
+			.method(Method::POST)
+			.uri("/submit")
+			.version(Version::HTTP_11)
+			.headers(HeaderMap::new())
+			.body(Bytes::from_static(b"large sensitive payload"))
+			.build()
+			.unwrap();
+
+		// Act
+		let response = chain.handle(request).await.unwrap();
+
+		// Assert
+		assert_eq!(response.status, hyper::StatusCode::IM_A_TEAPOT);
+		assert_eq!(*observed_body.lock().unwrap(), Some(Bytes::new()));
 	}
 }
