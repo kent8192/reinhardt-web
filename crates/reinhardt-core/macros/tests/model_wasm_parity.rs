@@ -211,6 +211,7 @@ fn wasm_fixture_test_command(
 			wasm_bindgen_test_runner,
 		)
 		.arg("test")
+		.args(["-p", "reinhardt-model-wasm-parity-fixture"])
 		.arg("--manifest-path")
 		.arg(manifest_path)
 		.arg("--target")
@@ -224,6 +225,7 @@ fn native_fixture_test_command(manifest_path: &Path, target_path: &Path) -> Comm
 	let mut command = Command::new(std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into()));
 	command
 		.arg("test")
+		.args(["-p", "reinhardt-model-wasm-parity-fixture"])
 		.arg("--lib")
 		.arg("--manifest-path")
 		.arg(manifest_path)
@@ -238,6 +240,7 @@ fn wasm_dependency_tree_command(manifest_path: &Path) -> Command {
 	let mut command = Command::new(std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into()));
 	command
 		.arg("tree")
+		.args(["-p", "reinhardt-model-wasm-parity-fixture"])
 		.arg("--manifest-path")
 		.arg(manifest_path)
 		.arg("--target")

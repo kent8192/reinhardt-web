@@ -80,6 +80,9 @@ pub struct ExternalReference {
 
 	#[rel(foreign_key)]
 	pub owner: reinhardt::db::associations::ForeignKeyField<"accounts.Owner", String>,
+
+	#[rel(foreign_key, null = true)]
+	pub object: reinhardt::db::associations::ForeignKeyField<"execution.Object", String>,
 }
 
 #[model(app_label = "forms", table_name = "forms", form = true, info = false)]
@@ -426,12 +429,19 @@ mod tests {
 	#[rstest]
 	#[cfg_attr(all(target_family = "wasm", target_os = "unknown"), wasm_bindgen_test)]
 	fn external_reference_info_round_trips_without_the_target() {
-		let value = serde_json::json!({"id": 5, "owner": {"id": "alice"}});
+		// Arrange
+		for key in [Some("object-5"), None] {
+			let object = key.map(|id| serde_json::json!({"id": id}));
+			let value = serde_json::json!({"id": 5, "owner": {"id":"alice"}, "object": object});
 
-		let info: ExternalReferenceInfo = serde_json::from_value(value.clone()).unwrap();
+			// Act
+			let info: ExternalReferenceInfo = serde_json::from_value(value.clone()).unwrap();
 
-		assert_eq!(info.owner.id(), "alice");
-		assert_eq!(serde_json::to_value(info).unwrap(), value);
+			// Assert
+			assert_eq!(info.owner.id(), "alice");
+			assert_eq!(info.object.as_ref().map(|v| v.id().as_str()), key);
+			assert_eq!(serde_json::to_value(info).unwrap(), value);
+		}
 	}
 
 	#[rstest]

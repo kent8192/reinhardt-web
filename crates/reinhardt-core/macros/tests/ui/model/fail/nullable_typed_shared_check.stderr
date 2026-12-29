@@ -1,0 +1,5 @@
+error: relationship 'layer': source shared field 'task_id' must be non-nullable
+ --> tests/ui/model/fail/nullable_typed_shared_check.rs:9:2
+  |
+9 |     task_id: Option<i64>,
+  |     ^^^^^^^
