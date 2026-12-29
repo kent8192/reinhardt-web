@@ -8,6 +8,58 @@ Django-style database layer for Reinhardt framework
 
 This crate provides a comprehensive database layer organized into multiple modules to deliver a unified database experience.
 
+## Database-only model crates
+
+Depend on `reinhardt-web` as `reinhardt` with default features disabled and
+enable `database` or one of `db-postgres`, `db-mysql`, `db-sqlite`,
+`db-cockroachdb` and `db-pgvector`. No application configuration or web
+server is needed to declare related models.
+
+```rust
+use reinhardt::db::associations::ForeignKeyField;
+use reinhardt::macros::model;
+
+#[model(app_label = "accounts")]
+pub struct Customer {
+    #[field(primary_key = true)]
+    pub id: Option<i64>,
+}
+
+#[model(app_label = "billing")]
+pub struct Invoice {
+    #[field(primary_key = true)]
+    pub id: Option<i64>,
+    #[rel(foreign_key)]
+    pub customer: ForeignKeyField<Customer>,
+}
+```
+
+The native application must link each model crate. The ORM and migration
+registries use the model's declared app label and type name, including when
+the target has been imported with a Rust alias. Use
+`reinhardt::db::relationships::relationships_for_model("billing.Invoice")`
+to inspect the declared edge. The app and database APIs share one forward
+declaration per field. Reverse lookup on `accounts.Customer` accepts
+`billing_invoice_customer_set` and, while unique and available, `invoice_set`.
+An explicit `related_name` takes precedence over generated names. Conflicting
+explicit names or a conflict with a field fail validation.
+
+Use qualified names when multiple apps declare the same model name. A
+qualified miss cannot resolve to another app. Queries distinguish unknown,
+ambiguous, duplicate and unresolved models from an empty list of edges.
+`validate_registry()` checks the complete graph. App startup,
+`makemigrations` and `migrate` run validation before filtering installed apps.
+A valid cycle of mandatory, immediately checked references produces a
+warning about inserting the first rows. Optional references and initially
+deferred checks break that cycle for this diagnostic. Migration-file
+dependency cycles remain execution errors.
+
+`#[model]` derives Serde for the model and its generated Info companion by
+default. Put explicit derives after the attribute or use `serde = false`
+for earlier derives or handwritten implementations. Set `info_serde` to
+override the companion independently. These flags control generated derives.
+The model must still satisfy its ORM trait bounds.
+
 ### PostgreSQL arrays with NULL elements
 
 PostgreSQL row decoding retains NULL element positions in text (including

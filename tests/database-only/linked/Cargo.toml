@@ -1,0 +1,18 @@
+[package]
+name = "database-only-application"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[workspace]
+members = ["sales"]
+
+[workspace.dependencies]
+reinhardt = { package = "reinhardt-web", path = "../../..", default-features = false, features = ["database"] }
+database-only-probe = { path = "../probe", features = ["database"] }
+
+[dependencies]
+reinhardt.workspace = true
+database-only-probe.workspace = true
+sales = { path = "sales" }
+reinhardt-apps = { path = "../../../crates/reinhardt-apps" }
