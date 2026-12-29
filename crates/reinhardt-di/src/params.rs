@@ -271,10 +271,10 @@ pub struct ParamContext {
 	cookie_names: HashMap<TypeId, &'static str>,
 	/// Cached request body bytes. Populated on first call to
 	/// [`read_body_cached`](Self::read_body_cached) so that multiple
-	/// body-consuming extractors (e.g. two `Json<T>` factories in the same
-	/// request, see #4645) can share a single read of the underlying
-	/// stream instead of failing with "body already consumed" on the
-	/// second call. The `Mutex` is held only briefly during init.
+	/// body-consuming extractors (`Json`, `Body`, `Form`, `Multipart`) in the
+	/// same request can share a single read of the underlying body instead of
+	/// failing with "body already consumed" on the second call. The `Mutex` is
+	/// held only briefly during init.
 	body_cache: Mutex<Option<bytes::Bytes>>,
 }
 
@@ -373,12 +373,11 @@ impl ParamContext {
 	/// `Request::read_body()` is one-shot: it flips an internal
 	/// `body_consumed` flag and refuses subsequent calls. That is fine for
 	/// a single handler, but breaks down once multiple request-scoped
-	/// extractors (e.g. two `Json<T>` injections within one `#[injectable]`
-	/// provider resolution chain — see #4645) want to read
-	/// the same body. This method consumes the body exactly once per
-	/// request and caches the resulting [`bytes::Bytes`] in
-	/// `ParamContext`; subsequent callers receive a cheap `Bytes::clone`
-	/// (refcount bump, no copy).
+	/// extractors (`Json<T>`, `Body`, `Form<T>`, `Multipart`) across DI
+	/// providers and handler extractors want to read the same body (see
+	/// #4645). This method consumes the body exactly once per request and
+	/// caches the resulting [`bytes::Bytes`] in `ParamContext`; subsequent
+	/// callers receive a cheap `Bytes::clone` (refcount bump, no copy).
 	///
 	/// Returns `ParamError::BodyError` if the underlying read fails or
 	/// the body was previously consumed through some path that bypassed
