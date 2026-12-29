@@ -8,8 +8,24 @@ use std::sync::{Arc, Weak};
 
 use reinhardt_di::registry::{DependencyRegistry, DependencyScope, InjectableFactory};
 use reinhardt_di::resolve_context::{ContextLevel, get_di_context, try_get_di_context};
-use reinhardt_di::{DiError, DiResult, Injectable, InjectionContext, SingletonScope};
+use reinhardt_di::{
+	DiError, DiResult, Injectable, InjectionContext, OverrideRegistry, SingletonScope,
+};
 use rstest::rstest;
+
+/// Runs a synchronous operation on its own thread so that a lock re-entry
+/// deadlock fails the test instead of hanging the runtime. A Tokio timeout
+/// cannot interrupt a blocked poll.
+fn assert_completes_without_deadlock(operation: impl FnOnce() + Send + 'static) {
+	let (done_tx, done_rx) = std::sync::mpsc::channel();
+	std::thread::spawn(move || {
+		operation();
+		let _ = done_tx.send(());
+	});
+	done_rx
+		.recv_timeout(std::time::Duration::from_secs(5))
+		.expect("displaced values must be dropped after releasing the write lock");
+}
 
 #[derive(Debug)]
 struct SharedLeaf {
@@ -692,8 +708,7 @@ async fn replacing_cached_value_that_reads_request_scope_in_drop_does_not_deadlo
 		.with_registry(registry)
 		.build();
 
-	// Act — populate via factory, then displace the cached entry via `set_request`
-	// and `set_request_arc` under a strict timeout.
+	// Act — populate via factory, then displace the cached entry via `set_request`.
 	let initial = req.resolve::<DropReadsScope>().await.unwrap();
 	assert_eq!(initial.marker, 1);
 	drop(initial);
@@ -703,15 +718,105 @@ async fn replacing_cached_value_that_reads_request_scope_in_drop_does_not_deadlo
 		marker: 2,
 		drop_saw_value: Arc::new(AtomicUsize::new(0)),
 	};
-	tokio::time::timeout(std::time::Duration::from_secs(2), async {
-		req.set_request(replacement);
-	})
-	.await
-	.expect("set_request must drop displaced value outside write lock without deadlocking");
+	let req = Arc::new(req);
+	let req_for_replace = Arc::clone(&req);
+	assert_completes_without_deadlock(move || req_for_replace.set_request(replacement));
 
 	// Assert
 	assert_eq!(drop_saw_value.load(Ordering::SeqCst), 99);
 	assert_eq!(req.get_request::<DropReadsScope>().unwrap().marker, 2);
+}
+
+#[rstest]
+#[case::set(|scope: &SingletonScope, value| scope.set(value))]
+#[case::set_arc(|scope: &SingletonScope, value| scope.set_arc(Arc::new(value)))]
+#[case::set_arc_any(|scope: &SingletonScope, value: DropReadsSingleton| {
+	scope.set_arc_any(std::any::TypeId::of::<DropReadsSingleton>(), Arc::new(value));
+})]
+fn replacing_singleton_that_reads_singleton_scope_in_drop_does_not_deadlock(
+	#[case] replace: fn(&SingletonScope, DropReadsSingleton),
+) {
+	// Arrange
+	let observed = Arc::new(AtomicUsize::new(0));
+	let scope = Arc::new(SingletonScope::new());
+	scope.set(99_usize);
+	scope.set(DropReadsSingleton {
+		scope: Arc::downgrade(&scope),
+		observed: Arc::clone(&observed),
+	});
+	let replacement = DropReadsSingleton {
+		scope: Weak::new(),
+		observed: Arc::new(AtomicUsize::new(0)),
+	};
+
+	// Act
+	let scope_for_replace = Arc::clone(&scope);
+	assert_completes_without_deadlock(move || replace(&scope_for_replace, replacement));
+
+	// Assert
+	assert_eq!(observed.load(Ordering::SeqCst), 99);
+}
+
+struct DropReadsSingleton {
+	scope: Weak<SingletonScope>,
+	observed: Arc<AtomicUsize>,
+}
+
+impl Drop for DropReadsSingleton {
+	fn drop(&mut self) {
+		if let Some(value) = self.scope.upgrade().and_then(|scope| scope.get::<usize>()) {
+			self.observed.store(*value, Ordering::SeqCst);
+		}
+	}
+}
+
+const DROPPING_OVERRIDE_KEY: usize = 1;
+const READ_OVERRIDE_KEY: usize = 2;
+
+#[rstest]
+#[case::set(|registry: &OverrideRegistry| registry.set(DROPPING_OVERRIDE_KEY, 0_usize), 1)]
+#[case::remove(|registry: &OverrideRegistry| registry.remove(DROPPING_OVERRIDE_KEY), 1)]
+#[case::clear(|registry: &OverrideRegistry| registry.clear(), 0)]
+fn displacing_override_that_reads_registry_in_drop_does_not_deadlock(
+	#[case] displace: fn(&OverrideRegistry),
+	#[case] expected_visible_entries: usize,
+) {
+	// Arrange
+	#[derive(Clone)]
+	struct DropReadsOverrides {
+		registry: Weak<OverrideRegistry>,
+		visible_entries: Arc<AtomicUsize>,
+	}
+
+	impl Drop for DropReadsOverrides {
+		fn drop(&mut self) {
+			if let Some(registry) = self.registry.upgrade() {
+				let visible = usize::from(registry.has(READ_OVERRIDE_KEY));
+				self.visible_entries.store(visible, Ordering::SeqCst);
+			}
+		}
+	}
+
+	let visible_entries = Arc::new(AtomicUsize::new(usize::MAX));
+	let registry = Arc::new(OverrideRegistry::new());
+	registry.set(READ_OVERRIDE_KEY, 7_usize);
+	registry.set(
+		DROPPING_OVERRIDE_KEY,
+		DropReadsOverrides {
+			registry: Arc::downgrade(&registry),
+			visible_entries: Arc::clone(&visible_entries),
+		},
+	);
+
+	// Act
+	let registry_for_displace = Arc::clone(&registry);
+	assert_completes_without_deadlock(move || displace(&registry_for_displace));
+
+	// Assert
+	assert_eq!(
+		visible_entries.load(Ordering::SeqCst),
+		expected_visible_entries
+	);
 }
 
 #[rstest]

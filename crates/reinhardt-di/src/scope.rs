@@ -562,6 +562,8 @@ impl SingletonScope {
 	/// Stores a singleton value in the cache.
 	///
 	/// The value persists across multiple requests and is shared application-wide.
+	/// Any displaced previous value is dropped after releasing the write lock so
+	/// destructors that inspect the singleton scope cannot deadlock.
 	///
 	/// # Examples
 	///
@@ -577,9 +579,12 @@ impl SingletonScope {
 	/// assert_eq!(*val1, *val2);
 	/// ```
 	pub fn set<T: Any + Send + Sync>(&self, value: T) {
-		let mut cache = self.cache.write().unwrap_or_else(PoisonError::into_inner);
 		let type_id = TypeId::of::<T>();
-		cache.insert(type_id, Arc::new(value));
+		let displaced = {
+			let mut cache = self.cache.write().unwrap_or_else(PoisonError::into_inner);
+			cache.insert(type_id, Arc::new(value))
+		};
+		drop(displaced);
 	}
 
 	/// Stores a pre-wrapped `Arc<T>` in the singleton scope cache.
@@ -587,6 +592,8 @@ impl SingletonScope {
 	/// Unlike `set`, this method accepts an already-wrapped Arc value,
 	/// avoiding the need to unwrap and re-wrap. This is useful when
 	/// the value is produced by a factory that returns `Arc<T>`.
+	/// Any displaced previous value is dropped after releasing the write lock so
+	/// destructors that inspect the singleton scope cannot deadlock.
 	///
 	/// # Examples
 	///
@@ -601,9 +608,12 @@ impl SingletonScope {
 	/// assert_eq!(*scope.get::<i32>().unwrap(), 42);
 	/// ```
 	pub fn set_arc<T: Any + Send + Sync>(&self, value: Arc<T>) {
-		let mut cache = self.cache.write().unwrap_or_else(PoisonError::into_inner);
 		let type_id = TypeId::of::<T>();
-		cache.insert(type_id, value);
+		let displaced = {
+			let mut cache = self.cache.write().unwrap_or_else(PoisonError::into_inner);
+			cache.insert(type_id, value)
+		};
+		drop(displaced);
 	}
 
 	/// Inserts a pre-erased `Arc<dyn Any + Send + Sync>` keyed by an explicit
@@ -613,9 +623,14 @@ impl SingletonScope {
 	/// is intended for callers (such as the `Middleware::di_registrations`
 	/// bridge in `reinhardt-urls`) that have already type-erased the value to
 	/// avoid a circular crate dependency on `reinhardt-di`.
+	/// Any displaced previous value is dropped after releasing the write lock so
+	/// destructors that inspect the singleton scope cannot deadlock.
 	pub fn set_arc_any(&self, type_id: TypeId, value: Arc<dyn Any + Send + Sync>) {
-		let mut cache = self.cache.write().unwrap_or_else(PoisonError::into_inner);
-		cache.insert(type_id, value);
+		let displaced = {
+			let mut cache = self.cache.write().unwrap_or_else(PoisonError::into_inner);
+			cache.insert(type_id, value)
+		};
+		drop(displaced);
 	}
 }
 
