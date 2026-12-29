@@ -20,6 +20,12 @@ env:
   CARGO_INCREMENTAL: 0
   CARGO_BUILD_JOBS: ${{ inputs.cargo-build-jobs || '1' }}
   RUSTDOCFLAGS: "--cfg docsrs -D warnings"
+  # Workaround: nightly-2026-12-29 rejects asn1-rs 0.7.2 (tracked in reinhardt-web#7088).
+  # Remove this pin when the current nightly compiles the resolved asn1-rs release.
+  #
+  # Ideal implementation (without workaround):
+  #   DOCS_TOOLCHAIN: nightly
+  DOCS_TOOLCHAIN: nightly-2026-12-28
   # Workaround for arduino/setup-protoc#112, cloudflare/wrangler-action#413,
   # hashicorp/setup-packer#162 (tracked in reinhardt-web#4125). Remove this
   # once all three upstreams ship node24 releases.
@@ -50,7 +56,9 @@ jobs:
         uses: actions/checkout@v6
 
       - name: Setup Rust (nightly - matches docs.rs environment)
-        uses: dtolnay/rust-toolchain@nightly
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.DOCS_TOOLCHAIN }}
 
       - name: Setup protoc
         uses: arduino/setup-protoc@v3
@@ -65,5 +73,5 @@ jobs:
 
       - name: Build docs (docs.rs simulation)
         env:
-          RUSTUP_TOOLCHAIN: nightly
+          RUSTUP_TOOLCHAIN: ${{ env.DOCS_TOOLCHAIN }}
         run: cargo doc --workspace --all-features --no-deps
