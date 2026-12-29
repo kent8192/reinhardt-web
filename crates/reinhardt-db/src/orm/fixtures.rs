@@ -1933,7 +1933,7 @@ where
 		.many_to_many_fields
 		.iter()
 		.map(|field| {
-			let target_metadata = related_model_metadata(&metadata.app_label, &field.to_model);
+			let target_metadata = related_model_metadata(None, &field.to_model);
 			let target_handler = fixture_related_model_handler(M::app_label(), &field.to_model)?;
 			let target_table = target_metadata
 				.as_ref()
@@ -2160,40 +2160,27 @@ fn find_model_metadata(
 
 #[cfg(feature = "migrations")]
 fn related_model_metadata(
-	current_app_label: &str,
+	app: Option<&str>,
 	to_model: &str,
 ) -> Option<crate::migrations::model_registry::ModelMetadata> {
-	if let Ok((app_label, model_name)) = parse_model_label(to_model) {
-		return find_model_metadata(&app_label, &model_name);
-	}
-	find_model_metadata(current_app_label, to_model).or_else(|| {
-		crate::migrations::model_registry::global_registry().find_model_by_name(to_model)
-	})
+	crate::migrations::model_registry::global_registry().resolve_target(app, to_model)
 }
 
 #[cfg(feature = "migrations")]
 fn fixture_foreign_key_target_metadata(
-	source_metadata: &crate::migrations::model_registry::ModelMetadata,
 	field: &crate::migrations::model_registry::FieldMetadata,
 ) -> Option<crate::migrations::model_registry::ModelMetadata> {
-	field
-		.params
-		.get("fk_target")
-		.and_then(|target_model| {
-			let target_app = field
-				.params
-				.get("fk_target_app")
-				.map(String::as_str)
-				.unwrap_or(&source_metadata.app_label);
-			related_model_metadata(target_app, target_model)
-		})
-		.or_else(|| {
-			let referenced_table = &field.foreign_key.as_ref()?.referenced_table;
-			crate::migrations::model_registry::global_registry()
-				.get_models()
-				.into_iter()
-				.find(|metadata| metadata.table_name.eq_ignore_ascii_case(referenced_table))
-		})
+	if let Some(target) = field.params.get("fk_target") {
+		return related_model_metadata(
+			field.params.get("fk_target_app").map(String::as_str),
+			target,
+		);
+	}
+	let referenced_table = &field.foreign_key.as_ref()?.referenced_table;
+	crate::migrations::model_registry::global_registry()
+		.get_models()
+		.into_iter()
+		.find(|metadata| metadata.table_name.eq_ignore_ascii_case(referenced_table))
 }
 
 #[cfg(feature = "migrations")]
@@ -2258,7 +2245,7 @@ where
 		.find(|field| field.name == database_column || field.db_column_name() == database_column)
 		.and_then(|field| source_metadata.fields.get(&field.name))
 		.or_else(|| source_metadata.fields.get(database_column))?;
-	let target_metadata = fixture_foreign_key_target_metadata(&source_metadata, source_field)?;
+	let target_metadata = fixture_foreign_key_target_metadata(source_field)?;
 	let referenced_column = fixture_foreign_key_referenced_column(source_field, &target_metadata);
 	target_metadata.fields.get(&referenced_column).map(|field| {
 		if is_fixture_text_migration_field_type(&field.field_type) {
@@ -2642,7 +2629,7 @@ fn fixture_foreign_key_target(
 			.get("fk_target_app")
 			.map(String::as_str)
 			.unwrap_or(&source_metadata.app_label);
-		let target_metadata = related_model_metadata(target_app, target_model);
+		let target_metadata = fixture_foreign_key_target_metadata(field);
 		let referenced_column = target_metadata
 			.as_ref()
 			.map(|metadata| fixture_foreign_key_referenced_column(field, metadata))
@@ -2659,18 +2646,29 @@ fn fixture_foreign_key_target(
 				referenced_column,
 			)));
 		}
-		let target_handler = fixture_related_model_handler(target_app, target_model)?;
+		let qualified;
+		let identity = if field.params.contains_key("fk_target_app") && !target_model.contains('.')
+		{
+			qualified = format!("{target_app}.{target_model}");
+			&qualified
+		} else {
+			target_model
+		};
+		let target_handler = fixture_related_model_handler(target_app, identity)?;
 		let referenced_column = target_handler
 			.as_ref()
 			.and_then(|handler| handler.fixture_field_name_for_database_column(&referenced_column))
 			.unwrap_or(referenced_column);
 		let target_key = target_handler
 			.map(|handler| handler.label())
-			.unwrap_or_else(|| canonical_model_key(target_app, target_model));
+			.unwrap_or_else(|| match target_model.split_once('.') {
+				Some((app, model)) => canonical_model_key(app, model),
+				None => canonical_model_key(target_app, target_model),
+			});
 		return Ok(Some((target_key, referenced_column)));
 	}
 
-	let Some(target_metadata) = fixture_foreign_key_target_metadata(source_metadata, field) else {
+	let Some(target_metadata) = fixture_foreign_key_target_metadata(field) else {
 		return Ok(None);
 	};
 	let referenced_column = fixture_foreign_key_referenced_column(field, &target_metadata);
@@ -3333,6 +3331,27 @@ mod tests {
 				)
 				.with_foreign_key("author_id"),
 			]
+		}
+	}
+
+	// These cases use the same model types with different through tables.
+	// Keep each declaration scoped to its serial test, including on panic.
+	#[cfg(feature = "migrations")]
+	struct FixtureModelRegistration(String, String);
+
+	#[cfg(feature = "migrations")]
+	impl FixtureModelRegistration {
+		fn new(model: crate::migrations::ModelMetadata) -> Self {
+			let guard = Self(model.app_label.clone(), model.model_name.clone());
+			crate::migrations::model_registry::global_registry().register_model(model);
+			guard
+		}
+	}
+
+	#[cfg(feature = "migrations")]
+	impl Drop for FixtureModelRegistration {
+		fn drop(&mut self) {
+			crate::migrations::model_registry::global_registry().remove_model(&self.0, &self.1);
 		}
 	}
 
@@ -4913,11 +4932,7 @@ mod tests {
 		));
 
 		assert!(
-			related_model_metadata(
-				"fixture_ambiguous_lookup_source",
-				"FixtureAmbiguousLookupUser",
-			)
-			.is_none(),
+			related_model_metadata(None, "FixtureAmbiguousLookupUser",).is_none(),
 			"ambiguous unqualified model names must not select an arbitrary registry entry"
 		);
 	}
@@ -6002,8 +6017,8 @@ mod tests {
 			crate::migrations::FieldMetadata::new(crate::migrations::FieldType::Char(36))
 				.with_param("primary_key", "true"),
 		);
-		crate::migrations::model_registry::global_registry().register_model(post);
-		crate::migrations::model_registry::global_registry().register_model(tag);
+		let _post = FixtureModelRegistration::new(post);
+		let _tag = FixtureModelRegistration::new(tag);
 
 		let spec = many_to_many_specs_for::<FixtureTextM2mPost>()
 			.expect("many-to-many fixture metadata must resolve targets")
@@ -6073,9 +6088,9 @@ mod tests {
 			crate::migrations::FieldMetadata::new(crate::migrations::FieldType::Char(36))
 				.with_param("primary_key", "true"),
 		);
-		crate::migrations::model_registry::global_registry().register_model(post);
-		crate::migrations::model_registry::global_registry().register_model(local_tag);
-		crate::migrations::model_registry::global_registry().register_model(external_tag);
+		let _post = FixtureModelRegistration::new(post);
+		let _local_tag = FixtureModelRegistration::new(local_tag);
+		let _external_tag = FixtureModelRegistration::new(external_tag);
 
 		let spec = many_to_many_specs_for::<FixtureTextM2mPost>()
 			.expect("many-to-many fixture metadata must resolve targets")
@@ -6103,7 +6118,7 @@ mod tests {
 			"tags",
 			"other :: FixtureRegisteredTextTarget",
 		));
-		crate::migrations::model_registry::global_registry().register_model(post);
+		let _post = FixtureModelRegistration::new(post);
 		global_fixture_registry().register_model::<FixtureRegisteredTextTarget>();
 
 		let spec = many_to_many_specs_for::<FixtureRegisteredM2mSource>()
@@ -6133,7 +6148,7 @@ mod tests {
 				.with_source_field("post_id")
 				.with_target_field("tag_id"),
 		);
-		crate::migrations::model_registry::global_registry().register_model(post);
+		let _post = FixtureModelRegistration::new(post);
 		let mut object = Map::new();
 		object.insert("title".to_string(), Value::from("Fixture"));
 		object.insert(
@@ -6256,7 +6271,7 @@ mod tests {
 				.with_source_field("post_id")
 				.with_target_field("tag_id"),
 		);
-		crate::migrations::model_registry::global_registry().register_model(post);
+		let _post = FixtureModelRegistration::new(post);
 		let mut object = Map::from_iter([(
 			"tags".to_string(),
 			Value::Array(vec![serde_json::json!({ "id": 1 })]),
@@ -6305,9 +6320,8 @@ mod tests {
 			"position".to_string(),
 			crate::migrations::FieldMetadata::new(crate::migrations::FieldType::Integer),
 		);
-		let registry = crate::migrations::model_registry::global_registry();
-		registry.register_model(post);
-		registry.register_model(through);
+		let _post = FixtureModelRegistration::new(post);
+		let _through = FixtureModelRegistration::new(through);
 
 		let mut object = Map::new();
 		object.insert("title".to_string(), Value::from("Fixture"));
