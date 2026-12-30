@@ -726,8 +726,15 @@ struct Label {
 }
 
 #[cfg(feature = "sqlite")]
-async fn tagged_labels(labels: &[(i64, &str)], tags: &[&str]) -> crate::orm::DatabaseConnection {
-	let db = crate::orm::manager::get_connection().await.unwrap();
+async fn tagged_labels(
+	labels: &[(i64, &str)],
+	tags: &[&str],
+) -> crate::orm::DatabaseConnectionLease {
+	let owner = crate::backends::DatabaseConnection::connect_sqlite("sqlite::memory:")
+		.await
+		.unwrap();
+	let lease = crate::orm::DatabaseConnectionLease::register(owner).unwrap();
+	let db = lease.handle();
 	for sql in [
 		"CREATE TABLE tags (code TEXT COLLATE NOCASE PRIMARY KEY)",
 		"CREATE TABLE labels (id INTEGER PRIMARY KEY, tag_id TEXT)",
@@ -747,24 +754,21 @@ async fn tagged_labels(labels: &[(i64, &str)], tags: &[&str]) -> crate::orm::Dat
 		.await
 		.unwrap();
 	}
-	db
+	lease
 }
 
 #[cfg(feature = "sqlite")]
 #[rstest]
-#[serial_test::serial(sqlx_drivers)]
 #[tokio::test]
 async fn eager_loading_pairs_keys_with_the_database_collation() {
-	use crate::orm::manager::install_scoped_database;
-
 	// Arrange
-	let _scope = install_scoped_database("sqlite::memory:").await.unwrap();
 	let tags: Vec<_> = (0..=100).map(|n| format!("TAG{n}")).collect();
 	let mut codes: Vec<_> = (0..=100).map(|n| format!("tag{n}")).collect();
 	codes.extend(["TAG0", "Tag0", "missing"].map(String::from));
 	let labels: Vec<_> = (1..).zip(codes.iter().map(String::as_str)).collect();
 	let tags: Vec<_> = tags.iter().map(String::as_str).collect();
-	let mut db = tagged_labels(&labels, &tags).await;
+	let lease = tagged_labels(&labels, &tags).await;
+	let mut db = lease.handle();
 	let expected: Vec<_> = codes
 		.iter()
 		.map(|code| (code != "missing").then(|| code.to_uppercase()))
@@ -772,13 +776,21 @@ async fn eager_loading_pairs_keys_with_the_database_collation() {
 	let query = || Label::objects().order_by(&["id"]);
 
 	// Act
-	let lazy = query().all().await.unwrap();
+	let lazy = query().all_with_db(&mut db).await.unwrap();
 	let mut targets = Vec::new();
 	for label in &lazy {
 		targets.push(label.tag(&mut db).await.unwrap());
 	}
-	let prefetched = query().prefetch_related(["tag"]).all().await.unwrap();
-	let joined = query().select_related(["tag"]).all().await.unwrap();
+	let prefetched = query()
+		.prefetch_related(["tag"])
+		.all_with_db(&mut db)
+		.await
+		.unwrap();
+	let joined = query()
+		.select_related(["tag"])
+		.all_with_db(&mut db)
+		.await
+		.unwrap();
 	db.execute("DELETE FROM tags", vec![]).await.unwrap();
 
 	// Assert
@@ -799,16 +811,19 @@ async fn eager_loading_pairs_keys_with_the_database_collation() {
 #[rstest]
 #[case::nested_scope(false)]
 #[case::manual_savepoint(true)]
-#[serial_test::serial(sqlx_drivers)]
 #[tokio::test]
 async fn savepoint_rollback_drops_relations_cached_after_it(#[case] manual: bool) {
-	use crate::orm::{OrmExecutor, manager::install_scoped_database};
+	use crate::orm::OrmExecutor;
 	use reinhardt_core::exception::Error;
 
 	// Arrange
-	let _scope = install_scoped_database("sqlite::memory:").await.unwrap();
-	let db = tagged_labels(&[(1, "draft")], &[]).await;
-	let label = QuerySet::<Label>::new().first().await.unwrap().unwrap();
+	let lease = tagged_labels(&[(1, "draft")], &[]).await;
+	let mut db = lease.handle();
+	let label = QuerySet::<Label>::new()
+		.first_with_db(&mut db)
+		.await
+		.unwrap()
+		.unwrap();
 
 	// Act
 	let after = db
