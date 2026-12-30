@@ -246,10 +246,42 @@ impl Evidence {
 		}
 	}
 
-	fn proves(&self, table: &str, columns: &[String]) -> bool {
+	fn proves(&self, table: &str, columns: &[String], order: KeyOrder) -> bool {
 		self.unique
 			.iter()
-			.any(|((owner, _), key)| owner == table && key == columns)
+			.any(|((owner, _), key)| owner == table && order.matches(key, columns))
+	}
+}
+
+/// How a backend compares the referenced columns with those of a unique key.
+#[derive(Clone, Copy)]
+enum KeyOrder {
+	/// SQLite and PostgreSQL accept the key columns in any order.
+	Any,
+	/// MySQL requires the referenced columns in index order.
+	Index,
+}
+
+impl KeyOrder {
+	fn of(database: DatabaseType) -> Self {
+		match database {
+			DatabaseType::Sqlite | DatabaseType::Postgres => Self::Any,
+			DatabaseType::Mysql => Self::Index,
+		}
+	}
+
+	fn matches(self, key: &[String], columns: &[String]) -> bool {
+		match self {
+			Self::Index => key == columns,
+			Self::Any => {
+				let sorted = |names: &[String]| {
+					let mut names = names.to_vec();
+					names.sort_unstable();
+					names
+				};
+				key.len() == columns.len() && sorted(key) == sorted(columns)
+			}
+		}
 	}
 }
 
@@ -288,6 +320,9 @@ fn column_list(tokens: &mut &[Token]) -> Option<Vec<String>> {
 
 /// Returns unverified foreign key targets, including constraints and evidence
 /// from physical-only migrations which do not contribute to ProjectState.
+///
+/// No backend is known here, so a key proves uniqueness in any column order.
+/// Applying a migration also enforces the index order MySQL requires.
 pub fn unverified_target_keys<'a>(
 	state: &ProjectState,
 	migrations: impl IntoIterator<Item = &'a Migration>,
@@ -339,7 +374,7 @@ pub fn unverified_target_keys<'a>(
 	evidence
 		.references
 		.iter()
-		.filter(|(table, columns)| !evidence.proves(table, columns))
+		.filter(|(table, columns)| !evidence.proves(table, columns, KeyOrder::Any))
 		.map(|(table, columns)| {
 			format!(
 				"Foreign key target {table}({}) has unverified uniqueness",
@@ -366,9 +401,10 @@ pub(super) async fn verify_targets(
 	} else {
 		evidence.observe(operation);
 	}
+	let order = KeyOrder::of(editor.database_type());
 	for (table, columns) in &evidence.references {
 		if matches!(operation, Operation::CreateTable { name, .. } if name == table) {
-			if evidence.proves(table, columns) {
+			if evidence.proves(table, columns, order) {
 				continue;
 			}
 		} else if physical_key_exists(editor, table, columns).await? {
@@ -417,7 +453,8 @@ async fn physical_key_exists(
 			.or_default()
 			.push(row.get::<String>("column_name")?);
 	}
-	Ok(keys.values().any(|key| key == columns))
+	let order = KeyOrder::of(editor.database_type());
+	Ok(keys.values().any(|key| order.matches(key, columns)))
 }
 
 #[cfg(test)]
@@ -552,9 +589,38 @@ mod tests {
 		assert_eq!(requires_deferral(&op), expected);
 	}
 
+	#[rstest]
+	#[case(&["tenant", "code"], true, true)]
+	#[case(&["code", "tenant"], true, false)]
+	#[case(&["code"], false, false)]
+	#[case(&["tenant", "code", "id"], false, false)]
+	#[case(&["tenant", "tenant"], false, false)]
+	#[case(&["tenant", ""], false, false)]
+	fn key_columns_follow_the_backend_order_rules(
+		#[case] key: &[&str],
+		#[case] any_order: bool,
+		#[case] index_order: bool,
+	) {
+		let names = |names: &[&str]| names.iter().map(|n| n.to_string()).collect::<Vec<_>>();
+		let columns = names(&["tenant", "code"]);
+		for (database, expected) in [
+			(DatabaseType::Sqlite, any_order),
+			(DatabaseType::Postgres, any_order),
+			(DatabaseType::Mysql, index_order),
+		] {
+			assert_eq!(
+				KeyOrder::of(database).matches(&names(key), &columns),
+				expected,
+				"{database:?}"
+			);
+		}
+	}
+
 	#[cfg(feature = "sqlite")]
 	#[rstest]
 	#[case("CREATE UNIQUE INDEX key_idx ON objects (tenant, code)", true)]
+	#[case("CREATE UNIQUE INDEX key_idx ON objects (code, tenant)", true)]
+	#[case("CREATE UNIQUE INDEX key_idx ON objects (code)", false)]
 	#[case(
 		"CREATE UNIQUE INDEX key_idx ON objects (tenant, code) WHERE code > 0",
 		false
