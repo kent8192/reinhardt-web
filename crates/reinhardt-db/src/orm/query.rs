@@ -8908,15 +8908,21 @@ where
 	) -> reinhardt_core::exception::Result<Vec<T>> {
 		#[cfg(feature = "migrations")]
 		let plan = self.loading_plan()?;
+		#[cfg(feature = "migrations")]
+		let projected = plan.as_ref().map(|plan| plan.project_keys(self));
+		#[cfg(feature = "migrations")]
+		let query = projected.as_deref().unwrap_or(self);
+		#[cfg(not(feature = "migrations"))]
+		let query = self;
 		let ((sql, values), context) = {
-			let stmt = if self.has_select_related() {
-				self.select_with_joins(
-					self.build_where_condition()?,
+			let stmt = if query.has_select_related() {
+				query.select_with_joins(
+					query.build_where_condition()?,
 					#[cfg(feature = "migrations")]
 					plan.as_ref(),
 				)?
 			} else {
-				self.build_select_statement()?
+				query.build_select_statement()?
 			};
 			let context = super::execution::pgvector_context_for_select(&stmt);
 			(
@@ -11295,6 +11301,9 @@ where
 	/// # Ok(())
 	/// # }
 	/// ```
+	///
+	/// Columns which `select_related` or `prefetch_related` need to find the
+	/// related rows are loaded even when they are deferred.
 	pub fn defer(mut self, fields: &[&str]) -> Self {
 		self.deferred_fields = fields.iter().map(|s| s.to_string()).collect();
 		self
@@ -11337,6 +11346,9 @@ where
 	/// # Ok(())
 	/// # }
 	/// ```
+	///
+	/// Loading models with `select_related` or `prefetch_related` also selects
+	/// the columns which find the related rows.
 	pub fn only(self, fields: &[&str]) -> Self {
 		self.values(fields)
 	}

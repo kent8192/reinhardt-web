@@ -6,6 +6,7 @@ use reinhardt_core::exception::{Error, Result};
 use reinhardt_query::prelude::{
 	Alias, ColumnRef, Condition, Expr, ExprTrait, Query, SelectStatement, TableRef, Value,
 };
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet, VecDeque};
 
 pub(super) struct Hop {
@@ -156,6 +157,36 @@ fn direct_join(relation: &Relation, source: &str, target: &str) -> Condition {
 }
 
 impl Plan {
+	/// Adds the keys of the root models which a projection of `query` omits.
+	///
+	/// Without them, the decoded models would hold default values instead of the
+	/// keys which select their related rows.
+	pub(super) fn project_keys<'a, T: Model>(
+		&self,
+		query: &'a QuerySet<T>,
+	) -> Cow<'a, QuerySet<T>> {
+		if query.selected_fields.is_none() && query.deferred_fields.is_empty() {
+			return Cow::Borrowed(query);
+		}
+		let mut query = query.clone();
+		let keys = self
+			.hops
+			.iter()
+			.filter(|hop| hop.parent.is_none())
+			.flat_map(|hop| &hop.relation.source_columns);
+		for key in keys {
+			let qualified = format!("{}.{}", query.root_alias(), key.physical);
+			if let Some(fields) = &mut query.selected_fields
+				&& !fields.contains(&key.physical)
+				&& !fields.contains(&qualified)
+			{
+				fields.push(key.physical.clone());
+			}
+			query.deferred_fields.retain(|field| *field != key.logical);
+		}
+		Cow::Owned(query)
+	}
+
 	pub(super) fn select<T: Model>(&self, query: &QuerySet<T>, stmt: &mut SelectStatement) {
 		let root = query.root_alias();
 		let mut reserved: HashSet<_> = query.manual_join_aliases().collect();

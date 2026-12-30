@@ -711,6 +711,67 @@ async fn through_model_applies_both_shared_keys_in_both_directions() {
 	);
 }
 
+#[rstest]
+#[case::only(QuerySet::only, &["id"])]
+#[case::defer(QuerySet::defer, &["lead_id"])]
+#[tokio::test]
+async fn eager_loading_selects_the_keys_which_a_projection_omits(
+	#[case] project: fn(QuerySet<Team>, &[&str]) -> QuerySet<Team>,
+	#[case] fields: &[&str],
+	#[values(true, false)] joined: bool,
+) {
+	// Arrange
+	let owner = crate::backends::DatabaseConnection::connect_sqlite("sqlite::memory:")
+		.await
+		.unwrap();
+	let lease = crate::orm::DatabaseConnectionLease::register(owner).unwrap();
+	let mut db = lease.handle();
+	for sql in [
+		"CREATE TABLE people (person_pk INTEGER PRIMARY KEY, handle TEXT, manager_id INTEGER)",
+		"CREATE TABLE teams (id INTEGER PRIMARY KEY, lead_id INTEGER)",
+		"INSERT INTO people VALUES (7, 'Ada', NULL)",
+		"INSERT INTO teams VALUES (1, 7)",
+	] {
+		db.execute(sql, vec![]).await.unwrap();
+	}
+	let teams = project(QuerySet::<Team>::new(), fields);
+	let teams = if joined {
+		teams.select_related(["lead"])
+	} else {
+		teams.prefetch_related(["lead"])
+	};
+
+	// Act
+	let team = teams.all_with_db(&mut db).await.unwrap().pop().unwrap();
+	let cached = team.lead(&mut db).await.unwrap().unwrap();
+	let reloaded = team.reload_lead(&mut db).await.unwrap().unwrap();
+
+	// Assert
+	assert_eq!(team.lead_id, 7);
+	for lead in [cached, reloaded] {
+		assert_eq!(lead.try_into_model::<Person>().unwrap().id, 7);
+	}
+}
+
+#[rstest]
+#[tokio::test]
+async fn eager_loading_selects_shared_and_collection_keys_once() {
+	// Arrange
+	let mut recording = Recording::new([vec![]]);
+	let attachments = QuerySet::<ChannelAttachment>::new()
+		.only(&["id", "blob_ref"])
+		.prefetch_related(["object__owner", "object"]);
+
+	// Act
+	attachments.all_with_db(&mut recording.db()).await.unwrap();
+
+	// Assert
+	assert_eq!(
+		recording.calls[0].0,
+		r#"SELECT "id", "blob_ref", "local_scope" FROM "attachments""#
+	);
+}
+
 #[model(app_label = "eager", table_name = "tags")]
 struct Tag {
 	#[field(primary_key = true, max_length = 32)]
