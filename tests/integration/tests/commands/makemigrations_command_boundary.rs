@@ -559,6 +559,9 @@ fn migration() -> Migration {
 		"extra".into(),
 		FieldMetadata::new(FieldType::Integer).with_nullable(true),
 	);
+	// A second definition of a registered model is a conflict, so the changed
+	// model replaces the original the way a rebuilt binary would.
+	global_registry().clear();
 	global_registry().register_model(model);
 	let error = MakeMigrationsCommand
 		.execute(&ctx)
@@ -627,6 +630,7 @@ fn migration() -> Migration {
 		"extra".into(),
 		FieldMetadata::new(FieldType::Integer).with_nullable(true),
 	);
+	global_registry().clear();
 	global_registry().register_model(model);
 	let error = MakeMigrationsCommand
 		.execute(&context)

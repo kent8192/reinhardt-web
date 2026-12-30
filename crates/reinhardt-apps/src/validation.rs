@@ -253,6 +253,9 @@ fn detect_cycle<'a>(
 
 /// Run all validation checks and return errors
 ///
+/// Relationship cycles are valid, so they are not included. Use
+/// [`check_circular_relationships`] to list them.
+///
 /// # Examples
 ///
 /// ```rust
