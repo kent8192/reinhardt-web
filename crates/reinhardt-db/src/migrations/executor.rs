@@ -563,6 +563,12 @@ impl DatabaseMigrationExecutor {
 						constraints.iter().any(deferrable)
 					}
 					Operation::AddConstraintDefinition { constraint, .. } => deferrable(constraint),
+					Operation::AddConstraint { constraint_sql, .. }
+					| Operation::AddConstraintRepair { constraint_sql, .. } => {
+						ProjectState::constraint_definition_from_sql(constraint_sql)
+							.and_then(|definition| definition.foreign_key_info)
+							.is_some_and(|foreign_key| foreign_key.deferrable.is_some())
+					}
 					_ => false,
 				}) {
 			return Err(MigrationError::InvalidMigration(format!(
@@ -5441,10 +5447,11 @@ mod run_rust_tests {
 	}
 
 	#[rstest]
-	#[case::apply_migrations(false)]
-	#[case::apply_plan(true)]
 	#[tokio::test]
-	async fn mysql_rejects_deferrable_foreign_keys_before_any_ddl(#[case] plan: bool) {
+	async fn mysql_rejects_deferrable_foreign_keys_before_any_ddl(
+		#[values(false, true)] plan: bool,
+		#[values(false, true)] existing_table: bool,
+	) {
 		// Arrange
 		let table = |name: &str, constraints| Operation::CreateTable {
 			name: name.to_string(),
@@ -5456,20 +5463,25 @@ mod run_rust_tests {
 		};
 		let first = Migration::new("0001_initial", "timing")
 			.add_operation(table("timing_parents", Vec::new()));
+		let foreign_key = super::super::Constraint::ForeignKey {
+			name: "timing_children_fk".to_string(),
+			columns: vec!["id".to_string()],
+			referenced_table: "timing_parents".to_string(),
+			referenced_columns: vec!["id".to_string()],
+			on_delete: super::super::ForeignKeyAction::Cascade,
+			on_update: super::super::ForeignKeyAction::Cascade,
+			deferrable: Some(super::super::DeferrableOption::Deferred),
+		};
 		let second = Migration::new("0002_child", "timing")
 			.add_dependency("timing", "0001_initial")
-			.add_operation(table(
-				"timing_children",
-				vec![super::super::Constraint::ForeignKey {
-					name: "timing_children_fk".to_string(),
-					columns: vec!["id".to_string()],
-					referenced_table: "timing_parents".to_string(),
-					referenced_columns: vec!["id".to_string()],
-					on_delete: super::super::ForeignKeyAction::Cascade,
-					on_update: super::super::ForeignKeyAction::Cascade,
-					deferrable: Some(super::super::DeferrableOption::Deferred),
-				}],
-			));
+			.add_operation(if existing_table {
+				Operation::AddConstraint {
+					table: "timing_parents".to_string(),
+					constraint_sql: foreign_key.to_string(),
+				}
+			} else {
+				table("timing_children", vec![foreign_key])
+			});
 		let mut executor = make_executor().await;
 		executor.db_type = DatabaseType::Mysql;
 

@@ -2781,7 +2781,32 @@ impl ProjectState {
 		}
 	}
 
-	fn constraint_definition_from_sql(constraint_sql: &str) -> Option<ConstraintDefinition> {
+	/// Reads the timing of a foreign key. Another constraint may follow it, so
+	/// only whole words count and names which contain them are ignored.
+	fn foreign_key_timing_from_clause(
+		clauses: &str,
+	) -> Option<super::operations::DeferrableOption> {
+		let words: Vec<_> = clauses
+			.split(|c: char| c.is_whitespace() || c == ',')
+			.filter(|word| !word.is_empty())
+			.map(str::to_ascii_uppercase)
+			.collect();
+		let position = words.iter().position(|word| word == "DEFERRABLE")?;
+		if position > 0 && words[position - 1] == "NOT" {
+			None
+		} else if words
+			.windows(2)
+			.any(|pair| pair == ["INITIALLY", "DEFERRED"])
+		{
+			Some(super::operations::DeferrableOption::Deferred)
+		} else {
+			Some(super::operations::DeferrableOption::Immediate)
+		}
+	}
+
+	pub(super) fn constraint_definition_from_sql(
+		constraint_sql: &str,
+	) -> Option<ConstraintDefinition> {
 		let rest = constraint_sql.trim().strip_prefix("CONSTRAINT ")?;
 		let (name, body) = rest.split_once(' ')?;
 		let body = body.trim();
@@ -2846,20 +2871,7 @@ impl ProjectState {
 				fields,
 				expression: None,
 				foreign_key_info: Some(ForeignKeyConstraintInfo {
-					deferrable: {
-						let timing = clauses
-							.split_whitespace()
-							.collect::<Vec<_>>()
-							.join(" ")
-							.to_ascii_uppercase();
-						if timing.contains("NOT DEFERRABLE") || !timing.contains("DEFERRABLE") {
-							None
-						} else if timing.contains("INITIALLY DEFERRED") {
-							Some(super::operations::DeferrableOption::Deferred)
-						} else {
-							Some(super::operations::DeferrableOption::Immediate)
-						}
-					},
+					deferrable: Self::foreign_key_timing_from_clause(clauses),
 					referenced_table,
 					referenced_columns,
 					on_delete: Self::foreign_key_action_from_clause(clauses, "ON DELETE")
@@ -18678,6 +18690,11 @@ mod tests {
 		" DEFERRABLE INITIALLY DEFERRED",
 		Some(crate::migrations::DeferrableOption::Deferred)
 	)]
+	#[case(
+		" DEFERRABLE INITIALLY DEFERRED, CONSTRAINT fk_unique UNIQUE (\"owner_id\")",
+		Some(crate::migrations::DeferrableOption::Deferred)
+	)]
+	#[case(", CONSTRAINT a_deferrable_fk_unique UNIQUE (\"owner_id\")", None)]
 	fn constraint_definition_parser_preserves_foreign_key_timing(
 		#[case] timing: &str,
 		#[case] expected: Option<crate::migrations::DeferrableOption>,
