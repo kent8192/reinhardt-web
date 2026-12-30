@@ -7368,6 +7368,11 @@ where
 	/// hits and misses for the same key and execution context. Collection
 	/// steps supply the models for subsequent steps in a path.
 	///
+	/// Only the database can tell whether differently written text, decimal, or
+	/// float keys are equal. When a forward step finds targets for some of its
+	/// keys but not for one of these, it runs another query for every 100 such
+	/// keys without a target.
+	///
 	/// # Examples
 	///
 	/// ```no_run

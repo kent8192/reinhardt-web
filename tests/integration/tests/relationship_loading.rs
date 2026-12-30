@@ -162,7 +162,9 @@ enum Load {
 #[rstest]
 #[case::direct(Load::Direct, 1, 5)]
 #[case::join(Load::Join, 1, 0)]
-#[case::prefetch(Load::Prefetch, 3, 0)]
+// One query for the roots and one for each hop. The text key without a target
+// adds one, because only the database can compare it with the rows found.
+#[case::prefetch(Load::Prefetch, 4, 0)]
 #[tokio::test]
 async fn both_hops_match_the_tenant_and_preserve_the_wire_key(
 	#[future] database: DatabaseConnectionLease,
