@@ -33,6 +33,17 @@ pub mod apps {
 
 		#[linkme::distributed_slice]
 		pub static RELATIONSHIPS: [RelationshipMetadata];
+
+		pub struct CollectionMetadata {
+			pub from_model: &'static str,
+			pub field_name: &'static str,
+			pub to_model: fn() -> String,
+			pub foreign_key: &'static str,
+			pub to_field: Option<&'static str>,
+		}
+
+		#[linkme::distributed_slice]
+		pub static COLLECTIONS: [CollectionMetadata];
 	}
 }
 

@@ -930,6 +930,101 @@ async fn prefetch_splits_keys_beyond_the_sqlite_statement_limits(
 	}
 }
 
+#[model(app_label = "eager", table_name = "shelves")]
+struct Shelf {
+	#[field(primary_key = true, db_column = "shelf_pk")]
+	id: i64,
+	#[field(db_column = "eager_volume_shelf_set")]
+	position: i64,
+	#[field(skip = true)]
+	#[serde(default)]
+	#[rel(one_to_many, to = Volume, foreign_key = "shelf_ref")]
+	volumes: Vec<Volume>,
+	#[field(skip = true)]
+	#[serde(default)]
+	#[rel(one_to_many, to = Note, foreign_key = "subject", to_field = "position")]
+	notes: Vec<Note>,
+	#[field(skip = true)]
+	#[serde(default)]
+	#[rel(one_to_many, to = Person, foreign_key = "manager_id")]
+	strangers: Vec<Person>,
+}
+
+#[model(app_label = "eager", table_name = "volumes")]
+struct Volume {
+	#[field(primary_key = true)]
+	id: i64,
+	#[rel(foreign_key, db_column = "shelf_ref")]
+	shelf: ForeignKeyField<"Shelf", i64>,
+	#[rel(foreign_key, related_name = "archived")]
+	archive: ForeignKeyField<"Shelf", i64>,
+}
+
+#[model(app_label = "eager", table_name = "notes")]
+struct Note {
+	#[field(primary_key = true)]
+	id: i64,
+	#[field(db_column = "subject_ref")]
+	subject: i64,
+}
+
+#[rstest]
+#[case::declared_reference("volumes", r#""volumes" WHERE "volumes"."shelf_ref" IN ("#, 5)]
+#[case::plain_column("notes", r#""notes" WHERE "notes"."subject_ref" IN ("#, 7)]
+#[case::reverse_accessor(
+	"eager_volume_shelf_set_2",
+	r#""volumes" WHERE "volumes"."shelf_ref" IN ("#,
+	5
+)]
+#[tokio::test]
+async fn collections_resolve_by_declared_and_published_names(
+	#[case] path: &str,
+	#[case] expected: &str,
+	#[case] key: i64,
+) {
+	// Arrange
+	let mut shelf = Row::new();
+	shelf.insert("shelf_pk".into(), 5_i64.into());
+	shelf.insert("eager_volume_shelf_set".into(), 7_i64.into());
+	let mut tx = Recording::new([vec![shelf], vec![]]);
+
+	// Act
+	let shelves = Shelf::objects()
+		.prefetch_related([path])
+		.all_with_db(&mut tx.db())
+		.await
+		.unwrap();
+
+	// Assert
+	assert_eq!(shelves.len(), 1);
+	assert_eq!(tx.calls.len(), 2);
+	let (sql, params) = &tx.calls[1];
+	assert!(sql.contains(expected), "{sql}");
+	assert_eq!(params, &vec![QueryValue::from(key)]);
+}
+
+#[rstest]
+#[case::column_name("eager_volume_shelf_set", "unknown or ambiguous")]
+#[case::ambiguous_alias("volume_set", "unknown or ambiguous")]
+#[case::other_target("strangers", "conflicts with eager.Person.manager")]
+#[tokio::test]
+async fn collections_reject_names_without_one_matching_reference(
+	#[case] path: &str,
+	#[case] reason: &str,
+) {
+	let mut tx = Recording::new([]);
+
+	let error = Shelf::objects()
+		.prefetch_related([path])
+		.all_with_db(&mut tx.db())
+		.await
+		.unwrap_err()
+		.to_string();
+
+	assert!(error.contains(path) && error.contains(reason), "{error}");
+	assert!(tx.calls.is_empty());
+}
+
 #[rstest]
 #[case::declared("handle", "handle")]
 #[case::placeholder("id", "person_pk")]

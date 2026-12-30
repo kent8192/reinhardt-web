@@ -177,6 +177,117 @@ impl RelationshipMetadata {
 #[distributed_slice]
 pub static RELATIONSHIPS: [RelationshipMetadata];
 
+/// One explicit `#[rel(one_to_many)]` field in [`COLLECTIONS`] (P0, native only).
+///
+/// It names the referencing side of a declaration in [`RELATIONSHIPS`], so it
+/// is not a forward declaration and gets no reverse accessor.
+#[doc(hidden)]
+pub struct CollectionMetadata {
+	/// The model that declares the field (e.g., "auth.User").
+	pub from_model: &'static str,
+	/// The declared field name.
+	pub field_name: &'static str,
+	/// Returns the qualified name of the referencing model (e.g., "blog.Post").
+	pub to_model: fn() -> String,
+	/// The column of the referencing model which holds the key.
+	pub foreign_key: &'static str,
+	/// The referenced field of the declaring model, or `None` for its primary key.
+	pub to_field: Option<&'static str>,
+}
+
+/// Explicit collections of all linked models (P0, native only).
+#[doc(hidden)]
+#[distributed_slice]
+pub static COLLECTIONS: [CollectionMetadata];
+
+/// Returns the default reverse accessor of `field` on the qualified model `from`.
+#[doc(hidden)]
+pub fn canonical_reverse_name(from: &str, field: &str) -> String {
+	let Some((app, model)) = from.split_once('.') else {
+		return format!("{}_set", from.to_lowercase());
+	};
+	let mut snake = String::new();
+	let mut chars = model.chars().peekable();
+	let mut previous: char = '_';
+	while let Some(ch) = chars.next() {
+		if ch.is_ascii_uppercase()
+			&& (previous.is_ascii_lowercase()
+				|| (previous.is_ascii_uppercase()
+					&& chars.peek().is_some_and(char::is_ascii_lowercase)))
+		{
+			snake.push('_');
+		}
+		if ch != '_' || (!snake.is_empty() && !snake.ends_with('_')) {
+			snake.push(ch.to_ascii_lowercase());
+		}
+		previous = ch;
+	}
+	format!("{app}_{}_{field}_set", snake.trim_end_matches('_'))
+}
+
+/// Assigns the reverse accessors of `target`, followed by its unambiguous
+/// `{model}_set` aliases.
+///
+/// `reserved` holds the field and column names of `target`. App discovery and
+/// ORM loading share this function, so a published name always resolves. The
+/// related name `+` hides a relationship.
+#[doc(hidden)]
+pub fn reverse_accessors<'a>(
+	declarations: &'a [RelationshipMetadata],
+	target: &str,
+	mut reserved: BTreeSet<String>,
+) -> Result<Vec<(String, &'a RelationshipMetadata)>, String> {
+	for rel in declarations.iter().filter(|rel| rel.from_model == target) {
+		reserved.insert(rel.field_name.into());
+		reserved.extend(rel.db_column.map(str::to_owned));
+	}
+	let mut incoming: Vec<_> = declarations
+		.iter()
+		.filter(|rel| rel.to_model == target && rel.related_name != Some("+"))
+		.collect();
+	incoming.sort_by_key(|rel| (rel.from_model, rel.field_name, rel.related_name));
+	incoming.dedup();
+	let mut aliases = BTreeMap::new();
+	for rel in &incoming {
+		let alias = format!("{}_set", rel.from_model_name().to_lowercase());
+		*aliases.entry(alias).or_insert(0) += 1;
+		if let Some(name) = rel.related_name
+			&& !reserved.insert(name.into())
+		{
+			return Err(format!(
+				"{}.{}: related_name '{name}' conflicts on {target}",
+				rel.from_model, rel.field_name
+			));
+		}
+	}
+	let mut names = Vec::new();
+	let mut legacy = Vec::new();
+	for rel in incoming {
+		if let Some(name) = rel.related_name {
+			names.push((name.to_owned(), rel));
+			continue;
+		}
+		let base = canonical_reverse_name(rel.from_model, rel.field_name);
+		let mut name = base.clone();
+		let mut suffix = 2;
+		while !reserved.insert(name.clone()) {
+			name = format!("{base}_{suffix}");
+			suffix += 1;
+		}
+		names.push((name, rel));
+		let alias = format!("{}_set", rel.from_model_name().to_lowercase());
+		if aliases[&alias] == 1 {
+			legacy.push((alias, rel));
+		}
+	}
+	names.extend(
+		legacy
+			.into_iter()
+			.filter(|(alias, _)| !reserved.contains(alias)),
+	);
+	Ok(names)
+}
+
 type RelationshipIndex = HashMap<&'static str, Vec<&'static RelationshipMetadata>>;
 static RELATIONSHIP_CACHE: RwLock<Option<RelationshipIndex>> = RwLock::new(None);
 

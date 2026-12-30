@@ -22,6 +22,7 @@ use crate::registry::{
 	ModelMetadata, ReverseRelationMetadata, ReverseRelationType, get_models_for_app,
 	get_registered_models, register_reverse_relation,
 };
+use reinhardt_core::relationships::canonical_reverse_name;
 use std::borrow::Cow;
 
 /// Discover all models for a given application
@@ -161,7 +162,7 @@ impl RelationMetadata {
 		if let Some(name) = self.related_name {
 			Cow::Borrowed(name)
 		} else {
-			Cow::Owned(canonical_name(self.from_model, self.field_name))
+			Cow::Owned(canonical_reverse_name(self.from_model, self.field_name))
 		}
 	}
 }
@@ -213,96 +214,26 @@ pub(crate) fn publish_reverse_relations(
 	Ok(())
 }
 
-fn canonical_name(from: &str, field: &str) -> String {
-	let Some((app, model)) = from.split_once('.') else {
-		return format!("{}_set", from.to_lowercase());
-	};
-	let mut snake = String::new();
-	let mut chars = model.chars().peekable();
-	let mut previous: char = '_';
-	while let Some(ch) = chars.next() {
-		if ch.is_ascii_uppercase()
-			&& (previous.is_ascii_lowercase()
-				|| (previous.is_ascii_uppercase()
-					&& chars.peek().is_some_and(char::is_ascii_lowercase)))
-		{
-			snake.push('_');
-		}
-		if ch != '_' || (!snake.is_empty() && !snake.ends_with('_')) {
-			snake.push(ch.to_ascii_lowercase());
-		}
-		previous = ch;
-	}
-	format!("{app}_{}_{field}_set", snake.trim_end_matches('_'))
-}
-
 fn reverse_accessors(
 	relations: &[crate::registry::RelationshipMetadata],
 	mut reserved: std::collections::BTreeMap<String, std::collections::BTreeSet<String>>,
 ) -> Result<Vec<ReverseRelationMetadata>, crate::AppError> {
 	use crate::registry::RelationshipType;
-	use std::collections::BTreeMap;
-	let mut declarations = relations.iter().collect::<Vec<_>>();
-	declarations.sort_by_key(|r| (r.to_model, r.from_model, r.field_name, r.related_name));
-	declarations.dedup();
-	let mut aliases = BTreeMap::new();
-	for rel in &declarations {
-		let fields = reserved.entry(rel.from_model.into()).or_default();
-		fields.insert(rel.field_name.into());
-		if let Some(column) = rel.db_column {
-			fields.insert(column.into());
-		}
-		let alias = format!("{}_set", rel.from_model_name().to_lowercase());
-		*aliases.entry((rel.to_model, alias)).or_insert(0) += 1;
-	}
-	for rel in &declarations {
-		if let Some(name) = rel.related_name
-			&& !reserved
-				.entry(rel.to_model.into())
-				.or_default()
-				.insert(name.into())
-		{
-			return Err(crate::AppError::RegistryState(format!(
-				"{}.{}: related_name '{name}' conflicts on {}",
-				rel.from_model, rel.field_name, rel.to_model
-			)));
-		}
-	}
-
+	let targets: std::collections::BTreeSet<_> = relations.iter().map(|rel| rel.to_model).collect();
 	let mut reverse = Vec::new();
-	let mut legacy = Vec::new();
-	for rel in declarations {
-		let kind = match rel.relationship_type {
-			RelationshipType::ForeignKey => ReverseRelationType::ReverseOneToMany,
-			RelationshipType::OneToOne => ReverseRelationType::ReverseOneToOne,
-			RelationshipType::ManyToMany => ReverseRelationType::ReverseManyToMany,
-		};
-		let descriptor = |name| {
+	for target in targets {
+		let names = reserved.remove(target).unwrap_or_default();
+		let accessors = reinhardt_core::relationships::reverse_accessors(relations, target, names)
+			.map_err(crate::AppError::RegistryState)?;
+		reverse.extend(accessors.into_iter().map(|(name, rel)| {
+			let kind = match rel.relationship_type {
+				RelationshipType::ForeignKey => ReverseRelationType::ReverseOneToMany,
+				RelationshipType::OneToOne => ReverseRelationType::ReverseOneToOne,
+				RelationshipType::ManyToMany => ReverseRelationType::ReverseManyToMany,
+			};
 			ReverseRelationMetadata::new(rel.to_model, name, rel.from_model, kind, rel.field_name)
-		};
-		if let Some(name) = rel.related_name {
-			reverse.push(descriptor(name.into()));
-			continue;
-		}
-		let names = reserved.entry(rel.to_model.into()).or_default();
-		let base = canonical_name(rel.from_model, rel.field_name);
-		let mut name = base.clone();
-		let mut suffix = 2;
-		while !names.insert(name.clone()) {
-			name = format!("{base}_{suffix}");
-			suffix += 1;
-		}
-		reverse.push(descriptor(name));
-		let alias = format!("{}_set", rel.from_model_name().to_lowercase());
-		if aliases[&(rel.to_model, alias.clone())] == 1 {
-			legacy.push(descriptor(alias));
-		}
+		}));
 	}
-	reverse.extend(
-		legacy
-			.into_iter()
-			.filter(|alias| !reserved[alias.on_model].contains(&alias.accessor_name)),
-	);
 	Ok(reverse)
 }
 

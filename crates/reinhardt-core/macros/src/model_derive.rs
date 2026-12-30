@@ -8254,7 +8254,7 @@ pub(crate) fn model_derive_impl(mut input: DeriveInput) -> Result<TokenStream> {
 		check_constraints: &check_constraints,
 	})?;
 
-	// Generate relationship registration code for RELATIONSHIPS registry
+	// Generate relationship registration code for RELATIONSHIPS and COLLECTIONS
 	let relationship_registrations =
 		generate_relationship_registrations(struct_name, app_label, &field_infos, &fk_field_infos);
 
@@ -10748,11 +10748,38 @@ fn generate_relationship_registrations(
 	fks: &[ForeignKeyFieldInfo],
 ) -> TokenStream {
 	let core = get_reinhardt_core_crate();
+	let orm_crate = get_reinhardt_orm_crate();
 	let root = get_reinhardt_crate();
 	let linkme = quote!(#core::__private_linkme);
 	let model = ident_to_wire_name(struct_name);
+	let optional = |s: Option<&String>| s.map_or_else(|| quote!(None), |name| quote!(Some(#name)));
 	let registrations = fields.iter().filter_map(|field| {
 		let name = ident_to_wire_name(&field.name);
+		if let Some(rel) = &field.rel
+			&& rel.rel_type == crate::rel::RelationType::OneToMany
+		{
+			let target = rel.to.as_ref()?;
+			let foreign_key = rel.foreign_key.as_ref()?;
+			let to_field = optional(rel.to_field.as_ref());
+			return Some(quote! {
+				#[cfg(not(all(target_family = "wasm",target_os = "unknown")))]
+				const _: () = {
+					#[#linkme::distributed_slice(#core::relationships::COLLECTIONS)]
+					#[linkme(crate = #linkme)]
+					static COLLECTION: #core::relationships::CollectionMetadata = #core::relationships::CollectionMetadata {
+						from_model: concat!(#app_label, ".", #model),
+						field_name: #name,
+						to_model: || ::std::format!(
+							"{}.{}",
+							<#target as #orm_crate::Model>::app_label(),
+							<#target as #orm_crate::Model>::model_name(),
+						),
+						foreign_key: #foreign_key,
+						to_field: #to_field,
+					};
+				};
+			});
+		}
 		let (target, kind, column) = if let Some(fk) = fks.iter().find(|fk| fk.field_name == field.name) {
 			let ty = &fk.target_type;
 			let target = fk.rel_attr.string_target.as_ref().map_or_else(
@@ -10773,7 +10800,6 @@ fn generate_relationship_registrations(
 			return None;
 		};
 		let rel = field.rel.as_ref();
-		let optional = |s: Option<&String>| s.map_or_else(|| quote!(None), |name| quote!(Some(#name)));
 		let related = optional(rel.and_then(|r| r.related_name.as_ref()));
 		let through = optional(rel.and_then(|r| r.through.as_ref()));
 		Some(quote! {

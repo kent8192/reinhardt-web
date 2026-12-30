@@ -1,9 +1,10 @@
 use crate::migrations::ForeignKeyInfo;
 use crate::migrations::model_registry::{FieldMetadata, ModelMetadata, global_registry};
-use crate::naming::to_snake_case;
 use reinhardt_core::exception::{Error, Result};
-use reinhardt_core::relationships::{RELATIONSHIPS, RelationshipMetadata, RelationshipType};
-use std::collections::{HashMap, HashSet};
+use reinhardt_core::relationships::{
+	COLLECTIONS, CollectionMetadata, RELATIONSHIPS, RelationshipMetadata, RelationshipType,
+	reverse_accessors,
+};
 
 pub(super) struct Column {
 	pub logical: String,
@@ -158,8 +159,66 @@ impl Relation {
 		})
 	}
 
+	/// Turns a reference held by `target` into the collection its key selects.
+	fn reversed(mut self, target: ModelMetadata, kind: Kind) -> Self {
+		self.target = target;
+		std::mem::swap(&mut self.source_columns, &mut self.target_columns);
+		self.kind = kind;
+		self
+	}
+
+	/// Resolves an explicit `one_to_many` field of `source`.
+	fn collected(source: &ModelMetadata, declaration: &CollectionMetadata) -> Result<Self> {
+		let field = declaration.field_name;
+		let target = lookup(&(declaration.to_model)())
+			.map_err(|error| invalid(source, field, &error.to_string()))?;
+		let (local, reference) = Column::resolve(&target, Some(declaration.foreign_key))?;
+		let (key, referenced) = Column::resolve(source, declaration.to_field)?;
+		// A declared relationship also supplies the shared fields of its key.
+		if reference.params.contains_key("fk_target")
+			&& let Some(name) = reference.params.get("rust_field_name")
+		{
+			let relation = Self::forward(&target, name)?;
+			let selects_key = declaration.to_field.is_none()
+				|| relation
+					.target_columns
+					.last()
+					.is_some_and(|column| column.physical == key.physical);
+			if identity(&relation.target) != identity(source) || !selects_key {
+				return Err(invalid(
+					source,
+					field,
+					&format!("conflicts with {}.{name}", identity(&target)),
+				));
+			}
+			return Ok(relation.reversed(target, Kind::ReverseMany));
+		}
+		let context = format!(
+			"{}.{field}: {}.{} -> {}",
+			identity(source),
+			identity(&target),
+			local.physical,
+			key.physical
+		);
+		global_registry()
+			.validate_key_pair(reference, referenced, &context)
+			.map_err(|error| Error::Validation(error.to_string()))?;
+		Ok(Self {
+			target,
+			source_columns: vec![key],
+			target_columns: vec![local],
+			kind: Kind::ReverseMany,
+		})
+	}
+
 	pub(super) fn resolve(source: &ModelMetadata, field: &str) -> Result<Self> {
 		let name = identity(source);
+		if let Some(declaration) = COLLECTIONS
+			.iter()
+			.find(|rel| rel.from_model == name && rel.field_name == field)
+		{
+			return Self::collected(source, declaration);
+		}
 		let forward = RELATIONSHIPS
 			.iter()
 			.find(|rel| rel.from_model == name && rel.field_name == field);
@@ -176,7 +235,7 @@ impl Relation {
 		if declaration.relationship_type == RelationshipType::ManyToMany {
 			return Self::many_to_many(source, destination, declaration, reverse);
 		}
-		let mut relation = Self::forward(
+		let relation = Self::forward(
 			if reverse { &destination } else { source },
 			declaration.field_name,
 		)?;
@@ -184,16 +243,15 @@ impl Relation {
 		if identity(&relation.target) != identity(expected) {
 			return Err(invalid(source, field, "conflicting target identities"));
 		}
-		if reverse {
-			relation.target = destination;
-			std::mem::swap(&mut relation.source_columns, &mut relation.target_columns);
-			relation.kind = if declaration.relationship_type == RelationshipType::OneToOne {
-				Kind::ReverseOne
-			} else {
-				Kind::ReverseMany
-			};
+		if !reverse {
+			return Ok(relation);
 		}
-		Ok(relation)
+		let kind = if declaration.relationship_type == RelationshipType::OneToOne {
+			Kind::ReverseOne
+		} else {
+			Kind::ReverseMany
+		};
+		Ok(relation.reversed(destination, kind))
 	}
 
 	fn many_to_many(
@@ -270,65 +328,14 @@ impl Relation {
 }
 
 fn reverse_accessor(target: &ModelMetadata, field: &str) -> Result<&'static RelationshipMetadata> {
-	let name = identity(target);
-	let mut incoming: Vec<_> = RELATIONSHIPS
-		.iter()
-		.filter(|rel| rel.to_model == name)
-		.collect();
-	incoming.sort_by_key(|rel| (rel.from_model, rel.field_name));
-	let mut reserved: HashSet<_> = target
-		.fields
-		.iter()
-		.map(|(name, meta)| meta.params.get("logical_name").unwrap_or(name).clone())
-		.chain(
-			RELATIONSHIPS
-				.iter()
-				.filter(|rel| rel.from_model == name)
-				.map(|rel| rel.field_name.to_owned()),
-		)
-		.collect();
-	let mut names = HashMap::new();
-	for rel in &incoming {
-		if let Some(explicit) = rel.related_name
-			&& explicit != "+"
-		{
-			if !reserved.insert(explicit.into()) {
-				return Err(invalid(target, explicit, "conflicting reverse accessor"));
-			}
-			names.insert(explicit.to_owned(), *rel);
-		}
-	}
-	let mut aliases = HashMap::new();
-	for rel in incoming
-		.into_iter()
-		.filter(|rel| rel.related_name.is_none())
-	{
-		let (app, model) = rel
-			.from_model
-			.split_once('.')
-			.ok_or_else(|| invalid(target, field, "missing source app"))?;
-		let base = format!("{app}_{}_{}_set", to_snake_case(model), rel.field_name);
-		let mut canonical = base.clone();
-		let mut index = 2;
-		while !reserved.insert(canonical.clone()) {
-			canonical = format!("{base}_{index}");
-			index += 1;
-		}
-		names.insert(canonical, rel);
-		aliases
-			.entry(format!("{}_set", model.to_lowercase()))
-			.and_modify(|entry| *entry = None)
-			.or_insert(Some(rel));
-	}
-	names
-		.get(field)
-		.copied()
-		.or_else(|| {
-			if reserved.contains(field) {
-				None
-			} else {
-				aliases.remove(field).flatten()
-			}
-		})
-		.ok_or_else(|| invalid(target, field, "unknown or ambiguous relationship"))
+	reverse_accessors(
+		&RELATIONSHIPS,
+		&identity(target),
+		target.relationship_field_names(),
+	)
+	.map_err(Error::Validation)?
+	.into_iter()
+	.find(|(name, _)| name == field)
+	.map(|(_, declaration)| declaration)
+	.ok_or_else(|| invalid(target, field, "unknown or ambiguous relationship"))
 }

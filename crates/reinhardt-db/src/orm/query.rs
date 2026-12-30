@@ -7369,6 +7369,9 @@ where
 	/// fields retain hits and misses for the same key and execution context.
 	/// Collection steps supply the models for subsequent steps in a path.
 	///
+	/// A collection step names an explicit `#[rel(one_to_many)]` field, a
+	/// many-to-many field, or the reverse accessor of a reference.
+	///
 	/// Only the database can tell whether differently written text, decimal, or
 	/// float keys are equal. When a forward step finds targets for some of its
 	/// keys but not for one of these, it runs another query for every 100 such
