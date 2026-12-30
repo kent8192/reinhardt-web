@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.27](https://github.com/kent8192/reinhardt-web/compare/reinhardt-commands@v0.3.26...reinhardt-commands@v0.3.27) - 2026-12-30
+
+### Deprecated
+
+- *(db)* deprecate RunRust and RunCode
+
+### Fixed
+
+- *(commands)* reject RunRust migrations in migrate --plan
+- *(commands)* warn about applied migrations whose RunRust never ran
+
 ## [0.3.25](https://github.com/kent8192/reinhardt-web/compare/reinhardt-commands@v0.3.24...reinhardt-commands@v0.3.25) - 2026-10-20
 
 ### Fixed

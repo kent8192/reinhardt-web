@@ -7,6 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.27](https://github.com/kent8192/reinhardt-web/compare/reinhardt-db@v0.3.26...reinhardt-db@v0.3.27) - 2026-12-30
+
+### Deprecated
+
+- *(db)* deprecate RunRust and RunCode
+
+### Fixed
+
+- *(db)* reject RunRust migrations instead of recording them as applied
+- *(db)* pre-validate RunRust batches, preserve .into() forms, and align to_reverse_sql
+
+### Maintenance
+
+- auto-fix fmt and clippy
+
+### Testing
+
+- *(db)* cover RunRust apply, plan, fake, and rollback behavior
+
 ## [0.3.26](https://github.com/kent8192/reinhardt-web/compare/reinhardt-db@v0.3.25...reinhardt-db@v0.3.26) - 2026-12-15
 
 ### Fixed
