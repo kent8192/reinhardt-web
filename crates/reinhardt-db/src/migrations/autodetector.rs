@@ -10358,6 +10358,7 @@ impl MigrationAutodetector {
 			.map(|(i, _)| i)
 			.collect();
 		if create_indices.len() <= 1 {
+			cycles::order_indexes(operations);
 			return;
 		}
 		let create_ops: Vec<super::Operation> = create_indices

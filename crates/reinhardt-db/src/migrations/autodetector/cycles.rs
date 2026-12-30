@@ -1,4 +1,4 @@
-use crate::migrations::{Constraint, Operation};
+use crate::migrations::{Constraint, Operation, executor::self_references_to_later_keys};
 use std::collections::{BTreeMap, BTreeSet};
 
 fn target(constraint: &Constraint) -> Option<&str> {
@@ -13,10 +13,22 @@ fn target(constraint: &Constraint) -> Option<&str> {
 	}
 }
 
+fn referenced(constraint: &Constraint) -> &[String] {
+	match constraint {
+		Constraint::ForeignKey {
+			referenced_columns, ..
+		} => referenced_columns,
+		Constraint::OneToOne {
+			referenced_column, ..
+		} => std::slice::from_ref(referenced_column),
+		_ => &[],
+	}
+}
+
 type Graph = BTreeMap<String, BTreeSet<String>>;
 
 /// Sorted traversal makes the cut independent of registration order. An
-/// inline self-reference is valid and introduces no ordering requirement.
+/// inline self-reference introduces no ordering requirement between tables.
 fn back_edges(graph: &Graph) -> Graph {
 	fn visit<'a>(
 		node: &'a str,
@@ -49,7 +61,10 @@ fn back_edges(graph: &Graph) -> Graph {
 	cut
 }
 
-fn split(operations: &mut [Operation], defer: impl Fn(&str, &str) -> bool) -> Vec<Operation> {
+fn split(
+	operations: &mut [Operation],
+	defer: impl Fn(&str, &str, &Constraint) -> bool,
+) -> Vec<Operation> {
 	let mut deferred = Vec::new();
 	for op in operations {
 		let Operation::CreateTable {
@@ -61,7 +76,7 @@ fn split(operations: &mut [Operation], defer: impl Fn(&str, &str) -> bool) -> Ve
 			continue;
 		};
 		constraints.retain_mut(|constraint| {
-			if !target(constraint).is_some_and(|to| defer(table, to)) {
+			if !target(constraint).is_some_and(|to| defer(table, to, constraint)) {
 				return true;
 			}
 			// OneToOne's local UNIQUE can itself be a target of an inline FK.
@@ -102,7 +117,41 @@ fn split(operations: &mut [Operation], defer: impl Fn(&str, &str) -> bool) -> Ve
 	deferred
 }
 
+/// Adds a self-reference after the separate operation which makes its key unique.
+///
+/// Only SQLite accepts such a reference while creating the table.
+fn defer_self_references(operations: &mut Vec<Operation>) {
+	let keys = self_references_to_later_keys(operations);
+	if keys.is_empty() {
+		return;
+	}
+	let deferred = split(operations, |from, to, constraint| {
+		from == to
+			&& keys
+				.iter()
+				.any(|(table, columns)| table == to && referenced(constraint) == columns)
+	});
+	for constraint in deferred {
+		let Operation::AddConstraintDefinition { table: owner, .. } = &constraint else {
+			unreachable!("splitting tables only adds constraints");
+		};
+		let last = operations.iter().rposition(|operation| {
+			matches!(
+				operation,
+				Operation::CreateTable { name: table, .. }
+					| Operation::CreateIndex { table, .. }
+					| Operation::CreateNamedIndex { table, .. }
+					| Operation::AddConstraint { table, .. }
+					| Operation::AddConstraintDefinition { table, .. }
+					if table == owner
+			)
+		});
+		operations.insert(last.map_or(operations.len(), |last| last + 1), constraint);
+	}
+}
+
 pub(super) fn order_indexes(operations: &mut Vec<Operation>) {
+	defer_self_references(operations);
 	let mut created = BTreeMap::new();
 	let mut first_reference = BTreeMap::new();
 	for (index, operation) in operations.iter().enumerate() {
@@ -166,7 +215,7 @@ pub(super) fn split_tables(operations: &mut [Operation]) -> Vec<Operation> {
 		})
 		.collect();
 	let cut = back_edges(&graph);
-	split(operations, |from, to| {
+	split(operations, |from, to, _| {
 		cut.get(from).is_some_and(|targets| targets.contains(to))
 	})
 }
@@ -199,7 +248,7 @@ pub(in crate::migrations) fn split_apps(
 	for (app, targets) in back_edges(&graph) {
 		let operations = split(
 			by_app.get_mut(&app).expect("source app is in the graph"),
-			|_, table| {
+			|_, table, _| {
 				providers
 					.get(table)
 					.is_some_and(|provider| targets.contains(provider))
@@ -405,13 +454,12 @@ mod tests {
 	}
 
 	#[cfg(feature = "mysql")]
-	#[rstest]
-	#[tokio::test]
-	async fn mysql_rejects_late_deferral_before_ddl_and_applies_ordinary_cycles() {
-		use crate::migrations::{DatabaseConnection, DatabaseMigrationExecutor, SchemaEditor};
+	async fn mysql() -> (
+		testcontainers::ContainerAsync<testcontainers_modules::mysql::Mysql>,
+		crate::migrations::DatabaseConnection,
+	) {
 		use testcontainers::{ImageExt, runners::AsyncRunner};
-		use testcontainers_modules::mysql::Mysql;
-		let container = Mysql::default()
+		let container = testcontainers_modules::mysql::Mysql::default()
 			.with_tag("8.0")
 			.with_startup_timeout(std::time::Duration::from_secs(180))
 			.start()
@@ -419,9 +467,148 @@ mod tests {
 			.unwrap();
 		let host = container.get_host().await.unwrap();
 		let port = container.get_host_port_ipv4(3306).await.unwrap();
-		let db = DatabaseConnection::connect_mysql(&format!("mysql://root@{host}:{port}/test"))
+		let url = format!("mysql://root@{host}:{port}/test");
+		let db = crate::migrations::DatabaseConnection::connect_mysql(&url)
 			.await
 			.unwrap();
+		(container, db)
+	}
+
+	#[cfg(feature = "postgres")]
+	async fn postgres() -> (
+		testcontainers::ContainerAsync<testcontainers_modules::postgres::Postgres>,
+		crate::migrations::DatabaseConnection,
+	) {
+		use testcontainers::{ImageExt, runners::AsyncRunner};
+		let container = testcontainers_modules::postgres::Postgres::default()
+			.with_tag("16-alpine")
+			.start()
+			.await
+			.unwrap();
+		let host = container.get_host().await.unwrap();
+		let port = container.get_host_port_ipv4(5432).await.unwrap();
+		let url = format!("postgres://postgres:postgres@{host}:{port}/postgres");
+		let db = crate::migrations::DatabaseConnection::connect_postgres(&url)
+			.await
+			.unwrap();
+		(container, db)
+	}
+
+	/// Generates a table whose self-reference relies on a separate unique index.
+	fn self_reference() -> Vec<Migration> {
+		use crate::migrations::IndexDefinition;
+		let mut model = ModelState::new("trees", "Node");
+		model.table_name = "nodes".into();
+		let mut id = FieldState::new("id", FieldType::Integer, false);
+		id.params.insert("primary_key".into(), "true".into());
+		model.add_field(id);
+		model.add_field(FieldState::new("code", FieldType::Integer, false));
+		model.add_field(FieldState::with_foreign_key(
+			"parent_code",
+			FieldType::Integer,
+			true,
+			ForeignKeyInfo {
+				referenced_table: "nodes".into(),
+				referenced_column: "code".into(),
+				shared_columns: Vec::new(),
+				constraint_name: Some("nodes_parent_fk".into()),
+				on_delete: ForeignKeyAction::NoAction,
+				on_update: ForeignKeyAction::NoAction,
+				deferrable: None,
+			},
+		));
+		model.add_foreign_key_constraint_from_field("parent_code");
+		model.indexes.push(IndexDefinition {
+			name: "nodes_code_key".into(),
+			fields: vec!["code".into()],
+			unique: true,
+			where_clause: None,
+			#[cfg(feature = "pgvector")]
+			index_type: None,
+			#[cfg(feature = "pgvector")]
+			expressions: None,
+			#[cfg(feature = "pgvector")]
+			operator_class: None,
+		});
+		let mut state = ProjectState::new();
+		state.add_model(model);
+		MigrationAutodetector::new(ProjectState::new(), state)
+			.try_generate_migrations()
+			.unwrap()
+	}
+
+	async fn assert_self_reference_is_enforced(db: crate::migrations::DatabaseConnection) {
+		let mut executor = crate::migrations::DatabaseMigrationExecutor::new(db.clone());
+		let result = executor.apply_migrations(&self_reference()).await.unwrap();
+		assert_eq!(result.applied.len(), 1);
+		for (values, accepted) in [
+			("1, 10, NULL", true),
+			("2, 20, 10", true),
+			("3, 30, 99", false),
+			("4, 10, NULL", false),
+		] {
+			let sql = format!("INSERT INTO nodes (id, code, parent_code) VALUES ({values})");
+			let result = db.execute(&sql, vec![]).await;
+			assert_eq!(result.is_ok(), accepted, "{sql}: {result:?}");
+		}
+	}
+
+	#[rstest]
+	fn self_references_follow_the_unique_index_they_need() {
+		let migrations = self_reference();
+
+		assert_eq!(migrations.len(), 1);
+		assert!(
+			matches!(
+				migrations[0].operations.as_slice(),
+				[
+					Operation::CreateTable { constraints, .. },
+					Operation::CreateNamedIndex { name: index, .. },
+					Operation::AddConstraintDefinition {
+						constraint: Constraint::ForeignKey { name, .. },
+						..
+					},
+				] if constraints.iter().all(|constraint| target(constraint).is_none())
+					&& index == "nodes_code_key"
+					&& name == "nodes_parent_fk"
+			),
+			"{:?}",
+			migrations[0].operations
+		);
+	}
+
+	#[cfg(feature = "sqlite")]
+	#[rstest]
+	#[tokio::test]
+	async fn sqlite_applies_a_self_reference_to_a_unique_index() {
+		let db = crate::migrations::DatabaseConnection::connect_sqlite("sqlite::memory:")
+			.await
+			.unwrap();
+		assert_self_reference_is_enforced(db).await;
+	}
+
+	#[cfg(feature = "postgres")]
+	#[rstest]
+	#[tokio::test]
+	async fn postgres_applies_a_self_reference_to_a_unique_index() {
+		let (_container, db) = postgres().await;
+		assert_self_reference_is_enforced(db).await;
+	}
+
+	#[cfg(feature = "mysql")]
+	#[rstest]
+	#[tokio::test]
+	async fn mysql_applies_a_self_reference_to_a_unique_index() {
+		let (_container, db) = mysql().await;
+		assert_self_reference_is_enforced(db).await;
+	}
+
+	#[cfg(feature = "mysql")]
+	#[rstest]
+	#[tokio::test]
+	async fn mysql_rejects_late_deferral_before_ddl_and_applies_ordinary_cycles() {
+		use crate::migrations::{DatabaseMigrationExecutor, SchemaEditor};
+		let (_container, db) = mysql().await;
 		let mut executor = DatabaseMigrationExecutor::new(db.clone());
 		let mut migrations = mutual(true);
 		for migration in &mut migrations {
@@ -480,21 +667,8 @@ mod tests {
 	#[rstest]
 	#[tokio::test]
 	async fn postgres_checks_the_pair_at_commit_in_both_migration_stages() {
-		use crate::migrations::{DatabaseConnection, DatabaseMigrationExecutor};
-		use testcontainers::{ImageExt, runners::AsyncRunner};
-		use testcontainers_modules::postgres::Postgres;
-		let container = Postgres::default()
-			.with_tag("16-alpine")
-			.start()
-			.await
-			.unwrap();
-		let host = container.get_host().await.unwrap();
-		let port = container.get_host_port_ipv4(5432).await.unwrap();
-		let db = DatabaseConnection::connect_postgres(&format!(
-			"postgres://postgres:postgres@{host}:{port}/postgres"
-		))
-		.await
-		.unwrap();
+		use crate::migrations::DatabaseMigrationExecutor;
+		let (_container, db) = postgres().await;
 		let mut executor = DatabaseMigrationExecutor::new(db.clone());
 		executor.apply_migrations(&mutual(true)).await.unwrap();
 		let mut tx = db.begin().await.unwrap();

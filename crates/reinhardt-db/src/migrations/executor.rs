@@ -19,6 +19,7 @@ use crate::backends::{connection::DatabaseConnection, types::DatabaseType};
 mod keys;
 use async_trait::async_trait;
 use indexmap::IndexMap;
+pub(super) use keys::self_references_to_later_keys;
 pub use keys::unverified_target_keys;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -1168,7 +1169,8 @@ impl DatabaseMigrationExecutor {
 			#[cfg(feature = "sqlite")]
 			if let Some(group) = plan.sqlite_recreation_groups[index] {
 				if let Some(operation) = &plan.planned_operations[index] {
-					keys::verify_targets(editor, operation, None).await?;
+					// Recreating a table checks its foreign keys immediately.
+					keys::verify_targets(editor, operation, None, &[]).await?;
 				}
 				let mut sql = Vec::new();
 				while index < plan.statements.len()
@@ -1217,7 +1219,8 @@ impl DatabaseMigrationExecutor {
 						continue;
 					}
 					if let Some(operation) = operation {
-						keys::verify_targets(editor, operation, Some(statement)).await?;
+						let later = &plan.planned_operations[index..];
+						keys::verify_targets(editor, operation, Some(statement), later).await?;
 					}
 					let context = planned_operation_context(operation);
 					editor

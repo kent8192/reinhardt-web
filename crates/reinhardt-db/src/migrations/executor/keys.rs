@@ -390,10 +390,42 @@ pub(super) fn requires_deferral(operation: &Operation) -> bool {
 	evidence.deferrable
 }
 
+/// Returns the self-references in `operations` whose key only becomes unique
+/// through another operation, as `(table, referenced columns)`.
+pub(in crate::migrations) fn self_references_to_later_keys(
+	operations: &[Operation],
+) -> BTreeSet<Key> {
+	let mut all = Evidence::default();
+	for operation in operations {
+		all.observe(operation);
+	}
+	operations
+		.iter()
+		.filter_map(|operation| {
+			let Operation::CreateTable { name, .. } = operation else {
+				return None;
+			};
+			let mut inline = Evidence::default();
+			inline.observe(operation);
+			let references = std::mem::take(&mut inline.references);
+			Some(references.into_iter().filter(move |(table, columns)| {
+				table == name && !inline.proves(table, columns, KeyOrder::Any)
+			}))
+		})
+		.flatten()
+		.filter(|(table, columns)| all.proves(table, columns, KeyOrder::Any))
+		.collect()
+}
+
+/// Rejects `operation` when a foreign key target has no unique key.
+///
+/// SQLite resolves the target key when rows change, not when it creates the
+/// reference, so there `later` operations of the same migration can add the key.
 pub(super) async fn verify_targets(
 	editor: &mut SchemaEditor,
 	operation: &Operation,
 	statement: Option<&str>,
+	later: &[Option<Operation>],
 ) -> Result<()> {
 	let mut evidence = Evidence::default();
 	if let (Operation::RunSQL { .. }, Some(sql)) = (operation, statement) {
@@ -409,6 +441,15 @@ pub(super) async fn verify_targets(
 			}
 		} else if physical_key_exists(editor, table, columns).await? {
 			continue;
+		}
+		if editor.database_type() == DatabaseType::Sqlite {
+			let mut added = Evidence::default();
+			for operation in later.iter().flatten() {
+				added.observe(operation);
+			}
+			if added.proves(table, columns, order) {
+				continue;
+			}
 		}
 		return Err(MigrationError::InvalidMigration(format!(
 			"Foreign key target {table}({}) requires a PRIMARY KEY, UNIQUE constraint or non-partial UNIQUE index before adding the reference",
@@ -664,6 +705,74 @@ mod tests {
 			assert!(
 				matches!(err, MigrationError::InvalidMigration(ref message) if message.contains("objects(tenant, code)")),
 				"{err}"
+			);
+		}
+	}
+
+	#[cfg(feature = "sqlite")]
+	#[rstest]
+	#[case::named_index("CREATE UNIQUE INDEX node_code ON nodes (code)", true)]
+	#[case::partial_index("CREATE UNIQUE INDEX node_code ON nodes (code) WHERE code > 0", false)]
+	#[case::other_column("CREATE UNIQUE INDEX node_code ON nodes (id)", false)]
+	#[tokio::test]
+	async fn sqlite_accepts_references_proven_later_in_the_migration(
+		#[case] index: &str,
+		#[case] expected: bool,
+	) {
+		use crate::migrations::{DatabaseConnection, DatabaseMigrationExecutor};
+		// Arrange
+		let db = DatabaseConnection::connect_sqlite("sqlite::memory:")
+			.await
+			.unwrap();
+		let mut executor = DatabaseMigrationExecutor::new(db.clone());
+		let table = |name: &str, columns: &[&str], local: &str| Operation::CreateTable {
+			name: name.into(),
+			columns: columns
+				.iter()
+				.map(|column| ColumnDefinition::new(*column, FieldType::Integer))
+				.collect(),
+			constraints: vec![Constraint::ForeignKey {
+				name: format!("{name}_fk"),
+				columns: vec![local.into()],
+				referenced_table: "nodes".into(),
+				referenced_columns: vec!["code".into()],
+				on_delete: ForeignKeyAction::NoAction,
+				on_update: ForeignKeyAction::NoAction,
+				deferrable: None,
+			}],
+			without_rowid: None,
+			interleave_in_parent: None,
+			partition: None,
+		};
+		let migration = Migration::new("0001_nodes", "app")
+			.add_operation(table("leaves", &["node_code"], "node_code"))
+			.add_operation(table(
+				"nodes",
+				&["id", "code", "parent_code"],
+				"parent_code",
+			))
+			.add_operation(raw(index));
+
+		// Act
+		let result = executor.apply_migrations(&[migration]).await;
+
+		// Assert
+		if expected {
+			assert_eq!(result.unwrap().applied.len(), 1);
+			for (sql, accepted) in [
+				("INSERT INTO nodes VALUES (1, 10, NULL)", true),
+				("INSERT INTO nodes VALUES (2, 20, 10)", true),
+				("INSERT INTO nodes VALUES (3, 30, 99)", false),
+				("INSERT INTO leaves VALUES (20)", true),
+				("INSERT INTO leaves VALUES (99)", false),
+			] {
+				assert_eq!(db.execute(sql, vec![]).await.is_ok(), accepted, "{sql}");
+			}
+		} else {
+			let error = result.unwrap_err();
+			assert!(
+				matches!(error, MigrationError::InvalidMigration(ref message) if message.contains("nodes(code)")),
+				"{error}"
 			);
 		}
 	}

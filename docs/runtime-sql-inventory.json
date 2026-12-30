@@ -31487,8 +31487,8 @@
       "path": "crates/reinhardt-db/src/migrations/executor.rs",
       "symbol": "DatabaseMigrationExecutor::execute_sql_plan_statements",
       "kind": "execution-wrapper",
-      "line": 1186,
-      "fingerprint": "410d9ccbdc6f2cf5235a981104e2a5c4ffb3b4a3da506033d18014a019d90bbb",
+      "line": 1188,
+      "fingerprint": "3c5a1855a6e51e3b6b6b6ebec8baa69b249db34ee3d09e98c7cbe1b423dba6d8",
       "conditions": [],
       "test_only": false,
       "category": "review-required",
@@ -31503,15 +31503,17 @@
       "backends": [
         "review-required"
       ],
-      "evidence": []
+      "evidence": [
+        "Re-reviewed for #7092: only the foreign key target check before the statement changed, which now also considers later operations of the plan on SQLite; the statement and its provenance are unchanged; pending review retained."
+      ]
     },
     {
       "id": "crates/reinhardt-db/src/migrations/executor.rs::DatabaseMigrationExecutor::execute_sql_plan_statements::execution-wrapper#2",
       "path": "crates/reinhardt-db/src/migrations/executor.rs",
       "symbol": "DatabaseMigrationExecutor::execute_sql_plan_statements",
       "kind": "execution-wrapper",
-      "line": 1223,
-      "fingerprint": "163b28ca5c8c67e0543a4d4c9a8831f2098a594426416d811412b07cde96ed96",
+      "line": 1226,
+      "fingerprint": "1d02e8d82a356d8375e0507dbe3a3e74ee6ce8d04a5f1809c5da032d8fcc41b1",
       "conditions": [],
       "test_only": false,
       "category": "review-required",
@@ -31526,7 +31528,9 @@
       "backends": [
         "review-required"
       ],
-      "evidence": []
+      "evidence": [
+        "Re-reviewed for #7092: only the foreign key target check before the statement changed, which now also considers later operations of the plan on SQLite; the statement and its provenance are unchanged; pending review retained."
+      ]
     },
     {
       "id": "crates/reinhardt-db/src/migrations/executor.rs::DatabaseMigrationExecutor::read_sqlite_table_via_editor::execution-wrapper#1",
