@@ -5,12 +5,12 @@ use reinhardt_db::orm::query::Filter;
 use reinhardt_macros::model;
 use serde::{Deserialize, Serialize};
 
-#[derive(Serialize, Deserialize)]
 #[model(
 	app_label = "articles",
 	table_name = "articles",
 	constraints = [unique(fields = ["email"], name = "articles_email_unique")]
 )]
+#[derive(Serialize, Deserialize)]
 struct Article {
 	#[field(primary_key = true)]
 	id: Option<i64>,

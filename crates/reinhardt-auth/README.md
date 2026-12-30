@@ -412,8 +412,8 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 #[user(hasher = Argon2Hasher, username_field = "username", full = true)]
-#[derive(Default, Serialize, Deserialize)]
 #[model(app_label = "auth", table_name = "users")]
+#[derive(Default, Serialize, Deserialize)]
 pub struct User {
 	// `#[user]` also auto-generates `UserManager` with an in-memory
 	// `BaseUserManager<User>` impl. Construct it via `UserManager::new()`.
