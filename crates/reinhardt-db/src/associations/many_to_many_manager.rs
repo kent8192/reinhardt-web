@@ -188,11 +188,12 @@ where
 			.from(Alias::new(&self.through_table))
 			.inner_join(
 				Alias::new(target_table),
-				Expr::col((
+				// SQLite compares two columns with the collation of the left operand,
+				// and checks foreign keys with the collation of the referenced column.
+				Expr::col((Alias::new(target_table), Alias::new(target_pk_field))).equals((
 					Alias::new(&self.through_table),
 					Alias::new(&self.target_field),
-				))
-				.equals((Alias::new(target_table), Alias::new(target_pk_field))),
+				)),
 			)
 			.expr(Expr::asterisk())
 			.and_where(
@@ -305,6 +306,48 @@ where
 #[cfg(test)]
 mod tests {
 	use super::*;
+	#[cfg(feature = "sqlite")]
+	use crate::{backends::DatabaseConnection, orm::DatabaseConnectionLease};
+	#[cfg(feature = "sqlite")]
+	use rstest::rstest;
+
+	#[cfg(feature = "sqlite")]
+	#[rstest]
+	#[tokio::test]
+	async fn links_match_targets_with_the_collation_of_the_target_key() {
+		// Arrange
+		let owner = DatabaseConnection::connect_sqlite("sqlite::memory:")
+			.await
+			.unwrap();
+		let lease = DatabaseConnectionLease::register(owner).unwrap();
+		let mut db = lease.handle();
+		for sql in [
+			"PRAGMA foreign_keys = ON",
+			"CREATE TABLE link_groups (code TEXT COLLATE NOCASE PRIMARY KEY)",
+			"CREATE TABLE user_link_groups (user_id INTEGER, \
+				group_code TEXT REFERENCES link_groups (code))",
+			"INSERT INTO link_groups VALUES ('STAFF')",
+			"INSERT INTO user_link_groups VALUES (42, 'staff')",
+		] {
+			db.execute(sql, vec![]).await.unwrap();
+		}
+		let manager = ManyToManyManager::<(), (), i64>::new(
+			42,
+			"user_link_groups".to_string(),
+			"user_id".to_string(),
+			"group_code".to_string(),
+		);
+
+		// Act
+		let rows = manager
+			.all_with_db(&mut db, "link_groups", "code")
+			.await
+			.unwrap();
+
+		// Assert
+		assert_eq!(rows.len(), 1);
+		assert_eq!(rows[0].get::<String>("code").as_deref(), Some("STAFF"));
+	}
 
 	#[test]
 	fn manager_creation_preserves_relationship_metadata() {
