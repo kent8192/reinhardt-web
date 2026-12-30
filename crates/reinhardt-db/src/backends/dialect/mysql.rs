@@ -919,6 +919,7 @@ impl TransactionExecutor for MySqlTransactionExecutor {
 	}
 
 	async fn rollback_to_savepoint(&mut self, name: &str) -> Result<()> {
+		self.context_id = crate::backends::types::ExecutionContextId::next();
 		let sql = mysql_rollback_to_savepoint_sql(name);
 		let tx = self.tx.as_mut().ok_or_else(transaction_consumed_error)?;
 
@@ -1336,6 +1337,7 @@ impl TransactionExecutor for MySqlRawTransactionExecutor {
 	}
 
 	async fn rollback_to_savepoint(&mut self, name: &str) -> Result<()> {
+		self.context_id = crate::backends::types::ExecutionContextId::next();
 		let sql = mysql_rollback_to_savepoint_sql(name);
 		let conn = self.connection_mut()?;
 

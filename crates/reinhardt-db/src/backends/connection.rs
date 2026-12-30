@@ -402,6 +402,7 @@ impl TransactionExecutor for FlavoredTransactionExecutor {
 	}
 
 	async fn rollback_to_savepoint(&mut self, name: &str) -> Result<()> {
+		self.context_id = crate::backends::types::ExecutionContextId::next();
 		self.inner.rollback_to_savepoint(name).await
 	}
 }

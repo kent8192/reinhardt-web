@@ -675,7 +675,10 @@ impl ExecutionContextId {
 /// maintains connection affinity.
 #[async_trait::async_trait]
 pub trait TransactionExecutor: Send + Sync {
-	/// Stable visibility scope for relationship caching. Unknown executors bypass the cache.
+	/// Visibility scope for relationship caching. Unknown executors bypass the cache.
+	///
+	/// The identifier must change whenever [`Self::rollback_to_savepoint`] runs,
+	/// because relationships cached earlier may hold rows the rollback removed.
 	fn execution_context_id(&self) -> Option<ExecutionContextId> {
 		None
 	}

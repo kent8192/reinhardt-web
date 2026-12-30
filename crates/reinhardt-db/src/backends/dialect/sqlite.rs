@@ -960,6 +960,7 @@ impl TransactionExecutor for SqliteTransactionExecutor {
 	}
 
 	async fn rollback_to_savepoint(&mut self, name: &str) -> Result<()> {
+		self.context_id = crate::backends::types::ExecutionContextId::next();
 		let tx = self.tx.as_mut().ok_or_else(transaction_consumed_error)?;
 
 		let sp = Savepoint::new(name);
@@ -1334,6 +1335,7 @@ impl TransactionExecutor for SqliteRawTransactionExecutor {
 	}
 
 	async fn rollback_to_savepoint(&mut self, name: &str) -> Result<()> {
+		self.context_id = crate::backends::types::ExecutionContextId::next();
 		let sql = Savepoint::new(name).rollback_sql();
 		let conn = self.connection_mut()?;
 		Executor::execute(&mut **conn, sqlx::raw_sql(&sql))

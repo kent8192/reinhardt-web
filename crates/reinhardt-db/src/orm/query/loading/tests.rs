@@ -794,3 +794,46 @@ async fn eager_loading_pairs_keys_with_the_database_collation() {
 		assert_eq!(targets, expected);
 	}
 }
+
+#[cfg(feature = "sqlite")]
+#[rstest]
+#[case::nested_scope(false)]
+#[case::manual_savepoint(true)]
+#[serial_test::serial(sqlx_drivers)]
+#[tokio::test]
+async fn savepoint_rollback_drops_relations_cached_after_it(#[case] manual: bool) {
+	use crate::orm::{OrmExecutor, manager::install_scoped_database};
+	use reinhardt_core::exception::Error;
+
+	// Arrange
+	let _scope = install_scoped_database("sqlite::memory:").await.unwrap();
+	let db = tagged_labels(&[(1, "draft")], &[]).await;
+	let label = QuerySet::<Label>::new().first().await.unwrap().unwrap();
+
+	// Act
+	let after = db
+		.atomic(async |outer| {
+			let insert = "INSERT INTO tags VALUES ('draft')";
+			if manual {
+				outer.savepoint("manual").await?;
+				OrmExecutor::execute(outer, insert, vec![]).await?;
+				assert!(label.tag(outer).await?.is_some());
+				outer.rollback_to_savepoint("manual").await?;
+			} else {
+				let inner: Result<()> = outer
+					.atomic(async |inner| {
+						OrmExecutor::execute(inner, insert, vec![]).await?;
+						assert!(label.tag(inner).await?.is_some());
+						Err(Error::Internal("abandon".into()))
+					})
+					.await;
+				assert!(inner.is_err());
+			}
+			label.tag(outer).await
+		})
+		.await
+		.unwrap();
+
+	// Assert
+	assert!(after.is_none());
+}

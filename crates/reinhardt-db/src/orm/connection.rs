@@ -349,7 +349,9 @@ impl QueryRow {
 #[async_trait]
 /// Typed capability for executing ORM statements against one backend.
 pub trait OrmExecutor: Send {
-	/// Stable visibility scope for relationship caching. Unknown executors bypass the cache.
+	/// Visibility scope for relationship caching. Unknown executors bypass the cache.
+	///
+	/// The identifier changes after a savepoint rollback.
 	fn execution_context_id(&self) -> Option<crate::orm::ExecutionContextId> {
 		None
 	}

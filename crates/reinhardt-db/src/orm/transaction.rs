@@ -800,6 +800,18 @@ impl AtomicTransaction {
 		Ok(format!("reinhardt_atomic_{sequence}"))
 	}
 
+	/// Relationships cached on models before a savepoint rollback may hold rows
+	/// the rollback removed, so later reads must not match their context.
+	fn invalidate_relation_caches(&mut self) {
+		self.context_id = crate::orm::ExecutionContextId::next();
+	}
+
+	/// The context for relationship caching. A cancelled nested scope leaves
+	/// its writes in place until the rollback, so nothing may be reused.
+	fn relation_cache_context(&self) -> Option<crate::orm::ExecutionContextId> {
+		(!self.poisoned.load(Ordering::Acquire)).then_some(self.context_id)
+	}
+
 	async fn cleanup_savepoint(
 		&mut self,
 		name: &str,
@@ -807,6 +819,7 @@ impl AtomicTransaction {
 		reinhardt_core::exception::Result<()>,
 		reinhardt_core::exception::Result<()>,
 	) {
+		self.invalidate_relation_caches();
 		let rollback_result = match self.executor_mut() {
 			Ok(executor) => executor.rollback_to_savepoint(name).await,
 			Err(error) => Err(error),
@@ -1067,7 +1080,7 @@ impl super::write_unit::WriteUnit for AtomicTransaction {
 #[async_trait::async_trait]
 impl OrmExecutor for AtomicTransaction {
 	fn execution_context_id(&self) -> Option<crate::orm::ExecutionContextId> {
-		Some(self.context_id)
+		self.relation_cache_context()
 	}
 
 	fn event_scope(&self) -> Option<super::events::EventScope> {
@@ -1385,7 +1398,7 @@ impl OrmExecutor for AtomicTransaction {
 #[async_trait::async_trait]
 impl TransactionExecutor for AtomicTransaction {
 	fn execution_context_id(&self) -> Option<crate::orm::ExecutionContextId> {
-		Some(self.context_id)
+		self.relation_cache_context()
 	}
 
 	fn event_hooks(
@@ -1608,6 +1621,7 @@ impl TransactionExecutor for AtomicTransaction {
 	}
 
 	async fn rollback_to_savepoint(&mut self, name: &str) -> reinhardt_core::exception::Result<()> {
+		self.invalidate_relation_caches();
 		self.executor_mut()?.rollback_to_savepoint(name).await
 	}
 }
@@ -1785,6 +1799,65 @@ mod tests {
 		let id = OrmExecutor::execution_context_id(&first).unwrap();
 		assert_eq!(TransactionExecutor::execution_context_id(&first), Some(id));
 		assert_ne!(OrmExecutor::execution_context_id(&second).unwrap(), id);
+	}
+
+	#[tokio::test]
+	async fn savepoint_rollbacks_and_cancellation_change_the_relation_cache_context() {
+		let mut transaction = AtomicTransaction::new(Box::new(MockTransactionExecutor {
+			failure_plan: FailurePlan::default(),
+			calls: Arc::new(Mutex::new(Vec::new())),
+		}));
+		let context = |transaction: &AtomicTransaction| {
+			assert_eq!(
+				OrmExecutor::execution_context_id(transaction),
+				TransactionExecutor::execution_context_id(transaction)
+			);
+			OrmExecutor::execution_context_id(transaction)
+		};
+		let initial = context(&transaction);
+
+		// A kept savepoint removes no rows.
+		let kept: std::result::Result<(), ApplicationError> =
+			transaction.atomic(async |_nested| Ok(())).await;
+		assert!(kept.is_ok());
+		assert_eq!(context(&transaction), initial);
+
+		let failed: std::result::Result<(), ApplicationError> = transaction
+			.atomic(async |_nested| Err(ApplicationError::Rejected))
+			.await;
+		assert!(failed.is_err());
+		let after_error = context(&transaction);
+		assert!(after_error.is_some());
+		assert_ne!(after_error, initial);
+
+		let panicked = std::panic::AssertUnwindSafe(transaction.atomic(
+			async |_nested| -> std::result::Result<(), ApplicationError> {
+				panic!("abandon the nested scope")
+			},
+		))
+		.catch_unwind()
+		.await;
+		assert!(panicked.is_err());
+		let after_panic = context(&transaction);
+		assert!(after_panic.is_some());
+		assert_ne!(after_panic, after_error);
+
+		TransactionExecutor::rollback_to_savepoint(&mut transaction, "manual")
+			.await
+			.unwrap();
+		let after_manual = context(&transaction);
+		assert!(after_manual.is_some());
+		assert_ne!(after_manual, after_panic);
+
+		{
+			let mut cancelled = Box::pin(transaction.atomic(
+				async |_nested| -> std::result::Result<(), ApplicationError> {
+					std::future::pending().await
+				},
+			));
+			assert!(futures::poll!(cancelled.as_mut()).is_pending());
+		}
+		assert_eq!(context(&transaction), None);
 	}
 
 	#[test]

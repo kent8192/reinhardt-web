@@ -1327,6 +1327,7 @@ impl TransactionExecutor for PgTransactionExecutor {
 	}
 
 	async fn rollback_to_savepoint(&mut self, name: &str) -> Result<()> {
+		self.context_id = crate::backends::types::ExecutionContextId::next();
 		let tx = self.active_tx()?;
 
 		let sp = Savepoint::new(name);
