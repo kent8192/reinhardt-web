@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Performance
+
+- *(commands)* [**breaking**] move `dep:reinhardt-admin` out of the `server` feature into a dedicated `admin` feature so API servers using `commands` + `server` do not transitively pull in `reinhardt-admin` and `reinhardt-pages`.
+  - **Migration**: Add `"admin"` alongside `"server"` in `reinhardt-commands` features (`features = ["server", "admin"]`) when admin CLI subcommands are required.
+
 ## [0.4.0-alpha.23](https://github.com/kent8192/reinhardt-web/compare/reinhardt-commands@v0.4.0-alpha.22...reinhardt-commands@v0.4.0-alpha.23) - 2026-11-28
 
 ### Fixed
