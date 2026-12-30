@@ -18669,18 +18669,18 @@ mod tests {
 	#[rstest]
 	#[case("", None)]
 	#[case(" NOT DEFERRABLE", None)]
-	#[case(" DEFERRABLE", Some(super::super::DeferrableOption::Immediate))]
+	#[case(" DEFERRABLE", Some(crate::migrations::DeferrableOption::Immediate))]
 	#[case(
 		" deferrable  initially immediate",
-		Some(super::super::DeferrableOption::Immediate)
+		Some(crate::migrations::DeferrableOption::Immediate)
 	)]
 	#[case(
 		" DEFERRABLE INITIALLY DEFERRED",
-		Some(super::super::DeferrableOption::Deferred)
+		Some(crate::migrations::DeferrableOption::Deferred)
 	)]
 	fn constraint_definition_parser_preserves_foreign_key_timing(
 		#[case] timing: &str,
-		#[case] expected: Option<super::super::DeferrableOption>,
+		#[case] expected: Option<crate::migrations::DeferrableOption>,
 	) {
 		let sql = format!(
 			"CONSTRAINT fk FOREIGN KEY (owner_id) REFERENCES owners(id) ON DELETE CASCADE{timing}"
