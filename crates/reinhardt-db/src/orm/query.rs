@@ -5943,13 +5943,36 @@ where
 					Alias::new(join.target_table.clone()),
 					Alias::new(&join.alias),
 				),
-				Expr::col((
-					Alias::new(&join.source_alias),
-					Alias::new(&join.source_column),
-				))
-				.equals((Alias::new(&join.alias), Alias::new(&join.target_column))),
+				Self::relation_key_condition(
+					&join.source_alias,
+					&join.alias,
+					&join.shared_columns,
+					(&join.source_column, &join.target_column),
+				),
 			);
 		}
+	}
+
+	/// Matches every column of a relation key between two table aliases.
+	fn relation_key_condition(
+		source: &str,
+		target: &str,
+		shared: &super::relations::SharedColumns,
+		own: (&str, &str),
+	) -> Condition {
+		shared
+			.iter()
+			.map(|(source, target)| (source.as_ref(), target.as_ref()))
+			.chain(std::iter::once(own))
+			.fold(
+				Condition::all(),
+				|condition, (source_column, target_column)| {
+					condition.add(
+						Expr::col((Alias::new(source), Alias::new(source_column)))
+							.equals((Alias::new(target), Alias::new(target_column))),
+					)
+				},
+			)
 	}
 
 	/// Build WHERE condition using reinhardt-query from accumulated filters
@@ -7555,6 +7578,19 @@ where
 			related_alias.clone(),
 		)
 		.column(ColumnRef::table_asterisk(related_alias.clone()));
+		if !step.shared_columns.is_empty() {
+			// The primary keys do not carry the shared values.
+			let root = "__root";
+			stmt.inner_join(
+				TableRef::table_alias(Alias::new(step.source_table.as_ref()), Alias::new(root)),
+				Self::relation_key_condition(
+					root,
+					&relation.alias,
+					&step.shared_columns,
+					(&step.source_column, &step.target_column),
+				),
+			);
+		}
 
 		let values: Vec<reinhardt_query::value::Value> =
 			pk_values.iter().map(|&id| id.into()).collect();
@@ -14371,6 +14407,7 @@ mod tests {
 				target_table: "test_corpus_files".into(),
 				source_column: "corpus_file_id".into(),
 				target_column: "id".into(),
+				shared_columns: Default::default(),
 				default_join_kind: crate::orm::relations::RelationJoinKind::Inner,
 				multiplicity: crate::orm::relations::RelationMultiplicity::Single,
 			}]
@@ -14390,6 +14427,7 @@ mod tests {
 				target_table: "test_projects".into(),
 				source_column: "project_id".into(),
 				target_column: "id".into(),
+				shared_columns: Default::default(),
 				default_join_kind: crate::orm::relations::RelationJoinKind::Left,
 				multiplicity: crate::orm::relations::RelationMultiplicity::Single,
 			}]
@@ -14409,6 +14447,7 @@ mod tests {
 				target_table: "test_projects".into(),
 				source_column: "project_id".into(),
 				target_column: "id".into(),
+				shared_columns: Default::default(),
 				default_join_kind: crate::orm::relations::RelationJoinKind::Left,
 				multiplicity: crate::orm::relations::RelationMultiplicity::Single,
 			}]
@@ -14458,6 +14497,7 @@ mod tests {
 					target_table: "test_user_tags".into(),
 					source_column: "id".into(),
 					target_column: "test_user_id".into(),
+					shared_columns: Default::default(),
 					default_join_kind: crate::orm::relations::RelationJoinKind::Left,
 					multiplicity: crate::orm::relations::RelationMultiplicity::Multiple,
 				},
@@ -14467,6 +14507,7 @@ mod tests {
 					target_table: "test_tags".into(),
 					source_column: "tag_id".into(),
 					target_column: "id".into(),
+					shared_columns: Default::default(),
 					default_join_kind: crate::orm::relations::RelationJoinKind::Left,
 					multiplicity: crate::orm::relations::RelationMultiplicity::Single,
 				},
@@ -14487,6 +14528,7 @@ mod tests {
 				target_table: "test_projects".into(),
 				source_column: "id".into(),
 				target_column: "test_user_id".into(),
+				shared_columns: Default::default(),
 				default_join_kind: crate::orm::relations::RelationJoinKind::Left,
 				multiplicity: crate::orm::relations::RelationMultiplicity::Multiple,
 			}]
@@ -14506,6 +14548,7 @@ mod tests {
 				target_table: "test_projects".into(),
 				source_column: "username".into(),
 				target_column: "test_user_username".into(),
+				shared_columns: Default::default(),
 				default_join_kind: crate::orm::relations::RelationJoinKind::Left,
 				multiplicity: crate::orm::relations::RelationMultiplicity::Multiple,
 			}]
@@ -14525,6 +14568,7 @@ mod tests {
 				target_table: "projects".into(),
 				source_column: "id".into(),
 				target_column: "parent_id".into(),
+				shared_columns: Default::default(),
 				default_join_kind: crate::orm::relations::RelationJoinKind::Left,
 				multiplicity: crate::orm::relations::RelationMultiplicity::Multiple,
 			}]
@@ -14544,6 +14588,7 @@ mod tests {
 				target_table: "test_projects".into(),
 				source_column: "member_user_id".into(),
 				target_column: "test_membership_id".into(),
+				shared_columns: Default::default(),
 				default_join_kind: crate::orm::relations::RelationJoinKind::Left,
 				multiplicity: crate::orm::relations::RelationMultiplicity::Multiple,
 			}]

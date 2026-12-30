@@ -7149,6 +7149,7 @@ fn generate_relation_traversal_accessors(
 							}
 						},
 					);
+					let shared_fields = &rel.shared_fields;
 					let join_kind = if rel.null == Some(true) {
 						quote! { #orm_crate::relations::RelationJoinKind::Left }
 					} else {
@@ -7164,6 +7165,10 @@ fn generate_relation_traversal_accessors(
 									target_table: (<#target_ty as #orm_crate::Model>::table_name()).into(),
 									source_column: (#source_column).into(),
 									target_column: (#target_column).into(),
+									shared_columns: #orm_crate::relations::shared_columns::<
+										#struct_name,
+										#target_ty,
+									>(&[#(#shared_fields),*]),
 									default_join_kind: #join_kind,
 									multiplicity: #orm_crate::relations::RelationMultiplicity::Single,
 								}
@@ -7202,6 +7207,11 @@ fn generate_relation_traversal_accessors(
 									target_table: (<#target_path as #orm_crate::Model>::table_name()).into(),
 									source_column: (#source_column).into(),
 									target_column: (#foreign_key).into(),
+									// The referencing model declares the shared fields.
+									shared_columns: #orm_crate::relations::shared_columns::<
+										#struct_name,
+										#target_path,
+									>(<#target_path as #orm_crate::Model>::__reference_fields(#foreign_key).0),
 									default_join_kind: #orm_crate::relations::RelationJoinKind::Left,
 									multiplicity: #orm_crate::relations::RelationMultiplicity::Multiple,
 								}
@@ -7258,6 +7268,7 @@ fn generate_relation_traversal_accessors(
 									target_table: (#through).into(),
 									source_column: (#source_pk).into(),
 									target_column: (#source_field).into(),
+									shared_columns: ::core::default::Default::default(),
 									default_join_kind: #orm_crate::relations::RelationJoinKind::Left,
 									multiplicity: #orm_crate::relations::RelationMultiplicity::Multiple,
 								},
@@ -7267,6 +7278,7 @@ fn generate_relation_traversal_accessors(
 									target_table: (#target_table).into(),
 									source_column: (#target_field).into(),
 									target_column: (#target_pk).into(),
+									shared_columns: ::core::default::Default::default(),
 									default_join_kind: #orm_crate::relations::RelationJoinKind::Left,
 									multiplicity: #orm_crate::relations::RelationMultiplicity::Single,
 								}
@@ -7546,6 +7558,15 @@ fn generate_relation_hooks(
 	let core = get_reinhardt_core_crate();
 	let names: Vec<_> = fields.iter().map(|f| &f.field_name).collect();
 	let labels: Vec<_> = names.iter().map(|name| ident_to_wire_name(name)).collect();
+	let references = fields.iter().map(|field| {
+		let column = &field.id_column_name;
+		let shared = &field.rel_attr.shared_fields;
+		let to_field = field.rel_attr.to_field.as_ref().map_or_else(
+			|| quote!(::core::option::Option::None),
+			|name| quote!(::core::option::Option::Some(#name)),
+		);
+		quote!(#column => (&[#(#shared),*], #to_field))
+	});
 	let mut snapshots = Vec::new();
 	for (field, label) in fields.iter().zip(&labels) {
 		let id = quote::format_ident!("{}_id", field.field_name);
@@ -7567,6 +7588,15 @@ fn generate_relation_hooks(
 		});
 	}
 	Ok(quote! {
+		fn __reference_fields(
+			column: &str,
+		) -> (&'static [&'static str], ::core::option::Option<&'static str>) {
+			match column {
+				#(#references,)*
+				_ => (&[], ::core::option::Option::None),
+			}
+		}
+
 		fn __relation_key_snapshot(
 			&self, field: &str,
 		) -> #core::exception::Result<::core::option::Option<::std::vec::Vec<#orm::QueryBuilderValue>>> {

@@ -216,6 +216,12 @@ pub trait Model: Serialize + for<'de> Deserialize<'de> + Send + Sync + Clone {
 	}
 	#[doc(hidden)]
 	fn __clear_relation_cache(&self, _field: &str) {}
+	/// Returns the shared fields of the reference stored in `column`, and the
+	/// target field which its own key selects unless that is the primary key.
+	#[doc(hidden)]
+	fn __reference_fields(_column: &str) -> (&'static [&'static str], Option<&'static str>) {
+		(&[], None)
+	}
 	#[doc(hidden)]
 	fn __database_input_name(field: &str) -> &str {
 		field

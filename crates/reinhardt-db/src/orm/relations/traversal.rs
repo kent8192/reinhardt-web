@@ -42,6 +42,9 @@ impl RelationJoinKind {
 	}
 }
 
+/// Physical source and target columns which a relationship shares.
+pub type SharedColumns = Cow<'static, [(Cow<'static, str>, Cow<'static, str>)]>;
+
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 /// One hop in a typed relation path.
 pub struct RelationStep {
@@ -55,10 +58,35 @@ pub struct RelationStep {
 	pub source_column: Cow<'static, str>,
 	/// Target column used in the join predicate.
 	pub target_column: Cow<'static, str>,
+	/// Further columns of the key, such as those of `#[rel(shared_fields)]`.
+	pub shared_columns: SharedColumns,
 	/// Default join kind for this hop.
 	pub default_join_kind: RelationJoinKind,
 	/// Whether this hop can multiply root rows.
 	pub multiplicity: RelationMultiplicity,
+}
+
+/// Returns the physical column of `field` in the model `M`.
+pub(crate) fn physical_column<M: Model>(field: &str) -> String {
+	M::field_metadata()
+		.into_iter()
+		.find(|info| info.name == field)
+		.and_then(|info| info.db_column)
+		.unwrap_or_else(|| field.to_owned())
+}
+
+/// Pairs the physical columns of fields which both models of a hop share.
+#[doc(hidden)]
+pub fn shared_columns<Source: Model, Target: Model>(fields: &[&str]) -> SharedColumns {
+	fields
+		.iter()
+		.map(|field| {
+			(
+				physical_column::<Source>(field).into(),
+				physical_column::<Target>(field).into(),
+			)
+		})
+		.collect()
 }
 
 /// Static descriptor generated for a concrete model relation.
@@ -348,6 +376,8 @@ pub struct PlannedRelationJoin {
 	pub source_column: String,
 	/// Target column used by the join predicate.
 	pub target_column: String,
+	/// Further source and target columns used by the join predicate.
+	pub shared_columns: SharedColumns,
 	/// SQL join kind for this planned join.
 	pub join_kind: RelationJoinKind,
 	/// Whether this join can multiply root rows.
@@ -463,6 +493,7 @@ impl RelationJoinGraph {
 				target_table: step.target_table.to_string(),
 				source_column: step.source_column.to_string(),
 				target_column: step.target_column.to_string(),
+				shared_columns: step.shared_columns.clone(),
 				join_kind: requested_join_kind,
 				multiplicity: step.multiplicity,
 			});
@@ -522,6 +553,7 @@ impl RelationJoinGraph {
 				target_table: step.target_table.to_string(),
 				source_column: step.source_column.to_string(),
 				target_column: step.target_column.to_string(),
+				shared_columns: step.shared_columns.clone(),
 				join_kind: requested_join_kind,
 				multiplicity: step.multiplicity,
 			});
@@ -894,6 +926,7 @@ mod tests {
 				target_table: "corpus_files".into(),
 				source_column: "corpus_file_id".into(),
 				target_column: "id".into(),
+				shared_columns: Default::default(),
 				default_join_kind: RelationJoinKind::Inner,
 				multiplicity: RelationMultiplicity::Single,
 			}]
@@ -913,6 +946,7 @@ mod tests {
 				target_table: "corpus_files".into(),
 				source_column: "corpus_file_id".into(),
 				target_column: "id".into(),
+				shared_columns: Default::default(),
 				default_join_kind: RelationJoinKind::Left,
 				multiplicity: RelationMultiplicity::Single,
 			}]
@@ -932,6 +966,7 @@ mod tests {
 				target_table: "projects".into(),
 				source_column: "project_id".into(),
 				target_column: "id".into(),
+				shared_columns: Default::default(),
 				default_join_kind: RelationJoinKind::Left,
 				multiplicity: RelationMultiplicity::Single,
 			}]
@@ -951,6 +986,7 @@ mod tests {
 				target_table: "projects".into(),
 				source_column: "project_id".into(),
 				target_column: "id".into(),
+				shared_columns: Default::default(),
 				default_join_kind: RelationJoinKind::Inner,
 				multiplicity: RelationMultiplicity::Single,
 			}]
@@ -970,6 +1006,7 @@ mod tests {
 				target_table: "projects".into(),
 				source_column: "project_id".into(),
 				target_column: "id".into(),
+				shared_columns: Default::default(),
 				default_join_kind: RelationJoinKind::Inner,
 				multiplicity: RelationMultiplicity::Single,
 			}]
@@ -989,6 +1026,7 @@ mod tests {
 				target_table: "projects".into(),
 				source_column: "parent_id".into(),
 				target_column: "id".into(),
+				shared_columns: Default::default(),
 				default_join_kind: RelationJoinKind::Inner,
 				multiplicity: RelationMultiplicity::Single,
 			}]
@@ -1006,6 +1044,7 @@ mod tests {
 				target_table: "projects".into(),
 				source_column: "parent_id".into(),
 				target_column: "id".into(),
+				shared_columns: Default::default(),
 				default_join_kind: RelationJoinKind::Inner,
 				multiplicity: RelationMultiplicity::Single,
 			}]

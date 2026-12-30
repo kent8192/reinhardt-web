@@ -36,11 +36,13 @@ use crate::orm::custom_manager::CustomManager;
 /// Typed relation traversal descriptors and join planning.
 pub mod traversal;
 
+#[doc(hidden)]
+pub use traversal::shared_columns;
 pub use traversal::{
 	GeneratedRelatedField, GeneratedRelationPath, PlannedRelationJoin, RelatedFieldRef,
 	RelationDescriptor, RelationFieldOrigin, RelationJoinGraph, RelationJoinKind,
 	RelationMultiplicity, RelationPath, RelationPathLike, RelationStep, RelationTarget,
-	UnverifiedRelatedField, UnverifiedRelationPath,
+	SharedColumns, UnverifiedRelatedField, UnverifiedRelationPath,
 };
 
 /// A set of objects that have a GenericForeignKey pointing to the owner model
@@ -419,6 +421,9 @@ impl GenericRelationConfig {
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[cfg(all(feature = "associations", feature = "migrations", feature = "sqlite"))]
+	mod shared_keys;
 
 	#[test]
 	fn test_generic_relation_set_new() {

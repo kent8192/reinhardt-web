@@ -50490,8 +50490,8 @@
       "path": "crates/reinhardt-db/src/orm/reverse_accessor.rs",
       "symbol": "ReverseAccessor < S , T >::all_with_conn",
       "kind": "execution-wrapper",
-      "line": 194,
-      "fingerprint": "cd19f1632f3631f0904fedb7a7eda86de502313558b191200339082bee865c3f",
+      "line": 236,
+      "fingerprint": "37dd2df00576187bf4018efd60d5d09ba186aaea02813be711e840a0f70b3a7d",
       "conditions": [],
       "test_only": false,
       "category": "review-required",
@@ -50512,7 +50512,8 @@
       "evidence": [
         "crates/reinhardt-db/tests/runtime_sql_generated_backend.rs: native PostgreSQL/MySQL/SQLite FK count/pagination, M2M add/contains/count/join/filter/remove/clear and committed/rolled-back replacement",
         "crates/reinhardt-db/src/orm/many_to_many_accessor.rs: SQLite UUID-key and integer relationship regression",
-        "crates/reinhardt-db/src/orm/reverse_accessor.rs: SQL generation regression"
+        "crates/reinhardt-db/src/orm/reverse_accessor.rs: SQL generation regression",
+        "crates/reinhardt-db/src/orm/relations/tests/shared_keys.rs: reverse_accessors_match_the_whole_key runs the statement with the bound to_field and shared_fields values of the source"
       ]
     },
     {
@@ -50520,8 +50521,8 @@
       "path": "crates/reinhardt-db/src/orm/reverse_accessor.rs",
       "symbol": "ReverseAccessor < S , T >::count_with_conn",
       "kind": "execution-wrapper",
-      "line": 261,
-      "fingerprint": "bf987e669229351bfb5911253feebd0a94033a575b59b1b13e50997e69982468",
+      "line": 298,
+      "fingerprint": "f2833e8633c1cf43e1d6510ac4b0bdc95b225cbc580fdca21802b5fcc5f3fdc1",
       "conditions": [],
       "test_only": false,
       "category": "review-required",
@@ -50542,7 +50543,8 @@
       "evidence": [
         "crates/reinhardt-db/tests/runtime_sql_generated_backend.rs: native PostgreSQL/MySQL/SQLite FK count/pagination, M2M add/contains/count/join/filter/remove/clear and committed/rolled-back replacement",
         "crates/reinhardt-db/src/orm/many_to_many_accessor.rs: SQLite UUID-key and integer relationship regression",
-        "crates/reinhardt-db/src/orm/reverse_accessor.rs: SQL generation regression"
+        "crates/reinhardt-db/src/orm/reverse_accessor.rs: SQL generation regression",
+        "crates/reinhardt-db/src/orm/relations/tests/shared_keys.rs: reverse_accessors_match_the_whole_key runs the statement with the bound to_field and shared_fields values of the source"
       ]
     },
     {

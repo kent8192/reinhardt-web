@@ -59,6 +59,7 @@ pub(crate) fn article_author() -> RelationPath<Article, Author> {
 		target_table: Cow::Borrowed("authors"),
 		source_column: Cow::Borrowed("author_id"),
 		target_column: Cow::Borrowed("id"),
+		shared_columns: Default::default(),
 		default_join_kind: RelationJoinKind::Inner,
 		multiplicity: RelationMultiplicity::Single,
 	}])
@@ -71,6 +72,7 @@ pub(crate) fn comment_author() -> RelationPath<Comment, Author> {
 		target_table: Cow::Borrowed("authors"),
 		source_column: Cow::Borrowed("author_id"),
 		target_column: Cow::Borrowed("id"),
+		shared_columns: Default::default(),
 		default_join_kind: RelationJoinKind::Inner,
 		multiplicity: RelationMultiplicity::Single,
 	}])

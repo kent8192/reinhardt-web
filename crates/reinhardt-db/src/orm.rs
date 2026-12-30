@@ -385,7 +385,7 @@ pub use relations::{
 	GeneratedRelatedField, GeneratedRelationPath, GenericRelationConfig, GenericRelationSet,
 	PlannedRelationJoin, RelatedFieldRef, RelationDescriptor, RelationFieldOrigin,
 	RelationJoinGraph, RelationJoinKind, RelationMultiplicity, RelationPath, RelationPathLike,
-	RelationStep, RelationTarget, UnverifiedRelatedField, UnverifiedRelationPath,
+	RelationStep, RelationTarget, SharedColumns, UnverifiedRelatedField, UnverifiedRelationPath,
 };
 pub use relationship::{CascadeOption, Relationship, RelationshipDirection, RelationshipType};
 pub use session::{Session, SessionError};

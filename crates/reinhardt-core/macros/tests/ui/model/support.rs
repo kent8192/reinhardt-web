@@ -616,6 +616,9 @@ pub mod db {
 			}
 		}
 		pub trait Model {
+			fn __reference_fields(_: &str) -> (&'static [&'static str], Option<&'static str>) {
+				(&[], None)
+			}
 			fn __database_input_name(field: &str) -> &str {
 				field
 			}
@@ -923,8 +926,18 @@ pub mod db {
 				pub target_table: Cow<'static, str>,
 				pub source_column: Cow<'static, str>,
 				pub target_column: Cow<'static, str>,
+				pub shared_columns: Vec<(String, String)>,
 				pub default_join_kind: RelationJoinKind,
 				pub multiplicity: RelationMultiplicity,
+			}
+
+			pub fn shared_columns<Source: Model, Target: Model>(
+				fields: &[&str],
+			) -> Vec<(String, String)> {
+				fields
+					.iter()
+					.map(|field| (field.to_string(), field.to_string()))
+					.collect()
 			}
 
 			pub trait RelationDescriptor {

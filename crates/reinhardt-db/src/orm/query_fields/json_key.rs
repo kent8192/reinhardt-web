@@ -862,6 +862,7 @@ mod tests {
 			target_table: "unit_lines".into(),
 			source_column: "id".into(),
 			target_column: "doc_id".into(),
+			shared_columns: Default::default(),
 			default_join_kind: crate::orm::relations::RelationJoinKind::Inner,
 			multiplicity: crate::orm::relations::RelationMultiplicity::Multiple,
 		};

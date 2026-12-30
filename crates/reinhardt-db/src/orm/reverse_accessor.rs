@@ -40,11 +40,14 @@
 //! at compile time. No string literals are required.
 
 use super::connection::{DatabaseBackend, OrmExecutor, QueryRow};
-use crate::orm::Model;
+use crate::orm::relations::traversal::physical_column;
+use crate::orm::{Model, database_value_to_query_value};
+use reinhardt_core::exception::Error;
 use reinhardt_query::prelude::{
 	Alias, BinOper, ColumnRef, Expr, Func, MySqlQueryBuilder, PostgresQueryBuilder, Query,
 	QueryBuilder, SelectStatement, SqliteQueryBuilder, Values,
 };
+use reinhardt_query::{IntoValue, Value};
 use serde::{Serialize, de::DeserializeOwned};
 use std::marker::PhantomData;
 use std::time::Instant;
@@ -110,8 +113,8 @@ where
 	S: Model,
 	T: Model + Serialize + DeserializeOwned,
 {
-	source_id: S::PrimaryKey,
-	foreign_key_field: String,
+	/// Target columns with the values they must have, or why they are unknown.
+	key: Result<Vec<(String, Value)>, String>,
 	limit: Option<usize>,
 	offset: Option<usize>,
 	_phantom_source: PhantomData<S>,
@@ -131,6 +134,9 @@ where
 	/// - `source`: The source model instance (e.g., User)
 	/// - `foreign_key_field`: The name of the ForeignKey field in the target model (e.g., "user_id")
 	///
+	/// If that field declares `to_field` or `shared_fields`, the accessor
+	/// matches these fields of `source`. Otherwise it matches the primary key.
+	///
 	/// # Panics
 	///
 	/// Panics if the source model has no primary key.
@@ -141,8 +147,7 @@ where
 			.clone();
 
 		Self {
-			source_id,
-			foreign_key_field: foreign_key_field.to_string(),
+			key: Self::key(source, source_id, foreign_key_field),
 			limit: None,
 			offset: None,
 			_phantom_source: PhantomData,
@@ -150,10 +155,50 @@ where
 		}
 	}
 
+	fn key(
+		source: &S,
+		source_id: S::PrimaryKey,
+		column: &str,
+	) -> Result<Vec<(String, Value)>, String> {
+		let (shared, to_field) = T::__reference_fields(column);
+		if shared.is_empty() && to_field.is_none() {
+			return Ok(vec![(column.to_owned(), source_id.into_value())]);
+		}
+		let mut fields = source
+			.encode_database_fields()
+			.map_err(|error| error.to_string())?;
+		let mut value = |field: &str| {
+			fields
+				.remove(field)
+				.map(database_value_to_query_value)
+				.ok_or_else(|| format!("Missing key field {field}"))
+		};
+		let mut key = Vec::with_capacity(shared.len() + 1);
+		for field in shared {
+			key.push((physical_column::<T>(field), value(field)?));
+		}
+		let selected = to_field.map_or_else(|| Ok(source_id.into_value()), &mut value)?;
+		key.push((column.to_owned(), selected));
+		Ok(key)
+	}
+
+	fn filter_key(&self, query: &mut SelectStatement) -> reinhardt_core::exception::Result<()> {
+		let key = self
+			.key
+			.as_ref()
+			.map_err(|error| Error::Validation(error.clone()))?;
+		for (column, value) in key {
+			query.and_where(
+				Expr::col(Alias::new(column)).binary(BinOper::Equal, Expr::val(value.clone())),
+			);
+		}
+		Ok(())
+	}
+
 	/// Get all related target models.
 	///
-	/// Queries the target table to fetch all records where the foreign key
-	/// matches the source instance's primary key.
+	/// Queries the target table to fetch all records whose foreign key
+	/// references the source instance.
 	///
 	/// # Errors
 	///
@@ -172,11 +217,8 @@ where
 			let mut query = Query::select();
 			query
 				.from(Alias::new(T::table_name()))
-				.column(ColumnRef::table_asterisk(Alias::new(T::table_name())))
-				.and_where(
-					Expr::col(Alias::new(&self.foreign_key_field))
-						.binary(BinOper::Equal, Expr::val(self.source_id.clone())),
-				);
+				.column(ColumnRef::table_asterisk(Alias::new(T::table_name())));
+			self.filter_key(&mut query)?;
 
 			// Apply LIMIT/OFFSET
 			if let Some(limit) = self.limit {
@@ -242,17 +284,12 @@ where
 		E: OrmExecutor,
 	{
 		let (sql, values) = {
-			let query = Query::select()
-				.from(Alias::new(T::table_name()))
-				.expr_as(
-					Func::count(Expr::asterisk().into_simple_expr()),
-					Alias::new("count"),
-				)
-				.and_where(
-					Expr::col(Alias::new(&self.foreign_key_field))
-						.binary(BinOper::Equal, Expr::val(self.source_id.clone())),
-				)
-				.to_owned();
+			let mut query = Query::select();
+			query.from(Alias::new(T::table_name())).expr_as(
+				Func::count(Expr::asterisk().into_simple_expr()),
+				Alias::new("count"),
+			);
+			self.filter_key(&mut query)?;
 
 			build_select_sql(&query, conn.backend())
 		};
