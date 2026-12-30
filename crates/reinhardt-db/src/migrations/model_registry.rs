@@ -1511,6 +1511,7 @@ mod tests {
 
 		let mut metadata = ModelMetadata::new("comments", "Comment", "comments");
 		let foreign_key = crate::migrations::autodetector::ForeignKeyInfo {
+			deferrable: None,
 			referenced_table: "post".to_string(),
 			referenced_column: "id".to_string(),
 			on_delete: crate::migrations::autodetector::ForeignKeyAction::Cascade,
@@ -1560,6 +1561,7 @@ mod tests {
 		let registry = ModelRegistry::new();
 		let mut metadata = ModelMetadata::new("comments", "Comment", "comments_comment");
 		let foreign_key = crate::migrations::autodetector::ForeignKeyInfo {
+			deferrable: None,
 			referenced_table: "user".to_string(),
 			referenced_column: "id".to_string(),
 			on_delete: crate::migrations::autodetector::ForeignKeyAction::Cascade,
@@ -1736,6 +1738,7 @@ mod tests {
 		metadata.add_field(
 			"x_uniq".to_string(),
 			FieldMetadata::new(FieldType::Integer).with_foreign_key(ForeignKeyInfo {
+				deferrable: None,
 				referenced_table: "users".to_string(),
 				referenced_column: "id".to_string(),
 				on_delete: crate::migrations::ForeignKeyAction::Cascade,

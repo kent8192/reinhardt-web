@@ -10191,6 +10191,7 @@ fn generate_registration_code(input: RegistrationCodeInput<'_>) -> Result<TokenS
 							let referenced_table = <#ty as #orm_crate::Model>::table_name().to_string();
 
 							#migrations_crate::ForeignKeyInfo {
+								deferrable: None,
 								referenced_table,
 								referenced_column: "id".to_string(),
 								on_delete: #migrations_crate::ForeignKeyAction::Cascade,
@@ -10211,6 +10212,7 @@ fn generate_registration_code(input: RegistrationCodeInput<'_>) -> Result<TokenS
 						.with_param("fk_target_app", #app_label)
 						.with_param("fk_target_model", #model_name)
 						.with_foreign_key(#migrations_crate::ForeignKeyInfo {
+							deferrable: None,
 							referenced_table: #migrations_crate::to_snake_case(#model_name),
 							referenced_column: "id".to_string(),
 							on_delete: #migrations_crate::ForeignKeyAction::Cascade,
@@ -10228,6 +10230,7 @@ fn generate_registration_code(input: RegistrationCodeInput<'_>) -> Result<TokenS
 						.with_param("fk_target_app", #app_label)
 						.with_param("fk_target_model", #model_name)
 						.with_foreign_key(#migrations_crate::ForeignKeyInfo {
+							deferrable: None,
 							referenced_table: #migrations_crate::to_snake_case(#model_name),
 							referenced_column: "id".to_string(),
 							on_delete: #migrations_crate::ForeignKeyAction::Cascade,
@@ -10441,11 +10444,10 @@ fn generate_registration_code(input: RegistrationCodeInput<'_>) -> Result<TokenS
 			|name| quote! { ::core::option::Option::Some(#name.to_string()) },
 		);
 
-		let timing = fk_info
-			.rel_attr
-			.deferrable
-			.as_ref()
-			.map(|timing| quote!(.with_param("deferrable", stringify!(#timing))));
+		let timing = fk_info.rel_attr.deferrable.as_ref().map_or_else(
+			|| quote!(None),
+			|mode| quote!(Some(#migrations_crate::DeferrableOption::#mode)),
+		);
 		let fk_target_field_chain = fk_info.rel_attr.to_field.as_ref().map_or_else(
 			|| quote! {},
 			|target_field| {
@@ -10489,9 +10491,9 @@ fn generate_registration_code(input: RegistrationCodeInput<'_>) -> Result<TokenS
 					.with_param("fk_target_model", <#target_ty as #orm_crate::Model>::model_name())
 					.with_param("fk_target_column", #fk_target_column)
 					.with_param("fk_target_app", <#target_ty as #orm_crate::Model>::app_label())
-					#timing
 					#fk_target_field_chain
 					.with_foreign_key(#migrations_crate::ForeignKeyInfo {
+						deferrable: #timing,
 						referenced_table: <#target_type as #orm_crate::Model>::table_name()
 							.to_string(),
 						referenced_column: #referenced_column,

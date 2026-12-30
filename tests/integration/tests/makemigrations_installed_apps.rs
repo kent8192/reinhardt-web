@@ -134,6 +134,7 @@ fn register_model(app: &str, table: &str, provider: Option<&str>) {
 		model.add_field(
 			"provider_id".to_owned(),
 			FieldMetadata::new(FieldType::Integer).with_foreign_key(ForeignKeyInfo {
+				deferrable: None,
 				referenced_table: provider.to_owned(),
 				referenced_column: "id".to_owned(),
 				on_delete: ForeignKeyAction::Cascade,

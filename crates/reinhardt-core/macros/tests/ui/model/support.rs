@@ -1671,7 +1671,13 @@ pub mod db {
 		}
 
 		#[derive(Debug, Clone, PartialEq)]
+		pub enum DeferrableOption {
+			Immediate,
+			Deferred,
+		}
+		#[derive(Debug, Clone, PartialEq)]
 		pub struct ForeignKeyInfo {
+			pub deferrable: Option<DeferrableOption>,
 			pub referenced_table: String,
 			pub referenced_column: String,
 			pub on_delete: ForeignKeyAction,

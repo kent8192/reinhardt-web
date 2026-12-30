@@ -2,7 +2,7 @@
 use self::Department as Division;
 use reinhardt::db::{
 	associations::{ForeignKeyField, OneToOneField},
-	migrations::model_registry::global_registry,
+	migrations::{DeferrableOption, model_registry::global_registry},
 	relationships::{self, Deferrable},
 };
 use reinhardt::model;
@@ -80,14 +80,19 @@ fn independent_primary_key_types_anchor_a_mutual_cycle() {
 		report.warnings[0].cycle.to_string(),
 		"company.Department.manager -> company.Employee.department -> company.Department"
 	);
-	assert_eq!(
-		employee.fields["mentor_id"].params["deferrable"],
-		"Deferred"
-	);
-	assert_eq!(
-		department.fields["manager_id"].params["deferrable"],
-		"Immediate"
-	);
+	for (field, expected) in [
+		(
+			&employee.fields["mentor_id"],
+			Some(DeferrableOption::Deferred),
+		),
+		(&employee.fields["department_id"], None),
+		(
+			&department.fields["manager_id"],
+			Some(DeferrableOption::Immediate),
+		),
+	] {
+		assert_eq!(field.foreign_key.as_ref().unwrap().deferrable, expected);
+	}
 	assert!(
 		model
 			.relationships
@@ -106,6 +111,7 @@ fn independent_primary_key_types_anchor_a_mutual_cycle() {
 #[serial(database_model_cycles)]
 #[tokio::test]
 async fn warning_allows_startup_generation_and_execution() {
+	use reinhardt::db::orm::Model;
 	// Arrange
 	let dir = tempfile::tempdir().unwrap();
 	// Run the real entry points from a project root without changing the
@@ -159,6 +165,22 @@ async fn warning_allows_startup_generation_and_execution() {
 	let connection = reinhardt::db::backends::DatabaseConnection::connect_sqlite(&url)
 		.await
 		.unwrap();
+	for (table, timing) in [
+		(Employee::table_name(), "DEFERRABLE INITIALLY DEFERRED"),
+		(Department::table_name(), "DEFERRABLE INITIALLY IMMEDIATE"),
+	] {
+		let ddl = connection
+			.fetch_one(
+				"SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?",
+				vec![table.into()],
+			)
+			.await
+			.unwrap()
+			.get::<String>("sql")
+			.unwrap();
+		assert_eq!(ddl.matches("DEFERRABLE").count(), 1, "{ddl}");
+		assert!(ddl.contains(timing), "{ddl}");
+	}
 	let records = reinhardt::db::migrations::DatabaseMigrationRecorder::new(connection)
 		.get_applied_migrations()
 		.await

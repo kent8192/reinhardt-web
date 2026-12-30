@@ -4738,6 +4738,7 @@ mod tests {
 			"author_id".to_string(),
 			crate::migrations::FieldMetadata::new(crate::migrations::FieldType::BigInteger)
 				.with_foreign_key(crate::migrations::ForeignKeyInfo {
+					deferrable: None,
 					referenced_table: "fixture_scalar_author".to_string(),
 					referenced_column: "id".to_string(),
 					on_delete: crate::migrations::ForeignKeyAction::Cascade,
@@ -4791,6 +4792,7 @@ mod tests {
 				.with_param("fk_target", "Author")
 				.with_param("fk_target_app", "fixture_referenced_slug")
 				.with_foreign_key(crate::migrations::ForeignKeyInfo {
+					deferrable: None,
 					referenced_table: "fixture_referenced_slug_author".to_string(),
 					referenced_column: "slug".to_string(),
 					on_delete: crate::migrations::ForeignKeyAction::Cascade,
@@ -4855,6 +4857,7 @@ mod tests {
 				.with_param("fk_target", "FixtureDatabaseColumnPost")
 				.with_param("fk_target_app", "fixture_database_column")
 				.with_foreign_key(crate::migrations::ForeignKeyInfo {
+					deferrable: None,
 					referenced_table: "fixture_database_column_post".to_string(),
 					referenced_column: "fixture_title".to_string(),
 					on_delete: crate::migrations::ForeignKeyAction::Cascade,
@@ -5916,6 +5919,7 @@ mod tests {
 			"author_id".to_string(),
 			crate::migrations::FieldMetadata::new(crate::migrations::FieldType::BigInteger)
 				.with_foreign_key(crate::migrations::ForeignKeyInfo {
+					deferrable: None,
 					referenced_table: "fixture_text_foreign_key_author".to_string(),
 					referenced_column: "id".to_string(),
 					on_delete: crate::migrations::ForeignKeyAction::Cascade,

@@ -470,6 +470,7 @@ fn modern_relation_fields_retain_physical_foreign_key_metadata() {
 		[explicit_target, primary_key_target],
 		[
 			ForeignKeyInfo {
+				deferrable: None,
 				referenced_table: "accessor_targets".to_string(),
 				referenced_column: "target_external_key".to_string(),
 				on_delete: ForeignKeyAction::SetNull,
@@ -478,6 +479,7 @@ fn modern_relation_fields_retain_physical_foreign_key_metadata() {
 				constraint_name: None,
 			},
 			ForeignKeyInfo {
+				deferrable: None,
 				referenced_table: "accessor_targets".to_string(),
 				referenced_column: "target_pk".to_string(),
 				on_delete: ForeignKeyAction::SetDefault,
