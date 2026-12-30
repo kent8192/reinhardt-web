@@ -8,6 +8,9 @@ use reinhardt_query::prelude::{
 };
 use std::collections::{HashMap, HashSet, VecDeque};
 
+/// Column which carries the slot of the matching key in [`Hop::slot_query`].
+pub(super) const SLOT: &str = "__slot";
+
 pub(super) struct Hop {
 	pub field: String,
 	pub parent: Option<usize>,
@@ -118,17 +121,41 @@ fn column(table: &str, name: &str) -> (Alias, Alias) {
 	(Alias::new(table), Alias::new(name))
 }
 
-fn matches_columns<'a>(
-	left: &str,
-	source: impl Iterator<Item = &'a str>,
-	right: &str,
-	target: &[Column],
+/// Joins a referenced key to the columns which reference it.
+///
+/// The key is the left operand because SQLite compares two columns with the
+/// collation of the left one, and checks foreign keys with the key's collation.
+fn references<'a>(
+	table: &str,
+	key: &[Column],
+	referencing: &str,
+	columns: impl Iterator<Item = &'a str>,
 ) -> Condition {
-	source
-		.zip(target)
-		.fold(Condition::all(), |condition, (local, remote)| {
-			condition.add(Expr::col(column(left, local)).equals(column(right, &remote.physical)))
+	key.iter()
+		.zip(columns)
+		.fold(Condition::all(), |condition, (key, local)| {
+			condition
+				.add(Expr::col(column(table, &key.physical)).equals(column(referencing, local)))
 		})
+}
+
+/// Joins both sides of a relationship stored without a link table.
+fn direct_join(relation: &Relation, source: &str, target: &str) -> Condition {
+	let (source, target) = (
+		(source, &relation.source_columns),
+		(target, &relation.target_columns),
+	);
+	let (key, referencing) = if matches!(relation.kind, Kind::Forward) {
+		(target, source)
+	} else {
+		(source, target)
+	};
+	references(
+		key.0,
+		key.1,
+		referencing.0,
+		referencing.1.iter().map(|column| column.physical.as_str()),
+	)
 }
 
 impl Plan {
@@ -157,12 +184,7 @@ impl Plan {
 						Alias::new(&relation.target.table_name),
 						Alias::new(&alias),
 					),
-					matches_columns(
-						source,
-						relation.source_columns.iter().map(|c| c.physical.as_str()),
-						&alias,
-						&relation.target_columns,
-					),
+					direct_join(relation, source, &alias),
 				);
 				for (name, projected) in &hop.projection {
 					stmt.expr_as(Expr::col(column(&alias, name)), Alias::new(projected));
@@ -189,11 +211,11 @@ impl Hop {
 				stmt.column(ColumnRef::table_asterisk(Alias::new(table)))
 					.inner_join(
 						TableRef::table_alias(Alias::new(&link.table), Alias::new(through)),
-						matches_columns(
-							through,
-							link.target.iter().map(String::as_str),
+						references(
 							table,
 							&relation.target_columns,
+							through,
+							link.target.iter().map(String::as_str),
 						),
 					);
 				(through, link.source.iter().map(String::as_str).collect())
@@ -228,6 +250,34 @@ impl Hop {
 		}
 		stmt
 	}
+
+	/// Selects the target of each key separately and tags it with the slot of
+	/// that key in [`SLOT`].
+	///
+	/// The predicate is the one lazy loading uses, so the database applies the
+	/// same collation to both.
+	pub(super) fn slot_query<'a>(
+		&self,
+		keys: impl IntoIterator<Item = (usize, &'a [Value])>,
+	) -> Option<SelectStatement> {
+		let mut branches = keys.into_iter().map(|(slot, key)| {
+			let mut stmt = Query::select();
+			stmt.column(ColumnRef::Asterisk)
+				.expr_as(Expr::val(slot as i64), Alias::new(SLOT))
+				.from(Alias::new(&self.relation.target.table_name));
+			for (column, value) in self.relation.target_columns.iter().zip(key) {
+				stmt.and_where(
+					Expr::col(Alias::new(&column.physical)).eq(Expr::val(value.clone())),
+				);
+			}
+			stmt
+		});
+		let mut stmt = branches.next()?;
+		for branch in branches {
+			stmt.union_all(branch);
+		}
+		Some(stmt)
+	}
 }
 
 impl Plan {
@@ -255,26 +305,21 @@ impl Plan {
 				let through = format!("__link_{index}");
 				stmt.inner_join(
 					TableRef::table_alias(Alias::new(&link.table), Alias::new(&through)),
-					matches_columns(
-						&through,
-						link.source.iter().map(String::as_str),
+					references(
 						&source,
 						&relation.source_columns,
+						&through,
+						link.source.iter().map(String::as_str),
 					),
 				);
-				matches_columns(
+				references(
+					&target,
+					&relation.target_columns,
 					&through,
 					link.target.iter().map(String::as_str),
-					&target,
-					&relation.target_columns,
 				)
 			} else {
-				matches_columns(
-					&source,
-					relation.source_columns.iter().map(|c| c.physical.as_str()),
-					&target,
-					&relation.target_columns,
-				)
+				direct_join(relation, &source, &target)
 			};
 			stmt.inner_join(
 				TableRef::table_alias(Alias::new(&relation.target.table_name), Alias::new(&target)),

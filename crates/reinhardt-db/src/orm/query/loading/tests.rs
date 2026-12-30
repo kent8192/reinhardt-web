@@ -209,19 +209,19 @@ async fn joined_rows_cache_hits_misses_and_nested_models() {
 	let sql = &tx.calls[0].0;
 	assert_eq!(sql.matches("LEFT JOIN").count(), 3, "{sql}");
 	assert!(
-		sql.contains(r#""attachments"."local_scope" = "__sr_0"."scope""#),
+		sql.contains(r#""__sr_0"."scope" = "attachments"."local_scope""#),
 		"{sql}"
 	);
 	assert!(
-		sql.contains(r#""attachments"."blob_ref" = "__sr_0"."external_id""#),
+		sql.contains(r#""__sr_0"."external_id" = "attachments"."blob_ref""#),
 		"{sql}"
 	);
 	assert!(
-		sql.contains(r#""__sr_0"."owner_name" = "__sr_1"."handle""#),
+		sql.contains(r#""__sr_1"."handle" = "__sr_0"."owner_name""#),
 		"{sql}"
 	);
 	assert!(
-		sql.contains(r#""__sr_1"."manager_id" = "__sr_2"."person_pk""#),
+		sql.contains(r#""__sr_2"."person_pk" = "__sr_1"."manager_id""#),
 		"{sql}"
 	);
 	for root in &roots[..2] {
@@ -561,12 +561,12 @@ fn prefetch_preview_follows_the_full_reference_from_root_ids() {
 		"{sql}"
 	);
 	assert!(
-		sql.contains(r#""root"."local_scope" = "__pf_0"."scope""#)
-			&& sql.contains(r#""root"."blob_ref" = "__pf_0"."external_id""#),
+		sql.contains(r#""__pf_0"."scope" = "root"."local_scope""#)
+			&& sql.contains(r#""__pf_0"."external_id" = "root"."blob_ref""#),
 		"{sql}"
 	);
 	assert!(
-		sql.contains(r#""__pf_0"."owner_name" = "__pf_1"."handle""#),
+		sql.contains(r#""__pf_1"."handle" = "__pf_0"."owner_name""#),
 		"{sql}"
 	);
 }
@@ -696,17 +696,101 @@ async fn through_model_applies_both_shared_keys_in_both_directions() {
 	let (sql, params) = &tx.calls[1];
 	assert_eq!(params, &vec![101_i64.into(), 7_i64.into()]);
 	assert!(
-		sql.contains(r#""__through"."link_scope" = "stored_blobs"."scope""#)
-			&& sql.contains(r#""__through"."blob_ref" = "stored_blobs"."external_id""#)
+		sql.contains(r#""stored_blobs"."scope" = "__through"."link_scope""#)
+			&& sql.contains(r#""stored_blobs"."external_id" = "__through"."blob_ref""#)
 			&& sql.contains(r#""__through"."folder_ref" = $2"#),
 		"{sql}"
 	);
 	let (sql, params) = &tx.calls[2];
 	assert_eq!(params, &vec![101_i64.into(), CODE.into()]);
 	assert!(
-		sql.contains(r#""__through"."link_scope" = "folders"."folder_scope""#)
-			&& sql.contains(r#""__through"."folder_ref" = "folders"."id""#)
+		sql.contains(r#""folders"."folder_scope" = "__through"."link_scope""#)
+			&& sql.contains(r#""folders"."id" = "__through"."folder_ref""#)
 			&& sql.contains(r#""__through"."blob_ref" = $2"#),
 		"{sql}"
 	);
+}
+
+#[model(app_label = "eager", table_name = "tags")]
+struct Tag {
+	#[field(primary_key = true, max_length = 32)]
+	code: String,
+}
+
+#[model(app_label = "eager", table_name = "labels")]
+struct Label {
+	#[field(primary_key = true)]
+	id: i64,
+	#[rel(foreign_key)]
+	tag: ForeignKeyField<"Tag", String>,
+}
+
+#[cfg(feature = "sqlite")]
+async fn tagged_labels(labels: &[(i64, &str)], tags: &[&str]) -> crate::orm::DatabaseConnection {
+	let db = crate::orm::manager::get_connection().await.unwrap();
+	for sql in [
+		"CREATE TABLE tags (code TEXT COLLATE NOCASE PRIMARY KEY)",
+		"CREATE TABLE labels (id INTEGER PRIMARY KEY, tag_id TEXT)",
+	] {
+		db.execute(sql, vec![]).await.unwrap();
+	}
+	for tag in tags {
+		db.execute("INSERT INTO tags VALUES (?)", vec![(*tag).into()])
+			.await
+			.unwrap();
+	}
+	for (id, tag) in labels {
+		db.execute(
+			"INSERT INTO labels VALUES (?, ?)",
+			vec![(*id).into(), (*tag).into()],
+		)
+		.await
+		.unwrap();
+	}
+	db
+}
+
+#[cfg(feature = "sqlite")]
+#[rstest]
+#[serial_test::serial(sqlx_drivers)]
+#[tokio::test]
+async fn eager_loading_pairs_keys_with_the_database_collation() {
+	use crate::orm::manager::install_scoped_database;
+
+	// Arrange
+	let _scope = install_scoped_database("sqlite::memory:").await.unwrap();
+	let tags: Vec<_> = (0..=100).map(|n| format!("TAG{n}")).collect();
+	let mut codes: Vec<_> = (0..=100).map(|n| format!("tag{n}")).collect();
+	codes.extend(["TAG0", "Tag0", "missing"].map(String::from));
+	let labels: Vec<_> = (1..).zip(codes.iter().map(String::as_str)).collect();
+	let tags: Vec<_> = tags.iter().map(String::as_str).collect();
+	let mut db = tagged_labels(&labels, &tags).await;
+	let expected: Vec<_> = codes
+		.iter()
+		.map(|code| (code != "missing").then(|| code.to_uppercase()))
+		.collect();
+	let query = || Label::objects().order_by(&["id"]);
+
+	// Act
+	let lazy = query().all().await.unwrap();
+	let mut targets = Vec::new();
+	for label in &lazy {
+		targets.push(label.tag(&mut db).await.unwrap());
+	}
+	let prefetched = query().prefetch_related(["tag"]).all().await.unwrap();
+	let joined = query().select_related(["tag"]).all().await.unwrap();
+	db.execute("DELETE FROM tags", vec![]).await.unwrap();
+
+	// Assert
+	let code = |target: Option<crate::orm::DynamicRecord>| {
+		target.map(|record| record.get::<String>("code").unwrap())
+	};
+	assert_eq!(targets.into_iter().map(code).collect::<Vec<_>>(), expected);
+	for eager in [&prefetched, &joined] {
+		let mut targets = Vec::new();
+		for label in eager {
+			targets.push(code(label.tag(&mut db).await.unwrap()));
+		}
+		assert_eq!(targets, expected);
+	}
 }

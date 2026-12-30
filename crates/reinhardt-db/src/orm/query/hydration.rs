@@ -1,4 +1,4 @@
-use super::loading::{Hop, Plan};
+use super::loading::{Hop, Plan, SLOT};
 use super::{Model, OrmExecutor, QueryRow, QuerySet};
 use crate::backends::types::{QueryValue, Row};
 use crate::orm::registry::ModelRuntimeDescriptor;
@@ -10,6 +10,27 @@ use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 
 type Key = Vec<Value>;
+
+/// Keys resolved per statement. SQLite allows 500 terms in a compound `SELECT`.
+const SLOT_BATCH: usize = 100;
+
+/// Whether the database and [`Value`] agree on which values are equal. Text
+/// follows a collation, and decimals or floats have several representations.
+fn compares_exactly(value: &Value) -> bool {
+	matches!(
+		value,
+		Value::Bool(_)
+			| Value::TinyInt(_)
+			| Value::SmallInt(_)
+			| Value::Int(_)
+			| Value::BigInt(_)
+			| Value::TinyUnsigned(_)
+			| Value::SmallUnsigned(_)
+			| Value::Unsigned(_)
+			| Value::BigUnsigned(_)
+			| Value::Uuid(_)
+	)
+}
 
 enum Parent<'a, T> {
 	Root(&'a T),
@@ -177,12 +198,16 @@ impl Hop {
 			db.is_cockroachdb(),
 		)?;
 		let mut matches = vec![None; keys.distinct.len()];
-		for row in db.fetch_all_generated(built, None).await? {
+		let rows = db.fetch_all_generated(built, None).await?;
+		let found = !rows.is_empty();
+		let mut unpaired = false;
+		for row in rows {
 			let target = (self.runtime.decode_dynamic_record)(QueryRow::from_backend_row(row))?;
 			if !self.relation.collection() {
 				let key = Parent::<T>::Related(&target, self.runtime)
 					.columns(&self.relation.target_columns)?;
 				let Some(slot) = keys.find(&key) else {
+					unpaired = true;
 					continue;
 				};
 				matches[slot] = Some(batch.records.len());
@@ -190,6 +215,48 @@ impl Hop {
 			batch.records.push(Some(target));
 		}
 		if !self.relation.collection() {
+			// The first query returns every row the database matches to any key, so
+			// a key can only still have a target when that query found some rows.
+			let unresolved: Vec<_> = keys
+				.distinct
+				.iter()
+				.enumerate()
+				.filter(|(slot, key)| {
+					found
+						&& matches[*slot].is_none()
+						&& (unpaired || !key.iter().all(compares_exactly))
+				})
+				.map(|(slot, key)| (slot, key.as_slice()))
+				.collect();
+			for chunk in unresolved.chunks(SLOT_BATCH) {
+				let Some(query) = self.slot_query(chunk.iter().copied()) else {
+					continue;
+				};
+				let built = QuerySet::<T>::build_select_for_backend(
+					&query,
+					db.backend(),
+					db.is_cockroachdb(),
+				)?;
+				for mut row in db.fetch_all_generated(built, None).await? {
+					let slot = row.get::<i64>(SLOT)?;
+					row.data.remove(SLOT);
+					let matched = usize::try_from(slot)
+						.ok()
+						.and_then(|slot| matches.get_mut(slot))
+						.ok_or_else(|| {
+							Error::Internal(format!(
+								"Unexpected key slot {slot} for {}",
+								self.field
+							))
+						})?;
+					*matched = Some(batch.records.len());
+					batch
+						.records
+						.push(Some((self.runtime.decode_dynamic_record)(
+							QueryRow::from_backend_row(row),
+						)?));
+				}
+			}
 			for (parent, slot) in slots {
 				batch
 					.links
