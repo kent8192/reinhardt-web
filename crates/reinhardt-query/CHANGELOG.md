@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.27](https://github.com/kent8192/reinhardt-web/compare/reinhardt-query@v0.3.26...reinhardt-query@v0.3.27) - 2026-12-30
+
+### Fixed
+
+- *(query)* render empty condition chains as operator identities
+- *(query)* resolve condition chains in a single pass and use 1/0 on SQLite
+
+### Maintenance
+
+- auto-fix fmt and clippy
+
 ## [0.3.26](https://github.com/kent8192/reinhardt-web/compare/reinhardt-query@v0.3.25...reinhardt-query@v0.3.26) - 2026-12-15
 
 ### Fixed

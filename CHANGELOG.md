@@ -7,6 +7,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.27](https://github.com/kent8192/reinhardt-web/compare/reinhardt-web@v0.3.26...reinhardt-web@v0.3.27) - 2026-12-30
+
+### Documentation
+
+- add release announcement(s)
+
+### Fixed
+
+- *(ci)* allow parking_lot 0.12 family duplicates in deny policy
+- *(db)* pre-validate RunRust batches, preserve .into() forms, and align to_reverse_sql
+- *(ci)* apply MSRV-aware API dependency resolution on main
+- *(ci)* fetch WASM dependencies before offline coverage fixtures
+- *(ci)* keep scheduled stale-run cleanup off the hosted backlog
+- *(ci)* prefer MSRV-compatible example dependencies on main
+- *(deps)* upgrade maxminddb to 0.31 on the stable line
+- *(ci)* allow the retained email_address 0.2 line in deny policy
+- *(ci)* pin the docs check to a nightly that compiles asn1-rs
+- *(deps)* allow the tower-http 0.6 line beside reqwest 0.13.6
+- *(ci)* pin cargo-make to a release that installs on arm64 runners
+
+### Maintenance
+
+- merge main to pick up inventory clippy fix ([[#7005](https://github.com/kent8192/reinhardt-web/issues/7005)](https://github.com/kent8192/reinhardt-web/issues/7005))
+- merge main to pick up CI fixes
+- auto-fix fmt and clippy
+
 ## [0.3.26](https://github.com/kent8192/reinhardt-web/compare/reinhardt-web@v0.3.25...reinhardt-web@v0.3.26) - 2026-12-15
 
 ### Documentation
