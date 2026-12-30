@@ -2,7 +2,7 @@ use reinhardt::{ModelEnum, model};
 use reinhardt_db::{
 	associations::ForeignKeyField,
 	backends::DatabaseConnection,
-	migrations::global_registry,
+	migrations::{FieldType, global_registry},
 	orm::{
 		DatabaseConnectionLease, DatabaseField, FieldCodecContext, FieldCodecError, Model,
 		OrmExecutor,
@@ -127,6 +127,77 @@ async fn direct_and_eager_loads_require_the_exact_registered_pair() {
 			account.try_into_model::<Account>().unwrap().code,
 			UserId(42)
 		);
+	}
+}
+
+#[model(app_label = "storages", table_name = "topics")]
+struct Topic {
+	#[field(primary_key = true)]
+	id: i64,
+	#[field(field_type = "citext", max_length = 64, unique = true)]
+	slug: String,
+}
+
+#[model(app_label = "storages", table_name = "replies")]
+struct Reply {
+	#[field(primary_key = true)]
+	id: i64,
+	#[rel(foreign_key, to_field = "slug", related_name = "named_replies")]
+	named: ForeignKeyField<"storages.Topic", String>,
+	#[rel(foreign_key, to_field = "slug", related_name = "typed_replies")]
+	typed: ForeignKeyField<Topic, String>,
+}
+
+#[rstest]
+#[serial(global_registry)]
+#[tokio::test]
+async fn references_accept_the_explicit_type_of_their_target() {
+	// Arrange
+	let registry = global_registry();
+	let _guard = ModelRegistryGuard::snapshot();
+	let connection = DatabaseConnection::connect_sqlite("sqlite::memory:")
+		.await
+		.unwrap();
+	let lease = DatabaseConnectionLease::register(connection).unwrap();
+	let mut db = lease.handle();
+	for sql in [
+		"CREATE TABLE topics (id INTEGER PRIMARY KEY, slug TEXT UNIQUE)",
+		"CREATE TABLE replies (id INTEGER PRIMARY KEY, named_id TEXT, typed_id TEXT)",
+		"INSERT INTO topics VALUES (1, 'rust'), (2, 'sql')",
+		"INSERT INTO replies VALUES (1, 'rust', 'sql')",
+	] {
+		db.execute(sql, vec![]).await.unwrap();
+	}
+
+	// Act
+	let warnings = registry
+		.validate_relationships_for_apps(Some(&["storages".into()]))
+		.unwrap();
+	let state = registry
+		.get_model("storages", "Reply")
+		.unwrap()
+		.to_model_state();
+	let joined = Reply::objects()
+		.select_related(["named", "typed"])
+		.get_with_db(&mut db)
+		.await
+		.unwrap();
+	let prefetched = Reply::objects()
+		.prefetch_related(["named", "typed"])
+		.get_with_db(&mut db)
+		.await
+		.unwrap();
+
+	// Assert
+	assert_eq!(warnings, []);
+	for column in ["named_id", "typed_id"] {
+		assert_eq!(state.fields[column].field_type, FieldType::CIText);
+	}
+	for reply in [joined, prefetched] {
+		let named = reply.named(&mut db).await.unwrap().unwrap();
+		let typed = reply.typed(&mut db).await.unwrap().unwrap();
+		assert_eq!(named.try_into_model::<Topic>().unwrap().slug, "rust");
+		assert_eq!(typed.slug, "sql");
 	}
 }
 

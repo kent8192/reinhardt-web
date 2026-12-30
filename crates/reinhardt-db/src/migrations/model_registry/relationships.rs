@@ -6,6 +6,7 @@ use reinhardt_core::relationships::{
 	CollectionMetadata, HIDDEN_REVERSE_NAME, RelationshipContext, RelationshipValidator,
 };
 use std::any::TypeId;
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
 inventory::submit! {
@@ -44,6 +45,28 @@ impl std::fmt::Display for RelationshipWarning {
 
 fn key_pair(left: TypeId, right: TypeId) -> (TypeId, TypeId) {
 	(left.min(right), left.max(right))
+}
+
+fn validate_storage(left: &FieldMetadata, right: &FieldMetadata, context: &str) -> Result<()> {
+	if left.field_type != right.field_type {
+		return Err(MigrationError::InvalidMigration(format!(
+			"{context}: incompatible key storage or constraints {:?} and {:?}",
+			left.field_type, right.field_type
+		)));
+	}
+	for ((a, b), name) in
+		left.dimensions()
+			.iter()
+			.zip(right.dimensions())
+			.zip(["max_length", "precision", "scale"])
+	{
+		if *a != b {
+			return Err(MigrationError::InvalidMigration(format!(
+				"{context}: incompatible key {name} {a:?} and {b:?}"
+			)));
+		}
+	}
+	Ok(())
 }
 
 impl FieldMetadata {
@@ -165,53 +188,94 @@ impl ModelRegistry {
 					"key compatibility registry lock is poisoned".into(),
 				)
 			})?
-			.insert(key_pair(
-				TypeId::of::<SourceKey>(),
-				TypeId::of::<TargetKey>(),
-			));
+			.insert(
+				key_pair(TypeId::of::<SourceKey>(), TypeId::of::<TargetKey>()),
+				<SourceKey::Storage as crate::orm::DatabaseScalar>::STORAGE_KIND
+					== <TargetKey::Storage as crate::orm::DatabaseScalar>::STORAGE_KIND,
+			);
 		Ok(())
 	}
 
 	/// Tests Rust identity or a direct compatibility declaration, independent of SQL storage.
 	pub fn are_rust_keys_compatible(&self, left: TypeId, right: TypeId) -> bool {
-		left == right
-			|| self
-				.compatible_keys
-				.read()
-				.is_ok_and(|pairs| pairs.contains(&key_pair(left, right)))
+		self.shares_rust_storage(left, right).is_some()
 	}
 
-	/// Validates a reference or shared key component before resolving its SQL type.
+	/// Tells whether two compatible Rust key types use the same scalar storage.
+	fn shares_rust_storage(&self, left: TypeId, right: TypeId) -> Option<bool> {
+		if left == right {
+			return Some(true);
+		}
+		let pairs = self.compatible_keys.read().ok()?;
+		pairs.get(&key_pair(left, right)).copied()
+	}
+
+	/// Finds the field which declares the storage of `field`.
+	///
+	/// A reference registers only the storage inferred from its Rust type. Its
+	/// column has the type which the referenced field declares.
+	pub(super) fn stored_field<'a>(&self, field: &'a FieldMetadata) -> Cow<'a, FieldMetadata> {
+		let mut stored = Cow::Borrowed(field);
+		let mut seen = BTreeSet::new();
+		while stored.params.contains_key("fk_target") {
+			let Some(target) = self.relationship_target(&stored) else {
+				break;
+			};
+			let key = stored.params.get("fk_target_field").map(String::as_str);
+			let Some((column, declared)) =
+				target.referenced_column(key, stored.foreign_key.as_ref())
+			else {
+				break;
+			};
+			if !seen.insert((target.qualified(), column.to_owned())) {
+				break;
+			}
+			stored = Cow::Owned(declared.clone());
+		}
+		stored
+	}
+
+	/// Validates a relationship field against the field which it references.
+	///
+	/// The reference has no storage of its own, so any storage which the target
+	/// declares is valid as long as both Rust keys use the same scalar.
+	pub fn validate_reference(
+		&self,
+		reference: &FieldMetadata,
+		referenced: &FieldMetadata,
+		context: &str,
+	) -> Result<()> {
+		let shares_storage = reference
+			.rust_type_id()
+			.zip(referenced.rust_type_id())
+			.and_then(|(left, right)| self.shares_rust_storage(left, right));
+		if shares_storage != Some(true) {
+			validate_storage(reference, referenced, context)?;
+		}
+		self.validate_key_type(reference, referenced, context)
+	}
+
+	/// Validates two columns which hold the same component of a key.
 	pub fn validate_key_pair(
 		&self,
 		left: &FieldMetadata,
 		right: &FieldMetadata,
 		context: &str,
 	) -> Result<()> {
-		let inferred_string = left.params.contains_key("fk_target")
-			&& left.field_type == FieldType::Text
-			&& matches!(right.field_type, FieldType::VarChar(_) | FieldType::Char(_));
-		if left.field_type != right.field_type && !inferred_string {
-			return Err(MigrationError::InvalidMigration(format!(
-				"{context}: incompatible key storage or constraints {:?} and {:?}",
-				left.field_type, right.field_type
-			)));
-		}
+		validate_storage(&self.stored_field(left), &self.stored_field(right), context)?;
+		self.validate_key_type(left, right, context)
+	}
+
+	fn validate_key_type(
+		&self,
+		left: &FieldMetadata,
+		right: &FieldMetadata,
+		context: &str,
+	) -> Result<()> {
 		if left.domain != right.domain || left.params.get("domain") != right.params.get("domain") {
 			return Err(MigrationError::InvalidMigration(format!(
 				"{context}: incompatible key domain"
 			)));
-		}
-		for ((a, b), name) in left.dimensions().iter().zip(right.dimensions()).zip([
-			"max_length",
-			"precision",
-			"scale",
-		]) {
-			if *a != b && !(inferred_string && name == "max_length" && a.is_none()) {
-				return Err(MigrationError::InvalidMigration(format!(
-					"{context}: incompatible key {name} {a:?} and {b:?}"
-				)));
-			}
 		}
 		if let (Some(a), Some(b)) = (left.rust_type_id(), right.rust_type_id())
 			&& !self.are_rust_keys_compatible(a, b)
@@ -280,7 +344,7 @@ impl ModelRegistry {
 							key.or(declared).unwrap_or("primary key")
 						))
 					})?;
-				self.validate_key_pair(field, selected, &context)?;
+				self.validate_reference(field, selected, &context)?;
 				for (local, remote) in field.shared_fields() {
 					self.validate_key_pair(
 						source.required_shared_field(local, "source", &context)?,
@@ -654,6 +718,97 @@ mod tests {
 		}
 		registry.clear();
 		assert!(registry.validate_key_pair(&a, &b, "key").is_err());
+	}
+
+	fn text_reference(target: &str, key: &str) -> FieldMetadata {
+		let mut field = reference(target)
+			.with_rust_type::<String>()
+			.with_param("fk_target_field", key);
+		field.field_type = FieldType::Text;
+		field
+	}
+
+	#[rstest]
+	#[case::length(FieldType::VarChar(64), &[("max_length", "64")])]
+	#[case::citext(FieldType::CIText, &[("max_length", "64")])]
+	#[case::text(FieldType::Text, &[("max_length", "64")])]
+	#[case::uuid(FieldType::Uuid, &[])]
+	fn references_take_the_storage_their_target_declares(
+		#[case] declared: FieldType,
+		#[case] params: &[(&str, &str)],
+	) {
+		// Arrange
+		let registry = ModelRegistry::new();
+		let mut author = model("Author");
+		let mut code = FieldMetadata::new(declared.clone()).with_rust_type::<String>();
+		for (name, value) in params {
+			code = code.with_param(*name, *value);
+		}
+		author.add_field("code".into(), code);
+		registry.register_model(author);
+		let mut profile = model("Profile");
+		profile.add_field("author_id".into(), text_reference("Author", "code"));
+		registry.register_model(profile.clone());
+		let mut badge = model("Badge");
+		badge.add_field("profile_id".into(), text_reference("Profile", "author_id"));
+		registry.register_model(badge.clone());
+
+		// Act
+		let warnings = registry.validate_relationships().unwrap();
+
+		// Assert
+		assert_eq!(warnings, []);
+		for (model, column) in [(profile, "author_id"), (badge, "profile_id")] {
+			let state = model.to_model_state_with_registry(&registry);
+			assert_eq!(state.fields[column].field_type, declared, "{column}");
+		}
+	}
+
+	#[rstest]
+	#[case::same_width(16, true)]
+	#[case::other_width(32, false)]
+	fn shared_references_compare_the_storage_their_targets_declare(
+		#[case] width: u32,
+		#[case] compatible: bool,
+		#[values(true, false)] source_refers: bool,
+	) {
+		// Arrange
+		let registry = ModelRegistry::new();
+		let mut tenant = model("Tenant");
+		tenant.add_field(
+			"code".into(),
+			FieldMetadata::new(FieldType::VarChar(16)).with_rust_type::<String>(),
+		);
+		let refers = text_reference("Tenant", "code");
+		let plain = FieldMetadata::new(FieldType::VarChar(width)).with_rust_type::<String>();
+		let (local, remote) = if source_refers {
+			(refers, plain)
+		} else {
+			(plain, refers)
+		};
+		let mut object = model("Object");
+		object.add_field("tenant_id".into(), remote);
+		let mut attachment = model("Attachment");
+		attachment.add_field("tenant_id".into(), local);
+		attachment.add_field(
+			"object_id".into(),
+			reference("Object").with_param("fk_shared_fields", "tenant_id"),
+		);
+		for model in [tenant, object, attachment] {
+			registry.register_model(model);
+		}
+
+		// Act
+		let result = registry.validate_relationships();
+
+		// Assert
+		match result {
+			Ok(warnings) => assert!(compatible && warnings.is_empty(), "{warnings:?}"),
+			Err(error) => assert!(
+				!compatible && error.to_string().contains("shared field tenant_id"),
+				"{error}"
+			),
+		}
 	}
 
 	#[rstest]

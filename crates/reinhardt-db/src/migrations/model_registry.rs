@@ -269,7 +269,7 @@ impl ModelMetadata {
 						field_meta.foreign_key.as_ref(),
 					) {
 						fk.referenced_column = column.into();
-						field_state.field_type = field.field_type.clone();
+						field_state.field_type = registry.stored_field(field).field_type.clone();
 						if field_meta.params.contains_key("fk_target") {
 							field_state
 								.params
@@ -756,7 +756,8 @@ impl ManyToManyMetadata {
 pub struct ModelRegistry {
 	/// Models: (app_label, model_name) -> ModelMetadata
 	models: Arc<RwLock<Declarations>>,
-	compatible_keys: Arc<RwLock<BTreeSet<(TypeId, TypeId)>>>,
+	/// Compatible Rust key types and whether both use the same scalar storage.
+	compatible_keys: Arc<RwLock<BTreeMap<(TypeId, TypeId), bool>>>,
 	sequences: Arc<RwLock<BTreeMap<super::SequenceKey, super::SequenceMetadata>>>,
 }
 

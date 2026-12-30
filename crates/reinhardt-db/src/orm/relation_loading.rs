@@ -144,9 +144,13 @@ impl Relation {
 				target.model_name,
 				right.physical
 			);
-			global_registry()
-				.validate_key_pair(local_field, remote_field, &context)
-				.map_err(|error| Error::Validation(error.to_string()))?;
+			let registry = global_registry();
+			let valid = if local == id {
+				registry.validate_reference(local_field, remote_field, &context)
+			} else {
+				registry.validate_key_pair(local_field, remote_field, &context)
+			};
+			valid.map_err(|error| Error::Validation(error.to_string()))?;
 			source_columns.push(left);
 			target_columns.push(right);
 		}
