@@ -15,6 +15,7 @@ repository.workspace = true
 [features]
 default = ["serializers", "parsers", "compressed-parsers", "browsable-api"]
 serializers = ["reinhardt-core/serializers", "dep:reinhardt-db"]
+postgres = ["reinhardt-db?/postgres", "dep:sqlx", "sqlx/postgres"]
 parsers = []
 compressed-parsers = ["parsers", "reinhardt-core/compressed-parsers"]
 jwt = ["reinhardt-auth/jwt"]
@@ -62,6 +63,7 @@ geo-limiting = ["reinhardt-throttling/geo-limiting"]
 reinhardt-core = { workspace = true, default-features = false, features = ["exception", "macros", "negotiation", "pagination", "parsers", "serializers", "types"] }
 reinhardt-conf = { workspace = true, features = ["settings"] }
 reinhardt-db = { workspace = true, default-features = false, optional = true, features = ["backends", "orm", "pool"] }
+sqlx = { workspace = true, optional = true }
 
 # Authentication (required for auth types re-export)
 reinhardt-auth = { workspace = true, default-features = false, features = ["params"] }
@@ -96,9 +98,6 @@ futures-util = "0.3"
 thiserror = "2.0.17"
 urlencoding = "2.1"
 chrono = { workspace = true }
-
-# SQL (for serializers)
-sqlx = { workspace = true }
 
 # Multipart parsing (for parsers)
 multer = "3.0"

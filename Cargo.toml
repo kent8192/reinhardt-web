@@ -39,12 +39,24 @@ name = "native_http_streaming"
 required-features = ["minimal"]
 
 [[test]]
+name = "di_request_scope_route_integration"
+required-features = ["minimal", "di"]
+
+[[test]]
+name = "route_inject_cache_integration"
+required-features = ["minimal", "di"]
+
+[[test]]
 name = "route_body_cache_integration"
 required-features = ["minimal", "di"]
 
 [[test]]
 name = "rest_scaffold_settings"
 required-features = ["commands", "conf", "test"]
+
+[[test]]
+name = "route_static_handler_integration"
+required-features = ["minimal", "di"]
 
 [package.metadata.docs.rs]
 all-features = true
@@ -81,7 +93,6 @@ standard = [
   "core",
   "signals",
   "reinhardt-rest/parsers",
-  "reinhardt-pages",
   "reinhardt-rest/versioning",
   "reinhardt-rest/metadata",
   "reinhardt-rest/negotiation",
@@ -144,8 +155,8 @@ compressed-parsers = ["core", "reinhardt-core/compressed-parsers", "reinhardt-re
 # profile's `debug_assertions` setting. Off by default — production
 # builds incur zero overhead. Refs #4221.
 pages-nav-diag-dom = ["pages", "reinhardt-pages/nav-diag-dom"]
-uuid = ["reinhardt-pages/uuid", "reinhardt-di?/uuid"]
-chrono = ["reinhardt-pages/chrono"]
+uuid = ["reinhardt-pages?/uuid", "reinhardt-di?/uuid"]
+chrono = ["reinhardt-pages?/chrono"]
 websockets = [
   "routing",
   "reinhardt-websockets",
@@ -341,7 +352,6 @@ api-only = [
   "reinhardt-views/viewsets",
   "reinhardt-auth",
   "reinhardt-rest/parsers",
-  "reinhardt-pages",
   "reinhardt-rest/versioning",
   "reinhardt-rest/metadata",
   "reinhardt-rest/negotiation",
@@ -385,7 +395,10 @@ auth-token = ["auth", "reinhardt-auth/token"]
 db-postgres = [
   "database",
   "reinhardt-db/postgres",
+  "reinhardt-auth?/postgres",
   "reinhardt-commands?/postgres",
+  "reinhardt-conf?/postgres",
+  "reinhardt-rest?/postgres",
   "reinhardt-macros/db-postgres",
 ]
 db-pgvector = [
@@ -401,19 +414,26 @@ db-pgvector = [
 db-mysql = [
   "database",
   "reinhardt-db/mysql",
+  "reinhardt-auth?/mysql",
   "reinhardt-commands?/mysql",
+  "reinhardt-conf?/mysql",
   "reinhardt-macros/db-mysql",
 ]
 db-sqlite = [
   "database",
   "reinhardt-db/sqlite",
+  "reinhardt-auth?/sqlite",
   "reinhardt-commands?/sqlite",
+  "reinhardt-conf?/sqlite",
   "reinhardt-macros/db-sqlite",
 ]
 db-cockroachdb = [
   "database",
   "reinhardt-db/cockroachdb-backend",
+  "reinhardt-auth?/postgres",
   "reinhardt-commands?/postgres",
+  "reinhardt-conf?/postgres",
+  "reinhardt-rest?/postgres",
   "reinhardt-macros/db-postgres",
 ]
 
@@ -511,6 +531,7 @@ serial_test = { workspace = true }
 tokio = { workspace = true, features = ["full"] }
 chrono = { workspace = true }
 tempfile = { workspace = true }
+tracing = { workspace = true }
 
 [workspace]
 resolver = "3"
@@ -723,13 +744,10 @@ cargo_metadata = "0.23.1"
 serde_urlencoded = "0.7.1"
 csv = "1.4.0"
 
-# Database
+# Database (driver features are enabled per backend feature, not globally)
 sqlx = { version = "0.8", features = [
   "runtime-tokio",
   "tls-rustls",
-  "sqlite",
-  "postgres",
-  "mysql",
   "any",
   "macros",
   "migrate",

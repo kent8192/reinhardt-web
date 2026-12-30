@@ -101,22 +101,54 @@ impl TimeoutHandler {
 	}
 }
 
-#[async_trait::async_trait]
-impl Handler for TimeoutHandler {
-	async fn handle(&self, request: Request) -> reinhardt_core::exception::Result<Response> {
-		match timeout(self.timeout_duration, self.inner.handle(request)).await {
+#[allow(clippy::type_complexity)] // Erased 'static future type matches Handler::handle's return type while isolating coroutine obligation checks from lifetime bounds.
+fn execute_with_timeout(
+	inner: Arc<dyn Handler>,
+	timeout_duration: Duration,
+	request: Request,
+) -> std::pin::Pin<
+	Box<
+		dyn std::future::Future<Output = reinhardt_core::exception::Result<Response>>
+			+ Send
+			+ 'static,
+	>,
+> {
+	Box::pin(async move {
+		match timeout(timeout_duration, inner.handle(request)).await {
 			Ok(result) => result,
 			Err(_) => {
 				// Timeout occurred
 				Ok(Response::new(http::StatusCode::REQUEST_TIMEOUT).with_body("Request Timeout"))
 			}
 		}
+	})
+}
+
+impl Handler for TimeoutHandler {
+	#[allow(clippy::needless_lifetimes, clippy::type_complexity)] // Matches async_trait's expanded Handler::handle signature while isolating coroutine obligation checks in a 'static helper.
+	fn handle<'life0, 'async_trait>(
+		&'life0 self,
+		request: Request,
+	) -> std::pin::Pin<
+		Box<
+			dyn std::future::Future<Output = reinhardt_core::exception::Result<Response>>
+				+ Send
+				+ 'async_trait,
+		>,
+	>
+	where
+		'life0: 'async_trait,
+		Self: 'async_trait,
+	{
+		execute_with_timeout(Arc::clone(&self.inner), self.timeout_duration, request)
 	}
 }
 
 #[cfg(test)]
 mod tests {
 	use super::*;
+	use rstest::rstest;
+	use std::sync::atomic::{AtomicUsize, Ordering};
 	use std::time::Duration;
 
 	struct FastHandler;
@@ -203,5 +235,80 @@ mod tests {
 
 		let response = timeout_handler.handle(request).await.unwrap();
 		assert_eq!(response.status, http::StatusCode::OK);
+	}
+
+	/// Hand-written handler whose synchronous prologue is observable without polling.
+	struct EagerPrologueHandler {
+		entry_calls: Arc<AtomicUsize>,
+		delay: Duration,
+	}
+
+	impl Handler for EagerPrologueHandler {
+		#[allow(clippy::needless_lifetimes, clippy::type_complexity)] // A manual impl is required because async_trait would defer the prologue.
+		fn handle<'life0, 'async_trait>(
+			&'life0 self,
+			_request: Request,
+		) -> std::pin::Pin<
+			Box<
+				dyn std::future::Future<Output = reinhardt_core::exception::Result<Response>>
+					+ Send
+					+ 'async_trait,
+			>,
+		>
+		where
+			'life0: 'async_trait,
+			Self: 'async_trait,
+		{
+			self.entry_calls.fetch_add(1, Ordering::SeqCst);
+			let delay = self.delay;
+			Box::pin(async move {
+				tokio::time::sleep(delay).await;
+				Ok(Response::ok())
+			})
+		}
+	}
+
+	#[rstest]
+	#[tokio::test]
+	async fn dropping_unpolled_timeout_future_never_enters_inner_handler() {
+		// Arrange
+		let entry_calls = Arc::new(AtomicUsize::new(0));
+		let handler = TimeoutHandler::new(
+			Arc::new(EagerPrologueHandler {
+				entry_calls: Arc::clone(&entry_calls),
+				delay: Duration::ZERO,
+			}),
+			Duration::from_secs(5),
+		);
+
+		// Act
+		drop(handler.handle(Request::builder().uri("/").build().unwrap()));
+
+		// Assert
+		assert_eq!(entry_calls.load(Ordering::SeqCst), 0);
+	}
+
+	#[rstest]
+	#[tokio::test]
+	async fn timeout_deadline_starts_at_first_poll() {
+		// Arrange
+		let entry_calls = Arc::new(AtomicUsize::new(0));
+		let timeout_duration = Duration::from_millis(200);
+		let handler = TimeoutHandler::new(
+			Arc::new(EagerPrologueHandler {
+				entry_calls: Arc::clone(&entry_calls),
+				delay: Duration::from_millis(10),
+			}),
+			timeout_duration,
+		);
+
+		// Act: a deadline armed at construction would expire before the first poll.
+		let future = handler.handle(Request::builder().uri("/").build().unwrap());
+		tokio::time::sleep(timeout_duration + Duration::from_millis(50)).await;
+		let response = future.await.unwrap();
+
+		// Assert
+		assert_eq!(response.status, http::StatusCode::OK);
+		assert_eq!(entry_calls.load(Ordering::SeqCst), 1);
 	}
 }

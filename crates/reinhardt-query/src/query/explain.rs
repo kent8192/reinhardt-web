@@ -659,7 +659,9 @@ fn expression_has_select(
 		| SimpleExpr::Value(_)
 		| SimpleExpr::Custom(_)
 		| SimpleExpr::Constant(_)
-		| SimpleExpr::Asterisk => false,
+		| SimpleExpr::Asterisk
+		| SimpleExpr::EmptyJsonObject
+		| SimpleExpr::CurrentUnixTimestamp => false,
 	}
 }
 
@@ -770,7 +772,9 @@ fn unsafe_expr(expression: &SimpleExpr) -> bool {
 		| SimpleExpr::TableColumn(_, _)
 		| SimpleExpr::Value(_)
 		| SimpleExpr::Constant(_)
-		| SimpleExpr::Asterisk => false,
+		| SimpleExpr::Asterisk
+		| SimpleExpr::EmptyJsonObject
+		| SimpleExpr::CurrentUnixTimestamp => false,
 	}
 }
 
@@ -1001,7 +1005,9 @@ fn quote_mysql_like_template_expr(expression: &mut SimpleExpr) {
 		| SimpleExpr::Value(_)
 		| SimpleExpr::Custom(_)
 		| SimpleExpr::Constant(_)
-		| SimpleExpr::Asterisk => {}
+		| SimpleExpr::Asterisk
+		| SimpleExpr::EmptyJsonObject
+		| SimpleExpr::CurrentUnixTimestamp => {}
 	}
 }
 

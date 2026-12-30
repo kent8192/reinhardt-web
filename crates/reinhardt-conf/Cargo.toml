@@ -37,7 +37,7 @@ redis = { workspace = true, features = [
   "tokio-comp",
   "connection-manager",
 ], optional = true }
-sqlx = { workspace = true, features = ["any", "runtime-tokio", "tls-rustls", "postgres", "mysql"], optional = true }
+sqlx = { workspace = true, features = ["any", "runtime-tokio", "tls-rustls"], optional = true }
 reinhardt-query = { workspace = true, optional = true }
 reinhardt-query-sqlx = { workspace = true, optional = true, features = ["any"] }
 reqwest = { workspace = true, optional = true }
@@ -70,6 +70,9 @@ settings = []
 async = ["async-trait", "tokio"]
 dynamic-redis = ["async", "redis"]
 dynamic-database = ["async", "reinhardt-query", "sqlx", "dep:reinhardt-query-sqlx"]
+postgres = ["sqlx?/postgres", "reinhardt-query-sqlx?/postgres"]
+mysql = ["sqlx?/mysql", "reinhardt-query-sqlx?/mysql"]
+sqlite = ["sqlx?/sqlite", "reinhardt-query-sqlx?/sqlite"]
 vault = ["async", "reqwest"]
 # `aws-secrets` still enables the empty `aws-smithy-runtime` feature so the
 # public feature graph stays semver-compatible with earlier releases.

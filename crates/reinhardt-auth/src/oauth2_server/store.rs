@@ -820,9 +820,9 @@ pub trait OAuthServerStore: Send + Sync {
 		Err("store does not support in-memory authorization coordination".to_owned())
 	}
 	/// PostgreSQL coordination hook. All writes belong to the supplied transaction;
-	/// the caller owns commit or rollback. P0: unavailable without database support.
+	/// the caller owns commit or rollback. P0: unavailable without PostgreSQL database support.
 	#[doc(hidden)]
-	#[cfg(feature = "database")]
+	#[cfg(all(feature = "database", feature = "postgres"))]
 	async fn complete_pending_in_transaction(
 		&self,
 		_tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,

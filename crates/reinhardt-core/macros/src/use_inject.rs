@@ -11,15 +11,12 @@
 use crate::crate_paths::{
 	get_reinhardt_core_crate, get_reinhardt_di_crate, get_reinhardt_http_crate,
 };
-use crate::injectable_common::generate_inject_resolver_expr;
+use crate::injectable_common::{
+	generate_inject_resolver_expr, is_inject_attr, parse_cache_only_inject_options,
+};
 use proc_macro2::TokenStream;
 use quote::quote;
-use syn::{Attribute, FnArg, ItemFn, Pat, PatType, Result, Type};
-
-/// Check if an attribute is `#[inject]`
-fn is_inject_attr(attr: &Attribute) -> bool {
-	attr.path().is_ident("inject")
-}
+use syn::{FnArg, ItemFn, Pat, PatType, Result, Type};
 
 fn pattern_ident(pat: &Pat) -> Option<&syn::Ident> {
 	if let Pat::Ident(pat_ident) = pat {
@@ -45,40 +42,25 @@ struct ProcessedArg {
 }
 
 impl ProcessedArg {
-	fn from_fn_arg(arg: &FnArg) -> Option<Self> {
+	fn from_fn_arg(arg: &FnArg) -> Result<Option<Self>> {
 		match arg {
 			FnArg::Typed(PatType { attrs, pat, ty, .. }) => {
-				let mut inject = false;
-				let mut use_cache = true;
+				let inject = attrs.iter().any(is_inject_attr);
+				let use_cache = if inject {
+					parse_cache_only_inject_options(attrs)?.use_cache
+				} else {
+					true
+				};
 
-				// Check for #[inject] or #[inject(cache = false)]
-				for attr in attrs {
-					if is_inject_attr(attr) {
-						inject = true;
-
-						// Parse arguments like #[inject(cache = false)]
-						if let Ok(meta) = attr.parse_args::<syn::Meta>()
-							&& let syn::Meta::NameValue(nv) = meta
-							&& nv.path.is_ident("cache")
-							&& let syn::Expr::Lit(syn::ExprLit {
-								lit: syn::Lit::Bool(lit_bool),
-								..
-							}) = &nv.value
-						{
-							use_cache = lit_bool.value;
-						}
-					}
-				}
-
-				Some(ProcessedArg {
+				Ok(Some(ProcessedArg {
 					pat: (**pat).clone(),
 					ty: (**ty).clone(),
 					inject,
 					use_cache,
 					resolved_ident: None,
-				})
+				}))
 			}
-			_ => None,
+			_ => Ok(None),
 		}
 	}
 }
@@ -142,7 +124,7 @@ pub(crate) fn use_inject_impl(_args: TokenStream, input: ItemFn) -> Result<Token
 	let mut other_params = Vec::new(); // Non-Request, non-inject parameters
 
 	for arg in &sig.inputs {
-		if let Some(processed) = ProcessedArg::from_fn_arg(arg) {
+		if let Some(processed) = ProcessedArg::from_fn_arg(arg)? {
 			if !processed.inject && pattern_ident(&processed.pat).is_none() {
 				return Err(syn::Error::new_spanned(
 					&processed.pat,
@@ -378,6 +360,7 @@ pub(crate) fn use_inject_impl(_args: TokenStream, input: ItemFn) -> Result<Token
 #[cfg(test)]
 mod tests {
 	use super::*;
+	use rstest::rstest;
 	use syn::parse_quote;
 
 	#[test]
@@ -416,6 +399,87 @@ mod tests {
 		assert!(
 			!generated.contains("mut request . get_di_context"),
 			"{generated}"
+		);
+	}
+
+	#[rstest]
+	fn use_inject_cache_false_emits_false_in_resolver_call() {
+		// Arrange
+		let input: ItemFn = parse_quote! {
+			async fn handler(#[inject(cache = false)] service: Service) -> Result<(), Error> {
+				let _ = service;
+				Ok(())
+			}
+		};
+
+		// Act
+		let generated = use_inject_impl(TokenStream::new(), input)
+			.unwrap()
+			.to_string();
+
+		// Assert
+		assert_eq!(
+			generated
+				.matches("__resolve_inject_parameter (& __di_ctx , false)")
+				.count(),
+			1,
+			"{generated}"
+		);
+		assert_eq!(
+			generated
+				.matches("__resolve_inject_parameter (& __di_ctx , true)")
+				.count(),
+			0,
+			"{generated}"
+		);
+	}
+
+	#[rstest]
+	#[case::wrong_cache_type(
+		parse_quote! {
+			async fn handler(#[inject(cache = "yes")] service: Service) -> Result<(), Error> {
+				let _ = service;
+				Ok(())
+			}
+		},
+		"`cache` option expects a boolean value"
+	)]
+	#[case::unknown_option(
+		parse_quote! {
+			async fn handler(#[inject(foo = true)] service: Service) -> Result<(), Error> {
+				let _ = service;
+				Ok(())
+			}
+		},
+		"unrecognized `inject` option `foo`. Valid options: `cache`"
+	)]
+	#[case::non_list_syntax(
+		parse_quote! {
+			async fn handler(#[inject = true] service: Service) -> Result<(), Error> {
+				let _ = service;
+				Ok(())
+			}
+		},
+		"invalid `#[inject]` syntax"
+	)]
+	#[case::unsupported_scope(
+		parse_quote! {
+			async fn handler(#[inject(scope = Singleton)] service: Service) -> Result<(), Error> {
+				let _ = service;
+				Ok(())
+			}
+		},
+		"unrecognized `inject` option `scope`. Valid options: `cache`"
+	)]
+	fn use_inject_rejects_invalid_inject_options(#[case] input: ItemFn, #[case] expected: &str) {
+		// Act
+		let err = use_inject_impl(TokenStream::new(), input)
+			.expect_err("invalid #[inject] option must fail expansion");
+
+		// Assert
+		assert!(
+			err.to_string().contains(expected),
+			"expected `{expected}`, got `{err}`"
 		);
 	}
 }

@@ -88,7 +88,6 @@ where
 
 	/// Convert the request without parsing ahead of schema preparation hooks.
 	fn convert_request(
-		&self,
 		req: GraphQlRequest,
 		expected: OperationType,
 	) -> (async_graphql::Request, Arc<OperationCheck>) {
@@ -114,7 +113,7 @@ where
 	}
 
 	/// Convert async-graphql response to gRPC response
-	fn convert_response(&self, resp: async_graphql::Response) -> GraphQlResponse {
+	fn convert_response(resp: async_graphql::Response) -> GraphQlResponse {
 		// Convert data to JSON string
 		let data = if matches!(resp.data, async_graphql::Value::Null) {
 			None
@@ -195,67 +194,67 @@ where
 }
 
 #[cfg(feature = "graphql-grpc")]
-#[tonic::async_trait]
-impl<Query, Mutation, Subscription> GraphQlService
-	for GraphQLGrpcService<Query, Mutation, Subscription>
+#[allow(clippy::type_complexity)] // Erased 'static future type matches tonic::async_trait's expanded GraphQlService return type without lifetime bounds.
+fn execute_unary_graphql<Query, Mutation, Subscription>(
+	schema: Arc<Schema<Query, Mutation, Subscription>>,
+	request: Request<GraphQlRequest>,
+	expected: OperationType,
+) -> Pin<
+	Box<
+		dyn std::future::Future<Output = Result<Response<GraphQlResponse>, Status>>
+			+ Send
+			+ 'static,
+	>,
+>
 where
 	Query: async_graphql::ObjectType + 'static,
 	Mutation: async_graphql::ObjectType + 'static,
 	Subscription: async_graphql::SubscriptionType + 'static,
 {
-	/// Execute a GraphQL Query operation
-	async fn execute_query(
-		&self,
-		request: Request<GraphQlRequest>,
-	) -> Result<Response<GraphQlResponse>, Status> {
+	Box::pin(async move {
 		let req = request.into_inner();
-		let (gql_req, check) = self.convert_request(req, OperationType::Query);
+		let (gql_req, check) =
+			GraphQLGrpcService::<Query, Mutation, Subscription>::convert_request(req, expected);
 
-		// Execute query
-		let gql_resp = self.schema.execute(gql_req).await;
+		let gql_resp = schema.execute(gql_req).await;
 		if let Some(error) = check.error() {
 			return Err(error);
 		}
 
-		// Convert response
-		let grpc_resp = self.convert_response(gql_resp);
+		let grpc_resp =
+			GraphQLGrpcService::<Query, Mutation, Subscription>::convert_response(gql_resp);
 
 		Ok(Response::new(grpc_resp))
-	}
+	})
+}
 
-	/// Execute a GraphQL Mutation operation
-	async fn execute_mutation(
-		&self,
-		request: Request<GraphQlRequest>,
-	) -> Result<Response<GraphQlResponse>, Status> {
+#[cfg(feature = "graphql-grpc")]
+#[allow(clippy::type_complexity)] // Erased 'static future type matches tonic::async_trait's expanded GraphQlService streaming return type without lifetime bounds.
+fn execute_subscription_graphql<Query, Mutation, Subscription>(
+	schema: Arc<Schema<Query, Mutation, Subscription>>,
+	request: Request<GraphQlRequest>,
+) -> Pin<
+	Box<
+		dyn std::future::Future<
+				Output = Result<
+					Response<Pin<Box<dyn Stream<Item = Result<SubscriptionEvent, Status>> + Send>>>,
+					Status,
+				>,
+			> + Send
+			+ 'static,
+	>,
+>
+where
+	Query: async_graphql::ObjectType + 'static,
+	Mutation: async_graphql::ObjectType + 'static,
+	Subscription: async_graphql::SubscriptionType + 'static,
+{
+	Box::pin(async move {
 		let req = request.into_inner();
-		let (gql_req, check) = self.convert_request(req, OperationType::Mutation);
-
-		// Execute mutation
-		let gql_resp = self.schema.execute(gql_req).await;
-		if let Some(error) = check.error() {
-			return Err(error);
-		}
-
-		// Convert response
-		let grpc_resp = self.convert_response(gql_resp);
-
-		Ok(Response::new(grpc_resp))
-	}
-
-	/// Execute a GraphQL Subscription operation (server streaming)
-	type ExecuteSubscriptionStream =
-		Pin<Box<dyn Stream<Item = Result<SubscriptionEvent, Status>> + Send>>;
-
-	async fn execute_subscription(
-		&self,
-		request: Request<GraphQlRequest>,
-	) -> Result<Response<Self::ExecuteSubscriptionStream>, Status> {
-		let req = request.into_inner();
-		let (gql_req, check) = self.convert_request(req, OperationType::Subscription);
-
-		// Clone schema for 'static lifetime requirement
-		let schema = Arc::clone(&self.schema);
+		let (gql_req, check) = GraphQLGrpcService::<Query, Mutation, Subscription>::convert_request(
+			req,
+			OperationType::Subscription,
+		);
 
 		// Convert to gRPC stream
 		let output_stream = async_stream::stream! {
@@ -344,6 +343,79 @@ where
 			}
 		};
 
-		Ok(Response::new(Box::pin(output_stream)))
+		Ok(Response::new(Box::pin(output_stream)
+			as Pin<
+				Box<dyn Stream<Item = Result<SubscriptionEvent, Status>> + Send>,
+			>))
+	})
+}
+
+#[cfg(feature = "graphql-grpc")]
+impl<Query, Mutation, Subscription> GraphQlService
+	for GraphQLGrpcService<Query, Mutation, Subscription>
+where
+	Query: async_graphql::ObjectType + 'static,
+	Mutation: async_graphql::ObjectType + 'static,
+	Subscription: async_graphql::SubscriptionType + 'static,
+{
+	/// Execute a GraphQL Query operation
+	#[allow(clippy::needless_lifetimes, clippy::type_complexity)] // Matches tonic::async_trait's expanded GraphQlService signature while isolating coroutine obligation checks in a 'static helper.
+	fn execute_query<'life0, 'async_trait>(
+		&'life0 self,
+		request: Request<GraphQlRequest>,
+	) -> Pin<
+		Box<
+			dyn std::future::Future<Output = Result<Response<GraphQlResponse>, Status>>
+				+ Send
+				+ 'async_trait,
+		>,
+	>
+	where
+		'life0: 'async_trait,
+		Self: 'async_trait,
+	{
+		execute_unary_graphql(Arc::clone(&self.schema), request, OperationType::Query)
+	}
+
+	/// Execute a GraphQL Mutation operation
+	#[allow(clippy::needless_lifetimes, clippy::type_complexity)] // Matches tonic::async_trait's expanded GraphQlService signature while isolating coroutine obligation checks in a 'static helper.
+	fn execute_mutation<'life0, 'async_trait>(
+		&'life0 self,
+		request: Request<GraphQlRequest>,
+	) -> Pin<
+		Box<
+			dyn std::future::Future<Output = Result<Response<GraphQlResponse>, Status>>
+				+ Send
+				+ 'async_trait,
+		>,
+	>
+	where
+		'life0: 'async_trait,
+		Self: 'async_trait,
+	{
+		execute_unary_graphql(Arc::clone(&self.schema), request, OperationType::Mutation)
+	}
+
+	/// Execute a GraphQL Subscription operation (server streaming)
+	type ExecuteSubscriptionStream =
+		Pin<Box<dyn Stream<Item = Result<SubscriptionEvent, Status>> + Send>>;
+
+	#[allow(clippy::needless_lifetimes, clippy::type_complexity)] // Matches tonic::async_trait's expanded GraphQlService signature while isolating coroutine obligation checks in a 'static helper.
+	fn execute_subscription<'life0, 'async_trait>(
+		&'life0 self,
+		request: Request<GraphQlRequest>,
+	) -> Pin<
+		Box<
+			dyn std::future::Future<
+					Output = Result<Response<Self::ExecuteSubscriptionStream>, Status>,
+				> + Send
+				+ 'async_trait,
+		>,
+	>
+	where
+		'life0: 'async_trait,
+		Self: 'async_trait,
+	{
+		execute_subscription_graphql(Arc::clone(&self.schema), request)
 	}
 }

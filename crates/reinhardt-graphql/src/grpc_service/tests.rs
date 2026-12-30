@@ -631,3 +631,71 @@ async fn rpc_preserves_schema_validation_errors(
 	);
 	assert_eq!(calls.counts(), [0, 0, 0]);
 }
+
+#[rstest]
+#[tokio::test]
+async fn dropping_unpolled_rpc_futures_never_runs_resolvers(service: (TestService, Arc<Calls>)) {
+	// Arrange
+	let (service, calls) = service;
+
+	// Act
+	drop(service.execute_query(request("query { value(amount: 7) }", None)));
+	drop(service.execute_mutation(request("mutation { value(amount: 7) }", None)));
+	drop(service.execute_subscription(request("subscription { value(amount: 7) }", None)));
+
+	// Assert
+	assert_eq!(calls.counts(), [0, 0, 0]);
+}
+
+/// Counts drops of the resolver stream that owns it.
+struct DropProbe(Arc<AtomicUsize>);
+
+impl Drop for DropProbe {
+	fn drop(&mut self) {
+		self.0.fetch_add(1, Ordering::SeqCst);
+	}
+}
+
+struct EndlessSubscription(Arc<AtomicUsize>);
+
+#[async_graphql::Subscription]
+impl EndlessSubscription {
+	async fn ticks(&self) -> impl Stream<Item = i32> {
+		let probe = DropProbe(Arc::clone(&self.0));
+		tokio_stream::iter([1])
+			.chain(tokio_stream::pending())
+			.map(move |tick| {
+				let _probe = &probe;
+				tick
+			})
+	}
+}
+
+#[rstest]
+#[tokio::test]
+async fn dropping_subscription_stream_cancels_resolver_stream() {
+	// Arrange
+	let calls = Arc::new(Calls::default());
+	let drops = Arc::new(AtomicUsize::new(0));
+	let schema = GraphQLGrpcService::schema_builder(
+		Query(Arc::clone(&calls)),
+		Mutation(calls),
+		EndlessSubscription(Arc::clone(&drops)),
+	)
+	.finish();
+	let service = GraphQLGrpcService::new(schema);
+	let mut stream = service
+		.execute_subscription(request("subscription { ticks }", None))
+		.await
+		.unwrap()
+		.into_inner();
+	let event = stream.next().await.expect("one tick").unwrap();
+	assert_eq!(event.id, "1");
+	assert_eq!(drops.load(Ordering::SeqCst), 0);
+
+	// Act
+	drop(stream);
+
+	// Assert
+	assert_eq!(drops.load(Ordering::SeqCst), 1);
+}

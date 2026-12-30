@@ -7209,6 +7209,7 @@ pub enum OperationStatement {
 
 impl OperationStatement {
 	/// Execute the operation statement
+	#[cfg(feature = "postgres")]
 	pub async fn execute<'c, E>(&self, executor: E) -> Result<(), sqlx::Error>
 	where
 		E: sqlx::Executor<'c, Database = sqlx::Postgres>,

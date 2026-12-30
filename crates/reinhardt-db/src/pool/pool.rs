@@ -1,9 +1,17 @@
 //! Connection pool implementation
 
 use super::config::PoolConfig;
-use super::errors::{PoolError, PoolResult};
+#[cfg(any(feature = "postgres", feature = "mysql", feature = "sqlite"))]
+use super::errors::PoolError;
+use super::errors::PoolResult;
 use super::events::{PoolEvent, PoolEventListener};
-use sqlx::{Database, MySql, Pool, Postgres, Sqlite};
+#[cfg(feature = "mysql")]
+use sqlx::MySql;
+#[cfg(feature = "postgres")]
+use sqlx::Postgres;
+#[cfg(feature = "sqlite")]
+use sqlx::Sqlite;
+use sqlx::{Database, Pool};
 use std::mem::ManuallyDrop;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
@@ -47,6 +55,7 @@ struct PoolEventHub {
 }
 
 impl PoolEventHub {
+	#[cfg(any(feature = "postgres", feature = "mysql", feature = "sqlite"))]
 	fn new() -> Self {
 		Self {
 			listeners: RwLock::new(Vec::new()),
@@ -86,6 +95,7 @@ pub struct ConnectionPool<DB: Database> {
 	first_connect_fired: Arc<AtomicBool>,
 }
 
+#[cfg(feature = "postgres")]
 impl ConnectionPool<Postgres> {
 	/// Create a new PostgreSQL connection pool
 	///
@@ -126,6 +136,7 @@ impl ConnectionPool<Postgres> {
 	}
 }
 
+#[cfg(feature = "mysql")]
 impl ConnectionPool<MySql> {
 	/// Create a new MySQL connection pool
 	///
@@ -166,6 +177,7 @@ impl ConnectionPool<MySql> {
 	}
 }
 
+#[cfg(feature = "sqlite")]
 impl ConnectionPool<Sqlite> {
 	/// Create a new SQLite connection pool
 	///
@@ -310,6 +322,7 @@ where
 }
 
 // Database-specific recreate implementations
+#[cfg(feature = "postgres")]
 impl ConnectionPool<Postgres> {
 	/// Recreate the pool with the same configuration
 	///
@@ -353,6 +366,7 @@ impl ConnectionPool<Postgres> {
 	}
 }
 
+#[cfg(feature = "mysql")]
 impl ConnectionPool<MySql> {
 	/// Recreate the pool with the same configuration
 	///
@@ -396,6 +410,7 @@ impl ConnectionPool<MySql> {
 	}
 }
 
+#[cfg(feature = "sqlite")]
 impl ConnectionPool<Sqlite> {
 	/// Recreate the pool with the same configuration
 	///
