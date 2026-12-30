@@ -260,7 +260,9 @@ impl BaseCommand for MigrateCommand {
 
 				let recorder = DatabaseMigrationRecorder::new(connection.clone());
 				let applied = probe_applied_migrations(&connection, &recorder).await?;
-				if is_fake && !is_plan {
+				// The executor creates the table once it accepts a plan. Fakes and
+				// rollbacks to zero without history never reach it.
+				if !is_plan && (is_fake || target_name == "zero") {
 					recorder
 						.ensure_schema_table()
 						.await
