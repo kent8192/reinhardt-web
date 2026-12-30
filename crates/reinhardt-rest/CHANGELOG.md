@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Deprecated
+
+- *(rest)* deprecate `reinhardt_rest::serializers::pool_manager::ConnectionPoolManager` and `default_pool_config` starting in `0.4.0-alpha.24` (scheduled for removal after at least one published alpha release, before `0.4.0-rc.1`).
+  - **Migration (ordinary queries)**: inject `reinhardt_db::backends::DatabaseConnection` via `#[inject]`.
+  - **Migration (exclusive checked-out pooled connections with acquire timeout and return-on-drop semantics)**: pass `Arc<reinhardt_db::pool::ConnectionPool<sqlx::Postgres>>` configured with `reinhardt_db::pool::PoolConfig::default()` and call `pool.acquire().await`.
+
 ## [0.4.0-alpha.23](https://github.com/kent8192/reinhardt-web/compare/reinhardt-rest@v0.4.0-alpha.22...reinhardt-rest@v0.4.0-alpha.23) - 2026-11-28
 
 ### Fixed

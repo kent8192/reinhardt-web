@@ -284,6 +284,7 @@ pub use performance::{
 	BatchValidator, IntrospectionCache, N1Detector, PerformanceMetrics, PerformanceStats,
 	QueryCache,
 };
+#[allow(deprecated)] // Re-export deprecated pool manager API until removal before 0.4.0-rc.1.
 pub use pool_manager::{ConnectionPoolManager, default_pool_config};
 pub use queryset_integration::{CacheAwareSaveContext, SaveContext, SerializerSaveMixin};
 pub use relation_fields_orm::{
