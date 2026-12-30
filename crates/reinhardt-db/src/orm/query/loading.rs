@@ -8,9 +8,6 @@ use reinhardt_query::prelude::{
 };
 use std::collections::{HashMap, HashSet, VecDeque};
 
-/// Column which carries the slot of the matching key in [`Hop::slot_query`].
-pub(super) const SLOT: &str = "__slot";
-
 pub(super) struct Hop {
 	pub field: String,
 	pub parent: Option<usize>,
@@ -251,19 +248,37 @@ impl Hop {
 		stmt
 	}
 
+	/// Names the column which carries the slot of the matching key in
+	/// [`Self::slot_query`]. No column of the target has the same name.
+	pub(super) fn slot_column(&self) -> String {
+		let columns: HashSet<_> = self
+			.relation
+			.target
+			.fields
+			.iter()
+			.map(|(column, meta)| meta.params.get("db_column").unwrap_or(column).as_str())
+			.collect();
+		let mut name = "__slot".to_owned();
+		while columns.contains(name.as_str()) {
+			name.push('_');
+		}
+		name
+	}
+
 	/// Selects the target of each key separately and tags it with the slot of
-	/// that key in [`SLOT`].
+	/// that key in the column `tag`.
 	///
 	/// The predicate is the one lazy loading uses, so the database applies the
 	/// same collation to both.
 	pub(super) fn slot_query<'a>(
 		&self,
+		tag: &str,
 		keys: impl IntoIterator<Item = (usize, &'a [Value])>,
 	) -> Option<SelectStatement> {
 		let mut branches = keys.into_iter().map(|(slot, key)| {
 			let mut stmt = Query::select();
 			stmt.column(ColumnRef::Asterisk)
-				.expr_as(Expr::val(slot as i64), Alias::new(SLOT))
+				.expr_as(Expr::val(slot as i64), Alias::new(tag))
 				.from(Alias::new(&self.relation.target.table_name));
 			for (column, value) in self.relation.target_columns.iter().zip(key) {
 				stmt.and_where(

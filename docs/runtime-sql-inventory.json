@@ -49872,7 +49872,7 @@
       "symbol": "Hop::prefetch",
       "kind": "execution-wrapper",
       "line": 215,
-      "fingerprint": "bc9547d2d53341d3de32e0842da5660d2293ad6d03708c245c53939f975126b7",
+      "fingerprint": "5aa06138f577fb171070139b8a26f6167faa769b5c70ad7e7e149420fe98fed6",
       "conditions": [],
       "test_only": false,
       "category": "review-required",
@@ -49903,8 +49903,8 @@
       "path": "crates/reinhardt-db/src/orm/query/hydration.rs",
       "symbol": "Hop::prefetch",
       "kind": "execution-wrapper",
-      "line": 253,
-      "fingerprint": "bc9547d2d53341d3de32e0842da5660d2293ad6d03708c245c53939f975126b7",
+      "line": 254,
+      "fingerprint": "5aa06138f577fb171070139b8a26f6167faa769b5c70ad7e7e149420fe98fed6",
       "conditions": [],
       "test_only": false,
       "category": "review-required",
@@ -49926,7 +49926,8 @@
       ],
       "evidence": [
         "orm::query::loading::tests::eager_loading_pairs_keys_with_the_database_collation compares lazy, prefetch and select_related results for keys the database pairs by collation.",
-        "orm::query::loading::tests::prefetch_splits_keys_beyond_the_sqlite_statement_limits runs the split batches for 1,001 composite and 32,767 single-column keys on SQLite."
+        "orm::query::loading::tests::prefetch_splits_keys_beyond_the_sqlite_statement_limits runs the split batches for 1,001 composite and 32,767 single-column keys on SQLite.",
+        "orm::query::loading::tests::prefetch_keeps_target_columns_named_like_the_key_slot checks that the generated slot alias, a fixed prefix with underscores, differs from every target column."
       ]
     },
     {

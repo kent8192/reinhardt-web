@@ -807,6 +807,60 @@ async fn eager_loading_pairs_keys_with_the_database_collation() {
 	}
 }
 
+#[model(app_label = "eager", table_name = "marks")]
+struct Mark {
+	#[field(primary_key = true, max_length = 32)]
+	code: String,
+	#[field(db_column = "__slot")]
+	position: i64,
+	#[field(db_column = "__slot_")]
+	previous: i64,
+}
+
+#[model(app_label = "eager", table_name = "marked")]
+struct Marked {
+	#[field(primary_key = true)]
+	id: i64,
+	#[rel(foreign_key)]
+	mark: ForeignKeyField<"Mark", String>,
+}
+
+#[cfg(feature = "sqlite")]
+#[rstest]
+#[tokio::test]
+async fn prefetch_keeps_target_columns_named_like_the_key_slot() {
+	// Arrange
+	let owner = crate::backends::DatabaseConnection::connect_sqlite("sqlite::memory:")
+		.await
+		.unwrap();
+	let lease = crate::orm::DatabaseConnectionLease::register(owner).unwrap();
+	let mut db = lease.handle();
+	for sql in [
+		"CREATE TABLE marks (code TEXT COLLATE NOCASE PRIMARY KEY, __slot INTEGER, __slot_ INTEGER)",
+		"CREATE TABLE marked (id INTEGER PRIMARY KEY, mark_id TEXT)",
+		"INSERT INTO marks VALUES ('ABC', 5, 6)",
+		"INSERT INTO marked VALUES (1, 'abc')",
+	] {
+		db.execute(sql, vec![]).await.unwrap();
+	}
+
+	// Act
+	let marked = Marked::objects()
+		.prefetch_related(["mark"])
+		.all_with_db(&mut db)
+		.await
+		.unwrap();
+	db.execute("DELETE FROM marks", vec![]).await.unwrap();
+
+	// Assert
+	let mark = marked[0].mark(&mut db).await.unwrap().unwrap();
+	let mark = mark.try_as_model::<Mark>().unwrap();
+	assert_eq!(
+		(mark.code.as_str(), mark.position, mark.previous),
+		("ABC", 5, 6)
+	);
+}
+
 #[cfg(feature = "sqlite")]
 #[rstest]
 #[case::nested_scope(false)]

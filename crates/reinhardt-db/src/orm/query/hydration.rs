@@ -1,4 +1,4 @@
-use super::loading::{Hop, Plan, SLOT};
+use super::loading::{Hop, Plan};
 use super::{Model, OrmExecutor, QueryRow, QuerySet};
 use crate::backends::types::{QueryValue, Row};
 use crate::orm::registry::ModelRuntimeDescriptor;
@@ -241,8 +241,9 @@ impl Hop {
 				})
 				.map(|(slot, key)| (slot, key.as_slice()))
 				.collect();
+			let tag = self.slot_column();
 			for chunk in unresolved.chunks(SLOT_BATCH) {
-				let Some(query) = self.slot_query(chunk.iter().copied()) else {
+				let Some(query) = self.slot_query(&tag, chunk.iter().copied()) else {
 					continue;
 				};
 				let built = QuerySet::<T>::build_select_for_backend(
@@ -251,8 +252,8 @@ impl Hop {
 					db.is_cockroachdb(),
 				)?;
 				for mut row in db.fetch_all_generated(built, None).await? {
-					let slot = row.get::<i64>(SLOT)?;
-					row.data.remove(SLOT);
+					let slot = row.get::<i64>(&tag)?;
+					row.data.remove(&tag);
 					let matched = usize::try_from(slot)
 						.ok()
 						.and_then(|slot| matches.get_mut(slot))
