@@ -8098,7 +8098,7 @@ pub(crate) fn model_derive_impl(mut input: DeriveInput) -> Result<TokenStream> {
 			.and_then(|field| field.config.db_column.clone())
 			.unwrap_or_else(|| field_name.to_owned())
 	};
-	let unique_constraints: Vec<UniqueConstraintMetadata> = model_config
+	let mut unique_constraints: Vec<UniqueConstraintMetadata> = model_config
 		.constraints
 		.iter()
 		.map(|c| match c {
@@ -8117,6 +8117,33 @@ pub(crate) fn model_derive_impl(mut input: DeriveInput) -> Result<TokenStream> {
 			},
 		})
 		.collect();
+	// A one-to-one key with shared fields is unique as a whole.
+	for fk_info in fk_field_infos
+		.iter()
+		.filter(|fk_info| fk_info.is_one_to_one && !fk_info.rel_attr.shared_fields.is_empty())
+	{
+		let id_column = &fk_info.id_column_name;
+		let mut logical_fields = fk_info.rel_attr.shared_fields.clone();
+		let mut column_names = logical_fields
+			.iter()
+			.map(|shared| {
+				let field = shared_field(&field_infos, fk_info, shared)?;
+				Ok(field
+					.config
+					.db_column
+					.clone()
+					.unwrap_or_else(|| shared.clone()))
+			})
+			.collect::<Result<Vec<_>>>()?;
+		logical_fields.push(format!("{}_id", ident_to_wire_name(&fk_info.field_name)));
+		column_names.push(id_column.clone());
+		unique_constraints.push(UniqueConstraintMetadata {
+			logical_fields,
+			column_names,
+			name: Some(format!("{table_name}_{id_column}_uniq")),
+			condition: None,
+		});
+	}
 
 	// Generate unique constraint names and definitions for code generation
 	let unique_constraint_names: Vec<String> = unique_constraints
@@ -8694,7 +8721,9 @@ pub(crate) fn model_derive_impl(mut input: DeriveInput) -> Result<TokenStream> {
 		.chain(
 			fk_field_infos
 				.iter()
-				.filter(|fk_info| fk_info.is_one_to_one)
+				.filter(|fk_info| {
+					fk_info.is_one_to_one && fk_info.rel_attr.shared_fields.is_empty()
+				})
 				.map(|fk_info| {
 					(
 						fk_info.id_column_name.clone(),
@@ -10487,7 +10516,6 @@ fn generate_registration_code(input: RegistrationCodeInput<'_>) -> Result<TokenS
 		let on_delete = foreign_key_action(fk_info.rel_attr.on_delete);
 		let on_update = foreign_key_action(fk_info.rel_attr.on_update);
 		let mut shared_columns = Vec::new();
-		let mut local_columns = Vec::new();
 		for shared in &fk_info.rel_attr.shared_fields {
 			let local = shared_field(field_infos, fk_info, shared)?;
 			let column = local.config.db_column.as_deref().unwrap_or(shared);
@@ -10502,23 +10530,10 @@ fn generate_registration_code(input: RegistrationCodeInput<'_>) -> Result<TokenS
 				}
 			};
 			shared_columns.push(quote!((#column.to_owned(),#remote)));
-			local_columns.push(column);
 		}
 		let shared = fk_info.rel_attr.shared_fields.join(",");
 		let shared_param =
 			(!shared.is_empty()).then(|| quote!(.with_param("fk_shared_fields",#shared)));
-		let scoped_unique = (fk_info.is_one_to_one && !local_columns.is_empty()).then(|| {
-			let name = format!("{table_name}_{id_column_name}_uniq");
-			quote! {
-				metadata.add_constraint(#migrations_crate::ConstraintDefinition {
-					name: #name.to_owned(),
-					constraint_type: "unique".to_owned(),
-					fields: vec![#(#local_columns.to_owned(),)* #id_column_name.to_owned()],
-					expression: None,
-					foreign_key_info: None,
-				});
-			}
-		});
 		let constraint_name = fk_info.rel_attr.db_constraint.as_ref().map_or_else(
 			|| quote! { ::core::option::Option::None },
 			|name| quote! { ::core::option::Option::Some(#name.to_string()) },
@@ -10568,7 +10583,6 @@ fn generate_registration_code(input: RegistrationCodeInput<'_>) -> Result<TokenS
 						constraint_name: #constraint_name,
 					})
 			);
-			#scoped_unique
 		});
 	}
 

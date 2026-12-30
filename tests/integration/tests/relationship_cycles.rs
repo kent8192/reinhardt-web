@@ -6,6 +6,7 @@ use reinhardt_db::{
 		DatabaseMigrationExecutor, Migration, MigrationAutodetector, ProjectState, SchemaEditor,
 		global_registry,
 	},
+	orm::{CustomManager, DatabaseConnectionLease, Model},
 };
 use reinhardt_query::prelude::{
 	MySqlQueryBuilder, PostgresQueryBuilder, Query, QueryStatementBuilder, SqliteQueryBuilder,
@@ -155,7 +156,7 @@ async fn check_uniqueness(db: &DatabaseConnection) {
 	let plan = generate(&["profiles"]);
 	let mut executor = DatabaseMigrationExecutor::new(db.clone());
 	executor.apply_migrations(&plan).await.unwrap();
-	for tenant in [1, 2] {
+	for tenant in [1, 2, 3] {
 		let user = insert(
 			db,
 			"users_by_scope",
@@ -170,12 +171,26 @@ async fn check_uniqueness(db: &DatabaseConnection) {
 	db.execute_generated(profile(1, 1), None).await.unwrap();
 	db.execute_generated(profile(2, 2), None).await.unwrap();
 	let duplicate = db.execute_generated(profile(3, 1), None).await.unwrap_err();
+	let lease = DatabaseConnectionLease::register(db.clone()).unwrap();
+	let mut upserts = Vec::new();
+	for tenant in [2, 3] {
+		let (profile, created) = Profile::objects()
+			.get_or_create()
+			.lookup(Profile::field_tenant(), tenant)
+			.lookup(Profile::field_user_id(), 7)
+			.default(Profile::field_id(), 9)
+			.execute_with(&mut lease.handle())
+			.await
+			.unwrap();
+		upserts.push((profile.id, profile.tenant, created));
+	}
 
 	// Assert
 	assert!(
 		duplicate.to_string().to_lowercase().contains("unique"),
 		"{duplicate}"
 	);
+	assert_eq!(upserts, [(2, 2, false), (9, 3, true)]);
 }
 
 #[rstest]

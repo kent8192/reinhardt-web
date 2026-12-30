@@ -303,6 +303,37 @@ mod tests {
 	}
 
 	#[rstest]
+	fn scoped_one_to_one_exposes_its_whole_unique_key() {
+		use crate::orm::{Model, inspection::ConstraintType};
+
+		let constraints = Invoice::constraint_metadata();
+
+		assert_eq!(constraints.len(), 1);
+		let unique = &constraints[0];
+		assert_eq!(unique.constraint_type, ConstraintType::Unique);
+		assert_eq!(unique.fields, ["tenant", "account_id"]);
+		assert_eq!(unique.definition, "UNIQUE (local_tenant, account_ref)");
+		assert_eq!(
+			Invoice::constraint_fields(&unique.name),
+			Some(vec!["tenant", "account_id"])
+		);
+		let registered: Vec<_> = global_registry()
+			.get_model("wave_sources", "Invoice")
+			.unwrap()
+			.constraints()
+			.iter()
+			.map(|constraint| (constraint.name.clone(), constraint.fields.clone()))
+			.collect();
+		assert_eq!(
+			registered,
+			[(
+				unique.name.clone(),
+				vec!["local_tenant".to_owned(), "account_ref".to_owned()]
+			)]
+		);
+	}
+
+	#[rstest]
 	fn scoped_metadata_preserves_identity_types_and_deferrable_options() {
 		let owner = global_registry()
 			.get_model("wave_sources", "Invoice")
