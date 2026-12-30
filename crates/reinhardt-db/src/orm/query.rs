@@ -6538,31 +6538,21 @@ where
 			}
 			FilterCondition::And(conditions) => {
 				let mut condition = Condition::all();
-				let mut added = false;
 				for item in conditions {
 					if let Some(sub_condition) = self.build_filter_condition(item, depth + 1)? {
 						condition = condition.add(sub_condition);
-						added = true;
 					}
-				}
-				if !added {
-					condition = condition.add(Expr::val(true));
 				}
 				Ok(Some(condition))
 			}
 			FilterCondition::Or(conditions) => {
-				if conditions.is_empty() {
-					return Ok(Some(Condition::all().add(Expr::val(false))));
-				}
 				let mut condition = Condition::any();
-				let mut added = false;
 				for item in conditions {
 					if let Some(sub_condition) = self.build_filter_condition(item, depth + 1)? {
 						condition = condition.add(sub_condition);
-						added = true;
 					}
 				}
-				Ok(added.then_some(condition))
+				Ok(Some(condition))
 			}
 			FilterCondition::Not(condition) => Ok(self
 				.build_filter_condition(condition, depth + 1)?
@@ -15144,6 +15134,47 @@ mod tests {
 
 		assert_eq!(sql, "DELETE FROM \"test_users\" WHERE FALSE");
 		assert_eq!(params, Vec::<String>::new());
+	}
+
+	#[rstest]
+	fn test_delete_sql_with_empty_or_matches_no_rows() {
+		// Arrange
+		let queryset = QuerySet::<TestUser>::new().filter(FilterCondition::or(Vec::new()));
+
+		// Act
+		let (sql, params) = queryset.delete_sql().expect("delete SQL should compile");
+
+		// Assert
+		assert_eq!(sql, "DELETE FROM \"test_users\" WHERE FALSE");
+		assert_eq!(params, Vec::<String>::new());
+	}
+
+	#[rstest]
+	#[case(FilterCondition::and(Vec::new()), r#"SELECT * FROM "test_users""#)]
+	#[case(
+		FilterCondition::or(Vec::new()),
+		r#"SELECT * FROM "test_users" WHERE FALSE"#
+	)]
+	#[case(
+		FilterCondition::not(FilterCondition::and(Vec::new())),
+		r#"SELECT * FROM "test_users" WHERE FALSE"#
+	)]
+	#[case(
+		FilterCondition::not(FilterCondition::or(Vec::new())),
+		r#"SELECT * FROM "test_users""#
+	)]
+	fn test_empty_composite_filter_conditions_use_query_identities(
+		#[case] condition: FilterCondition,
+		#[case] expected_sql: &str,
+	) {
+		// Arrange
+		let queryset = QuerySet::<TestUser>::new().filter(condition);
+
+		// Act
+		let sql = queryset.to_sql().expect("query SQL should compile");
+
+		// Assert
+		assert_eq!(sql, expected_sql);
 	}
 
 	#[test]
