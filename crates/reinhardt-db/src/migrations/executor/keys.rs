@@ -15,12 +15,34 @@ type Key = (String, Vec<String>);
 
 #[derive(Default)]
 struct Evidence {
+	/// The backend whose name rules apply. Names must match exactly without one.
+	database: Option<DatabaseType>,
 	unique: BTreeMap<(String, String), Vec<String>>,
 	references: BTreeSet<Key>,
 	deferrable: bool,
 }
 
 impl Evidence {
+	fn new(database: DatabaseType) -> Self {
+		Self {
+			database: Some(database),
+			..Self::default()
+		}
+	}
+
+	/// Splits SQL into tokens. PostgreSQL folds the names which are not quoted.
+	fn tokenize(&self, sql: &str) -> Vec<Token> {
+		let mut tokens = tokenize(sql);
+		if self.database == Some(DatabaseType::Postgres) {
+			for token in &mut tokens {
+				if let Token::Word(name) = token {
+					name.make_ascii_lowercase();
+				}
+			}
+		}
+		tokens
+	}
+
 	fn add_key(&mut self, table: &str, name: &str, columns: &[String]) {
 		if !columns.is_empty() {
 			self.unique
@@ -69,7 +91,7 @@ impl Evidence {
 			self.add_key(table, &column.name, std::slice::from_ref(&column.name));
 		}
 		if let FieldType::Custom(sql) = &column.type_definition {
-			self.reference_sql(&tokenize(sql));
+			self.reference_sql(&self.tokenize(sql));
 		}
 	}
 
@@ -126,7 +148,7 @@ impl Evidence {
 				constraint_sql,
 			} => self.constraint_sql(
 				table,
-				&tokenize(constraint_sql.trim().trim_end_matches(';')),
+				&self.tokenize(constraint_sql.trim().trim_end_matches(';')),
 			),
 			Operation::CreateIndex {
 				table,
@@ -171,7 +193,7 @@ impl Evidence {
 	}
 
 	fn statement(&mut self, sql: &str) {
-		let tokens = tokenize(sql);
+		let tokens = self.tokenize(sql);
 		let mut rest = tokens.as_slice();
 		if consume(&mut rest, "CREATE")
 			&& consume(&mut rest, "UNIQUE")
@@ -246,43 +268,34 @@ impl Evidence {
 		}
 	}
 
-	fn proves(&self, table: &str, columns: &[String], order: KeyOrder) -> bool {
-		self.unique
-			.iter()
-			.any(|((owner, _), key)| owner == table && order.matches(key, columns))
+	fn proves(&self, table: &str, columns: &[String]) -> bool {
+		self.unique.iter().any(|((owner, _), key)| {
+			same_table(self.database, owner, table) && key_matches(self.database, key, columns)
+		})
 	}
 }
 
-/// How a backend compares the referenced columns with those of a unique key.
-#[derive(Clone, Copy)]
-enum KeyOrder {
-	/// SQLite and PostgreSQL accept the key columns in any order.
-	Any,
-	/// MySQL requires the referenced columns in index order.
-	Index,
+/// Whether two names denote one table. MySQL leaves this to its file system.
+fn same_table(database: Option<DatabaseType>, left: &str, right: &str) -> bool {
+	left == right || (database == Some(DatabaseType::Sqlite) && left.eq_ignore_ascii_case(right))
 }
 
-impl KeyOrder {
-	fn of(database: DatabaseType) -> Self {
-		match database {
-			DatabaseType::Sqlite | DatabaseType::Postgres => Self::Any,
-			DatabaseType::Mysql => Self::Index,
+/// Whether the referenced `columns` are those of a unique `key`.
+fn key_matches(database: Option<DatabaseType>, key: &[String], columns: &[String]) -> bool {
+	let normalize = |names: &[String]| {
+		let mut names = names.to_vec();
+		if matches!(database, Some(DatabaseType::Sqlite | DatabaseType::Mysql)) {
+			names
+				.iter_mut()
+				.for_each(|name| name.make_ascii_lowercase());
 		}
-	}
-
-	fn matches(self, key: &[String], columns: &[String]) -> bool {
-		match self {
-			Self::Index => key == columns,
-			Self::Any => {
-				let sorted = |names: &[String]| {
-					let mut names = names.to_vec();
-					names.sort_unstable();
-					names
-				};
-				key.len() == columns.len() && sorted(key) == sorted(columns)
-			}
+		// MySQL requires the referenced columns in index order.
+		if database != Some(DatabaseType::Mysql) {
+			names.sort_unstable();
 		}
-	}
+		names
+	};
+	normalize(key) == normalize(columns)
 }
 
 fn consume(tokens: &mut &[Token], keyword: &str) -> bool {
@@ -293,8 +306,13 @@ fn consume(tokens: &mut &[Token], keyword: &str) -> bool {
 	false
 }
 
+/// Takes one name. Schema-qualified names are left for the database to check.
 fn take_identifier(tokens: &mut &[Token]) -> Option<String> {
-	let name = identifier(tokens.first()?)?;
+	let token = tokens.first()?;
+	if matches!(token, Token::Word(name) if name.contains('.')) {
+		return None;
+	}
+	let name = identifier(token)?;
 	*tokens = &tokens[1..];
 	Some(name)
 }
@@ -374,7 +392,7 @@ pub fn unverified_target_keys<'a>(
 	evidence
 		.references
 		.iter()
-		.filter(|(table, columns)| !evidence.proves(table, columns, KeyOrder::Any))
+		.filter(|(table, columns)| !evidence.proves(table, columns))
 		.map(|(table, columns)| {
 			format!(
 				"Foreign key target {table}({}) has unverified uniqueness",
@@ -408,12 +426,14 @@ pub(in crate::migrations) fn self_references_to_later_keys(
 			let mut inline = Evidence::default();
 			inline.observe(operation);
 			let references = std::mem::take(&mut inline.references);
-			Some(references.into_iter().filter(move |(table, columns)| {
-				table == name && !inline.proves(table, columns, KeyOrder::Any)
-			}))
+			Some(
+				references.into_iter().filter(move |(table, columns)| {
+					table == name && !inline.proves(table, columns)
+				}),
+			)
 		})
 		.flatten()
-		.filter(|(table, columns)| all.proves(table, columns, KeyOrder::Any))
+		.filter(|(table, columns)| all.proves(table, columns))
 		.collect()
 }
 
@@ -427,27 +447,28 @@ pub(super) async fn verify_targets(
 	statement: Option<&str>,
 	later: &[Option<Operation>],
 ) -> Result<()> {
-	let mut evidence = Evidence::default();
+	let database = editor.database_type();
+	let mut evidence = Evidence::new(database);
 	if let (Operation::RunSQL { .. }, Some(sql)) = (operation, statement) {
 		evidence.statement(sql.trim().trim_end_matches(';'));
 	} else {
 		evidence.observe(operation);
 	}
-	let order = KeyOrder::of(editor.database_type());
 	for (table, columns) in &evidence.references {
-		if matches!(operation, Operation::CreateTable { name, .. } if name == table) {
-			if evidence.proves(table, columns, order) {
+		if matches!(operation, Operation::CreateTable { name, .. } if same_table(Some(database), name, table))
+		{
+			if evidence.proves(table, columns) {
 				continue;
 			}
 		} else if physical_key_exists(editor, table, columns).await? {
 			continue;
 		}
-		if editor.database_type() == DatabaseType::Sqlite {
-			let mut added = Evidence::default();
+		if database == DatabaseType::Sqlite {
+			let mut added = Evidence::new(database);
 			for operation in later.iter().flatten() {
 				added.observe(operation);
 			}
-			if added.proves(table, columns, order) {
+			if added.proves(table, columns) {
 				continue;
 			}
 		}
@@ -494,8 +515,8 @@ async fn physical_key_exists(
 			.or_default()
 			.push(row.get::<String>("column_name")?);
 	}
-	let order = KeyOrder::of(editor.database_type());
-	Ok(keys.values().any(|key| order.matches(key, columns)))
+	let database = Some(editor.database_type());
+	Ok(keys.values().any(|key| key_matches(database, key, columns)))
 }
 
 #[cfg(test)]
@@ -631,30 +652,25 @@ mod tests {
 	}
 
 	#[rstest]
-	#[case(&["tenant", "code"], true, true)]
-	#[case(&["code", "tenant"], true, false)]
-	#[case(&["code"], false, false)]
-	#[case(&["tenant", "code", "id"], false, false)]
-	#[case(&["tenant", "tenant"], false, false)]
-	#[case(&["tenant", ""], false, false)]
-	fn key_columns_follow_the_backend_order_rules(
-		#[case] key: &[&str],
-		#[case] any_order: bool,
-		#[case] index_order: bool,
-	) {
+	#[case(&["tenant", "code"], [true, true, true])]
+	#[case(&["code", "tenant"], [true, true, false])]
+	#[case(&["Tenant", "CODE"], [true, false, true])]
+	#[case(&["CODE", "tenant"], [true, false, false])]
+	#[case(&["code"], [false, false, false])]
+	#[case(&["tenant", "code", "id"], [false, false, false])]
+	#[case(&["tenant", "tenant"], [false, false, false])]
+	#[case(&["tenant", ""], [false, false, false])]
+	fn key_columns_follow_the_backend_rules(#[case] key: &[&str], #[case] expected: [bool; 3]) {
 		let names = |names: &[&str]| names.iter().map(|n| n.to_string()).collect::<Vec<_>>();
 		let columns = names(&["tenant", "code"]);
-		for (database, expected) in [
-			(DatabaseType::Sqlite, any_order),
-			(DatabaseType::Postgres, any_order),
-			(DatabaseType::Mysql, index_order),
-		] {
-			assert_eq!(
-				KeyOrder::of(database).matches(&names(key), &columns),
-				expected,
-				"{database:?}"
-			);
-		}
+		let actual = [
+			DatabaseType::Sqlite,
+			DatabaseType::Postgres,
+			DatabaseType::Mysql,
+		]
+		.map(|database| key_matches(Some(database), &names(key), &columns));
+
+		assert_eq!(actual, expected);
 	}
 
 	#[cfg(feature = "sqlite")]
@@ -774,6 +790,67 @@ mod tests {
 				matches!(error, MigrationError::InvalidMigration(ref message) if message.contains("nodes(code)")),
 				"{error}"
 			);
+		}
+	}
+
+	#[cfg(feature = "sqlite")]
+	#[rstest]
+	#[case::existing_table(&["CREATE TABLE parents (id INTEGER PRIMARY KEY)"], "children", &[])]
+	#[case::self_reference(&[], "parents", &[])]
+	#[case::later_key(
+		&["CREATE TABLE parents (id INTEGER)"],
+		"children",
+		&["CREATE UNIQUE INDEX parent_id ON parents (id)"]
+	)]
+	#[tokio::test]
+	async fn sqlite_ignores_the_case_of_referenced_names(
+		#[case] before: &[&str],
+		#[case] source: &str,
+		#[case] after: &[&str],
+	) {
+		use crate::migrations::{DatabaseConnection, DatabaseMigrationExecutor};
+		// Arrange
+		let db = DatabaseConnection::connect_sqlite("sqlite::memory:")
+			.await
+			.unwrap();
+		let mut id = ColumnDefinition::new("id", FieldType::Integer);
+		id.primary_key = true;
+		let reference = Operation::CreateTable {
+			name: source.into(),
+			columns: vec![id, ColumnDefinition::new("parent", FieldType::Integer)],
+			constraints: vec![Constraint::ForeignKey {
+				name: "parent_fk".into(),
+				columns: vec!["parent".into()],
+				referenced_table: "Parents".into(),
+				referenced_columns: vec!["ID".into()],
+				on_delete: ForeignKeyAction::NoAction,
+				on_update: ForeignKeyAction::NoAction,
+				deferrable: None,
+			}],
+			without_rowid: None,
+			interleave_in_parent: None,
+			partition: None,
+		};
+		let mut migration = Migration::new("0001_parents", "app");
+		migration.operations = before.iter().map(|sql| raw(sql)).collect();
+		migration.operations.push(reference);
+		migration
+			.operations
+			.extend(after.iter().map(|sql| raw(sql)));
+
+		// Act
+		DatabaseMigrationExecutor::new(db.clone())
+			.apply_migrations(&[migration])
+			.await
+			.unwrap();
+
+		// Assert
+		db.execute("INSERT INTO parents (id) VALUES (1)", vec![])
+			.await
+			.unwrap();
+		for (parent, accepted) in [(1, true), (9, false)] {
+			let sql = format!("INSERT INTO {source} (id, parent) VALUES ({parent} + 1, {parent})");
+			assert_eq!(db.execute(&sql, vec![]).await.is_ok(), accepted, "{sql}");
 		}
 	}
 }
