@@ -263,8 +263,9 @@ pub(in crate::migrations) fn split_apps(
 mod tests {
 	use super::*;
 	use crate::migrations::{
-		DeferrableOption, FieldState, FieldType, ForeignKeyAction, ForeignKeyInfo, Migration,
-		MigrationAutodetector, MigrationGraph, MigrationKey, ModelState, ProjectState,
+		ConstraintDefinition, DeferrableOption, FieldState, FieldType, ForeignKeyAction,
+		ForeignKeyConstraintInfo, ForeignKeyInfo, Migration, MigrationAutodetector, MigrationGraph,
+		MigrationKey, ModelState, ProjectState,
 	};
 	use rstest::rstest;
 
@@ -411,6 +412,222 @@ mod tests {
 			name, on_delete: ForeignKeyAction::Cascade, on_update: ForeignKeyAction::Restrict, deferrable: Some(DeferrableOption::Immediate), ..
 		} } if table == "b" && name == "b_peer")
 		);
+	}
+
+	fn one_to_one_peers(on_delete: ForeignKeyAction) -> ProjectState {
+		let mut state = ProjectState::new();
+		for (name, target) in [("a", "b"), ("b", "a"), ("c", "c")] {
+			let mut model = ModelState::new("app", name.to_uppercase());
+			model.table_name = name.into();
+			let mut id = FieldState::new("id", FieldType::Integer, false);
+			id.params.insert("primary_key".into(), "true".into());
+			model.add_field(id);
+			model.add_field(FieldState::new("peer_id", FieldType::Integer, true));
+			model.add_constraint(ConstraintDefinition {
+				name: format!("{name}_peer"),
+				constraint_type: "one_to_one".into(),
+				fields: vec!["peer_id".into()],
+				expression: None,
+				foreign_key_info: Some(ForeignKeyConstraintInfo {
+					deferrable: None,
+					referenced_table: target.into(),
+					referenced_columns: vec!["id".into()],
+					on_delete,
+					on_update: ForeignKeyAction::Cascade,
+				}),
+			});
+			state.add_model(model);
+		}
+		state
+	}
+
+	#[rstest]
+	fn replaying_split_one_to_one_constraints_leaves_no_changes() {
+		// Arrange
+		let declared = one_to_one_peers(ForeignKeyAction::Cascade);
+		let migrations = MigrationAutodetector::new(ProjectState::new(), declared.clone())
+			.try_generate_migrations()
+			.unwrap();
+		let split = migrations
+			.iter()
+			.flat_map(|migration| &migration.operations)
+			.filter(|operation| matches!(operation, Operation::AddConstraintDefinition { .. }))
+			.count();
+		assert_eq!(split, 1);
+
+		// Act
+		let replayed = ProjectState::from_migrations(&migrations);
+		let repeated = MigrationAutodetector::new(replayed, declared)
+			.try_generate_migrations()
+			.unwrap();
+
+		// Assert
+		assert!(repeated.is_empty(), "{repeated:?}");
+	}
+
+	/// Creates the peers, changes an action of their keys, removes the keys and
+	/// adds them to the existing tables.
+	fn one_to_one_history() -> Vec<Migration> {
+		let mut removed = one_to_one_peers(ForeignKeyAction::Cascade);
+		for model in removed.models.values_mut() {
+			model.constraints.clear();
+		}
+		let mut history: Vec<Migration> = Vec::new();
+		for (index, state) in [
+			one_to_one_peers(ForeignKeyAction::Cascade),
+			one_to_one_peers(ForeignKeyAction::Restrict),
+			removed,
+			one_to_one_peers(ForeignKeyAction::Cascade),
+		]
+		.into_iter()
+		.enumerate()
+		{
+			let changes =
+				MigrationAutodetector::new(ProjectState::from_migrations(&history), state)
+					.try_generate_migrations()
+					.unwrap();
+			assert_eq!(changes.len(), 1);
+			for mut migration in changes {
+				migration.name = format!("{index:04}_peers");
+				if let Some(last) = history.last() {
+					migration.dependencies = vec![("app".into(), last.name.clone())];
+				}
+				history.push(migration);
+			}
+		}
+		history
+	}
+
+	#[rstest]
+	fn changing_split_one_to_one_constraints_replaces_only_the_foreign_key() {
+		// Arrange
+		let history = one_to_one_history();
+
+		// Act
+		let names = |migration: &Migration, table: &str| {
+			migration
+				.operations
+				.iter()
+				.filter_map(|operation| match operation {
+					Operation::DropConstraintDefinition {
+						table: owner,
+						constraint,
+					} if owner == table => Some(format!("drop {}", constraint.name())),
+					Operation::AddConstraint {
+						table: owner,
+						constraint_sql,
+					} if owner == table => {
+						let name = constraint_sql.split(' ').nth(1).unwrap();
+						Some(format!("add {name}"))
+					}
+					_ => None,
+				})
+				.collect::<Vec<_>>()
+		};
+
+		// Assert
+		for table in ["a", "b", "c"] {
+			assert_eq!(
+				names(&history[1], table),
+				[format!("drop {table}_peer"), format!("add {table}_peer")]
+			);
+			assert_eq!(
+				names(&history[2], table),
+				[
+					format!("drop {table}_peer"),
+					format!("drop {table}_peer_unique")
+				]
+			);
+			assert_eq!(
+				names(&history[3], table),
+				[
+					format!("add {table}_peer_unique"),
+					format!("add {table}_peer")
+				]
+			);
+		}
+		for (length, declared) in [
+			(1, ForeignKeyAction::Cascade),
+			(2, ForeignKeyAction::Restrict),
+			(4, ForeignKeyAction::Cascade),
+		] {
+			let replayed = ProjectState::from_migrations(&history[..length]);
+			let repeated = MigrationAutodetector::new(replayed, one_to_one_peers(declared))
+				.try_generate_migrations()
+				.unwrap();
+			assert!(repeated.is_empty(), "{repeated:?}");
+		}
+	}
+
+	/// Applies and rolls back every step of [`one_to_one_history`].
+	#[cfg(any(feature = "mysql", feature = "postgres", feature = "sqlite"))]
+	async fn check_one_to_one_history(db: crate::migrations::DatabaseConnection) {
+		let history = one_to_one_history();
+		let mut executor = crate::migrations::DatabaseMigrationExecutor::new(db.clone());
+		let insert = |id: i32| format!("INSERT INTO b(id, peer_id) VALUES ({id}, 1)");
+		for step in 0..history.len() {
+			executor.apply_migrations(&history[..=step]).await.unwrap();
+			if step == 0 {
+				db.execute("INSERT INTO a(id) VALUES (1)", vec![])
+					.await
+					.unwrap();
+				db.execute(&insert(1), vec![]).await.unwrap();
+			}
+			let duplicate = db.execute(&insert(2), vec![]).await;
+			let missing = db
+				.execute("INSERT INTO b(id, peer_id) VALUES (3, 99)", vec![])
+				.await;
+			let constrained = step != 2;
+			assert_eq!(
+				duplicate.is_err(),
+				constrained,
+				"step {step}: {duplicate:?}"
+			);
+			assert_eq!(missing.is_err(), constrained, "step {step}: {missing:?}");
+			db.execute("DELETE FROM b WHERE id > 1", vec![])
+				.await
+				.unwrap();
+		}
+
+		for migration in history.iter().rev() {
+			executor
+				.rollback_migrations(std::slice::from_ref(migration))
+				.await
+				.unwrap();
+		}
+
+		executor.apply_migrations(&history[..1]).await.unwrap();
+		db.execute("INSERT INTO a(id) VALUES (1)", vec![])
+			.await
+			.unwrap();
+		db.execute(&insert(1), vec![]).await.unwrap();
+		assert!(db.execute(&insert(2), vec![]).await.is_err());
+	}
+
+	#[cfg(feature = "sqlite")]
+	#[rstest]
+	#[tokio::test]
+	async fn sqlite_runs_the_one_to_one_history() {
+		let db = crate::migrations::DatabaseConnection::connect_sqlite("sqlite::memory:")
+			.await
+			.unwrap();
+		check_one_to_one_history(db).await;
+	}
+
+	#[cfg(feature = "mysql")]
+	#[rstest]
+	#[tokio::test]
+	async fn mysql_runs_the_one_to_one_history() {
+		let (_container, db) = mysql().await;
+		check_one_to_one_history(db).await;
+	}
+
+	#[cfg(feature = "postgres")]
+	#[rstest]
+	#[tokio::test]
+	async fn postgres_runs_the_one_to_one_history() {
+		let (_container, db) = postgres().await;
+		check_one_to_one_history(db).await;
 	}
 
 	#[cfg(feature = "sqlite")]

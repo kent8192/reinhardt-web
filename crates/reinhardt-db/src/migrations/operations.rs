@@ -2272,7 +2272,7 @@ impl Operation {
 				}
 				model.constraints = constraints
 					.iter()
-					.map(ProjectState::constraint_to_definition)
+					.flat_map(ProjectState::constraint_definitions)
 					.collect();
 				if without_rowid == &Some(true) {
 					model
@@ -2369,13 +2369,14 @@ impl Operation {
 					{
 						field.domain = Some(domain.clone().canonicalized());
 					}
-					let definition = ProjectState::constraint_to_definition(constraint);
-					if !model
-						.constraints
-						.iter()
-						.any(|existing| existing.name == definition.name)
-					{
-						model.constraints.push(definition);
+					for definition in ProjectState::constraint_definitions(constraint) {
+						if !model
+							.constraints
+							.iter()
+							.any(|existing| existing.name == definition.name)
+						{
+							model.constraints.push(definition);
+						}
 					}
 				}
 			}
@@ -5366,20 +5367,20 @@ impl Operation {
 				constraint_name: _,
 			} => {}
 			Operation::DropConstraintDefinition { table, constraint } => {
-				if let Some(model) = state.find_model_by_table_mut(table) {
-					let definition = ProjectState::constraint_to_definition(constraint);
-					if !model
+				if let Some(model) = state.find_model_by_table_mut(table)
+					&& !model
 						.constraints
 						.iter()
 						.any(|item| item.name == constraint.name())
+				{
+					if let Constraint::EnumDomain { column, domain, .. } = constraint
+						&& let Some(field) = model.fields.get_mut(column)
 					{
-						if let Constraint::EnumDomain { column, domain, .. } = constraint
-							&& let Some(field) = model.fields.get_mut(column)
-						{
-							field.domain = Some(domain.clone().canonicalized());
-						}
-						model.constraints.push(definition);
+						field.domain = Some(domain.clone().canonicalized());
 					}
+					model
+						.constraints
+						.extend(ProjectState::constraint_definitions(constraint));
 				}
 			}
 			Operation::CreateNamedIndex { table, name, .. } => {

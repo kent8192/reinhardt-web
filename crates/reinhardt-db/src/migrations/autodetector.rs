@@ -735,6 +735,30 @@ impl ConstraintDefinition {
 		}
 	}
 
+	/// Returns the database constraints which this definition creates.
+	///
+	/// A one-to-one constraint is a unique constraint and a foreign key. The
+	/// two can be created by different operations, as in a reference cycle, so
+	/// states always hold them separately. The foreign key comes last because
+	/// MySQL refuses to roll back the index of an existing foreign key.
+	fn into_parts(self) -> Vec<Self> {
+		if self.constraint_type != "one_to_one" {
+			return vec![self];
+		}
+		let unique = Self {
+			name: format!("{}_unique", self.name),
+			constraint_type: "unique".to_string(),
+			fields: self.fields.clone(),
+			expression: None,
+			foreign_key_info: None,
+		};
+		let foreign_key = Self {
+			constraint_type: "foreign_key".to_string(),
+			..self
+		};
+		vec![unique, foreign_key]
+	}
+
 	/// Convert ConstraintDefinition to operations::Constraint
 	pub fn to_constraint(&self) -> super::operations::Constraint {
 		match self.constraint_type.as_str() {
@@ -2020,7 +2044,7 @@ impl ProjectState {
 					for constraint in constraints {
 						model
 							.constraints
-							.push(Self::constraint_to_definition(constraint));
+							.extend(Self::constraint_definitions(constraint));
 					}
 
 					self.add_model(model);
@@ -2428,13 +2452,14 @@ impl ProjectState {
 						{
 							field.domain = Some(domain.clone().canonicalized());
 						}
-						let constraint = Self::constraint_to_definition(constraint);
-						if !model
-							.constraints
-							.iter()
-							.any(|existing| existing.name == constraint.name)
-						{
-							model.constraints.push(constraint);
+						for constraint in Self::constraint_definitions(constraint) {
+							if !model
+								.constraints
+								.iter()
+								.any(|existing| existing.name == constraint.name)
+							{
+								model.constraints.push(constraint);
+							}
 						}
 					}
 				}
@@ -2557,7 +2582,24 @@ impl ProjectState {
 			.collect()
 	}
 
-	pub(crate) fn constraint_to_definition(
+	/// Separates the constraints of every one-to-one relationship.
+	fn split_one_to_one_constraints(mut self) -> Self {
+		for model in self.models.values_mut() {
+			model.constraints = std::mem::take(&mut model.constraints)
+				.into_iter()
+				.flat_map(ConstraintDefinition::into_parts)
+				.collect();
+		}
+		self
+	}
+
+	pub(crate) fn constraint_definitions(
+		constraint: &super::operations::Constraint,
+	) -> Vec<ConstraintDefinition> {
+		Self::constraint_to_definition(constraint).into_parts()
+	}
+
+	fn constraint_to_definition(
 		constraint: &super::operations::Constraint,
 	) -> ConstraintDefinition {
 		match constraint {
@@ -5332,8 +5374,8 @@ impl MigrationAutodetector {
 	/// ```
 	pub fn new(from_state: ProjectState, to_state: ProjectState) -> Self {
 		Self {
-			from_state,
-			to_state,
+			from_state: from_state.split_one_to_one_constraints(),
+			to_state: to_state.split_one_to_one_constraints(),
 			similarity_config: SimilarityConfig::default(),
 		}
 	}
@@ -5357,8 +5399,8 @@ impl MigrationAutodetector {
 		similarity_config: SimilarityConfig,
 	) -> Self {
 		Self {
-			from_state,
-			to_state,
+			from_state: from_state.split_one_to_one_constraints(),
+			to_state: to_state.split_one_to_one_constraints(),
 			similarity_config,
 		}
 	}

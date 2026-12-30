@@ -1181,7 +1181,24 @@ mod tests {
 			.iter()
 			.map(|constraint| constraint.to_constraint())
 			.collect();
-		assert_eq!(restored, constraints);
+		// States hold the two parts of a one-to-one constraint separately.
+		let expected = vec![
+			constraints[0].clone(),
+			Constraint::Unique {
+				name: "posts_owner_fk_unique".to_string(),
+				columns: vec!["owner_id".to_string()],
+			},
+			Constraint::ForeignKey {
+				name: "posts_owner_fk".to_string(),
+				columns: vec!["owner_id".to_string()],
+				referenced_table: "users".to_string(),
+				referenced_columns: vec!["id".to_string()],
+				on_delete: ForeignKeyAction::Cascade,
+				on_update: ForeignKeyAction::NoAction,
+				deferrable: Some(DeferrableOption::Immediate),
+			},
+		];
+		assert_eq!(restored, expected);
 	}
 
 	#[rstest::rstest]
