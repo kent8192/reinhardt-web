@@ -49871,8 +49871,8 @@
       "path": "crates/reinhardt-db/src/orm/query/hydration.rs",
       "symbol": "Hop::prefetch",
       "kind": "execution-wrapper",
-      "line": 201,
-      "fingerprint": "437595c9f5c80fbede7b143dda765f9c4e2e96d766b83ca489ca2fe5c06d8cf8",
+      "line": 215,
+      "fingerprint": "bc9547d2d53341d3de32e0842da5660d2293ad6d03708c245c53939f975126b7",
       "conditions": [],
       "test_only": false,
       "category": "review-required",
@@ -49886,7 +49886,7 @@
         "reinhardt-db/migrations",
         "postgres, mysql or sqlite backend"
       ],
-      "rationale": "Multi-hop prefetch_related batch loader builds a parameterized reinhardt-query SelectStatement per distinct composite or scalar parent key set via Hop::batch_query, renders via QuerySet::build_select_for_backend, and executes the owned (sql, values) pair via fetch_all_generated.",
+      "rationale": "Multi-hop prefetch_related batch loader builds a parameterized reinhardt-query SelectStatement for each batch of distinct composite or scalar parent keys via Hop::batch_query, renders via QuerySet::build_select_for_backend, and executes the owned (sql, values) pair via fetch_all_generated.",
       "backends": [
         "postgres",
         "mysql",
@@ -49894,7 +49894,8 @@
       ],
       "evidence": [
         "orm::query::loading::tests (17 unit tests) and tests/integration/tests/relationship_loading.rs passed across single-valued, reverse, and M2M hops.",
-        "orm::query::loading::tests::eager_loading_pairs_keys_with_the_database_collation compares lazy, prefetch and select_related results for keys the database pairs by collation."
+        "orm::query::loading::tests::eager_loading_pairs_keys_with_the_database_collation compares lazy, prefetch and select_related results for keys the database pairs by collation.",
+        "orm::query::loading::tests::prefetch_splits_keys_beyond_the_sqlite_statement_limits runs the split batches for 1,001 composite and 32,767 single-column keys on SQLite."
       ]
     },
     {
@@ -49902,8 +49903,8 @@
       "path": "crates/reinhardt-db/src/orm/query/hydration.rs",
       "symbol": "Hop::prefetch",
       "kind": "execution-wrapper",
-      "line": 240,
-      "fingerprint": "437595c9f5c80fbede7b143dda765f9c4e2e96d766b83ca489ca2fe5c06d8cf8",
+      "line": 253,
+      "fingerprint": "bc9547d2d53341d3de32e0842da5660d2293ad6d03708c245c53939f975126b7",
       "conditions": [],
       "test_only": false,
       "category": "review-required",
@@ -49924,7 +49925,8 @@
         "sqlite"
       ],
       "evidence": [
-        "orm::query::loading::tests::eager_loading_pairs_keys_with_the_database_collation compares lazy, prefetch and select_related results for keys the database pairs by collation."
+        "orm::query::loading::tests::eager_loading_pairs_keys_with_the_database_collation compares lazy, prefetch and select_related results for keys the database pairs by collation.",
+        "orm::query::loading::tests::prefetch_splits_keys_beyond_the_sqlite_statement_limits runs the split batches for 1,001 composite and 32,767 single-column keys on SQLite."
       ]
     },
     {

@@ -7364,9 +7364,10 @@ where
 	/// Best for one-to-many and many-to-many relationships where JOINs would create
 	/// data duplication (e.g., a post with 100 comments would duplicate post data 100 times).
 	/// Registered paths share prefixes. Each step with at least one non-null
-	/// key runs one batch query after the root query. Forward fields retain
-	/// hits and misses for the same key and execution context. Collection
-	/// steps supply the models for subsequent steps in a path.
+	/// key runs one batch query after the root query, or one for every 500
+	/// distinct composite keys or 30,000 distinct single-column keys. Forward
+	/// fields retain hits and misses for the same key and execution context.
+	/// Collection steps supply the models for subsequent steps in a path.
 	///
 	/// Only the database can tell whether differently written text, decimal, or
 	/// float keys are equal. When a forward step finds targets for some of its

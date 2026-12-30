@@ -852,3 +852,80 @@ async fn savepoint_rollback_drops_relations_cached_after_it(#[case] manual: bool
 	// Assert
 	assert!(after.is_none());
 }
+
+#[model(app_label = "eager", table_name = "slots")]
+struct Slot {
+	#[field(primary_key = true)]
+	id: i64,
+	tenant: i64,
+	#[rel(foreign_key, shared_fields = ["tenant"], to_field = "code", related_name = "slots")]
+	place: ForeignKeyField<"Place", i64>,
+	#[rel(foreign_key, related_name = "previous_slots")]
+	previous: ForeignKeyField<"Place", i64>,
+}
+
+#[model(app_label = "eager", table_name = "places")]
+struct Place {
+	#[field(primary_key = true)]
+	id: i64,
+	tenant: i64,
+	code: i64,
+}
+
+#[cfg(feature = "sqlite")]
+#[rstest]
+#[case::composite("place__slots", 1_001)]
+#[case::single("previous__previous_slots", 32_767)]
+#[tokio::test]
+async fn prefetch_splits_keys_beyond_the_sqlite_statement_limits(
+	#[case] path: &str,
+	#[case] rows: i64,
+) {
+	// Arrange
+	let owner = crate::backends::DatabaseConnection::connect_sqlite("sqlite::memory:")
+		.await
+		.unwrap();
+	let lease = crate::orm::DatabaseConnectionLease::register(owner).unwrap();
+	let mut db = lease.handle();
+	let numbers = "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?)";
+	for ddl in [
+		"CREATE TABLE places (id INTEGER PRIMARY KEY, tenant INTEGER, code INTEGER)",
+		"CREATE TABLE slots (id INTEGER PRIMARY KEY, tenant INTEGER, place_id INTEGER, previous_id INTEGER)",
+		"CREATE INDEX places_key ON places (tenant, code)",
+		"CREATE INDEX slots_key ON slots (tenant, place_id)",
+		"CREATE INDEX slots_previous ON slots (previous_id)",
+	] {
+		db.execute(ddl, vec![]).await.unwrap();
+	}
+	for insert in [
+		format!("INSERT INTO places {numbers} SELECT i, i, i + 7 FROM n"),
+		format!("INSERT INTO slots {numbers} SELECT i, i, i + 7, i FROM n"),
+	] {
+		db.execute(&insert, vec![rows.into()]).await.unwrap();
+	}
+
+	// Act
+	let slots = Slot::objects()
+		.prefetch_related([path])
+		.order_by(&["id"])
+		.all_with_db(&mut db)
+		.await
+		.unwrap();
+	db.execute("DELETE FROM places", vec![]).await.unwrap();
+
+	// Assert
+	assert_eq!(slots.len(), rows as usize);
+	for index in [0, 499, 500, 1_000, slots.len() - 1] {
+		let slot = &slots[index];
+		let place = if path.starts_with("place") {
+			slot.place(&mut db).await.unwrap()
+		} else {
+			slot.previous(&mut db).await.unwrap()
+		};
+		assert_eq!(
+			place.unwrap().try_as_model::<Place>().unwrap().id,
+			slot.id,
+			"key {index} must stay cached"
+		);
+	}
+}

@@ -14,6 +14,13 @@ type Key = Vec<Value>;
 /// Keys resolved per statement. SQLite allows 500 terms in a compound `SELECT`.
 const SLOT_BATCH: usize = 100;
 
+/// Bound values per statement. SQLite allows 32,766, the other backends 65,535.
+const VALUE_BATCH: usize = 30_000;
+
+/// Composite keys per statement. Each one adds a level to a chain of `OR`
+/// expressions, which SQLite limits to a depth of 1,000.
+const COMPOSITE_BATCH: usize = 500;
+
 /// Whether the database and [`Value`] agree on which values are equal. Text
 /// follows a collation, and decimals or floats have several representations.
 fn compares_exactly(value: &Value) -> bool {
@@ -192,31 +199,37 @@ impl Hop {
 		if keys.distinct.is_empty() {
 			return Ok(batch);
 		}
-		let built = QuerySet::<T>::build_select_for_backend(
-			&self.batch_query(&keys.distinct),
-			db.backend(),
-			db.is_cockroachdb(),
-		)?;
+		let batch_size = match self.relation.source_columns.len() {
+			0 | 1 => VALUE_BATCH,
+			columns => COMPOSITE_BATCH.min(VALUE_BATCH / columns).max(1),
+		};
 		let mut matches = vec![None; keys.distinct.len()];
-		let rows = db.fetch_all_generated(built, None).await?;
-		let found = !rows.is_empty();
+		let mut found = false;
 		let mut unpaired = false;
-		for row in rows {
-			let target = (self.runtime.decode_dynamic_record)(QueryRow::from_backend_row(row))?;
-			if !self.relation.collection() {
-				let key = Parent::<T>::Related(&target, self.runtime)
-					.columns(&self.relation.target_columns)?;
-				let Some(slot) = keys.find(&key) else {
-					unpaired = true;
-					continue;
-				};
-				matches[slot] = Some(batch.records.len());
+		for chunk in keys.distinct.chunks(batch_size) {
+			let built = QuerySet::<T>::build_select_for_backend(
+				&self.batch_query(chunk),
+				db.backend(),
+				db.is_cockroachdb(),
+			)?;
+			for row in db.fetch_all_generated(built, None).await? {
+				found = true;
+				let target = (self.runtime.decode_dynamic_record)(QueryRow::from_backend_row(row))?;
+				if !self.relation.collection() {
+					let key = Parent::<T>::Related(&target, self.runtime)
+						.columns(&self.relation.target_columns)?;
+					let Some(slot) = keys.find(&key) else {
+						unpaired = true;
+						continue;
+					};
+					matches[slot] = Some(batch.records.len());
+				}
+				batch.records.push(Some(target));
 			}
-			batch.records.push(Some(target));
 		}
 		if !self.relation.collection() {
-			// The first query returns every row the database matches to any key, so
-			// a key can only still have a target when that query found some rows.
+			// These queries return every row the database matches to any key, so a
+			// key can only still have a target when they found some rows.
 			let unresolved: Vec<_> = keys
 				.distinct
 				.iter()
