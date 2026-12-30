@@ -1,6 +1,6 @@
 //! Document-level configuration for the generated OpenAPI document.
 //!
-//! [`OpenApiDocument`](crate::openapi_document::OpenApiDocument) is declared on the root router. Because it travels
+//! [`OpenApiDocument`] is declared on the root router. Because it travels
 //! with the route topology, every entry point that generates the document
 //! sees the same configuration: the `runserver` command's automatic
 //! documentation, an explicit `OpenApiRouter::wrap`, and the
