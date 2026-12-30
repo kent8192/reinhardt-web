@@ -39,6 +39,10 @@ name = "native_http_streaming"
 required-features = ["minimal"]
 
 [[test]]
+name = "di_request_scope_route_integration"
+required-features = ["minimal", "di"]
+
+[[test]]
 name = "route_inject_cache_integration"
 required-features = ["minimal", "di"]
 
