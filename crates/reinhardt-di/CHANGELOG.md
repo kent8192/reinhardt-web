@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.0-alpha.24](https://github.com/kent8192/reinhardt-web/compare/reinhardt-di@v0.4.0-alpha.23...reinhardt-di@v0.4.0-alpha.24) - 2026-12-30
+
+### Fixed
+
+- *(di)* unify Body, Form, and Multipart extractors onto ParamContext::read_body_cached
+- *(http,pages,di)* inline Request consumption state and share server_fn body cache
+
 ## [0.4.0-alpha.21](https://github.com/kent8192/reinhardt-web/compare/reinhardt-di@v0.4.0-alpha.20...reinhardt-di@v0.4.0-alpha.21) - 2026-10-18
 
 ### Maintenance

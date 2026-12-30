@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.0-alpha.24](https://github.com/kent8192/reinhardt-web/compare/reinhardt-macros@v0.4.0-alpha.23...reinhardt-macros@v0.4.0-alpha.24) - 2026-12-30
+
+### Added
+
+- feat!(openapi): generate documents from the mounted route topology
+- *(macros)* add scalar OpenAPI route options to HTTP method macros
+- *(macros)* add response route options to HTTP method macros
+- feat!(openapi): declare security schemes and add the security route option
+- *(openapi)* document operation parameters from handler extractors
+- *(macros)* [**breaking**] call #[action] methods from their registered handlers
+
+### Fixed
+
+- *(openapi)* complete scalar route option support after merging S1
+- *(urls)* keep marker actions on the mount that declares them
+- *(openapi)* emit content_type-only responses, track missing response schemas, and tighten headers() parsing
+- *(openapi)* strip doc comment indent by char count and omit docs: None routes in SchemaGenerator
+- *(macros)* share DI ParamContext with route extractors and skip when unused
+- *(http,macros)* share body_consumed across DI clones, use route_impl in macro tests, and test exception snapshots
+
 ## [0.4.0-alpha.22](https://github.com/kent8192/reinhardt-web/compare/reinhardt-macros@v0.4.0-alpha.21...reinhardt-macros@v0.4.0-alpha.22) - 2026-10-22
 
 ### Added

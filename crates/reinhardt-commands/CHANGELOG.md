@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.0-alpha.24](https://github.com/kent8192/reinhardt-web/compare/reinhardt-commands@v0.4.0-alpha.23...reinhardt-commands@v0.4.0-alpha.24) - 2026-12-30
+
+### Added
+
+- feat!(openapi): generate documents from the mounted route topology
+- feat!(openapi): declare security schemes and add the security route option
+- *(openapi)* declare document metadata on the root router
+
+### Fixed
+
+- *(openapi)* reject empty default security lists and let router defaults supply inferred 200 descriptions
+- *(ci)* format shared develop sources and reconcile affected SQL fingerprints
+
+### Testing
+
+- *(commands)* qualify the runserver environment guard
+
 ## [0.4.0-alpha.23](https://github.com/kent8192/reinhardt-web/compare/reinhardt-commands@v0.4.0-alpha.22...reinhardt-commands@v0.4.0-alpha.23) - 2026-11-28
 
 ### Fixed

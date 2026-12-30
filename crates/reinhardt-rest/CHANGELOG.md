@@ -7,6 +7,40 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.0-alpha.24](https://github.com/kent8192/reinhardt-web/compare/reinhardt-rest@v0.4.0-alpha.23...reinhardt-rest@v0.4.0-alpha.24) - 2026-12-30
+
+### Added
+
+- feat!(openapi): generate documents from the mounted route topology
+- *(macros)* add scalar OpenAPI route options to HTTP method macros
+- *(macros)* add response route options to HTTP method macros
+- feat!(openapi): declare security schemes and add the security route option
+- *(openapi)* document operation parameters from handler extractors
+
+### Documentation
+
+- *(openapi)* move misplaced describe_route doc comment off security_scheme
+
+### Fixed
+
+- *(openapi)* complete scalar route option support after merging S1
+- *(testkit,rest)* align OpenApiContract matching with matchit, harden schema/media-type checks, and track network redirects
+- *(openapi)* reject empty default security lists and let router defaults supply inferred 200 descriptions
+- *(openapi)* extract allOf flattened parameters, skip escaped braces, and omit missing-schema checks on hidden parameters
+- *(openapi)* emit content_type-only responses, track missing response schemas, and tighten headers() parsing
+- *(openapi)* strip doc comment indent by char count and omit docs: None routes in SchemaGenerator
+- *(openapi)* own inherited response descriptions at conversion
+
+### Maintenance
+
+- merge feat/issue-6988-openapi-viewset-routes to pick up CI fixes
+- merge feat/issue-6990-openapi-document-metadata to pick up CI fixes
+- merge feat/issue-6986-openapi-router-defaults to pick up CI fixes
+
+### Styling
+
+- *(openapi)* reword scalar path value comment
+
 ## [0.4.0-alpha.23](https://github.com/kent8192/reinhardt-web/compare/reinhardt-rest@v0.4.0-alpha.22...reinhardt-rest@v0.4.0-alpha.23) - 2026-11-28
 
 ### Fixed

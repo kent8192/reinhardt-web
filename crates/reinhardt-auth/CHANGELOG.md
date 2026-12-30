@@ -7,6 +7,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.0-alpha.24](https://github.com/kent8192/reinhardt-web/compare/reinhardt-auth@v0.4.0-alpha.23...reinhardt-auth@v0.4.0-alpha.24) - 2026-12-30
+
+### Added
+
+- *(auth)* [**breaking**] record client names and accept localhost loopback redirects
+- *(auth)* [**breaking**] accept Client ID Metadata Document clients
+
+### Documentation
+
+- *(auth)* clarify loopback redirect port matching and merge develop/0.4.0
+
+### Fixed
+
+- *(auth)* keep OAuthServerConfig unwind-safe with a metadata-document policy
+- *(auth)* name authorized clients by their latest grant and cover device revocation
+- *(auth)* [**breaking**] fence in-flight authorizations against revoke_client and fix authorized_clients listing
+- *(auth)* cache metadata documents only after trust check and harden parsing/cache expiry
+- *(auth)* [**breaking**] persist issuing registration mechanism on OAuth2 grants
+- *(auth)* redirect CIMD response_type errors after validation and retain families with live tokens during purge
+- *(ci)* format shared develop sources and reconcile affected SQL fingerprints
+
+### Maintenance
+
+- *(sync)* merge main into develop/0.4.0
+
+### Testing
+
+- *(auth)* apply the trust policy to cached metadata documents
+- *(auth)* expect all six OAuth server migrations
+
 ## [0.4.0-alpha.23](https://github.com/kent8192/reinhardt-web/compare/reinhardt-auth@v0.4.0-alpha.22...reinhardt-auth@v0.4.0-alpha.23) - 2026-11-28
 
 ### Added

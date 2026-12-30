@@ -7,6 +7,46 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.0-alpha.24](https://github.com/kent8192/reinhardt-web/compare/reinhardt-query@v0.4.0-alpha.23...reinhardt-query@v0.4.0-alpha.24) - 2026-12-30
+
+### Added
+
+- *(query)* add JSON key extraction, containment, regex, and NULLS order rendering
+- *(query)* [**breaking**] add column privileges and ALTER DEFAULT PRIVILEGES builders
+
+### Documentation
+
+- *(query)* stop linking to a private method from public docs
+
+### Fixed
+
+- *(query)* restrict JSON array index to usize and reject ambiguous SQLite key paths
+- *(query)* avoid panic in SQLite JSONPath formatting and cover DML guards
+- *(query)* guard PostgreSQL and MySQL JSON path steps by container type
+- *(query)* align JSON key reads and containment across backends
+- *(query,db)* enforce privilege grantor/column checks and MySQL/PUBLIC validation
+- *(query,db)* reconcile with develop/0.4.0 and fix RLS inline rendering, validation, and database_only
+- *(db)* reconcile develop/0.4.0, enforce transaction-escape on guard, and fix doc/error handling
+- *(query)* borrow CaseStatement else_clause with as_ref instead of as_deref
+- *(query,server)* terminate CASE line comments, test public SQL/policy boundary, and wrap HTTP/2 client task in RAII guard
+- *(query)* terminate custom SQL line comments at fragment boundaries and use shared pg fixture
+- *(query)* honor SQLite bracket/backtick identifiers, PG dollar-quote boundaries, and MySQL template splits
+- *(query)* keep SQLite and MySQL line comments open on bare CR and use shared sqlite_ddl fixture
+- *(query)* preserve enclosing custom lexical context and scan templates incrementally
+- *(query)* share mutable custom SQL lexical state across nested templates and quote boundaries
+- *(query)* propagate enclosing custom SQL lexical state into subquery writers
+- *(query)* preserve in-comment template annotations and MySQL grouped trailing comments
+- *(query)* share full lexical scanner across PostgreSQL subquery offsets and recursive SELECT arms
+- *(query)* preserve PostgreSQL escape-string mode across newline continuations
+
+### Maintenance
+
+- *(query)* merge develop/0.4.0 and reconcile SQL inventory after [[#7070](https://github.com/kent8192/reinhardt-web/issues/7070)](https://github.com/kent8192/reinhardt-web/issues/7070) and [[#7073](https://github.com/kent8192/reinhardt-web/issues/7073)](https://github.com/kent8192/reinhardt-web/issues/7073)
+
+### Testing
+
+- *(query)* align SQL comment fencing regression expectations
+
 ## [0.4.0-alpha.23](https://github.com/kent8192/reinhardt-web/compare/reinhardt-query@v0.4.0-alpha.22...reinhardt-query@v0.4.0-alpha.23) - 2026-11-28
 
 ### Fixed

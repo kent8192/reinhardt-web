@@ -7,6 +7,85 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.0-alpha.24](https://github.com/kent8192/reinhardt-web/compare/reinhardt-web@v0.4.0-alpha.23...reinhardt-web@v0.4.0-alpha.24) - 2026-12-30
+
+### Added
+
+- feat!(openapi): generate documents from the mounted route topology
+- *(urls)* serve and document ViewSet PATCH and custom actions
+- *(macros)* [**breaking**] call #[action] methods from their registered handlers
+
+### Changed
+
+- *(core)* build endpoint docs with const builders
+
+### Documentation
+
+- *(openapi)* document generation from mounted routes
+- *(openapi)* drop redundant intra-doc link target
+- *(urls)* describe how ViewSet routes are documented
+- *(openapi)* move misplaced describe_route doc comment off security_scheme
+- *(openapi)* pass ServerRouter to UnifiedRouter::mount in cookbook example
+- *(testkit)* drop a redundant intra-doc link target
+- *(query)* stop linking to a private method from public docs
+
+### Fixed
+
+- *(ci)* build wasm-bindgen-cli from source on main
+- *(ci)* retry DTO schema fixture after offline dependency resolution
+- *(test)* retry the facade binary-model consumer after offline cache misses
+- *(test)* retry the REST scaffold routing consumer after offline cache misses
+- *(deps)* restore removed feature edges as empty features
+- *(test)* build non-ASCII User-Agent header from bytes for http 1.6
+- *(ci)* allow pre-0.101 windows-registry, windows-result, and windows-strings duplicates
+- *(query)* align JSON key reads and containment across backends
+- *(db)* keep grouped JSON queries model-shaped and validated
+- *(urls)* keep marker actions on the mount that declares them
+- *(testkit,rest)* align OpenApiContract matching with matchit, harden schema/media-type checks, and track network redirects
+- *(testkit)* preserve router precedence, slash fallback, and per-request redirect tracking
+- *(openapi)* reject empty default security lists and let router defaults supply inferred 200 descriptions
+- *(viewsets)* omit trailing slash on catch-all action paths and disable CRUD contracts on GenericViewSet
+- *(openapi)* extract allOf flattened parameters, skip escaped braces, and omit missing-schema checks on hidden parameters
+- *(openapi)* emit content_type-only responses, track missing response schemas, and tighten headers() parsing
+- *(testkit)* validate empty JSON bodies on body-bearing responses while exempting HEAD/1xx/204/304
+- *(openapi)* strip doc comment indent by char count and omit docs: None routes in SchemaGenerator
+- *(testkit)* preserve matched route identity over network APIClient via request-id correlation
+- *(ci)* reconcile examples Cargo.lock with develop dependencies
+- *(ci)* integrate complementary develop regression repairs
+- *(db)* execute privilege changes as the checked object owner
+- *(ci)* fetch WASM dependencies before offline coverage fixtures
+- *(ci)* allow the retained email_address 0.2 line in deny policy
+- *(deps)* allow the tower-http 0.6 line beside reqwest 0.13.6
+- *(ci)* pin cargo-make to a release that installs on arm64 runners
+
+### Maintenance
+
+- *(sync)* merge main into develop/0.4.0
+- merge develop/0.4.0 to pick up CI drift fixes
+- *(audit)* refresh runtime SQL inventory for OpenAPI topology changes
+- merge develop/0.4.0 to pick up inventory clippy fix ([[#7006](https://github.com/kent8192/reinhardt-web/issues/7006)](https://github.com/kent8192/reinhardt-web/issues/7006))
+- merge develop/0.4.0 to pick up CI fixes
+- merge feat/issue-6982-openapi-mounted-topology to pick up CI fixes
+- merge feat/issue-6983-openapi-scalar-route-options to pick up CI fixes
+- merge feat/issue-6984-openapi-response-options to pick up CI fixes
+- merge feat/issue-6985-openapi-security-schemes to pick up CI fixes
+- merge feat/issue-6987-openapi-operation-parameters to pick up CI fixes
+- merge feat/issue-6988-openapi-viewset-routes to pick up a rustdoc fix
+- merge feat/issue-6990-openapi-document-metadata to pick up a rustdoc fix
+- merge feat/issue-6986-openapi-router-defaults to pick up a test update
+- *(query)* merge develop/0.4.0 and refresh SQL renderer inventory fingerprints
+- *(query)* merge develop/0.4.0 and reconcile SQL inventory after [[#7070](https://github.com/kent8192/reinhardt-web/issues/7070)](https://github.com/kent8192/reinhardt-web/issues/7070) and [[#7073](https://github.com/kent8192/reinhardt-web/issues/7073)](https://github.com/kent8192/reinhardt-web/issues/7073)
+- *(db)* classify the owner-switch block in the SQL inventory
+
+### Testing
+
+- *(pages)* update multipart alias UI expectation for serde 1.0.230
+- *(urls)* expect router defaults on every ViewSet action
+- *(query)* align SQL comment fencing regression expectations
+- *(commands)* qualify the runserver environment guard
+- *(urls)* read documented operations through their endpoint
+- *(auth)* expect all six OAuth server migrations
+
 ## [0.4.0-alpha.23](https://github.com/kent8192/reinhardt-web/compare/reinhardt-web@v0.4.0-alpha.22...reinhardt-web@v0.4.0-alpha.23) - 2026-11-28
 
 ### Documentation
