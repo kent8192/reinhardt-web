@@ -43,8 +43,11 @@ social = ["dep:jsonwebtoken", "p256"]
 # jsonwebtoken, so this feature no longer activates a p256 dependency.
 p256 = []
 
-# Database and session storage (ORM model support)
-database = ["ctor", "reinhardt-apps", "reinhardt-query", "sqlx", "reinhardt-db/postgres", "dep:reinhardt-query-sqlx"]
+# Database and session storage (ORM model support; backend drivers are opt-in via postgres/mysql/sqlite)
+database = ["ctor", "reinhardt-apps", "reinhardt-query", "sqlx", "dep:reinhardt-query-sqlx"]
+postgres = ["reinhardt-db/postgres", "sqlx?/postgres", "reinhardt-query-sqlx?/postgres"]
+mysql = ["reinhardt-db/mysql", "sqlx?/mysql", "reinhardt-query-sqlx?/mysql"]
+sqlite = ["reinhardt-db/sqlite", "sqlx?/sqlite", "reinhardt-query-sqlx?/sqlite"]
 redis-sessions = ["redis"]
 
 # Rate limiting permission
@@ -61,6 +64,7 @@ auth-full = [
   "argon2-hasher",
   "bcrypt-hasher",
   "database",
+  "postgres",
   "redis-sessions",
   "middleware",
 ]
@@ -79,7 +83,7 @@ analytics = ["analytics-prometheus"]
 replication = []
 tenant = []
 full = [
-	"database", "file", "cookie", "jwt", "middleware",
+	"database", "postgres", "file", "cookie", "jwt", "middleware",
 	"messagepack", "cbor", "bincode", "compression",
 	"analytics", "replication", "tenant",
 ]
@@ -89,7 +93,7 @@ reinhardt-auth-macros = { workspace = true }
 reinhardt-conf = { workspace = true }
 reinhardt-core = { workspace = true, default-features = false, features = ["exception", "macros", "types"] }
 reinhardt-di = { workspace = true }
-reinhardt-db = { workspace = true, features = ["migrations", "orm"] }
+reinhardt-db = { workspace = true, default-features = false, features = ["migrations", "orm"] }
 reinhardt-http = { workspace = true }
 hyper = { workspace = true }
 argon2 = { workspace = true, optional = true }
@@ -118,7 +122,7 @@ reqwest = { workspace = true }
 url = "2.5"
 totp-lite = "2.0"
 data-encoding = "2.6"
-sqlx = { workspace = true, optional = true, features = ["any", "runtime-tokio", "sqlite"]}
+sqlx = { workspace = true, optional = true, features = ["any", "runtime-tokio"] }
 reinhardt-query = { workspace = true, optional = true, features = ["with-json"] }
 reinhardt-query-sqlx = { workspace = true, optional = true, features = ["with-json"] }
 reinhardt-apps = { workspace = true, optional = true }

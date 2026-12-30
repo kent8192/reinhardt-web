@@ -1,6 +1,6 @@
 //! OpenID Connect request validation, token issuance, and host integration.
 
-#[cfg(feature = "database")]
+#[cfg(all(feature = "database", feature = "postgres"))]
 use super::PostgresOidcStore;
 use super::signer::OidcSigner;
 use super::store::{OidcCodeContext, OidcPending, OidcStateStore};
@@ -347,7 +347,7 @@ impl OidcProvider {
 	}
 
 	/// Build a production provider only when shared SQL state and signing are ready.
-	#[cfg(feature = "database")]
+	#[cfg(all(feature = "database", feature = "postgres"))]
 	pub async fn for_production(
 		config: OidcConfig,
 		oauth: Arc<OAuthServer>,

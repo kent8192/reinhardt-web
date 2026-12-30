@@ -744,6 +744,12 @@ impl MySqlQueryBuilder {
 				}
 				writer.push(") AS SIGNED)");
 			}
+			SimpleExpr::EmptyJsonObject => {
+				writer.push("(JSON_OBJECT())");
+			}
+			SimpleExpr::CurrentUnixTimestamp => {
+				writer.push("(UNIX_TIMESTAMP())");
+			}
 			SimpleExpr::TemporalTrunc {
 				expr,
 				kind,

@@ -48,9 +48,26 @@ impl DependencyScope {
 pub trait FactoryTrait: Send + Sync {
 	/// Create an instance of the dependency
 	async fn create(&self, ctx: &InjectionContext) -> DiResult<Arc<dyn Any + Send + Sync>>;
+
+	/// Called after the resolver bypasses its cache. Ordinary factories already
+	/// construct a fresh value, but injectable types can have their own cache.
+	#[doc(hidden)]
+	async fn __create_uncached(
+		&self,
+		ctx: &InjectionContext,
+	) -> DiResult<Arc<dyn Any + Send + Sync>> {
+		self.create(ctx).await
+	}
 }
 
-/// Wrapper for async factory functions
+/// Wrapper for async factory functions.
+///
+/// The `Arc<InjectionContext>` passed to the closure (and exposed via
+/// [`crate::get_di_context`]) shares the active request's live
+/// [`crate::RequestScope`] via a non-owning reference. Sibling providers
+/// resolved within the same request share cached request-scoped dependencies
+/// and `set_request()` writes, while dropping the owning request context
+/// reclaims the cache even if a request-scoped value retained the handle.
 pub struct AsyncFactory<F, Fut, T>
 where
 	F: Fn(Arc<InjectionContext>) -> Fut + Send + Sync,
@@ -84,8 +101,19 @@ where
 	T: Any + Send + Sync + 'static,
 {
 	async fn create(&self, ctx: &InjectionContext) -> DiResult<Arc<dyn Any + Send + Sync>> {
-		let ctx_arc = Arc::new(ctx.clone());
-		let instance = (self.factory)(ctx_arc).await?;
+		let ctx_arc = Arc::new(ctx.with_shared_request_scope());
+		let resolve_ctx = crate::resolve_context::ResolveContext {
+			root: crate::resolve_context::RESOLVE_CTX
+				.try_with(|outer| Arc::clone(&outer.root))
+				.unwrap_or_else(|_| Arc::clone(&ctx_arc)),
+			current: Arc::clone(&ctx_arc),
+		};
+
+		// Wrap the closure call inside a lazy async block so `RESOLVE_CTX` is
+		// installed before any synchronous prologue in `self.factory` runs.
+		let instance = crate::resolve_context::RESOLVE_CTX
+			.scope(resolve_ctx, async { (self.factory)(ctx_arc).await })
+			.await?;
 		Ok(Arc::new(instance))
 	}
 }
@@ -95,6 +123,9 @@ where
 /// Bypasses `AsyncFactory`'s `Fut: Sync` bound by implementing `FactoryTrait`
 /// directly. This is necessary because `Injectable::inject` uses `async_trait`,
 /// which returns `Pin<Box<dyn Future + Send>>` (not `Sync`).
+///
+/// Sets the task-local resolve context so [`crate::get_di_context`] observes
+/// the active request's live [`crate::RequestScope`] via a non-owning handle.
 pub struct InjectableFactory<T>(PhantomData<T>);
 
 impl<T> Default for InjectableFactory<T> {
@@ -113,9 +144,24 @@ impl<T> InjectableFactory<T> {
 #[async_trait]
 impl<T: Injectable + Any + Send + Sync + 'static> FactoryTrait for InjectableFactory<T> {
 	async fn create(&self, ctx: &InjectionContext) -> DiResult<Arc<dyn Any + Send + Sync>> {
-		// Set task-local resolve context for get_di_context() access.
-		// Since we only have &InjectionContext, clone into Arc (same pattern as AsyncFactory).
-		let ctx_arc = Arc::new(ctx.clone());
+		Self::inject_with_cache(ctx, true).await
+	}
+
+	async fn __create_uncached(
+		&self,
+		ctx: &InjectionContext,
+	) -> DiResult<Arc<dyn Any + Send + Sync>> {
+		Self::inject_with_cache(ctx, false).await
+	}
+}
+
+impl<T: Injectable> InjectableFactory<T> {
+	async fn inject_with_cache(
+		ctx: &InjectionContext,
+		use_cache: bool,
+	) -> DiResult<Arc<dyn Any + Send + Sync>> {
+		// Bypassing the provider cache still shares the request scope with sibling providers.
+		let ctx_arc = Arc::new(ctx.with_shared_request_scope());
 		let resolve_ctx = crate::resolve_context::ResolveContext {
 			root: crate::resolve_context::RESOLVE_CTX
 				.try_with(|outer| Arc::clone(&outer.root))
@@ -123,8 +169,15 @@ impl<T: Injectable + Any + Send + Sync + 'static> FactoryTrait for InjectableFac
 			current: Arc::clone(&ctx_arc),
 		};
 
+		// Install RESOLVE_CTX before either injection method can run synchronous setup.
 		let value = crate::resolve_context::RESOLVE_CTX
-			.scope(resolve_ctx, T::inject(ctx))
+			.scope(resolve_ctx, async {
+				if use_cache {
+					T::inject(ctx).await
+				} else {
+					T::inject_uncached(ctx).await
+				}
+			})
 			.await?;
 		Ok(Arc::new(value))
 	}
@@ -239,6 +292,14 @@ Use a distinct newtype (e.g., `struct Primary{short}({short})`) for each."
 		&self,
 		ctx: &InjectionContext,
 	) -> DiResult<Arc<T>> {
+		self.create_with_cache::<T>(ctx, true).await
+	}
+
+	pub(crate) async fn create_with_cache<T: Any + Send + Sync + 'static>(
+		&self,
+		ctx: &InjectionContext,
+		use_cache: bool,
+	) -> DiResult<Arc<T>> {
 		let type_id = TypeId::of::<T>();
 
 		let factory = self.factories.get(&type_id).ok_or_else(|| {
@@ -247,7 +308,11 @@ Use a distinct newtype (e.g., `struct Primary{short}({short})`) for each."
 			}
 		})?;
 
-		let any_arc = factory.create(ctx).await?;
+		let any_arc = if use_cache {
+			factory.create(ctx).await?
+		} else {
+			factory.__create_uncached(ctx).await?
+		};
 
 		any_arc
 			.downcast::<T>()

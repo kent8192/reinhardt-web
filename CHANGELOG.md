@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Performance
+
+- *(features,commands)* [**breaking**] decouple `reinhardt-pages` from `standard` and `api-only` presets, switch `uuid`/`chrono` forwarding to weak `reinhardt-pages?/{uuid,chrono}`, and move `reinhardt-admin` out of `reinhardt-commands/server` into a dedicated `reinhardt-commands/admin` feature.
+  - **Migration**: Enable `pages` explicitly when using SSR/WASM views with `standard` or `api-only` (`reinhardt = { package = "reinhardt-web", version = "0.4.0-alpha.24", features = ["standard", "pages"] }`), and enable `reinhardt-commands/admin` when admin CLI subcommands are needed alongside `server`. Projects using `features = ["full"]` or `features = ["admin"]` require no changes.
+
 ## [0.4.0-alpha.23](https://github.com/kent8192/reinhardt-web/compare/reinhardt-web@v0.4.0-alpha.22...reinhardt-web@v0.4.0-alpha.23) - 2026-11-28
 
 ### Documentation

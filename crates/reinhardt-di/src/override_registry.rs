@@ -76,10 +76,13 @@ impl OverrideRegistry {
 	/// registry.set(my_factory as usize, 100i32);
 	/// ```
 	pub fn set<O: Clone + Send + Sync + 'static>(&self, func_ptr: usize, value: O) {
-		self.overrides
+		// Release the write lock before dropping, so destructors may read this registry.
+		let displaced = self
+			.overrides
 			.write()
 			.unwrap_or_else(PoisonError::into_inner)
 			.insert(func_ptr, Arc::new(value));
+		drop(displaced);
 	}
 
 	/// Gets an override value for the given function pointer.
@@ -130,10 +133,13 @@ impl OverrideRegistry {
 	/// assert!(value.is_none());
 	/// ```
 	pub fn remove(&self, func_ptr: usize) {
-		self.overrides
+		// Release the write lock before dropping, so destructors may read this registry.
+		let displaced = self
+			.overrides
 			.write()
 			.unwrap_or_else(PoisonError::into_inner)
 			.remove(&func_ptr);
+		drop(displaced);
 	}
 
 	/// Clears all overrides from the registry.
@@ -157,10 +163,14 @@ impl OverrideRegistry {
 	/// assert!(v2.is_none());
 	/// ```
 	pub fn clear(&self) {
-		self.overrides
-			.write()
-			.unwrap_or_else(PoisonError::into_inner)
-			.clear();
+		// Release the write lock before dropping, so destructors may read this registry.
+		let displaced = std::mem::take(
+			&mut *self
+				.overrides
+				.write()
+				.unwrap_or_else(PoisonError::into_inner),
+		);
+		drop(displaced);
 	}
 
 	/// Checks if an override exists for the given function pointer.
