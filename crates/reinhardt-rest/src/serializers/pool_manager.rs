@@ -3,13 +3,17 @@
 //! This module provides connection pool integration for ORM operations
 //! in serializers, enabling efficient database access in high-concurrency scenarios.
 
+#[cfg(feature = "postgres")]
 use super::SerializerError;
-use reinhardt_db::pool::{ConnectionPool, PoolConfig};
+#[cfg(feature = "postgres")]
+use reinhardt_db::pool::ConnectionPool;
+use reinhardt_db::pool::PoolConfig;
+#[cfg(feature = "postgres")]
 use std::sync::{Arc, RwLock};
 
 /// Global connection pool manager
 ///
-/// Provides a singleton pattern for managing database connection pools
+/// Provides a singleton pattern for managing PostgreSQL database connection pools
 /// across the serializer subsystem.
 ///
 /// # Deprecation
@@ -48,6 +52,7 @@ use std::sync::{Arc, RwLock};
 /// # Ok(())
 /// # }
 /// ```
+#[cfg(feature = "postgres")]
 #[deprecated(
 	since = "0.4.0-alpha.24",
 	note = "Use `reinhardt_db::backends::DatabaseConnection` via DI (`#[inject]`) for ordinary queries, or pass `Arc<reinhardt_db::pool::ConnectionPool<sqlx::Postgres>>` directly when exclusive checked-out connections with acquire timeout are required. Scheduled for removal after at least one published alpha release."
@@ -56,6 +61,7 @@ pub struct ConnectionPoolManager {
 	pool: Option<Arc<ConnectionPool<sqlx::Postgres>>>,
 }
 
+#[cfg(feature = "postgres")]
 #[allow(deprecated)] // Trait impl for deprecated ConnectionPoolManager until removal.
 impl std::fmt::Debug for ConnectionPoolManager {
 	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -65,6 +71,7 @@ impl std::fmt::Debug for ConnectionPoolManager {
 	}
 }
 
+#[cfg(feature = "postgres")]
 #[allow(deprecated)] // Inherent methods for deprecated ConnectionPoolManager until removal.
 impl ConnectionPoolManager {
 	/// Create a new connection pool manager
@@ -141,6 +148,7 @@ impl ConnectionPoolManager {
 	}
 }
 
+#[cfg(feature = "postgres")]
 #[allow(deprecated)] // Default impl for deprecated ConnectionPoolManager until removal.
 impl Default for ConnectionPoolManager {
 	fn default() -> Self {
@@ -179,6 +187,7 @@ pub fn default_pool_config() -> PoolConfig {
 mod tests {
 	use super::*;
 
+	#[cfg(feature = "postgres")]
 	#[test]
 	fn test_pool_manager_not_initialized() {
 		// Clear any existing pool
@@ -195,12 +204,14 @@ mod tests {
 		assert_eq!(config.min_connections, 1);
 	}
 
+	#[cfg(feature = "postgres")]
 	#[test]
 	fn test_pool_manager_creation() {
 		let manager = ConnectionPoolManager::new();
 		let _ = manager; // Use the manager to suppress warning
 	}
 
+	#[cfg(feature = "postgres")]
 	#[test]
 	fn test_pool_manager_default() {
 		let manager = ConnectionPoolManager::default();
