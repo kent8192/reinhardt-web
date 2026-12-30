@@ -252,6 +252,18 @@ pub enum SimpleExpr {
 	/// Cast to a signed integer: BIGINT, SIGNED, or INTEGER for the selected backend.
 	SignedIntegerCast(Box<SimpleExpr>),
 
+	/// Backend-aware empty JSON object literal/expression suitable for scalar
+	/// expressions and `DEFAULT` clauses (`'{}'::jsonb` on PostgreSQL,
+	/// `(JSON_OBJECT())` on MySQL, `'{}'` on SQLite).
+	EmptyJsonObject,
+
+	/// Backend-aware current Unix epoch timestamp in integer seconds suitable for
+	/// scalar expressions and `DEFAULT` clauses
+	/// (`CAST(EXTRACT(EPOCH FROM CURRENT_TIMESTAMP) AS BIGINT)` on PostgreSQL,
+	/// `(UNIX_TIMESTAMP())` on MySQL, `(CAST(strftime('%s', 'now') AS INTEGER))`
+	/// on SQLite).
+	CurrentUnixTimestamp,
+
 	/// An explicitly parenthesized expression (P2 native/WASM behavioral parity).
 	///
 	/// Retains grouping through every backend renderer without custom SQL text.

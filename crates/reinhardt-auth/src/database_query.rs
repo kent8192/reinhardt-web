@@ -1,6 +1,18 @@
 //! Database query argument preparation for native database-backed authentication state.
+#[cfg(all(feature = "mysql", any(feature = "token", feature = "jwt")))]
+use reinhardt_query::MySqlQueryBuilder;
 #[cfg(feature = "postgres")]
-use reinhardt_query::{PostgresQueryBuilder, QueryStatementBuilder};
+use reinhardt_query::PostgresQueryBuilder;
+#[cfg(any(
+	feature = "postgres",
+	all(
+		any(feature = "mysql", feature = "sqlite"),
+		any(feature = "token", feature = "jwt")
+	)
+))]
+use reinhardt_query::QueryStatementBuilder;
+#[cfg(all(feature = "sqlite", any(feature = "token", feature = "jwt")))]
+use reinhardt_query::SqliteQueryBuilder;
 
 #[cfg(feature = "postgres")]
 pub(crate) type Prepared = (String, sqlx::postgres::PgArguments);
@@ -8,6 +20,24 @@ pub(crate) type Prepared = (String, sqlx::postgres::PgArguments);
 #[cfg(feature = "postgres")]
 pub(crate) fn prepare(statement: impl QueryStatementBuilder) -> Result<Prepared, String> {
 	reinhardt_query_sqlx::prepare_postgres(statement.build_any(&PostgresQueryBuilder))
+		.map(|prepared| prepared.into_parts())
+		.map_err(|error| error.to_string())
+}
+
+#[cfg(all(feature = "mysql", any(feature = "token", feature = "jwt")))]
+pub(crate) fn prepare_mysql(
+	statement: impl QueryStatementBuilder,
+) -> Result<(String, sqlx::mysql::MySqlArguments), String> {
+	reinhardt_query_sqlx::prepare_mysql(statement.build_any(&MySqlQueryBuilder))
+		.map(|prepared| prepared.into_parts())
+		.map_err(|error| error.to_string())
+}
+
+#[cfg(all(feature = "sqlite", any(feature = "token", feature = "jwt")))]
+pub(crate) fn prepare_sqlite(
+	statement: impl QueryStatementBuilder,
+) -> Result<(String, sqlx::sqlite::SqliteArguments<'static>), String> {
+	reinhardt_query_sqlx::prepare_sqlite(statement.build_any(&SqliteQueryBuilder))
 		.map(|prepared| prepared.into_parts())
 		.map_err(|error| error.to_string())
 }

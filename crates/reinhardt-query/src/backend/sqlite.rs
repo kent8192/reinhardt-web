@@ -708,6 +708,12 @@ impl SqliteQueryBuilder {
 			SimpleExpr::MySqlLastInsertId(_) => {
 				panic!("MySQL last insert ID is not supported by sqlite")
 			}
+			SimpleExpr::EmptyJsonObject => {
+				writer.push("'{}'");
+			}
+			SimpleExpr::CurrentUnixTimestamp => {
+				writer.push("(CAST(strftime('%s', 'now') AS INTEGER))");
+			}
 			SimpleExpr::TemporalTrunc {
 				expr, kind, output, ..
 			} => self.write_temporal_trunc(writer, expr, *kind, *output),
