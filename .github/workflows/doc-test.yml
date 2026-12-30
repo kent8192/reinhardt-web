@@ -76,7 +76,9 @@ jobs:
       - name: Install cargo-make
         uses: taiki-e/install-action@v2
         with:
-          tool: cargo-make
+          # Temporary: later releases need Rust 1.97 on arm64 runners (issue #7098).
+          # Ideal: tool: cargo-make
+          tool: cargo-make@0.37.24
 
       # Doc tests are dominated by linking: rustdoc compiles each doctest into
       # its own binary that links the full (all-features) crate, so the default
