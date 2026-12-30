@@ -7,6 +7,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.0-alpha.24](https://github.com/kent8192/reinhardt-web/compare/reinhardt-db@v0.4.0-alpha.23...reinhardt-db@v0.4.0-alpha.24) - 2026-12-30
+
+### Added
+
+- *(db)* add typed JSON key lookups, containment, ordering, and grouping
+- *(db)* add PostgreSQL privilege migration operations
+
+### Fixed
+
+- *(db)* restore FieldRef::contains signature and expose FieldRef::json_contains
+- *(query)* avoid panic in SQLite JSONPath formatting and cover DML guards
+- *(db)* expose root array index method and document key vs index container semantics
+- *(db)* keep grouped JSON queries model-shaped and validated
+- *(query,db)* enforce privilege grantor/column checks and MySQL/PUBLIC validation
+- *(query,db)* reconcile with develop/0.4.0 and fix RLS inline rendering, validation, and database_only
+- *(db)* fix composite PK reload/upsert events, before_commit outcome, and ?Sized bounds
+- *(core,db)* keep stream escape check across Poll::Pending, fix SemVer, and integrate with write events
+- *(db)* reconcile develop/0.4.0, enforce transaction-escape on guard, and fix doc/error handling
+- *(ci)* format shared develop sources and reconcile affected SQL fingerprints
+- *(db)* compile advisory lock cancellation test fixtures
+- *(db)* execute privilege changes as the checked object owner
+
+### Testing
+
+- *(db)* add cross-backend JSON key lookup and EXPLAIN integration matrix
+- *(db)* update JSON containment calls and cover ambiguous SQLite key rejection
+- *(db)* cover JSON key vs index semantics and SQLite backslash/space keys
+- *(db)* list Privilege in the exhaustive Operation match fixture
+
 ## [0.4.0-alpha.23](https://github.com/kent8192/reinhardt-web/compare/reinhardt-db@v0.4.0-alpha.22...reinhardt-db@v0.4.0-alpha.23) - 2026-11-28
 
 ### Fixed

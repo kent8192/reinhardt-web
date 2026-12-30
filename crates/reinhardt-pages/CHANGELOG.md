@@ -7,6 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.0-alpha.24](https://github.com/kent8192/reinhardt-web/compare/reinhardt-pages@v0.4.0-alpha.23...reinhardt-pages@v0.4.0-alpha.24) - 2026-12-30
+
+### Added
+
+- *(db)* [**breaking**] report transaction lifecycle to connection event hooks
+
+### Fixed
+
+- *(db)* share connection event hooks across clones and report undone inserts
+- *(http,pages,di)* inline Request consumption state and share server_fn body cache
+- *(pages)* validate multipart headers before consuming one-shot request body
+
+### Maintenance
+
+- *(macros)* merge develop/0.4.0 into perf/issue-7050-item1a
+
+### Testing
+
+- *(pages)* update multipart alias UI expectation for serde 1.0.230
+- *(pages,web)* add ServerFnBody and end-to-end route body cache integration tests
+
 ## [0.4.0-alpha.22](https://github.com/kent8192/reinhardt-web/compare/reinhardt-pages@v0.4.0-alpha.21...reinhardt-pages@v0.4.0-alpha.22) - 2026-10-22
 
 ### Fixed

@@ -7,6 +7,47 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.0-alpha.24](https://github.com/kent8192/reinhardt-web/compare/reinhardt-core@v0.4.0-alpha.23...reinhardt-core@v0.4.0-alpha.24) - 2026-12-30
+
+### Added
+
+- feat!(openapi): generate documents from the mounted route topology
+- *(urls)* serve and document ViewSet PATCH and custom actions
+- *(macros)* [**breaking**] call #[action] methods from their registered handlers
+
+### Changed
+
+- *(core)* build endpoint docs with const builders
+
+### Documentation
+
+- *(openapi)* drop redundant intra-doc link target
+
+### Fixed
+
+- *(urls)* keep marker actions on the mount that declares them
+- *(openapi)* reject empty default security lists and let router defaults supply inferred 200 descriptions
+- *(openapi)* emit content_type-only responses, track missing response schemas, and tighten headers() parsing
+- *(openapi)* strip doc comment indent by char count and omit docs: None routes in SchemaGenerator
+- *(openapi,macros)* preserve lazy OpenApiRouter delegation and add dyn Handler regressions
+
+### Maintenance
+
+- merge feat/issue-6982-openapi-mounted-topology to pick up CI fixes
+- merge feat/issue-6983-openapi-scalar-route-options to pick up CI fixes
+- merge feat/issue-6984-openapi-response-options to pick up CI fixes
+- merge feat/issue-6985-openapi-security-schemes to pick up CI fixes
+- merge feat/issue-6987-openapi-operation-parameters to pick up CI fixes
+- merge feat/issue-6988-openapi-viewset-routes to pick up ViewSet actions
+- merge feat/issue-6990-openapi-document-metadata to pick up ViewSet actions
+- *(graphql,pages,server)* merge develop/0.4.0 and update helper SQL audit symbols
+- *(macros)* merge develop/0.4.0 into perf/issue-7050-item1a
+
+### Performance
+
+- *(macros)* isolate route Handler coroutine checks in nested 'static helper
+- *(admin,macros)* remove async_trait coroutine wrappers from ModelAdmin permissions and admin endpoints
+
 ## [0.4.0-alpha.22](https://github.com/kent8192/reinhardt-web/compare/reinhardt-core@v0.4.0-alpha.21...reinhardt-core@v0.4.0-alpha.22) - 2026-10-22
 
 ### Added

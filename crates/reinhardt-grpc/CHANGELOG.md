@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.0-alpha.24](https://github.com/kent8192/reinhardt-web/compare/reinhardt-grpc@v0.4.0-alpha.23...reinhardt-grpc@v0.4.0-alpha.24) - 2026-12-30
+
+### Added
+
+- *(grpc)* add RequestObservabilityLayer for tonic servers
+
+### Fixed
+
+- *(grpc,http,server)* enter rpc.request span during body polling, handle empty non-gRPC bodies, and guard colored tests
+- *(graphql-macros,grpc-macros)* reject invalid #[inject] attribute forms and options
+- *(di,macros)* preserve hand-written inject_uncached override and use rstest
+
+### Maintenance
+
+- *(macros)* merge develop/0.4.0 and refresh action.rs SQL audit fingerprint
+
 ## [0.4.0-alpha.23](https://github.com/kent8192/reinhardt-web/compare/reinhardt-grpc@v0.4.0-alpha.22...reinhardt-grpc@v0.4.0-alpha.23) - 2026-11-28
 
 ### Added

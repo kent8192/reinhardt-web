@@ -7,6 +7,38 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.0-alpha.24](https://github.com/kent8192/reinhardt-web/compare/reinhardt-server@v0.4.0-alpha.23...reinhardt-server@v0.4.0-alpha.24) - 2026-12-30
+
+### Added
+
+- *(server)* run the request entry step on HttpServer and Http2Server
+- *(server)* emit access logs on full send or abort and add AccessLogRenderer
+- *(server)* register request span hooks on the HTTP servers
+- *(server)* render gRPC access events and expose the entry config
+
+### Changed
+
+- *(server)* move accept retry state into a shared Acceptor
+
+### Fixed
+
+- *(server)* retry a failed accept in Http2Server and WebSocketServer
+- *(server)* yield between immediate accept retries
+- *(grpc,http,server)* enter rpc.request span during body polling, handle empty non-gRPC bodies, and guard colored tests
+- *(http,server,commands,testkit)* redact error detail Display text, enable request span in default filter, and chunk/instrument response bodies
+- *(server)* treat exact-length bodies as complete on drop without requiring trailing EOF poll
+- *(ci)* format shared develop sources and reconcile affected SQL fingerprints
+
+### Maintenance
+
+- *(graphql,pages,server)* merge develop/0.4.0 and update helper SQL audit symbols
+
+### Testing
+
+- *(server)* release startup connections before exhausting descriptors
+- *(server)* cover request ids on admission rejections, timeouts and CIDR trust
+- *(server,graphql)* cover lazy handler futures and subscription cancellation
+
 ## [0.4.0-alpha.23](https://github.com/kent8192/reinhardt-web/compare/reinhardt-server@v0.4.0-alpha.22...reinhardt-server@v0.4.0-alpha.23) - 2026-11-28
 
 ### Added

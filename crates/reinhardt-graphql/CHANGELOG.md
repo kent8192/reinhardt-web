@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.0-alpha.24](https://github.com/kent8192/reinhardt-web/compare/reinhardt-graphql@v0.4.0-alpha.23...reinhardt-graphql@v0.4.0-alpha.24) - 2026-12-30
+
+### Performance
+
+- *(server,graphql)* isolate GraphQL and timeout handler futures in 'static helpers
+
+### Testing
+
+- *(server,graphql)* cover lazy handler futures and subscription cancellation
+
 ## [0.4.0-alpha.23](https://github.com/kent8192/reinhardt-web/compare/reinhardt-graphql@v0.4.0-alpha.22...reinhardt-graphql@v0.4.0-alpha.23) - 2026-11-28
 
 ### Fixed
