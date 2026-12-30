@@ -6154,6 +6154,34 @@ mod tests {
 				backend: "PostgreSQL",
 			})
 		);
+
+		let mut empty_any_having = Query::select();
+		empty_any_having
+			.column("account_id")
+			.from("ledger_entries")
+			.cond_having(Condition::any())
+			.lock(LockType::Update);
+		assert_eq!(
+			builder.build_select_checked(&empty_any_having),
+			Err(crate::QueryBuildError::UnsupportedBackendFeature {
+				feature: "row locking with GROUP BY or HAVING queries",
+				backend: "PostgreSQL",
+			})
+		);
+
+		let mut empty_all_having = Query::select();
+		empty_all_having
+			.column("account_id")
+			.from("ledger_entries")
+			.cond_having(Condition::all())
+			.lock(LockType::Update);
+		assert_eq!(
+			builder.build_select_checked(&empty_all_having),
+			Ok((
+				r#"SELECT "account_id" FROM "ledger_entries" FOR UPDATE"#.to_string(),
+				Values(vec![]),
+			))
+		);
 	}
 
 	#[test]

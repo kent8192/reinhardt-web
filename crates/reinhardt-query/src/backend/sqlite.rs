@@ -1598,7 +1598,7 @@ impl QueryBuilder for SqliteQueryBuilder {
 				// ambiguous to SQLite's parser. Keep the guard in the typed AST.
 				let needs_guard = stmt.on_conflict.is_some()
 					&& (!select.unions.is_empty()
-						|| (!select.from.is_empty() && select.r#where.conditions.is_empty()));
+						|| (!select.from.is_empty() && select.r#where.resolve().is_empty()));
 				let guarded;
 				let source = if needs_guard {
 					guarded = if select.unions.is_empty() {

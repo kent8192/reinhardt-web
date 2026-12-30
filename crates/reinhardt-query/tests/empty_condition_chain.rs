@@ -8,7 +8,7 @@
 use std::sync::Arc;
 
 use reinhardt_query::{
-	ColumnDef, Condition, Expr, ExprTrait, JoinType, MySqlQueryBuilder, Order,
+	ColumnDef, Condition, Expr, ExprTrait, JoinType, MySqlQueryBuilder, OnConflict, Order,
 	PostgresQueryBuilder, Query, QueryStatementBuilder, SimpleExpr, SqliteQueryBuilder, Value,
 	Values,
 };
@@ -543,6 +543,110 @@ async fn sqlite_executes_empty_chains() {
 	for (label, sql, expected, affected) in written {
 		assert_eq!(affected, expected, "{label}: {sql}");
 	}
+}
+
+#[rstest]
+#[tokio::test]
+async fn sqlite_insert_select_on_conflict_guards_empty_all_chain() {
+	// Arrange: SQLite rejects `INSERT ... SELECT ... FROM t ON CONFLICT` without
+	// a WHERE clause, so a source whose only filter is an empty all-chain must
+	// still receive the disambiguation guard.
+	let mut connection = sqlx::SqliteConnection::connect("sqlite::memory:")
+		.await
+		.unwrap();
+	for statement in setup_statements(Backend::Sqlite) {
+		sqlx::query(&statement)
+			.execute(&mut connection)
+			.await
+			.unwrap();
+	}
+	for table in ["copied_all", "copied_any"] {
+		let create_sql = Query::create_table()
+			.table(table)
+			.col(ColumnDef::new("id").big_integer().primary_key(true))
+			.col(ColumnDef::new("tenant_id").big_integer().not_null(true))
+			.to_string(SqliteQueryBuilder);
+		sqlx::query(&create_sql)
+			.execute(&mut connection)
+			.await
+			.unwrap();
+	}
+	let seed_conflict = Query::insert()
+		.into_table("copied_all")
+		.columns(["id", "tenant_id"])
+		.values_panic([Value::from(1_i64), 1_i64.into()])
+		.to_string(SqliteQueryBuilder);
+	sqlx::query(&seed_conflict)
+		.execute(&mut connection)
+		.await
+		.unwrap();
+
+	let mut source_all = Query::select();
+	source_all
+		.columns(["id", "tenant_id"])
+		.from("documents")
+		.cond_where(Condition::all());
+	let mut insert_all = Query::insert();
+	insert_all
+		.into_table("copied_all")
+		.columns(["id", "tenant_id"])
+		.from_subquery(source_all)
+		.on_conflict(OnConflict::new().do_nothing());
+
+	let mut source_any = Query::select();
+	source_any
+		.columns(["id", "tenant_id"])
+		.from("documents")
+		.cond_where(Condition::any());
+	let mut insert_any = Query::insert();
+	insert_any
+		.into_table("copied_any")
+		.columns(["id", "tenant_id"])
+		.from_subquery(source_any)
+		.on_conflict(OnConflict::new().do_nothing());
+
+	// Act
+	let (sql_all, values_all) = insert_all.build(SqliteQueryBuilder);
+	let (sql_any, values_any) = insert_any.build(SqliteQueryBuilder);
+	let affected_all = sqlx::query(&insert_all.to_string(SqliteQueryBuilder))
+		.execute(&mut connection)
+		.await
+		.unwrap_or_else(|error| panic!("empty all-chain guard failed: {error}"))
+		.rows_affected();
+	let affected_any = sqlx::query(&insert_any.to_string(SqliteQueryBuilder))
+		.execute(&mut connection)
+		.await
+		.unwrap_or_else(|error| panic!("empty any-chain failed: {error}"))
+		.rows_affected();
+	let copied_all_ids: Vec<i64> = sqlx::query(
+		&Query::select()
+			.column("id")
+			.from("copied_all")
+			.order_by("id", Order::Asc)
+			.to_string(SqliteQueryBuilder),
+	)
+	.fetch_all(&mut connection)
+	.await
+	.unwrap()
+	.into_iter()
+	.map(|row| row.get::<i64, _>(0))
+	.collect();
+
+	// Assert
+	assert_eq!(
+		sql_all,
+		r#"INSERT INTO "copied_all" ("id", "tenant_id") SELECT "id", "tenant_id" FROM "documents" WHERE ? ON CONFLICT DO NOTHING"#
+	);
+	assert_eq!(values_all, Values(vec![Value::Bool(Some(true))]));
+	assert_eq!(affected_all, 1);
+	assert_eq!(copied_all_ids, vec![1, 2]);
+
+	assert_eq!(
+		sql_any,
+		r#"INSERT INTO "copied_any" ("id", "tenant_id") SELECT "id", "tenant_id" FROM "documents" WHERE 0 ON CONFLICT DO NOTHING"#
+	);
+	assert_eq!(values_any, Values(vec![]));
+	assert_eq!(affected_any, 0);
 }
 
 #[rstest]
