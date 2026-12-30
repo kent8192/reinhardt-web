@@ -22,6 +22,7 @@ pub use advisory_lock::{AdvisoryKey, AdvisoryNamespace, PgAdvisoryXactLock};
 pub use condition::{
 	Cond, Condition, ConditionExpression, ConditionHolder, ConditionType, IntoCondition,
 };
+pub(crate) use condition::{ResolvedCondition, ResolvedConditionExpr};
 pub use expr::{CaseExprBuilder, Expr};
 pub use expr_trait::ExprTrait;
 pub use func::Func;

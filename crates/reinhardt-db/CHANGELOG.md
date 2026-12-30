@@ -98,6 +98,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - *(db)* clarify the insert builder NULL parameter contract
 
+## [0.3.27](https://github.com/kent8192/reinhardt-web/compare/reinhardt-db@v0.3.26...reinhardt-db@v0.3.27) - 2026-12-30
+
+### Deprecated
+
+- *(db)* deprecate RunRust and RunCode
+
+### Fixed
+
+- *(db)* reject RunRust migrations instead of recording them as applied
+- *(db)* pre-validate RunRust batches, preserve .into() forms, and align to_reverse_sql
+
+### Maintenance
+
+- auto-fix fmt and clippy
+
+### Testing
+
+- *(db)* cover RunRust apply, plan, fake, and rollback behavior
+
+## [0.3.26](https://github.com/kent8192/reinhardt-web/compare/reinhardt-db@v0.3.25...reinhardt-db@v0.3.26) - 2026-12-15
+
+### Fixed
+
+- *(deps)* remove legacy aws tls from the stable line
+- *(deps)* remove the AWS Smithy compatibility pin
+
+### Fixed
+
+- Use the current AWS HTTPS transport for DynamoDB without retaining the legacy rustls 0.21 client.
+
 ## [0.3.25](https://github.com/kent8192/reinhardt-web/compare/reinhardt-db@v0.3.24...reinhardt-db@v0.3.25) - 2026-10-20
 
 ### Fixed

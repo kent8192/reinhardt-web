@@ -41,7 +41,7 @@ publication requires [GITHUB_INTERACTION.md PP-0](GITHUB_INTERACTION.md#pp-0-mus
 | Normal push to a non-protected branch | Standing authorization in the Reinhardt family; preserve history and verify the intended remote |
 | Create a Draft PR | Standing authorization only for a Reinhardt-family destination; follow the PR template and target-branch policy |
 | Create an Issue | Standing authorization only for a Reinhardt-family destination; follow its template and apply at least one type label |
-| Draft PR to Ready | Follow PR_GUIDELINE.md PC-4a; CI completion is not required |
+| Draft PR to Ready | Required as soon as the implementation is complete, regardless of CI results or status (PR_GUIDELINE.md PC-4a) |
 | Comments, replies, or reviews | Explicit task instruction or an approved plan covering the posting, under GITHUB_INTERACTION.md PP-1 |
 | Commit or push on `main`, `master`, `develop/*`, or `release/*` | Explicit user authorization required; these are protected branches |
 | Force-push, rebase, hard reset, forced branch deletion, tag deletion, or other history-destructive operations | Explicit user authorization required; resolve PR conflicts with a worktree merge and normal push |

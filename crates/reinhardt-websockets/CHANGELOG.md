@@ -77,6 +77,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - merge main into develop/0.4.0
 
+## [0.3.27](https://github.com/kent8192/reinhardt-web/compare/reinhardt-websockets@v0.3.26...reinhardt-websockets@v0.3.27) - 2026-12-30
+
+### Maintenance
+
+- update Cargo.toml dependencies
+
 ## [0.3.25](https://github.com/kent8192/reinhardt-web/compare/reinhardt-websockets@v0.3.24...reinhardt-websockets@v0.3.25) - 2026-10-20
 
 ### Security
