@@ -18763,8 +18763,8 @@
       "path": "crates/reinhardt-db/src/backends/dialect/mysql.rs",
       "symbol": "MySqlRawTransactionExecutor as TransactionExecutor::rollback_to_savepoint",
       "kind": "execution-wrapper",
-      "line": 1342,
-      "fingerprint": "041150b616e0b4c91971e079543b7bdc5cde98cb0cbd1084b7959be79c6835fc",
+      "line": 1344,
+      "fingerprint": "1885a66de7b7f70a112b2bfd6aed9ffde43b34095113e17636d923bfccdaf73d",
       "conditions": [],
       "test_only": false,
       "category": "review-required",
@@ -18779,15 +18779,17 @@
       "backends": [
         "review-required"
       ],
-      "evidence": []
+      "evidence": [
+        "Re-reviewed for #7092: rolling back to a savepoint now also renews the executor's relation-cache context; the statement and its ownership are unchanged; pending review retained."
+      ]
     },
     {
       "id": "crates/reinhardt-db/src/backends/dialect/mysql.rs::MySqlRawTransactionExecutor as TransactionExecutor::rollback_to_savepoint::executor#1",
       "path": "crates/reinhardt-db/src/backends/dialect/mysql.rs",
       "symbol": "MySqlRawTransactionExecutor as TransactionExecutor::rollback_to_savepoint",
       "kind": "executor",
-      "line": 1342,
-      "fingerprint": "ecd85ce428bc3a90862eab6196c719069c80a4e94b617b1b0dfbc6fc86c85943",
+      "line": 1344,
+      "fingerprint": "8bfe8c313857dc55694db2104e9ec141f14726ab1dc1ae04772f87bc81119bfb",
       "conditions": [],
       "test_only": false,
       "category": "review-required",
@@ -18802,7 +18804,9 @@
       "backends": [
         "review-required"
       ],
-      "evidence": []
+      "evidence": [
+        "Re-reviewed for #7092: rolling back to a savepoint now also renews the executor's relation-cache context; the statement and its ownership are unchanged; pending review retained."
+      ]
     },
     {
       "id": "crates/reinhardt-db/src/backends/dialect/mysql.rs::MySqlRawTransactionExecutor as TransactionExecutor::savepoint::execution-wrapper#1",
@@ -19582,8 +19586,8 @@
       "path": "crates/reinhardt-db/src/backends/dialect/mysql.rs",
       "symbol": "MySqlTransactionExecutor as TransactionExecutor::rollback_to_savepoint",
       "kind": "execution-wrapper",
-      "line": 925,
-      "fingerprint": "06be645c565ce1b208cb4138f55ce9aa1cb4ddd70e2b2f969ace76c4a0b197a9",
+      "line": 926,
+      "fingerprint": "fedd0520e0ebfd7a4521ec3c725f90b9db25fd8b45124f42e546c29937552f2c",
       "conditions": [],
       "test_only": false,
       "category": "review-required",
@@ -19598,15 +19602,17 @@
       "backends": [
         "review-required"
       ],
-      "evidence": []
+      "evidence": [
+        "Re-reviewed for #7092: rolling back to a savepoint now also renews the executor's relation-cache context; the statement and its ownership are unchanged; pending review retained."
+      ]
     },
     {
       "id": "crates/reinhardt-db/src/backends/dialect/mysql.rs::MySqlTransactionExecutor as TransactionExecutor::rollback_to_savepoint::executor#1",
       "path": "crates/reinhardt-db/src/backends/dialect/mysql.rs",
       "symbol": "MySqlTransactionExecutor as TransactionExecutor::rollback_to_savepoint",
       "kind": "executor",
-      "line": 925,
-      "fingerprint": "af7decc49b4660dc81adb4ef41450570aba1d1221023d159c9b7524cb8cafe72",
+      "line": 926,
+      "fingerprint": "826fdb9744505b3249fc7fdbff6b8e3624319b647b0a9ba2355c8167b2a2297b",
       "conditions": [],
       "test_only": false,
       "category": "review-required",
@@ -19621,7 +19627,9 @@
       "backends": [
         "review-required"
       ],
-      "evidence": []
+      "evidence": [
+        "Re-reviewed for #7092: rolling back to a savepoint now also renews the executor's relation-cache context; the statement and its ownership are unchanged; pending review retained."
+      ]
     },
     {
       "id": "crates/reinhardt-db/src/backends/dialect/mysql.rs::MySqlTransactionExecutor as TransactionExecutor::savepoint::execution-wrapper#1",
@@ -20831,8 +20839,8 @@
       "path": "crates/reinhardt-db/src/backends/dialect/postgres.rs",
       "symbol": "PgTransactionExecutor as TransactionExecutor::rollback_to_savepoint",
       "kind": "execution-wrapper",
-      "line": 1333,
-      "fingerprint": "417c9bcdc7972a2ca9ecfa9c508bcfdfb08984e491ac4d0752cdd3750d553d09",
+      "line": 1334,
+      "fingerprint": "d74a36f9885731559b805c009ec982f4bee893492a899a8e077a4388d139fd17",
       "conditions": [],
       "test_only": false,
       "category": "review-required",
@@ -20848,7 +20856,8 @@
         "review-required"
       ],
       "evidence": [
-        "Re-reviewed at 22ed6e10: Savepoint::new(name) validates/quotes names and produces framework-owned control SQL; pinned-session changes do not change ownership; pending review retained."
+        "Re-reviewed at 22ed6e10: Savepoint::new(name) validates/quotes names and produces framework-owned control SQL; pinned-session changes do not change ownership; pending review retained.",
+        "Re-reviewed for #7092: rolling back to a savepoint now also renews the executor's relation-cache context; the statement and its ownership are unchanged; pending review retained."
       ]
     },
     {
@@ -20856,8 +20865,8 @@
       "path": "crates/reinhardt-db/src/backends/dialect/postgres.rs",
       "symbol": "PgTransactionExecutor as TransactionExecutor::rollback_to_savepoint",
       "kind": "executor",
-      "line": 1333,
-      "fingerprint": "f42f73d724f59fc0eec1773fe71296ebb354ba70429b5c782248a1dc8cc0b885",
+      "line": 1334,
+      "fingerprint": "d7c927321141b64fe3c2a218b8c10e88d0d4a9ef7ca3f9173d68ffed7481c9e6",
       "conditions": [],
       "test_only": false,
       "category": "review-required",
@@ -20873,7 +20882,8 @@
         "review-required"
       ],
       "evidence": [
-        "Re-reviewed at 22ed6e10: Savepoint::new(name) validates/quotes names and produces framework-owned control SQL; pinned-session changes do not change ownership; pending review retained."
+        "Re-reviewed at 22ed6e10: Savepoint::new(name) validates/quotes names and produces framework-owned control SQL; pinned-session changes do not change ownership; pending review retained.",
+        "Re-reviewed for #7092: rolling back to a savepoint now also renews the executor's relation-cache context; the statement and its ownership are unchanged; pending review retained."
       ]
     },
     {
@@ -23759,8 +23769,8 @@
       "path": "crates/reinhardt-db/src/backends/dialect/sqlite.rs",
       "symbol": "SqliteRawTransactionExecutor as TransactionExecutor::rollback_to_savepoint",
       "kind": "execution-wrapper",
-      "line": 1339,
-      "fingerprint": "a1e0d257affa5ea82f425504e785cce61da4766524daa128a4fd84f7c88d53f1",
+      "line": 1341,
+      "fingerprint": "000131566ac17452a19a36b76a54fb09c70ab4e30c8799d94d5cec0b0be3fe19",
       "conditions": [],
       "test_only": false,
       "category": "review-required",
@@ -23775,15 +23785,17 @@
       "backends": [
         "review-required"
       ],
-      "evidence": []
+      "evidence": [
+        "Re-reviewed for #7092: rolling back to a savepoint now also renews the executor's relation-cache context; the statement and its ownership are unchanged; pending review retained."
+      ]
     },
     {
       "id": "crates/reinhardt-db/src/backends/dialect/sqlite.rs::SqliteRawTransactionExecutor as TransactionExecutor::rollback_to_savepoint::executor#1",
       "path": "crates/reinhardt-db/src/backends/dialect/sqlite.rs",
       "symbol": "SqliteRawTransactionExecutor as TransactionExecutor::rollback_to_savepoint",
       "kind": "executor",
-      "line": 1339,
-      "fingerprint": "83be2cef7452d82d57203ee79466c88813194a0888d7f16cfb409b9b65db3f3c",
+      "line": 1341,
+      "fingerprint": "e20bb66636ee3982f2e0e2130378d9857e4ca6b6a4b9cf178df0e1c02b1fcd19",
       "conditions": [],
       "test_only": false,
       "category": "review-required",
@@ -23798,7 +23810,9 @@
       "backends": [
         "review-required"
       ],
-      "evidence": []
+      "evidence": [
+        "Re-reviewed for #7092: rolling back to a savepoint now also renews the executor's relation-cache context; the statement and its ownership are unchanged; pending review retained."
+      ]
     },
     {
       "id": "crates/reinhardt-db/src/backends/dialect/sqlite.rs::SqliteRawTransactionExecutor as TransactionExecutor::savepoint::execution-wrapper#1",
@@ -24601,8 +24615,8 @@
       "path": "crates/reinhardt-db/src/backends/dialect/sqlite.rs",
       "symbol": "SqliteTransactionExecutor as TransactionExecutor::rollback_to_savepoint",
       "kind": "execution-wrapper",
-      "line": 966,
-      "fingerprint": "eafa54e8c9f614af1f303d7b8121ddd4855755e9d4c32484942f9b125378d2c1",
+      "line": 967,
+      "fingerprint": "067d0221328056b44c756b1ba14dc27cad221e461c9968acd2731369ed3ed8a5",
       "conditions": [],
       "test_only": false,
       "category": "review-required",
@@ -24617,15 +24631,17 @@
       "backends": [
         "review-required"
       ],
-      "evidence": []
+      "evidence": [
+        "Re-reviewed for #7092: rolling back to a savepoint now also renews the executor's relation-cache context; the statement and its ownership are unchanged; pending review retained."
+      ]
     },
     {
       "id": "crates/reinhardt-db/src/backends/dialect/sqlite.rs::SqliteTransactionExecutor as TransactionExecutor::rollback_to_savepoint::executor#1",
       "path": "crates/reinhardt-db/src/backends/dialect/sqlite.rs",
       "symbol": "SqliteTransactionExecutor as TransactionExecutor::rollback_to_savepoint",
       "kind": "executor",
-      "line": 966,
-      "fingerprint": "c6403f5471f66c8b3cd9af41cb8527f9b186997119e1085bd246e6d1e253127c",
+      "line": 967,
+      "fingerprint": "7eb22d6bad39be4bf79e9aaf9c29f84cd5d6a7d4b26c9e3d6f38986f88e49048",
       "conditions": [],
       "test_only": false,
       "category": "review-required",
@@ -24640,7 +24656,9 @@
       "backends": [
         "review-required"
       ],
-      "evidence": []
+      "evidence": [
+        "Re-reviewed for #7092: rolling back to a savepoint now also renews the executor's relation-cache context; the statement and its ownership are unchanged; pending review retained."
+      ]
     },
     {
       "id": "crates/reinhardt-db/src/backends/dialect/sqlite.rs::SqliteTransactionExecutor as TransactionExecutor::savepoint::execution-wrapper#1",
@@ -32140,8 +32158,8 @@
       "path": "crates/reinhardt-db/src/migrations/executor/keys.rs",
       "symbol": "physical_key_exists",
       "kind": "execution-wrapper",
-      "line": 411,
-      "fingerprint": "7cf7bb5d60cb62e8f994b471496112cbdcd82bf2153c58b35e04e283da068220",
+      "line": 447,
+      "fingerprint": "c78209962900f38cbed125f5830768b09be78cf57a0e1c7aa55a19925499a9fe",
       "conditions": [],
       "test_only": false,
       "category": "review-required",
@@ -32161,7 +32179,8 @@
         "mysql"
       ],
       "evidence": [
-        "Source review crates/reinhardt-db/src/migrations/executor/keys.rs physical_key_exists; verified across SQLite, PostgreSQL, and MySQL."
+        "Source review crates/reinhardt-db/src/migrations/executor/keys.rs physical_key_exists; verified across SQLite, PostgreSQL, and MySQL.",
+        "Re-reviewed for #7092: the catalog query is unchanged; only the comparison of the returned index columns now follows the backend's key-order rule; pending review retained."
       ]
     },
     {
@@ -32169,8 +32188,8 @@
       "path": "crates/reinhardt-db/src/migrations/executor/keys.rs",
       "symbol": "physical_key_exists",
       "kind": "sql-literal",
-      "line": 393,
-      "fingerprint": "04c1f92ae2a6820b05948c298c0eef4e5d05d7a3ed4bc7e491867fe212e600f9",
+      "line": 429,
+      "fingerprint": "7e85268dd273e3fdd73b33150ea9a1a46fbcd9d41d08289118e3929ded9cefb6",
       "conditions": [],
       "test_only": false,
       "category": "dml",
@@ -32188,7 +32207,8 @@
         "sqlite"
       ],
       "evidence": [
-        "Source review crates/reinhardt-db/src/migrations/executor/keys.rs physical_key_exists; verified on SQLite in migrations::executor and tests/integration/tests/relationship_cycles.rs."
+        "Source review crates/reinhardt-db/src/migrations/executor/keys.rs physical_key_exists; verified on SQLite in migrations::executor and tests/integration/tests/relationship_cycles.rs.",
+        "Re-reviewed for #7092: the catalog query is unchanged; only the comparison of the returned index columns now follows the backend's key-order rule; pending review retained."
       ]
     },
     {
@@ -32196,8 +32216,8 @@
       "path": "crates/reinhardt-db/src/migrations/executor/keys.rs",
       "symbol": "physical_key_exists",
       "kind": "sql-literal",
-      "line": 399,
-      "fingerprint": "6a76880fbe5daf10540188916463633f5c575ff8222b863ddeead81b020789dd",
+      "line": 435,
+      "fingerprint": "c4be52b625389484a6b899b727eaa44f2c1be96a2e59bc2d070fe35da5359ee4",
       "conditions": [],
       "test_only": false,
       "category": "dml",
@@ -32215,7 +32235,8 @@
         "postgres"
       ],
       "evidence": [
-        "Source review crates/reinhardt-db/src/migrations/executor/keys.rs physical_key_exists; verified on PostgreSQL in tests/integration/tests/relationship_cycles.rs."
+        "Source review crates/reinhardt-db/src/migrations/executor/keys.rs physical_key_exists; verified on PostgreSQL in tests/integration/tests/relationship_cycles.rs.",
+        "Re-reviewed for #7092: the catalog query is unchanged; only the comparison of the returned index columns now follows the backend's key-order rule; pending review retained."
       ]
     },
     {
@@ -32223,8 +32244,8 @@
       "path": "crates/reinhardt-db/src/migrations/executor/keys.rs",
       "symbol": "physical_key_exists",
       "kind": "sql-literal",
-      "line": 406,
-      "fingerprint": "6be2cf7b360694c19bb9e1f9652a9e89a7d4a246840d6c71ae59d48bf27dfe1c",
+      "line": 442,
+      "fingerprint": "57761b85da5c1b6b53343fcd7ee2137f0f9b0ae9007b9066161d34e41b583b15",
       "conditions": [],
       "test_only": false,
       "category": "dml",
@@ -32242,7 +32263,8 @@
         "mysql"
       ],
       "evidence": [
-        "Source review crates/reinhardt-db/src/migrations/executor/keys.rs physical_key_exists; verified on MySQL in migrations::executor and tests/integration/tests/relationship_cycles.rs."
+        "Source review crates/reinhardt-db/src/migrations/executor/keys.rs physical_key_exists; verified on MySQL in migrations::executor and tests/integration/tests/relationship_cycles.rs.",
+        "Re-reviewed for #7092: the catalog query is unchanged; only the comparison of the returned index columns now follows the backend's key-order rule; pending review retained."
       ]
     },
     {
@@ -49845,8 +49867,8 @@
       "path": "crates/reinhardt-db/src/orm/query/hydration.rs",
       "symbol": "Hop::prefetch",
       "kind": "execution-wrapper",
-      "line": 180,
-      "fingerprint": "4a078d4375671615856e64d1484f16d6a0da0d167ff34a1efe0589ecc150f78c",
+      "line": 201,
+      "fingerprint": "437595c9f5c80fbede7b143dda765f9c4e2e96d766b83ca489ca2fe5c06d8cf8",
       "conditions": [],
       "test_only": false,
       "category": "review-required",
@@ -49867,7 +49889,38 @@
         "sqlite"
       ],
       "evidence": [
-        "orm::query::loading::tests (17 unit tests) and tests/integration/tests/relationship_loading.rs passed across single-valued, reverse, and M2M hops."
+        "orm::query::loading::tests (17 unit tests) and tests/integration/tests/relationship_loading.rs passed across single-valued, reverse, and M2M hops.",
+        "orm::query::loading::tests::eager_loading_pairs_keys_with_the_database_collation compares lazy, prefetch and select_related results for keys the database pairs by collation."
+      ]
+    },
+    {
+      "id": "crates/reinhardt-db/src/orm/query/hydration.rs::Hop::prefetch::execution-wrapper#2",
+      "path": "crates/reinhardt-db/src/orm/query/hydration.rs",
+      "symbol": "Hop::prefetch",
+      "kind": "execution-wrapper",
+      "line": 240,
+      "fingerprint": "437595c9f5c80fbede7b143dda765f9c4e2e96d766b83ca489ca2fe5c06d8cf8",
+      "conditions": [],
+      "test_only": false,
+      "category": "review-required",
+      "ownership": "framework",
+      "status": "typed",
+      "operation": "dml",
+      "representation": "typed-query",
+      "feature_reachability": [
+        "native target",
+        "reinhardt-db/orm",
+        "reinhardt-db/migrations",
+        "postgres, mysql or sqlite backend"
+      ],
+      "rationale": "Pairs keys the in-memory comparison could not match by letting the database compare them: Hop::slot_query builds a tagged UNION ALL of typed reinhardt-query SelectStatements with bound key and slot values, QuerySet::build_select_for_backend renders it, and the owned (sql, values) pair runs via fetch_all_generated.",
+      "backends": [
+        "postgres",
+        "mysql",
+        "sqlite"
+      ],
+      "evidence": [
+        "orm::query::loading::tests::eager_loading_pairs_keys_with_the_database_collation compares lazy, prefetch and select_related results for keys the database pairs by collation."
       ]
     },
     {
