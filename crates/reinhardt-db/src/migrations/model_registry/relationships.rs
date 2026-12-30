@@ -214,7 +214,7 @@ impl ModelRegistry {
 	///
 	/// A reference registers only the storage inferred from its Rust type. Its
 	/// column has the type which the referenced field declares.
-	pub(super) fn stored_field<'a>(&self, field: &'a FieldMetadata) -> Cow<'a, FieldMetadata> {
+	pub fn stored_field<'a>(&self, field: &'a FieldMetadata) -> Cow<'a, FieldMetadata> {
 		let mut stored = Cow::Borrowed(field);
 		let mut seen = BTreeSet::new();
 		while stored.params.contains_key("fk_target") {

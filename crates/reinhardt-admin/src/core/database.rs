@@ -348,13 +348,14 @@ fn field_type_for_value(table_name: &str, field_name: &str) -> Option<DbFieldTyp
 	if !field.params.contains_key("fk_target") {
 		return Some(field.field_type);
 	}
-	let target = global_registry().relationship_target(&field)?;
+	let registry = global_registry();
+	let target = registry.relationship_target(&field)?;
 	target
 		.referenced_column(
 			field.params.get("fk_target_field").map(String::as_str),
 			field.foreign_key.as_ref(),
 		)
-		.map(|(_, metadata)| metadata.field_type.clone())
+		.map(|(_, metadata)| registry.stored_field(metadata).field_type.clone())
 }
 
 fn string_value_for_field(s: String, field_type: Option<&DbFieldType>) -> Value {
