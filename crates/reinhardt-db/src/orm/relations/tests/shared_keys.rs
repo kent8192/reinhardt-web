@@ -105,6 +105,94 @@ async fn typed_paths_join_the_shared_columns(#[future] accounts: DatabaseConnect
 	assert_eq!(ids, [2, 3]);
 }
 
+#[model(app_label = "shared_keys", table_name = "regions")]
+struct Region {
+	#[field(primary_key = true)]
+	id: i64,
+	#[field(max_length = 16)]
+	tenant: String,
+	#[field(max_length = 16)]
+	code: String,
+	#[field(skip = true)]
+	#[serde(default)]
+	#[rel(one_to_many, to = Office, foreign_key = "region_id", to_field = "code")]
+	offices: Vec<Office>,
+	#[field(skip = true)]
+	#[serde(default)]
+	#[rel(one_to_many, to = Depot, foreign_key = "region_id", to_field = "code")]
+	depots: Vec<Depot>,
+}
+
+#[model(app_label = "shared_keys", table_name = "offices")]
+struct Office {
+	#[field(primary_key = true)]
+	id: i64,
+	#[field(max_length = 16)]
+	tenant: String,
+	#[rel(foreign_key, shared_fields = ["tenant"], to_field = "code")]
+	region: ForeignKeyField<Region, String>,
+}
+
+#[model(app_label = "shared_keys", table_name = "depots")]
+struct Depot {
+	#[field(primary_key = true)]
+	id: i64,
+	#[rel(one_to_one, to_field = "code")]
+	region: OneToOneField<Region, String>,
+}
+
+#[rstest]
+#[tokio::test]
+async fn typed_paths_compare_keys_with_the_collation_of_the_referenced_column() {
+	// Arrange
+	let owner = DatabaseConnection::connect_sqlite("sqlite::memory:")
+		.await
+		.unwrap();
+	let lease = DatabaseConnectionLease::register(owner).unwrap();
+	let mut db = lease.handle();
+	for sql in [
+		"PRAGMA foreign_keys = ON",
+		"CREATE TABLE regions (id INTEGER PRIMARY KEY, tenant TEXT COLLATE NOCASE, \
+			code TEXT COLLATE NOCASE UNIQUE, UNIQUE (tenant, code))",
+		"CREATE TABLE offices (id INTEGER PRIMARY KEY, tenant TEXT, region_id TEXT, \
+			FOREIGN KEY (tenant, region_id) REFERENCES regions (tenant, code))",
+		"CREATE TABLE depots (id INTEGER PRIMARY KEY, region_id TEXT REFERENCES regions (code))",
+		"INSERT INTO regions VALUES (1, 'ACME', 'EAST')",
+		"INSERT INTO offices VALUES (2, 'acme', 'east')",
+		"INSERT INTO depots VALUES (3, 'east')",
+	] {
+		db.execute(sql, vec![]).await.unwrap();
+	}
+
+	// Act
+	let office = Office::objects()
+		.filter(Office::rel_region().into_typed().field_id().eq(1_i64))
+		.all_with_db(&mut db)
+		.await
+		.unwrap();
+	let depot = Depot::objects()
+		.filter(Depot::rel_region().into_typed().field_id().eq(1_i64))
+		.all_with_db(&mut db)
+		.await
+		.unwrap();
+	let by_office = Region::objects()
+		.filter(Region::rel_offices().into_typed().field_id().eq(2_i64))
+		.all_with_db(&mut db)
+		.await
+		.unwrap();
+	let by_depot = Region::objects()
+		.filter(Region::rel_depots().into_typed().field_id().eq(3_i64))
+		.all_with_db(&mut db)
+		.await
+		.unwrap();
+
+	// Assert
+	assert_eq!(office.len(), 1);
+	assert_eq!(depot.len(), 1);
+	assert_eq!(by_office.len(), 1);
+	assert_eq!(by_depot.len(), 1);
+}
+
 #[rstest]
 #[case::first_tenant(1, &[1])]
 #[case::second_tenant(2, &[2, 3])]

@@ -422,7 +422,7 @@ async fn test_get_list_select_related_uses_custom_to_field_physical_columns() {
 	backend
 		.expect_fetch_all()
 		.withf(|sql, params| {
-			sql == "SELECT \"admin_list_select_related_to_field_sources_5992\".*, COUNT(*) OVER() AS \"__reinhardt_total_count\", \"__reinhardt_related_table_0\".\"id\" AS \"__reinhardt_related_0__id\", \"__reinhardt_related_table_0\".\"target_slug_column_5992\" AS \"__reinhardt_related_0__target_slug_column_5992\" FROM \"admin_list_select_related_to_field_sources_5992\" LEFT JOIN \"admin_list_select_related_to_field_targets_5992\" AS \"__reinhardt_related_table_0\" ON \"admin_list_select_related_to_field_sources_5992\".\"source_target_slug_column_5992\" = \"__reinhardt_related_table_0\".\"target_slug_column_5992\" ORDER BY \"admin_list_select_related_to_field_sources_5992\".\"id\" DESC LIMIT $1 OFFSET $2"
+			sql == "SELECT \"admin_list_select_related_to_field_sources_5992\".*, COUNT(*) OVER() AS \"__reinhardt_total_count\", \"__reinhardt_related_table_0\".\"id\" AS \"__reinhardt_related_0__id\", \"__reinhardt_related_table_0\".\"target_slug_column_5992\" AS \"__reinhardt_related_0__target_slug_column_5992\" FROM \"admin_list_select_related_to_field_sources_5992\" LEFT JOIN \"admin_list_select_related_to_field_targets_5992\" AS \"__reinhardt_related_table_0\" ON \"__reinhardt_related_table_0\".\"target_slug_column_5992\" = \"admin_list_select_related_to_field_sources_5992\".\"source_target_slug_column_5992\" ORDER BY \"admin_list_select_related_to_field_sources_5992\".\"id\" DESC LIMIT $1 OFFSET $2"
 				&& params.as_slice() == [QueryValue::Uint(25), QueryValue::Uint(0)]
 		})
 		.times(1)

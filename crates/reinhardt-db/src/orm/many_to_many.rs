@@ -371,11 +371,10 @@ impl<L: Model, R: Model> ManyToMany<L, R> {
 			)
 			.inner_join(
 				Alias::new(right_table),
-				Expr::col((
+				Expr::col((Alias::new(right_table), Alias::new("id"))).equals((
 					Alias::new(assoc_table),
 					Alias::new(&self.association_table.right_column),
-				))
-				.equals((Alias::new(right_table), Alias::new("id"))),
+				)),
 			)
 			.to_owned()
 	}
@@ -574,7 +573,7 @@ mod tests {
 		let join_sql = m2m.join_sql(SqliteQueryBuilder);
 		assert_eq!(
 			join_sql,
-			"SELECT \"students\".*, \"courses\".* FROM \"students\" INNER JOIN \"student_courses\" ON \"students\".\"id\" = \"student_courses\".\"student_id\" INNER JOIN \"courses\" ON \"student_courses\".\"course_id\" = \"courses\".\"id\"",
+			"SELECT \"students\".*, \"courses\".* FROM \"students\" INNER JOIN \"student_courses\" ON \"students\".\"id\" = \"student_courses\".\"student_id\" INNER JOIN \"courses\" ON \"courses\".\"id\" = \"student_courses\".\"course_id\"",
 			"Expected exact JOIN SQL, got: {}",
 			join_sql
 		);

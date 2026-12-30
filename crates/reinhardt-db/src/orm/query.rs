@@ -22,7 +22,9 @@ use crate::orm::query_fields::{
 	AnnotationExpressionKind, GroupByFields, HavingPredicate, LabeledExpression, OrderedExpression,
 	TypedExpression,
 };
-use crate::orm::relations::{RelationJoinGraph, RelationJoinKind, RelationPathLike, RelationStep};
+use crate::orm::relations::{
+	RelationJoinGraph, RelationJoinKind, RelationMultiplicity, RelationPathLike, RelationStep,
+};
 use futures::{Stream, StreamExt};
 use reinhardt_core::exception::{DatabaseError, DatabaseErrorKind, Error};
 use reinhardt_query::prelude::{
@@ -5948,17 +5950,24 @@ where
 					&join.alias,
 					&join.shared_columns,
 					(&join.source_column, &join.target_column),
+					join.multiplicity,
 				),
 			);
 		}
 	}
 
 	/// Matches every column of a relation key between two table aliases.
+	///
+	/// The referenced key is the left operand because SQLite compares two columns
+	/// with the collation of the left one, and checks foreign keys with the key's
+	/// collation. A hop with a single target follows a reference to that key, and
+	/// a hop with multiple targets reaches the rows which reference the source.
 	fn relation_key_condition(
 		source: &str,
 		target: &str,
 		shared: &super::relations::SharedColumns,
 		own: (&str, &str),
+		multiplicity: RelationMultiplicity,
 	) -> Condition {
 		shared
 			.iter()
@@ -5967,10 +5976,13 @@ where
 			.fold(
 				Condition::all(),
 				|condition, (source_column, target_column)| {
-					condition.add(
-						Expr::col((Alias::new(source), Alias::new(source_column)))
-							.equals((Alias::new(target), Alias::new(target_column))),
-					)
+					let source = (Alias::new(source), Alias::new(source_column));
+					let target = (Alias::new(target), Alias::new(target_column));
+					let (key, reference) = match multiplicity {
+						RelationMultiplicity::Single => (target, source),
+						RelationMultiplicity::Multiple => (source, target),
+					};
+					condition.add(Expr::col(key).equals(reference))
 				},
 			)
 	}
@@ -7228,8 +7240,8 @@ where
 	/// let stmt = queryset.select_related_query().expect("select-related query should compile");
 	/// // Generates:
 	/// // SELECT posts.*, author.*, category.* FROM posts
-	/// //   LEFT JOIN users AS author ON posts.author_id = author.id
-	/// //   LEFT JOIN categories AS category ON posts.category_id = category.id
+	/// //   LEFT JOIN users AS author ON author.id = posts.author_id
+	/// //   LEFT JOIN categories AS category ON category.id = posts.category_id
 	/// //   WHERE posts.published = $1
 	/// ```
 	pub fn select_related_query(&self) -> reinhardt_core::exception::Result<SelectStatement> {
@@ -7324,11 +7336,11 @@ where
 			let related_table = Alias::new(format!("{}s", related_field));
 			let related_alias = Alias::new(related_field);
 
-			// LEFT JOIN related_table AS related_field ON table.fk_field = related_field.id
+			// LEFT JOIN related_table AS related_field ON related_field.id = table.fk_field
 			stmt.left_join(
 				TableRef::table_alias(related_table, related_alias.clone()),
-				Expr::col((Alias::new(root_alias), fk_field))
-					.equals((related_alias.clone(), Alias::new("id"))),
+				Expr::col((related_alias.clone(), Alias::new("id")))
+					.equals((Alias::new(root_alias), fk_field)),
 			);
 
 			// Add related table columns to SELECT
@@ -7588,6 +7600,7 @@ where
 					&relation.alias,
 					&step.shared_columns,
 					(&step.source_column, &step.target_column),
+					step.multiplicity,
 				),
 			);
 		}
@@ -15393,7 +15406,7 @@ mod tests {
 
 		assert_eq!(
 			sql,
-			r#"SELECT "test_users".* FROM "test_users" INNER JOIN "test_corpus_files" AS "corpus_file" ON "test_users"."corpus_file_id" = "corpus_file"."id" WHERE "corpus_file"."normalized_path" = '/docs/index.md'"#
+			r#"SELECT "test_users".* FROM "test_users" INNER JOIN "test_corpus_files" AS "corpus_file" ON "corpus_file"."id" = "test_users"."corpus_file_id" WHERE "corpus_file"."normalized_path" = '/docs/index.md'"#
 		);
 	}
 
@@ -15434,8 +15447,8 @@ mod tests {
 			.expect("query SQL should compile");
 
 		assert!(sql.starts_with(r#"SELECT "u".* FROM "test_users" AS "u""#));
-		assert!(sql.contains(r#""u"."corpus_file_id" = "corpus_file"."id""#));
-		assert!(!sql.contains(r#""test_users"."corpus_file_id" = "corpus_file"."id""#));
+		assert!(sql.contains(r#""corpus_file"."id" = "u"."corpus_file_id""#));
+		assert!(!sql.contains(r#""corpus_file"."id" = "test_users"."corpus_file_id""#));
 	}
 
 	#[test]
@@ -15455,7 +15468,7 @@ mod tests {
 
 		assert_eq!(
 			sql,
-			r#"SELECT "corpus_file".* FROM "test_users" AS "corpus_file" INNER JOIN "test_corpus_files" AS "corpus_file__corpus_file" ON "corpus_file"."corpus_file_id" = "corpus_file__corpus_file"."id" WHERE "corpus_file__corpus_file"."normalized_path" = '/docs/index.md'"#
+			r#"SELECT "corpus_file".* FROM "test_users" AS "corpus_file" INNER JOIN "test_corpus_files" AS "corpus_file__corpus_file" ON "corpus_file__corpus_file"."id" = "corpus_file"."corpus_file_id" WHERE "corpus_file__corpus_file"."normalized_path" = '/docs/index.md'"#
 		);
 
 		let filter =
@@ -15473,7 +15486,7 @@ mod tests {
 
 		assert_eq!(
 			sql,
-			r#"SELECT "corpus_file".* FROM "test_users" AS "corpus_file" INNER JOIN "test_corpus_files" AS "corpus_file__corpus_file" ON "corpus_file"."corpus_file_id" = "corpus_file__corpus_file"."id" WHERE "corpus_file__corpus_file"."normalized_path" = '/docs/index.md'"#
+			r#"SELECT "corpus_file".* FROM "test_users" AS "corpus_file" INNER JOIN "test_corpus_files" AS "corpus_file__corpus_file" ON "corpus_file__corpus_file"."id" = "corpus_file"."corpus_file_id" WHERE "corpus_file__corpus_file"."normalized_path" = '/docs/index.md'"#
 		);
 	}
 
@@ -15501,7 +15514,7 @@ mod tests {
 			.expect("query SQL should compile");
 
 		assert!(sql.contains(
-			r#"LEFT JOIN "test_projects" AS "corpus_file__project__project" ON "corpus_file"."project_id" = "corpus_file__project__project"."id""#
+			r#"LEFT JOIN "test_projects" AS "corpus_file__project__project" ON "corpus_file__project__project"."id" = "corpus_file"."project_id""#
 		));
 		assert!(sql.ends_with(r#"WHERE "corpus_file__project__project"."name" = 'reinhardt'"#));
 	}
@@ -15523,8 +15536,8 @@ mod tests {
 		let sql = stmt.to_string(PostgresQueryBuilder);
 
 		assert!(sql.starts_with(r#"SELECT COUNT(*) AS "count" FROM "test_users" AS "u""#));
-		assert!(sql.contains(r#""u"."corpus_file_id" = "corpus_file"."id""#));
-		assert!(!sql.contains(r#""test_users"."corpus_file_id" = "corpus_file"."id""#));
+		assert!(sql.contains(r#""corpus_file"."id" = "u"."corpus_file_id""#));
+		assert!(!sql.contains(r#""corpus_file"."id" = "test_users"."corpus_file_id""#));
 	}
 
 	#[test]
@@ -15537,7 +15550,7 @@ mod tests {
 		let sql = stmt.to_string(PostgresQueryBuilder);
 
 		assert!(sql.contains(
-			r#"LEFT JOIN "test_projects" AS "corpus_file__project__project" ON "corpus_file"."project_id" = "corpus_file__project__project"."id""#
+			r#"LEFT JOIN "test_projects" AS "corpus_file__project__project" ON "corpus_file__project__project"."id" = "corpus_file"."project_id""#
 		));
 		assert!(sql.ends_with(r#"WHERE "corpus_file__project__project"."name" = 'reinhardt'"#));
 	}
@@ -15572,7 +15585,7 @@ mod tests {
 			.to_string(PostgresQueryBuilder);
 
 		assert!(sql.contains(
-			r#"LEFT JOIN "test_projects" AS "corpus_file__project" ON "corpus_file"."project_id" = "corpus_file__project"."id""#
+			r#"LEFT JOIN "test_projects" AS "corpus_file__project" ON "corpus_file__project"."id" = "corpus_file"."project_id""#
 		));
 		assert!(sql.ends_with(r#"WHERE "corpus_file__project"."name" = 'reinhardt'"#));
 		assert!(!sql.contains("corpus_file__project__project"));
@@ -15651,7 +15664,7 @@ mod tests {
 			.expect("query SQL should compile");
 
 		assert!(sql.contains(
-			r#"INNER JOIN "test_corpus_files" AS "corpus_file__corpus_file" ON "test_users"."corpus_file_id" = "corpus_file__corpus_file"."id""#
+			r#"INNER JOIN "test_corpus_files" AS "corpus_file__corpus_file" ON "corpus_file__corpus_file"."id" = "test_users"."corpus_file_id""#
 		));
 		assert!(
 			sql.ends_with(
@@ -16009,7 +16022,7 @@ mod tests {
 
 		assert_eq!(
 			sql,
-			r#"SELECT "test_users".* FROM "test_users" LEFT JOIN "test_corpus_files" AS "corpus_file" ON "test_users"."corpus_file_id" = "corpus_file"."id" WHERE "corpus_file"."normalized_path" IS NULL"#
+			r#"SELECT "test_users".* FROM "test_users" LEFT JOIN "test_corpus_files" AS "corpus_file" ON "corpus_file"."id" = "test_users"."corpus_file_id" WHERE "corpus_file"."normalized_path" IS NULL"#
 		);
 	}
 
@@ -16031,7 +16044,7 @@ mod tests {
 			1
 		);
 		assert!(sql.contains(
-			r#"INNER JOIN "test_corpus_files" AS "corpus_file" ON "test_users"."corpus_file_id" = "corpus_file"."id""#
+			r#"INNER JOIN "test_corpus_files" AS "corpus_file" ON "corpus_file"."id" = "test_users"."corpus_file_id""#
 		));
 	}
 
@@ -16077,7 +16090,7 @@ mod tests {
 
 		assert_eq!(
 			values_sql,
-			r#"SELECT "test_users"."id", "corpus_file".* FROM "test_users" INNER JOIN "test_corpus_files" AS "corpus_file" ON "test_users"."corpus_file_id" = "corpus_file"."id""#
+			r#"SELECT "test_users"."id", "corpus_file".* FROM "test_users" INNER JOIN "test_corpus_files" AS "corpus_file" ON "corpus_file"."id" = "test_users"."corpus_file_id""#
 		);
 		assert_eq!(only_sql, values_sql);
 	}
@@ -16097,7 +16110,7 @@ mod tests {
 
 		assert!(!sql.contains(r#"LEFT JOIN "corpus_files""#));
 		assert!(sql.contains(
-			r#"INNER JOIN "test_corpus_files" AS "corpus_file__corpus_file" ON "corpus_file"."corpus_file_id" = "corpus_file__corpus_file"."id""#
+			r#"INNER JOIN "test_corpus_files" AS "corpus_file__corpus_file" ON "corpus_file__corpus_file"."id" = "corpus_file"."corpus_file_id""#
 		));
 	}
 
@@ -16114,7 +16127,7 @@ mod tests {
 
 		assert_eq!(
 			sql,
-			r#"SELECT "test_users".*, "corpus_file".* FROM "test_users" INNER JOIN "test_corpus_files" AS "corpus_file" ON "test_users"."corpus_file_id" = "corpus_file"."id""#
+			r#"SELECT "test_users".*, "corpus_file".* FROM "test_users" INNER JOIN "test_corpus_files" AS "corpus_file" ON "corpus_file"."id" = "test_users"."corpus_file_id""#
 		);
 	}
 
@@ -16154,7 +16167,7 @@ mod tests {
 			r#"SELECT "corpus_file__project".*, "corpus_file".*, "corpus_file__project__project".* FROM "test_users" AS "corpus_file__project""#
 		));
 		assert!(sql.contains(
-			r#"LEFT JOIN "test_projects" AS "corpus_file__project__project" ON "corpus_file"."project_id" = "corpus_file__project__project"."id""#
+			r#"LEFT JOIN "test_projects" AS "corpus_file__project__project" ON "corpus_file__project__project"."id" = "corpus_file"."project_id""#
 		));
 	}
 
@@ -16239,7 +16252,7 @@ mod tests {
 
 		assert_eq!(
 			sql,
-			r#"SELECT "test_users".* FROM "test_users" INNER JOIN "test_corpus_files" AS "corpus_file" ON "test_users"."corpus_file_id" = "corpus_file"."id" WHERE ("corpus_file"."normalized_path" = '/docs/index.md' AND "test_users"."id" = 1) ORDER BY "test_users"."id" ASC"#
+			r#"SELECT "test_users".* FROM "test_users" INNER JOIN "test_corpus_files" AS "corpus_file" ON "corpus_file"."id" = "test_users"."corpus_file_id" WHERE ("corpus_file"."normalized_path" = '/docs/index.md' AND "test_users"."id" = 1) ORDER BY "test_users"."id" ASC"#
 		);
 	}
 
@@ -16735,7 +16748,7 @@ mod tests {
 
 		assert_eq!(
 			sql,
-			r#"SELECT "test_users".* FROM "test_users" INNER JOIN "test_corpus_files" AS "corpus_file" ON "test_users"."corpus_file_id" = "corpus_file"."id" WHERE "corpus_file"."email_addr" = 'person@example.com'"#
+			r#"SELECT "test_users".* FROM "test_users" INNER JOIN "test_corpus_files" AS "corpus_file" ON "corpus_file"."id" = "test_users"."corpus_file_id" WHERE "corpus_file"."email_addr" = 'person@example.com'"#
 		);
 	}
 
@@ -16760,7 +16773,7 @@ mod tests {
 
 		assert_eq!(
 			sql,
-			r#"SELECT "test_users".* FROM "test_users" INNER JOIN "test_corpus_files" AS "corpus_file" ON "test_users"."corpus_file_id" = "corpus_file"."id" WHERE ("corpus_file"."normalized_path" = '/docs/index.md' AND "test_users"."username" = "test_users"."email")"#
+			r#"SELECT "test_users".* FROM "test_users" INNER JOIN "test_corpus_files" AS "corpus_file" ON "corpus_file"."id" = "test_users"."corpus_file_id" WHERE ("corpus_file"."normalized_path" = '/docs/index.md' AND "test_users"."username" = "test_users"."email")"#
 		);
 	}
 
@@ -16779,7 +16792,7 @@ mod tests {
 
 		assert_eq!(
 			sql,
-			r#"SELECT "test_users".* FROM "test_users" INNER JOIN "test_corpus_files" AS "corpus_file" ON "test_users"."corpus_file_id" = "corpus_file"."id" WHERE "corpus_file"."normalized_path" = '/docs/index.md' GROUP BY "test_users"."id""#
+			r#"SELECT "test_users".* FROM "test_users" INNER JOIN "test_corpus_files" AS "corpus_file" ON "corpus_file"."id" = "test_users"."corpus_file_id" WHERE "corpus_file"."normalized_path" = '/docs/index.md' GROUP BY "test_users"."id""#
 		);
 	}
 

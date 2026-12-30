@@ -299,7 +299,7 @@ fn related_field_annotation_adds_a_left_join() {
 
 	assert_eq!(
 		query,
-		r#"SELECT "model_records".*, "related"."value_i64" AS "related_value" FROM "model_records" LEFT JOIN "related_records" AS "related" ON "model_records"."related_id" = "related"."id""#
+		r#"SELECT "model_records".*, "related"."value_i64" AS "related_value" FROM "model_records" LEFT JOIN "related_records" AS "related" ON "related"."id" = "model_records"."related_id""#
 	);
 }
 
@@ -319,7 +319,7 @@ fn related_expression_ordering_preserves_its_join() {
 
 	assert_eq!(
 		sql,
-		r#"SELECT "model_records".* FROM "model_records" LEFT JOIN "related_records" AS "related" ON "model_records"."related_id" = "related"."id" ORDER BY "related"."value_i64" ASC"#
+		r#"SELECT "model_records".* FROM "model_records" LEFT JOIN "related_records" AS "related" ON "related"."id" = "model_records"."related_id" ORDER BY "related"."value_i64" ASC"#
 	);
 }
 
@@ -340,7 +340,7 @@ fn optional_related_typed_predicate_preserves_its_left_join() {
 
 	assert_eq!(
 		sql,
-		r#"SELECT "model_records".* FROM "model_records" LEFT JOIN "related_records" AS "related" ON "model_records"."related_id" = "related"."id" WHERE "related"."value_i64" = 7"#
+		r#"SELECT "model_records".* FROM "model_records" LEFT JOIN "related_records" AS "related" ON "related"."id" = "model_records"."related_id" WHERE "related"."value_i64" = 7"#
 	);
 }
 
@@ -361,7 +361,7 @@ fn optional_related_nullable_typed_predicate_preserves_its_left_join() {
 
 	assert_eq!(
 		sql,
-		r#"SELECT "model_records".* FROM "model_records" LEFT JOIN "related_records" AS "related" ON "model_records"."related_id" = "related"."id" WHERE "related"."optional_i64" IS NULL"#
+		r#"SELECT "model_records".* FROM "model_records" LEFT JOIN "related_records" AS "related" ON "related"."id" = "model_records"."related_id" WHERE "related"."optional_i64" IS NULL"#
 	);
 }
 
@@ -1166,7 +1166,7 @@ async fn terminal_aggregate_sliced_related_operand_keeps_left_join() {
 	assert_eq!(
 		executor.sql.as_deref(),
 		Some(
-			r##"SELECT COUNT("__reinhardt_aggregate_source"."__reinhardt_aggregate_operand_0") AS "related_count" FROM (SELECT "model_records"."id", "related"."value_i64" AS "__reinhardt_aggregate_operand_0" FROM "model_records" LEFT JOIN "related_records" AS "related" ON "model_records"."related_id" = "related"."id" LIMIT $1) AS "__reinhardt_aggregate_source""##
+			r##"SELECT COUNT("__reinhardt_aggregate_source"."__reinhardt_aggregate_operand_0") AS "related_count" FROM (SELECT "model_records"."id", "related"."value_i64" AS "__reinhardt_aggregate_operand_0" FROM "model_records" LEFT JOIN "related_records" AS "related" ON "related"."id" = "model_records"."related_id" LIMIT $1) AS "__reinhardt_aggregate_source""##
 		)
 	);
 }

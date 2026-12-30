@@ -544,7 +544,7 @@ fn test_related_field_accessor_uses_physical_column_in_filter() {
 
 	assert_eq!(
 		sql,
-		r#"SELECT "traversal_posts".* FROM "traversal_posts" INNER JOIN "traversal_authors" AS "author" ON "traversal_posts"."author_slug" = "author"."author_slug" WHERE "author"."email_address" = 'person@example.com'"#
+		r#"SELECT "traversal_posts".* FROM "traversal_posts" INNER JOIN "traversal_authors" AS "author" ON "author"."author_slug" = "traversal_posts"."author_slug" WHERE "author"."email_address" = 'person@example.com'"#
 	);
 }
 
