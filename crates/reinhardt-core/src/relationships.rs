@@ -195,6 +195,23 @@ pub struct CollectionMetadata {
 	pub to_field: Option<&'static str>,
 }
 
+impl CollectionMetadata {
+	/// Finds the collection `field` which `model` declares.
+	pub fn find(model: &str, field: &str) -> Option<&'static Self> {
+		COLLECTIONS
+			.iter()
+			.find(|rel| rel.from_model == model && rel.field_name == field)
+	}
+
+	/// Whether this is the other side of the reference which `field` of the
+	/// qualified model `from` stores in `column`.
+	pub fn reverses(&self, from: &str, field: &str, column: Option<&str>) -> bool {
+		column.is_some_and(|column| {
+			self.foreign_key == column || self.foreign_key.strip_suffix("_id") == Some(field)
+		}) && (self.to_model)() == from
+	}
+}
+
 /// Explicit collections of all linked models (P0, native only).
 #[doc(hidden)]
 #[distributed_slice]
@@ -234,7 +251,9 @@ pub fn canonical_reverse_name(from: &str, field: &str) -> String {
 /// Assigns the reverse accessors of `target`, followed by its unambiguous
 /// `{model}_set` aliases.
 ///
-/// `reserved` holds the field and column names of `target`. App discovery and
+/// `reserved` holds the field and column names of `target`. Its [`COLLECTIONS`]
+/// are reserved as well, except for a `related_name` which names the collection
+/// that reverses the same reference. App discovery and
 /// ORM loading share this function, so a published name always resolves.
 /// Relationships named [`HIDDEN_REVERSE_NAME`] get no accessor.
 #[doc(hidden)]
@@ -258,14 +277,22 @@ pub fn reverse_accessors<'a>(
 		let alias = format!("{}_set", rel.from_model_name().to_lowercase());
 		*aliases.entry(alias).or_insert(0) += 1;
 		if let Some(name) = rel.related_name
-			&& !reserved.insert(name.into())
-		{
+			&& (!reserved.insert(name.into())
+				|| CollectionMetadata::find(target, name).is_some_and(|collection| {
+					!collection.reverses(rel.from_model, rel.field_name, rel.db_column)
+				})) {
 			return Err(format!(
 				"{}.{}: related_name '{name}' conflicts on {target}",
 				rel.from_model, rel.field_name
 			));
 		}
 	}
+	reserved.extend(
+		COLLECTIONS
+			.iter()
+			.filter(|rel| rel.from_model == target)
+			.map(|rel| rel.field_name.to_owned()),
+	);
 	let mut names = Vec::new();
 	let mut legacy = Vec::new();
 	for rel in incoming {

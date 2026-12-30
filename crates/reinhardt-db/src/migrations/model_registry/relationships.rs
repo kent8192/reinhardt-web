@@ -3,7 +3,7 @@ use crate::migrations::{
 	DeferrableOption, FieldType, ForeignKeyAction, ForeignKeyInfo, MigrationError, Result,
 };
 use reinhardt_core::relationships::{
-	HIDDEN_REVERSE_NAME, RelationshipContext, RelationshipValidator,
+	CollectionMetadata, HIDDEN_REVERSE_NAME, RelationshipContext, RelationshipValidator,
 };
 use std::any::TypeId;
 use std::collections::{BTreeMap, BTreeSet};
@@ -312,7 +312,9 @@ impl ModelRegistry {
 							})
 							.and_then(|rel| rel.related_name)
 					});
-				reserve_explicit(&mut explicit, &target, related, &context)?;
+				let column = field.params.get("db_column").unwrap_or(name);
+				let reference = (from.as_str(), relation.as_str(), Some(column.as_str()));
+				reserve_explicit(&mut explicit, &target, related, reference, &context)?;
 				if !field.is_nullable()
 					&& field.foreign_key.as_ref().and_then(|fk| fk.deferrable)
 						!= Some(DeferrableOption::Deferred)
@@ -338,6 +340,7 @@ impl ModelRegistry {
 					&mut explicit,
 					&target,
 					relation.related_name.as_deref(),
+					(&from, &relation.field_name, None),
 					&context,
 				)?;
 			}
@@ -346,14 +349,19 @@ impl ModelRegistry {
 	}
 }
 
+/// Reserves the related name of a reference, given as its qualified source
+/// model, field, and column.
 fn reserve_explicit(
 	names: &mut BTreeMap<(String, String), String>,
 	target: &ModelMetadata,
 	name: Option<&str>,
+	(from, field, column): (&str, &str, Option<&str>),
 	context: &str,
 ) -> Result<()> {
 	if let Some(name) = name.filter(|name| *name != HIDDEN_REVERSE_NAME) {
-		if target.relationship_field_names().contains(name) {
+		let other_collection = CollectionMetadata::find(&target.qualified(), name)
+			.is_some_and(|collection| !collection.reverses(from, field, column));
+		if other_collection || target.relationship_field_names().contains(name) {
 			return Err(MigrationError::InvalidMigration(format!(
 				"{context}: related_name '{name}' conflicts with a target field"
 			)));

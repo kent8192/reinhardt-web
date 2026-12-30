@@ -2,8 +2,7 @@ use crate::migrations::ForeignKeyInfo;
 use crate::migrations::model_registry::{FieldMetadata, ModelMetadata, global_registry};
 use reinhardt_core::exception::{Error, Result};
 use reinhardt_core::relationships::{
-	COLLECTIONS, CollectionMetadata, RELATIONSHIPS, RelationshipMetadata, RelationshipType,
-	reverse_accessors,
+	CollectionMetadata, RELATIONSHIPS, RelationshipMetadata, RelationshipType, reverse_accessors,
 };
 
 pub(super) struct Column {
@@ -213,10 +212,7 @@ impl Relation {
 
 	pub(super) fn resolve(source: &ModelMetadata, field: &str) -> Result<Self> {
 		let name = identity(source);
-		if let Some(declaration) = COLLECTIONS
-			.iter()
-			.find(|rel| rel.from_model == name && rel.field_name == field)
-		{
+		if let Some(declaration) = CollectionMetadata::find(&name, field) {
 			return Self::collected(source, declaration);
 		}
 		let forward = RELATIONSHIPS

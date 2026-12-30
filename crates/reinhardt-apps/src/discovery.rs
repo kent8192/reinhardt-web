@@ -512,6 +512,10 @@ mod tests {
 	use super::*;
 	use crate::registry::{MODELS, ModelMetadata, ReverseRelationType};
 	use linkme::distributed_slice;
+	use reinhardt_core::relationships::{
+		COLLECTIONS, CollectionMetadata, RelationshipMetadata as CoreRelationshipMetadata,
+		RelationshipType as CoreRelationshipType, reverse_accessors as core_reverse_accessors,
+	};
 	use rstest::*;
 	use serial_test::serial;
 
@@ -587,6 +591,68 @@ mod tests {
 		assert!(reverse_accessors(&declarations, reserved).is_err());
 		declarations[1].related_name = declarations[0].related_name;
 		assert!(reverse_accessors(&declarations, Default::default()).is_err());
+	}
+
+	const CART: &str = "collection_test.Cart";
+	const ITEM: &str = "collection_test.Item";
+
+	const fn collection(field_name: &'static str) -> CollectionMetadata {
+		CollectionMetadata {
+			from_model: CART,
+			field_name,
+			to_model: || ITEM.into(),
+			foreign_key: "cart_id",
+			to_field: None,
+		}
+	}
+
+	#[distributed_slice(COLLECTIONS)]
+	static COLLECTION_TEST_ITEMS: CollectionMetadata = collection("items");
+
+	#[distributed_slice(COLLECTIONS)]
+	static COLLECTION_TEST_GENERATED: CollectionMetadata =
+		collection("collection_test_item_other_set");
+
+	fn reverse_names(
+		from_model: &'static str,
+		field_name: &'static str,
+		db_column: &'static str,
+		related_name: Option<&'static str>,
+	) -> Result<Vec<String>, String> {
+		let declaration = CoreRelationshipMetadata::new(
+			from_model,
+			CART,
+			CoreRelationshipType::ForeignKey,
+			field_name,
+			related_name,
+			Some(db_column),
+			None,
+		);
+		core_reverse_accessors(&[declaration], CART, Default::default())
+			.map(|names| names.into_iter().map(|(name, _)| name).collect())
+	}
+
+	#[rstest]
+	#[case::same_column(ITEM, "basket", "cart_id", true)]
+	#[case::same_field(ITEM, "cart", "cart_ref", true)]
+	#[case::other_field(ITEM, "basket", "basket_id", false)]
+	#[case::other_model("collection_test.Coupon", "cart", "cart_id", false)]
+	fn related_names_only_share_the_collection_they_reverse(
+		#[case] from: &'static str,
+		#[case] field: &'static str,
+		#[case] column: &'static str,
+		#[case] accepted: bool,
+	) {
+		let names = reverse_names(from, field, column, Some("items"));
+
+		assert_eq!(names.ok(), accepted.then(|| vec!["items".to_owned()]));
+	}
+
+	#[rstest]
+	fn generated_reverse_names_avoid_explicit_collections() {
+		let names = reverse_names(ITEM, "other", "other_id", None).unwrap();
+
+		assert_eq!(names, ["collection_test_item_other_set_2", "item_set"]);
 	}
 
 	// Test models for discovery

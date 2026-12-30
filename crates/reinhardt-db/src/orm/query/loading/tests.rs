@@ -1080,6 +1080,36 @@ async fn collections_reject_names_without_one_matching_reference(
 }
 
 #[rstest]
+#[case::same_relationship("Volume", "shelf_ref", true)]
+#[case::other_column("Volume", "archive_id", false)]
+#[case::other_model("Note", "shelf_ref", false)]
+fn related_names_only_share_the_collection_they_reverse(
+	#[case] source: &str,
+	#[case] column: &str,
+	#[case] accepted: bool,
+) {
+	use crate::migrations::model_registry::{ModelMetadata, ModelRegistry, global_registry};
+	let registry = ModelRegistry::new();
+	registry.register_model(global_registry().get_model("eager", "Shelf").unwrap());
+	let volume = global_registry().get_model("eager", "Volume").unwrap();
+	let mut source = ModelMetadata::new("eager", source, "sources");
+	let reference = volume.fields["shelf_ref"]
+		.clone()
+		.with_param("rust_field_name", "shelf")
+		.with_param("related_name", "volumes")
+		.with_param("db_column", column);
+	source.add_field(column.into(), reference);
+	registry.register_model(source);
+
+	let result = registry.validate_relationships();
+
+	assert_eq!(result.is_ok(), accepted, "{result:?}");
+	if let Err(error) = result {
+		assert!(error.to_string().contains("related_name 'volumes'"));
+	}
+}
+
+#[rstest]
 #[case::declared("handle", "handle")]
 #[case::placeholder("id", "person_pk")]
 fn references_keep_an_explicit_target_column(#[case] declared: &str, #[case] expected: &str) {
