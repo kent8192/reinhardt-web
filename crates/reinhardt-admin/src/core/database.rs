@@ -350,7 +350,10 @@ fn field_type_for_value(table_name: &str, field_name: &str) -> Option<DbFieldTyp
 	}
 	let target = global_registry().relationship_target(&field)?;
 	target
-		.relation_column(field.params.get("fk_target_field").map(String::as_str))
+		.referenced_column(
+			field.params.get("fk_target_field").map(String::as_str),
+			field.foreign_key.as_ref(),
+		)
 		.map(|(_, metadata)| metadata.field_type.clone())
 }
 

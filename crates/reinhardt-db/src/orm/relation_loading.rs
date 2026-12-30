@@ -1,3 +1,4 @@
+use crate::migrations::ForeignKeyInfo;
 use crate::migrations::model_registry::{FieldMetadata, ModelMetadata, global_registry};
 use crate::naming::to_snake_case;
 use reinhardt_core::exception::{Error, Result};
@@ -10,6 +11,17 @@ pub(super) struct Column {
 }
 
 impl Column {
+	fn new(column: &str, metadata: &FieldMetadata) -> Self {
+		Self {
+			logical: metadata
+				.params
+				.get("logical_name")
+				.map_or(column, String::as_str)
+				.into(),
+			physical: column.into(),
+		}
+	}
+
 	fn resolve<'a>(
 		model: &'a ModelMetadata,
 		field: Option<&str>,
@@ -17,17 +29,25 @@ impl Column {
 		let (column, metadata) = model
 			.relation_column(field)
 			.ok_or_else(|| invalid(model, field.unwrap_or("primary key"), "missing column"))?;
-		Ok((
-			Self {
-				logical: metadata
-					.params
-					.get("logical_name")
-					.map_or(column, String::as_str)
-					.into(),
-				physical: column.into(),
-			},
-			metadata,
-		))
+		Ok((Self::new(column, metadata), metadata))
+	}
+
+	/// Finds the column of `target` which `reference` selects.
+	fn referenced<'a>(
+		target: &'a ModelMetadata,
+		reference: &FieldMetadata,
+	) -> Result<(Self, &'a FieldMetadata)> {
+		let logical = reference.params.get("fk_target_field").map(String::as_str);
+		let foreign_key = reference.foreign_key.as_ref();
+		let (column, metadata) =
+			target
+				.referenced_column(logical, foreign_key)
+				.ok_or_else(|| {
+					let declared = foreign_key.and_then(ForeignKeyInfo::declared_column);
+					let name = logical.or(declared).unwrap_or("primary key");
+					invalid(target, name, "missing column")
+				})?;
+		Ok((Self::new(column, metadata), metadata))
 	}
 }
 
@@ -94,17 +114,16 @@ impl Relation {
 			.get("fk_shared_fields")
 			.into_iter()
 			.flat_map(|fields| fields.split(','));
-		let pairs = shared
-			.map(|name| (name, Some(name)))
-			.chain(std::iter::once((
-				id.as_str(),
-				params.get("fk_target_field").map(String::as_str),
-			)));
+		let pairs = shared.chain(std::iter::once(id.as_str()));
 		let mut source_columns = Vec::new();
 		let mut target_columns = Vec::new();
-		for (local, remote) in pairs {
+		for local in pairs {
 			let (left, local_field) = Column::resolve(source, Some(local))?;
-			let (right, remote_field) = Column::resolve(&target, remote)?;
+			let (right, remote_field) = if local == id {
+				Column::referenced(&target, reference)?
+			} else {
+				Column::resolve(&target, Some(local))?
+			};
 			if local != id && (local_field.is_nullable() || remote_field.is_nullable()) {
 				let side = if local_field.is_nullable() {
 					"source"

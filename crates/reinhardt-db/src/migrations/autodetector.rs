@@ -140,6 +140,16 @@ pub struct ForeignKeyInfo {
 	pub constraint_name: Option<String>,
 }
 
+impl ForeignKeyInfo {
+	/// Returns the explicitly declared [`Self::referenced_column`].
+	///
+	/// The `#[model]` macro writes `"id"` while it cannot know the target's key,
+	/// so that name, like an empty one, stands for the target's primary key.
+	pub fn declared_column(&self) -> Option<&str> {
+		Some(self.referenced_column.as_str()).filter(|column| !matches!(*column, "" | "id"))
+	}
+}
+
 /// Field state for migration detection
 ///
 /// # Construction

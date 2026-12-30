@@ -2210,8 +2210,7 @@ fn fixture_foreign_key_referenced_column(
 	let legacy_column = field
 		.foreign_key
 		.as_ref()
-		.map(|fk| fk.referenced_column.as_str())
-		.filter(|column| !column.is_empty() && *column != "id");
+		.and_then(crate::migrations::ForeignKeyInfo::declared_column);
 	let database_column = selected
 		.or(legacy_column)
 		.map(|name| {

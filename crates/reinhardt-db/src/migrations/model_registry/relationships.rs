@@ -1,5 +1,7 @@
 use super::{FieldMetadata, ModelMetadata, ModelRegistry};
-use crate::migrations::{DeferrableOption, FieldType, ForeignKeyAction, MigrationError, Result};
+use crate::migrations::{
+	DeferrableOption, FieldType, ForeignKeyAction, ForeignKeyInfo, MigrationError, Result,
+};
 use reinhardt_core::relationships::{RelationshipContext, RelationshipValidator};
 use std::any::TypeId;
 use std::collections::{BTreeMap, BTreeSet};
@@ -264,12 +266,18 @@ impl ModelRegistry {
 					))
 				})?;
 				let key = field.params.get("fk_target_field").map(String::as_str);
-				let (_, selected) = target.relation_column(key).ok_or_else(|| {
-					MigrationError::InvalidMigration(format!(
-						"{context}: missing target field {}",
-						key.unwrap_or("primary key")
-					))
-				})?;
+				let (_, selected) = target
+					.referenced_column(key, field.foreign_key.as_ref())
+					.ok_or_else(|| {
+						let declared = field
+							.foreign_key
+							.as_ref()
+							.and_then(ForeignKeyInfo::declared_column);
+						MigrationError::InvalidMigration(format!(
+							"{context}: missing target field {}",
+							key.or(declared).unwrap_or("primary key")
+						))
+					})?;
 				self.validate_key_pair(field, selected, &context)?;
 				for (local, remote) in field.shared_fields() {
 					self.validate_key_pair(
@@ -429,6 +437,56 @@ mod tests {
 				on_delete: ForeignKeyAction::NoAction,
 				on_update: ForeignKeyAction::Cascade,
 			})
+	}
+
+	#[rstest]
+	fn explicit_referenced_columns_are_not_replaced_by_the_primary_key() {
+		// Arrange
+		let registry = ModelRegistry::new();
+		let mut author = model("Author");
+		author.add_field(
+			"slug".into(),
+			FieldMetadata::new(FieldType::VarChar(64)).with_param("db_column", "public_slug"),
+		);
+		registry.register_model(author.clone());
+		let mut post = model("Post");
+		let mut field = reference("Author");
+		field.field_type = FieldType::VarChar(64);
+		field.foreign_key.as_mut().unwrap().referenced_column = "public_slug".into();
+		post.add_field("author_slug".into(), field.clone());
+		post.add_field("editor_id".into(), reference("Author"));
+		registry.register_model(post.clone());
+
+		// Act
+		let state = post.to_model_state_with_registry(&registry);
+
+		// Assert
+		assert!(registry.validate_relationships().unwrap().is_empty());
+		for (name, column, field_type) in [
+			("author_slug", "public_slug", FieldType::VarChar(64)),
+			("editor_id", "pk", FieldType::Integer),
+		] {
+			let field = &state.fields[name];
+			assert_eq!(field.field_type, field_type);
+			assert_eq!(field.params["fk_target_column"], column);
+			let fk = field.foreign_key.as_ref().unwrap();
+			assert_eq!(fk.referenced_column, column);
+			let constraint = state
+				.constraints
+				.iter()
+				.find(|constraint| constraint.fields == [name])
+				.unwrap();
+			let info = constraint.foreign_key_info.as_ref().unwrap();
+			assert_eq!(info.referenced_columns, [column]);
+		}
+
+		let registry = ModelRegistry::new();
+		field.foreign_key.as_mut().unwrap().referenced_column = "missing".into();
+		post.add_field("author_slug".into(), field);
+		registry.register_model(author);
+		registry.register_model(post);
+		let error = registry.validate_relationships().unwrap_err().to_string();
+		assert!(error.contains("missing target field missing"), "{error}");
 	}
 
 	#[rstest]

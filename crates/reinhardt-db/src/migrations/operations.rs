@@ -6133,7 +6133,7 @@ fn resolve_foreign_key_column_type_with(
 		.get("fk_target_field")
 		.map(String::as_str);
 	target
-		.relation_column(logical)
+		.referenced_column(logical, field_state.foreign_key.as_ref())
 		.map(|(_, field)| field.field_type.clone())
 }
 

@@ -929,3 +929,33 @@ async fn prefetch_splits_keys_beyond_the_sqlite_statement_limits(
 		);
 	}
 }
+
+#[rstest]
+#[case::declared("handle", "handle")]
+#[case::placeholder("id", "person_pk")]
+fn references_keep_an_explicit_target_column(#[case] declared: &str, #[case] expected: &str) {
+	use crate::migrations::model_registry::global_registry;
+	use crate::orm::relation_loading::Relation;
+	let mut team = global_registry().get_model("eager", "Team").unwrap();
+	let people = global_registry().get_model("eager", "Person").unwrap();
+	let lead = team.fields.get_mut("lead_id").unwrap();
+	lead.foreign_key.as_mut().unwrap().referenced_column = declared.into();
+	let key = &people.fields[expected];
+	lead.field_type = key.field_type.clone();
+	lead.params.remove("max_length");
+	if let Some(length) = key.params.get("max_length") {
+		lead.params.insert("max_length".into(), length.clone());
+	}
+	if declared != "id" {
+		*lead = lead.clone().with_rust_type::<String>();
+	}
+
+	let relation = Relation::forward(&team, "lead").unwrap();
+
+	let columns: Vec<_> = relation
+		.target_columns
+		.iter()
+		.map(|column| column.physical.as_str())
+		.collect();
+	assert_eq!(columns, [expected]);
+}

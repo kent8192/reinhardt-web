@@ -12,8 +12,8 @@
 //! See [`ModelMetadata`] for the architecture comparison diagram.
 
 use super::autodetector::{
-	FieldState, IndexDefinition, ModelState, default_index_name, index_definitions_equivalent,
-	to_snake_case,
+	FieldState, ForeignKeyInfo, IndexDefinition, ModelState, default_index_name,
+	index_definitions_equivalent, to_snake_case,
 };
 use super::{ConstraintDefinition, GeneratedColumnDefinition};
 use crate::field_domain::FieldDomain;
@@ -209,6 +209,28 @@ impl ModelMetadata {
 		Some((field.params.get("db_column").unwrap_or(name), field))
 	}
 
+	/// Finds the column of this model which a relationship field references.
+	///
+	/// `logical` is the `fk_target_field` parameter. Without it, the physical
+	/// column [`ForeignKeyInfo::declared_column`] applies, then the primary key.
+	pub fn referenced_column(
+		&self,
+		logical: Option<&str>,
+		foreign_key: Option<&ForeignKeyInfo>,
+	) -> Option<(&str, &FieldMetadata)> {
+		let Some(declared) = foreign_key
+			.filter(|_| logical.is_none())
+			.and_then(ForeignKeyInfo::declared_column)
+		else {
+			return self.relation_column(logical);
+		};
+		self.fields
+			.iter()
+			.map(|(name, field)| (field.params.get("db_column").unwrap_or(name), field))
+			.find(|(column, _)| *column == declared)
+			.map(|(column, field)| (column.as_str(), field))
+	}
+
 	/// Resolves available targets, leaving declarations intact in a partial registry.
 	pub fn to_model_state_with_registry(&self, registry: &ModelRegistry) -> ModelState {
 		let mut model_state = ModelState::new(&self.app_label, &self.model_name);
@@ -242,8 +264,9 @@ impl ModelMetadata {
 			if let Some(fk) = &mut field_state.foreign_key {
 				if let Some(target) = registry.relationship_target(field_meta) {
 					fk.referenced_table.clone_from(&target.table_name);
-					if let Some((column, field)) = target.relation_column(
+					if let Some((column, field)) = target.referenced_column(
 						field_meta.params.get("fk_target_field").map(String::as_str),
+						field_meta.foreign_key.as_ref(),
 					) {
 						fk.referenced_column = column.into();
 						field_state.field_type = field.field_type.clone();
@@ -449,7 +472,7 @@ pub struct FieldMetadata {
 	/// Structured database value domain.
 	pub domain: Option<FieldDomain>,
 	/// ForeignKey information if this field is a foreign key
-	pub foreign_key: Option<super::autodetector::ForeignKeyInfo>,
+	pub foreign_key: Option<ForeignKeyInfo>,
 }
 
 impl FieldMetadata {
@@ -554,7 +577,7 @@ impl FieldMetadata {
 	}
 
 	/// Sets the foreign key and returns self for chaining.
-	pub fn with_foreign_key(mut self, foreign_key: super::autodetector::ForeignKeyInfo) -> Self {
+	pub fn with_foreign_key(mut self, foreign_key: ForeignKeyInfo) -> Self {
 		self.foreign_key = Some(foreign_key);
 		self
 	}
@@ -1106,7 +1129,7 @@ pub fn global_registry() -> &'static ModelRegistry {
 #[cfg(test)]
 mod tests {
 	use super::*;
-	use crate::migrations::autodetector::{ForeignKeyInfo, MigrationAutodetector, ProjectState};
+	use crate::migrations::autodetector::{MigrationAutodetector, ProjectState};
 	use crate::migrations::operations::{Constraint, Operation, SqlDialect};
 	use crate::migrations::{FieldType, GeneratedStorage, SchemaExpr};
 	use crate::naming::stable_constraint_name_hash;
