@@ -376,7 +376,7 @@ pub(crate) fn action_impl(args: TokenStream, input: ItemFn) -> Result<TokenStrea
 	let method_list = methods.join(", ");
 
 	// Detect #[inject] parameters
-	let inject_params = detect_inject_params(fn_inputs);
+	let inject_params = detect_inject_params(fn_inputs)?;
 
 	// Validate: error if #[inject] is used when use_inject = false
 	if !use_inject && !inject_params.is_empty() {

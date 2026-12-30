@@ -63,7 +63,7 @@ pub(crate) fn injectable_fn_impl(_args: TokenStream, input: ItemFn) -> Result<To
 					}
 				};
 
-				let options = parse_inject_options(attrs);
+				let options = parse_inject_options(attrs)?;
 				inject_params.push(InjectParamInfo {
 					name,
 					ty: (**ty).clone(),
@@ -221,6 +221,7 @@ pub(crate) fn injectable_fn_impl(_args: TokenStream, input: ItemFn) -> Result<To
 #[cfg(test)]
 mod tests {
 	use super::*;
+	use rstest::rstest;
 	use syn::parse_quote;
 
 	#[test]
@@ -303,11 +304,11 @@ mod tests {
 		assert!(output.contains("singleton_scope"));
 	}
 
-	#[test]
+	#[rstest]
 	fn test_injectable_fn_with_cache_and_scope() {
 		let input: ItemFn = parse_quote! {
 			fn create_service(
-				#[inject(cache = false, scope = Singleton)] db: Database,
+				#[inject(cache = false, scope = Request)] db: Database,
 			) -> MyService {
 				MyService { db }
 			}
@@ -316,6 +317,69 @@ mod tests {
 		let result = injectable_fn_impl(quote!(), input);
 		let output = result.unwrap().to_string();
 		assert!(output.contains("Injectable"));
-		assert!(output.contains("singleton_scope"));
+		assert!(!output.contains("singleton_scope"));
+		assert_eq!(
+			output
+				.matches("__resolve_inject_parameter (__di_ctx , false)")
+				.count(),
+			1,
+			"{output}"
+		);
+	}
+
+	#[rstest]
+	#[case::invalid_scope(
+		parse_quote! {
+			fn create_service(#[inject(scope = Invalid)] db: Database) -> MyService {
+				MyService { db }
+			}
+		},
+		"`scope` option expects `Singleton` or `Request`"
+	)]
+	#[case::wrong_cache_type(
+		parse_quote! {
+			fn create_service(#[inject(cache = "yes")] db: Database) -> MyService {
+				MyService { db }
+			}
+		},
+		"`cache` option expects a boolean value"
+	)]
+	#[case::unknown_option(
+		parse_quote! {
+			fn create_service(#[inject(foo = true)] db: Database) -> MyService {
+				MyService { db }
+			}
+		},
+		"unrecognized `inject` option `foo`. Valid options: `cache`, `scope`"
+	)]
+	#[case::non_list_syntax(
+		parse_quote! {
+			fn create_service(#[inject = true] db: Database) -> MyService {
+				MyService { db }
+			}
+		},
+		"invalid `#[inject]` syntax"
+	)]
+	#[case::contradictory_cache_false_singleton(
+		parse_quote! {
+			fn create_service(#[inject(cache = false, scope = Singleton)] db: Database) -> MyService {
+				MyService { db }
+			}
+		},
+		"`cache = false` cannot be combined with `scope = Singleton`"
+	)]
+	fn test_injectable_fn_rejects_invalid_inject_options(
+		#[case] input: ItemFn,
+		#[case] expected: &str,
+	) {
+		// Act
+		let err =
+			injectable_fn_impl(quote!(), input).expect_err("invalid #[inject] attribute must fail");
+
+		// Assert
+		assert!(
+			err.to_string().contains(expected),
+			"expected `{expected}`, got `{err}`"
+		);
 	}
 }

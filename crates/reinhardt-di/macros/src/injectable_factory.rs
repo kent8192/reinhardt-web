@@ -1,10 +1,16 @@
 //! Shared implementation for injectable provider function macros.
 
 use crate::crate_paths::get_reinhardt_di_crate;
-use crate::utils::{extract_scope_from_args, is_inject_attr};
+use crate::utils::{extract_scope_from_args, is_inject_attr, parse_inject_options};
 use proc_macro2::{Span, TokenStream};
 use quote::{format_ident, quote};
 use syn::{FnArg, GenericArgument, ItemFn, Pat, PatType, PathArguments, Result, Type};
+
+struct InjectParam {
+	pat: Box<Pat>,
+	ty: Box<Type>,
+	use_cache: bool,
+}
 
 enum ProviderReturn {
 	Direct {
@@ -163,7 +169,12 @@ pub(crate) fn injectable_factory_impl(args: TokenStream, input: ItemFn) -> Resul
 			let has_inject = attrs.iter().any(is_inject_attr);
 
 			if has_inject {
-				inject_params.push((pat.clone(), ty.clone()));
+				let options = parse_inject_options(attrs)?;
+				inject_params.push(InjectParam {
+					pat: pat.clone(),
+					ty: ty.clone(),
+					use_cache: options.use_cache,
+				});
 			} else {
 				regular_params.push((pat.clone(), ty.clone()));
 			}
@@ -196,8 +207,10 @@ pub(crate) fn injectable_factory_impl(args: TokenStream, input: ItemFn) -> Resul
 	let inject_resolutions: Vec<_> = inject_params
 		.iter()
 		.zip(&injected_idents)
-		.map(|((_, ty), injected_ident)| {
-			let resolve_expr = generate_inject_resolver_expr(&di_crate, ty, quote! { &*ctx }, true);
+		.map(|(param, injected_ident)| {
+			let ty = &param.ty;
+			let resolve_expr =
+				generate_inject_resolver_expr(&di_crate, ty, quote! { &*ctx }, param.use_cache);
 			quote! {
 				let #injected_ident: #ty = #resolve_expr?;
 			}
@@ -225,8 +238,12 @@ pub(crate) fn injectable_factory_impl(args: TokenStream, input: ItemFn) -> Resul
 		syn::Ident::new(&format!("__reinhardt_{}_impl", fn_name), fn_name.span());
 	let original_params: Vec<_> = inject_params
 		.iter()
-		.chain(regular_params.iter())
-		.map(|(pat, ty)| quote! { #pat: #ty })
+		.map(|param| {
+			let pat = &param.pat;
+			let ty = &param.ty;
+			quote! { #pat: #ty }
+		})
+		.chain(regular_params.iter().map(|(pat, ty)| quote! { #pat: #ty }))
 		.collect();
 
 	// Generate type name for registration
@@ -316,4 +333,125 @@ pub(crate) fn injectable_factory_impl(args: TokenStream, input: ItemFn) -> Resul
 	};
 
 	Ok(expanded)
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+	use rstest::rstest;
+	use syn::parse_quote;
+
+	#[rstest]
+	fn injectable_factory_emits_false_when_cache_disabled() {
+		// Arrange
+		let input: ItemFn = parse_quote! {
+			async fn provide_service(
+				#[inject(cache = false)] db: Database,
+			) -> MyService {
+				MyService { db }
+			}
+		};
+
+		// Act
+		let output = injectable_factory_impl(TokenStream::new(), input)
+			.expect("injectable factory expansion must succeed")
+			.to_string();
+
+		// Assert
+		assert_eq!(
+			output
+				.matches("__resolve_inject_parameter (& * ctx , false)")
+				.count(),
+			1,
+			"{output}"
+		);
+		assert_eq!(
+			output
+				.matches("__resolve_inject_parameter (& * ctx , true)")
+				.count(),
+			0,
+			"{output}"
+		);
+	}
+
+	#[rstest]
+	fn injectable_factory_defaults_cache_to_true() {
+		// Arrange
+		let input: ItemFn = parse_quote! {
+			async fn provide_service(
+				#[inject] db: Database,
+			) -> MyService {
+				MyService { db }
+			}
+		};
+
+		// Act
+		let output = injectable_factory_impl(TokenStream::new(), input)
+			.expect("injectable factory expansion must succeed")
+			.to_string();
+
+		// Assert
+		assert_eq!(
+			output
+				.matches("__resolve_inject_parameter (& * ctx , true)")
+				.count(),
+			1,
+			"{output}"
+		);
+		assert_eq!(
+			output
+				.matches("__resolve_inject_parameter (& * ctx , false)")
+				.count(),
+			0,
+			"{output}"
+		);
+	}
+
+	#[rstest]
+	#[case::wrong_cache_type(
+		parse_quote! {
+			async fn provide_service(#[inject(cache = "yes")] db: Database) -> MyService {
+				MyService { db }
+			}
+		},
+		"`cache` option expects a boolean value"
+	)]
+	#[case::unknown_option(
+		parse_quote! {
+			async fn provide_service(#[inject(foo = true)] db: Database) -> MyService {
+				MyService { db }
+			}
+		},
+		"unrecognized `inject` option `foo`. Valid options: `cache`"
+	)]
+	#[case::non_list_syntax(
+		parse_quote! {
+			async fn provide_service(#[inject = true] db: Database) -> MyService {
+				MyService { db }
+			}
+		},
+		"invalid `#[inject]` syntax"
+	)]
+	#[case::unsupported_scope(
+		parse_quote! {
+			async fn provide_service(#[inject(scope = Singleton)] db: Database) -> MyService {
+				MyService { db }
+			}
+		},
+		"unrecognized `inject` option `scope`. Valid options: `cache`"
+	)]
+	fn injectable_factory_rejects_invalid_inject_options(
+		#[case] input: ItemFn,
+		#[case] expected: &str,
+	) {
+		// Act
+		let err = injectable_factory_impl(TokenStream::new(), input)
+			.expect_err("invalid #[inject] option must fail expansion");
+
+		// Assert
+		assert!(
+			err.to_string().contains(expected),
+			"expected `{expected}`, got `{err}`"
+		);
+	}
 }
