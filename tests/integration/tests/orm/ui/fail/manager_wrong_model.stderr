@@ -1,7 +1,7 @@
 error[E0271]: type mismatch resolving `<OtherManager as CustomManager>::Model == User`
-  --> tests/orm/ui/fail/manager_wrong_model.rs:30:61
+  --> tests/orm/ui/fail/manager_wrong_model.rs:29:61
    |
-30 | #[model(app_label = "test", table_name = "users", manager = OtherManager)]
+29 | #[model(app_label = "test", table_name = "users", manager = OtherManager)]
    |                                                             ^^^^^^^^^^^^ type mismatch resolving `<OtherManager as CustomManager>::Model == User`
    |
 note: expected this to be `User`

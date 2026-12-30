@@ -1,13 +1,17 @@
 error[E0599]: the method `ordering` exists for struct `reinhardt::FieldRef<Job, ForeignKeyField<Project>, reinhardt_db::orm::expressions::GeneratedModelField>`, but its trait bounds were not satisfied
   --> tests/orm/ui/fail/queryset_relationship_ordering.rs:29:46
    |
-29 |     accepts_job_ordering(&[Job::field_project().ordering()]);
-   |                                                 ^^^^^^^^ method cannot be called due to unsatisfied trait bounds
+29 |       accepts_job_ordering(&[Job::field_project().ordering()]);
+   |                                                   ^^^^^^^^ method cannot be called due to unsatisfied trait bounds
    |
   ::: $WORKSPACE/crates/reinhardt-db/src/associations/markers.rs
    |
-   | pub struct ForeignKeyField<T>(PhantomData<T>);
-   | ----------------------------- doesn't satisfy `ForeignKeyField<Project>: DatabaseField`
+   | /         pub struct $marker<T, K = ()> {
+   | |             #[serde(skip)]
+   | |             target: PhantomData<(T, K)>,
+   | |             cache: RelationFieldCache,
+   | |         }
+   | |_________- doesn't satisfy `ForeignKeyField<Project>: DatabaseField`
    |
    = note: the following trait bounds were not satisfied:
            `ForeignKeyField<Project>: DatabaseField`
