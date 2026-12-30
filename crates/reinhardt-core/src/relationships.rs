@@ -200,6 +200,12 @@ pub struct CollectionMetadata {
 #[distributed_slice]
 pub static COLLECTIONS: [CollectionMetadata];
 
+/// The `related_name` which hides the reverse side of a relationship.
+///
+/// It is not an accessor name, so any number of relationships can share it.
+#[doc(hidden)]
+pub const HIDDEN_REVERSE_NAME: &str = "+";
+
 /// Returns the default reverse accessor of `field` on the qualified model `from`.
 #[doc(hidden)]
 pub fn canonical_reverse_name(from: &str, field: &str) -> String {
@@ -229,8 +235,8 @@ pub fn canonical_reverse_name(from: &str, field: &str) -> String {
 /// `{model}_set` aliases.
 ///
 /// `reserved` holds the field and column names of `target`. App discovery and
-/// ORM loading share this function, so a published name always resolves. The
-/// related name `+` hides a relationship.
+/// ORM loading share this function, so a published name always resolves.
+/// Relationships named [`HIDDEN_REVERSE_NAME`] get no accessor.
 #[doc(hidden)]
 pub fn reverse_accessors<'a>(
 	declarations: &'a [RelationshipMetadata],
@@ -243,7 +249,7 @@ pub fn reverse_accessors<'a>(
 	}
 	let mut incoming: Vec<_> = declarations
 		.iter()
-		.filter(|rel| rel.to_model == target && rel.related_name != Some("+"))
+		.filter(|rel| rel.to_model == target && rel.related_name != Some(HIDDEN_REVERSE_NAME))
 		.collect();
 	incoming.sort_by_key(|rel| (rel.from_model, rel.field_name, rel.related_name));
 	incoming.dedup();

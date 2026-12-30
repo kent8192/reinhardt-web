@@ -2,7 +2,9 @@ use super::{FieldMetadata, ModelMetadata, ModelRegistry};
 use crate::migrations::{
 	DeferrableOption, FieldType, ForeignKeyAction, ForeignKeyInfo, MigrationError, Result,
 };
-use reinhardt_core::relationships::{RelationshipContext, RelationshipValidator};
+use reinhardt_core::relationships::{
+	HIDDEN_REVERSE_NAME, RelationshipContext, RelationshipValidator,
+};
 use std::any::TypeId;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -350,7 +352,7 @@ fn reserve_explicit(
 	name: Option<&str>,
 	context: &str,
 ) -> Result<()> {
-	if let Some(name) = name {
+	if let Some(name) = name.filter(|name| *name != HIDDEN_REVERSE_NAME) {
 		if target.relationship_field_names().contains(name) {
 			return Err(MigrationError::InvalidMigration(format!(
 				"{context}: related_name '{name}' conflicts with a target field"
@@ -409,6 +411,7 @@ fn required_cycles(graph: &RequiredGraph) -> Vec<RelationshipWarning> {
 #[cfg(test)]
 mod tests {
 	use super::*;
+	use crate::migrations::model_registry::ManyToManyMetadata;
 	use crate::migrations::{ForeignKeyInfo, MigrationAutodetector, ProjectState};
 	use rstest::rstest;
 
@@ -693,6 +696,29 @@ mod tests {
 			"{message}"
 		);
 		assert!(registry.find_model_qualified("app", "User").is_none());
+	}
+
+	#[rstest]
+	fn hidden_reverse_relations_reserve_no_name() {
+		let registry = ModelRegistry::new();
+		let mut source = model("Attachment");
+		for field in ["author", "editor"] {
+			source.add_field(
+				field.into(),
+				reference("User").with_param("related_name", "+"),
+			);
+		}
+		for field in ["readers", "reviewers"] {
+			source.add_many_to_many(
+				ManyToManyMetadata::new(field, "app.User").with_related_name("+"),
+			);
+		}
+		registry.register_model(source);
+		registry.register_model(model("User"));
+
+		let warnings = registry.validate_relationships().unwrap();
+
+		assert_eq!(warnings, []);
 	}
 
 	#[rstest]
