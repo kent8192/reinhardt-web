@@ -415,6 +415,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - *(macros)* resolve bare string foreign keys within their source app
 
+## [0.3.27](https://github.com/kent8192/reinhardt-web/compare/reinhardt-macros@v0.3.26...reinhardt-macros@v0.3.27) - 2026-12-30
+
+### Maintenance
+
+- update Cargo.toml dependencies
+
+## [0.3.26](https://github.com/kent8192/reinhardt-web/compare/reinhardt-macros@v0.3.25...reinhardt-macros@v0.3.26) - 2026-12-15
+
+### Fixed
+
+- *(ci)* retry DTO schema fixture after offline dependency resolution
+
 ## [0.3.21](https://github.com/kent8192/reinhardt-web/compare/reinhardt-macros@v0.3.20...reinhardt-macros@v0.3.21) - 2026-10-05
 
 ### Added
