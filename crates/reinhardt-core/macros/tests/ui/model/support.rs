@@ -691,9 +691,6 @@ pub mod db {
 			fn __database_input_name(field: &str) -> &str {
 				field
 			}
-			fn model_name() -> &'static str {
-				""
-			}
 			fn __relation_public_data(&self) -> Result<serde_json::Value, String> {
 				Err(String::new())
 			}
