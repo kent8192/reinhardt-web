@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.0-alpha.24](https://github.com/kent8192/reinhardt-web/compare/reinhardt-pages-macros@v0.4.0-alpha.23...reinhardt-pages-macros@v0.4.0-alpha.24) - 2026-12-31
+
+### Fixed
+
+- *(http,pages,di)* inline Request consumption state and share server_fn body cache
+- *(pages)* validate multipart headers before consuming one-shot request body
+
 ## [0.4.0-alpha.16](https://github.com/kent8192/reinhardt-web/compare/reinhardt-pages-macros@v0.4.0-alpha.15...reinhardt-pages-macros@v0.4.0-alpha.16) - 2026-09-23
 
 ### Added

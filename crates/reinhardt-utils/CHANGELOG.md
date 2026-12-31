@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.0-alpha.24](https://github.com/kent8192/reinhardt-web/compare/reinhardt-utils@v0.4.0-alpha.23...reinhardt-utils@v0.4.0-alpha.24) - 2026-12-31
+
+### Documentation
+
+- update version references to v0.3.26
+- update version references to v0.3.27
+
+### Maintenance
+
+- *(sync)* merge main into develop/0.4.0
+
 ## [0.4.0-alpha.22](https://github.com/kent8192/reinhardt-web/compare/reinhardt-utils@v0.4.0-alpha.21...reinhardt-utils@v0.4.0-alpha.22) - 2026-10-22
 
 ### Fixed

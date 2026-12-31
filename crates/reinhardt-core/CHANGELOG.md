@@ -7,6 +7,55 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.0-alpha.24](https://github.com/kent8192/reinhardt-web/compare/reinhardt-core@v0.4.0-alpha.23...reinhardt-core@v0.4.0-alpha.24) - 2026-12-31
+
+### Added
+
+- feat!(openapi): generate documents from the mounted route topology
+- *(urls)* serve and document ViewSet PATCH and custom actions
+- *(macros)* [**breaking**] call #[action] methods from their registered handlers
+- *(macros)* [**breaking**] derive Serde for models and companions by default
+- *(core)* register qualified model declarations without the app layer
+- *(db)* resolve reverse accessors and validate linked model graphs
+- *(commands)* validate linked models before migration work
+
+### Changed
+
+- *(core)* build endpoint docs with const builders
+
+### Documentation
+
+- *(openapi)* drop redundant intra-doc link target
+- *(core)* qualify the OpenAPI document link in module rustdoc
+- restore the short intra-doc links
+
+### Fixed
+
+- *(urls)* keep marker actions on the mount that declares them
+- *(openapi)* reject empty default security lists and let router defaults supply inferred 200 descriptions
+- *(openapi)* emit content_type-only responses, track missing response schemas, and tighten headers() parsing
+- *(openapi)* strip doc comment indent by char count and omit docs: None routes in SchemaGenerator
+- *(macros)* share DI ParamContext with route extractors and skip when unused
+- *(http,macros)* share body_consumed across DI clones, use route_impl in macro tests, and test exception snapshots
+- *(db)* retain conflicting model definitions for validation
+- *(db)* carry relationship timing into generated migrations
+
+### Maintenance
+
+- merge feat/issue-6982-openapi-mounted-topology to pick up CI fixes
+- merge feat/issue-6983-openapi-scalar-route-options to pick up CI fixes
+- merge feat/issue-6984-openapi-response-options to pick up CI fixes
+- merge feat/issue-6985-openapi-security-schemes to pick up CI fixes
+- merge feat/issue-6987-openapi-operation-parameters to pick up CI fixes
+- merge feat/issue-6988-openapi-viewset-routes to pick up ViewSet actions
+- merge feat/issue-6990-openapi-document-metadata to pick up ViewSet actions
+
+### Testing
+
+- *(macros)* mirror the native registration API in the model shim
+- *(macros)* refresh diagnostics for target-gated model expansion
+- *(macros)* remove the duplicate model name from the merged shim
+
 ## [0.4.0-alpha.22](https://github.com/kent8192/reinhardt-web/compare/reinhardt-core@v0.4.0-alpha.21...reinhardt-core@v0.4.0-alpha.22) - 2026-10-22
 
 ### Added
