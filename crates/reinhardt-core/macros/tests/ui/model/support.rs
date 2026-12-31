@@ -2,6 +2,8 @@ extern crate self as reinhardt;
 extern crate self as reinhardt_core;
 extern crate self as reinhardt_db;
 
+pub use ::serde as __private_serde;
+pub use ::serde_json as __private_serde_json;
 pub use reinhardt_macros::Validate;
 
 pub mod macros {
@@ -95,6 +97,19 @@ pub mod relationship_registry {
 	pub static MODEL_DECLARATIONS: [ModelDeclaration];
 }
 
+pub mod relationships {
+	pub struct CollectionMetadata {
+		pub from_model: &'static str,
+		pub field_name: &'static str,
+		pub to_model: fn() -> String,
+		pub foreign_key: &'static str,
+		pub to_field: Option<&'static str>,
+	}
+
+	#[linkme::distributed_slice]
+	pub static COLLECTIONS: [CollectionMetadata];
+}
+
 pub mod exception {
 	#[derive(Debug)]
 	pub enum Error {
@@ -109,6 +124,19 @@ pub mod exception {
 include!("../dto/support.rs");
 
 pub mod model_info {
+	#[derive(Debug, Clone, PartialEq, Default, serde::Serialize, serde::Deserialize)]
+	pub struct RelationKeyInfo<K> {
+		pub id: K,
+	}
+	impl<K> RelationKeyInfo<K> {
+		pub fn new(id: K) -> Self {
+			Self { id }
+		}
+		pub fn into_id(self) -> K {
+			self.id
+		}
+	}
+
 	pub const fn resolve_qualified_target(
 		qualified: &'static str,
 		fallback: &'static str,
@@ -466,22 +494,56 @@ pub mod db {
 
 	pub mod associations {
 		#[derive(Debug, Clone, Copy)]
-		pub struct ForeignKeyField<T>(core::marker::PhantomData<T>);
+		pub struct ForeignKeyField<T, K = ()>(core::marker::PhantomData<(T, K)>);
 
 		#[derive(Debug, Clone, Copy)]
-		pub struct OneToOneField<T>(core::marker::PhantomData<T>);
+		pub struct OneToOneField<T, K = ()>(core::marker::PhantomData<(T, K)>);
 
 		#[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]
 		#[serde(bound = "")]
 		pub struct ManyToManyField<Source, Target>(core::marker::PhantomData<(Source, Target)>);
 
-		impl<T> Default for ForeignKeyField<T> {
+		impl<T, K> ForeignKeyField<T, K> {
+			pub fn get_cached(
+				&self,
+				_: Option<super::orm::ExecutionContextId>,
+				_: &[super::orm::QueryBuilderValue],
+			) -> Option<Option<super::orm::DynamicRecord>> {
+				None
+			}
+			pub fn set_cached(
+				&self,
+				_: Option<super::orm::ExecutionContextId>,
+				_: Vec<super::orm::QueryBuilderValue>,
+				_: Option<super::orm::DynamicRecord>,
+			) {
+			}
+			pub fn clear_cache(&self) {}
+		}
+		impl<T, K> Default for ForeignKeyField<T, K> {
 			fn default() -> Self {
 				Self(core::marker::PhantomData)
 			}
 		}
 
-		impl<T> Default for OneToOneField<T> {
+		impl<T, K> OneToOneField<T, K> {
+			pub fn get_cached(
+				&self,
+				_: Option<super::orm::ExecutionContextId>,
+				_: &[super::orm::QueryBuilderValue],
+			) -> Option<Option<super::orm::DynamicRecord>> {
+				None
+			}
+			pub fn set_cached(
+				&self,
+				_: Option<super::orm::ExecutionContextId>,
+				_: Vec<super::orm::QueryBuilderValue>,
+				_: Option<super::orm::DynamicRecord>,
+			) {
+			}
+			pub fn clear_cache(&self) {}
+		}
+		impl<T, K> Default for OneToOneField<T, K> {
 			fn default() -> Self {
 				Self(core::marker::PhantomData)
 			}
@@ -493,21 +555,21 @@ pub mod db {
 			}
 		}
 
-		impl<T> PartialEq for ForeignKeyField<T> {
+		impl<T, K> PartialEq for ForeignKeyField<T, K> {
 			fn eq(&self, _other: &Self) -> bool {
 				true
 			}
 		}
 
-		impl<T> Eq for ForeignKeyField<T> {}
+		impl<T, K> Eq for ForeignKeyField<T, K> {}
 
-		impl<T> PartialEq for OneToOneField<T> {
+		impl<T, K> PartialEq for OneToOneField<T, K> {
 			fn eq(&self, _other: &Self) -> bool {
 				true
 			}
 		}
 
-		impl<T> Eq for OneToOneField<T> {}
+		impl<T, K> Eq for OneToOneField<T, K> {}
 
 		impl<Source, Target> PartialEq for ManyToManyField<Source, Target> {
 			fn eq(&self, _other: &Self) -> bool {
@@ -614,7 +676,48 @@ pub mod db {
 			}
 		}
 
+		pub struct ExecutionContextId;
+		pub type QueryBuilderValue = DatabaseValue;
+		pub struct DynamicRecord;
+		impl DynamicRecord {
+			pub fn try_into_model<M: Model>(self) -> crate::exception::Result<M> {
+				Err(crate::exception::Error::Validation("no database".into()))
+			}
+		}
 		pub trait Model {
+			fn __reference_fields(_: &str) -> (&'static [&'static str], Option<&'static str>) {
+				(&[], None)
+			}
+			fn __database_input_name(field: &str) -> &str {
+				field
+			}
+			fn __relation_public_data(&self) -> Result<serde_json::Value, String> {
+				Err(String::new())
+			}
+			fn __relation_key_snapshot(
+				&self,
+				_: &str,
+			) -> crate::exception::Result<Option<Vec<QueryBuilderValue>>> {
+				Ok(None)
+			}
+			fn __get_cached_relation_value(
+				&self,
+				_: &str,
+				_: Option<ExecutionContextId>,
+				_: &[QueryBuilderValue],
+			) -> Option<Option<DynamicRecord>> {
+				None
+			}
+			fn __cache_relation_value(
+				&self,
+				_: &str,
+				_: Option<ExecutionContextId>,
+				_: Vec<QueryBuilderValue>,
+				_: Option<DynamicRecord>,
+			) {
+			}
+			fn __clear_relation_cache(&self, _: &str) {}
+
 			type PrimaryKey;
 			type Fields;
 			type Objects: Default;
@@ -895,8 +998,18 @@ pub mod db {
 				pub target_table: Cow<'static, str>,
 				pub source_column: Cow<'static, str>,
 				pub target_column: Cow<'static, str>,
+				pub shared_columns: Vec<(String, String)>,
 				pub default_join_kind: RelationJoinKind,
 				pub multiplicity: RelationMultiplicity,
+			}
+
+			pub fn shared_columns<Source: Model, Target: Model>(
+				fields: &[&str],
+			) -> Vec<(String, String)> {
+				fields
+					.iter()
+					.map(|field| (field.to_string(), field.to_string()))
+					.collect()
 			}
 
 			pub trait RelationDescriptor {
@@ -1557,8 +1670,25 @@ pub mod db {
 			}
 
 			pub struct Registry;
-
+			pub fn relation_value<T: super::DatabaseField>(
+				value: &T,
+			) -> crate::exception::Result<super::QueryBuilderValue> {
+				use super::DatabaseScalar;
+				value
+					.encode_database()
+					.map(|v| v.into_database_value())
+					.map_err(|_| crate::exception::Error::Validation("invalid value".into()))
+			}
+			pub async fn load_relation<M: super::Model, E: super::connection::OrmExecutor>(
+				_: &M,
+				_: &str,
+				_: &mut E,
+				_: bool,
+			) -> crate::exception::Result<Option<super::DynamicRecord>> {
+				Ok(None)
+			}
 			impl Registry {
+				pub fn register_runtime<M: super::Model>(&self) {}
 				pub fn register_declared(
 					&self,
 					_info: ModelInfo,
@@ -1620,6 +1750,7 @@ pub mod db {
 
 		#[derive(Debug, Clone, PartialEq)]
 		pub enum FieldType {
+			Text,
 			Integer,
 			BigInteger,
 			VarChar(u32),
@@ -1708,6 +1839,9 @@ pub mod db {
 			}
 
 			impl FieldMetadata {
+				pub fn with_rust_type<T: 'static>(self) -> Self {
+					self
+				}
 				pub const fn new(field_type: FieldType) -> Self {
 					Self { field_type }
 				}

@@ -16,8 +16,11 @@ use super::{
 	},
 };
 use crate::backends::{connection::DatabaseConnection, types::DatabaseType};
+mod keys;
 use async_trait::async_trait;
 use indexmap::IndexMap;
+pub(super) use keys::self_references_to_later_keys;
+pub use keys::unverified_target_keys;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
@@ -77,6 +80,51 @@ fn covered_history_keys(
 			return covered;
 		}
 	}
+}
+
+type MigrationNames<'a> = HashSet<(&'a str, &'a str)>;
+
+fn select_history<'a>(
+	migrations: &'a [Migration],
+	applied_record_keys: &[(String, String)],
+) -> (Vec<&'a Migration>, MigrationNames<'a>) {
+	let applied_record_set: HashSet<_> = applied_record_keys
+		.iter()
+		.map(|(app, name)| (app.as_str(), name.as_str()))
+		.collect();
+	let partial_replacements: HashSet<_> = migrations
+		.iter()
+		.filter(|migration| {
+			!migration.replaces.is_empty()
+				&& !replacement_history_is_fully_covered(migration, migrations, applied_record_keys)
+				&& migration
+					.replaces
+					.iter()
+					.any(|(app, name)| applied_record_set.contains(&(app.as_str(), name.as_str())))
+		})
+		.map(|migration| (migration.app_label.as_str(), migration.name.as_str()))
+		.collect();
+	let replaced_by_selected_replacements: HashSet<_> = migrations
+		.iter()
+		.filter(|migration| {
+			!partial_replacements.contains(&(migration.app_label.as_str(), migration.name.as_str()))
+		})
+		.flat_map(|migration| {
+			migration
+				.replaces
+				.iter()
+				.map(|(app, name)| (app.as_str(), name.as_str()))
+		})
+		.collect();
+	let selected_migrations: Vec<_> = migrations
+		.iter()
+		.filter(|migration| {
+			!partial_replacements.contains(&(migration.app_label.as_str(), migration.name.as_str()))
+				&& !replaced_by_selected_replacements
+					.contains(&(migration.app_label.as_str(), migration.name.as_str()))
+		})
+		.collect();
+	(selected_migrations, partial_replacements)
 }
 
 fn applied_history_state(
@@ -516,6 +564,7 @@ impl DatabaseMigrationExecutor {
 
 	/// Performs the apply migrations operation.
 	pub async fn apply_migrations(&mut self, migrations: &[Migration]) -> Result<ExecutionResult> {
+		self.preflight(migrations, true).await?;
 		self.remember_migrations(migrations);
 		#[cfg(feature = "postgres")]
 		if self.connection.is_cockroachdb() {
@@ -539,42 +588,59 @@ impl DatabaseMigrationExecutor {
 		self.apply_migrations_after_schema_table(migrations).await
 	}
 
-	/// Rejects constraints the backend cannot express before any DDL runs.
+	fn validate_models(migrations: &[Migration]) -> Result<()> {
+		let apps = migrations
+			.iter()
+			.map(|m| m.app_label.clone())
+			.collect::<Vec<_>>();
+		for warning in super::global_registry().validate_relationships_for_apps(Some(&apps))? {
+			tracing::warn!("{warning}");
+		}
+		Ok(())
+	}
+
 	fn validate_backend(&self, migration: &Migration) -> Result<()> {
-		let deferrable = |constraint: &super::Constraint| {
-			matches!(
-				constraint,
-				super::Constraint::ForeignKey {
-					deferrable: Some(_),
-					..
-				} | super::Constraint::OneToOne {
-					deferrable: Some(_),
-					..
-				}
-			)
-		};
 		if self.db_type == DatabaseType::Mysql
 			&& !migration.state_only
-			&& migration
-				.operations
-				.iter()
-				.any(|operation| match operation {
-					Operation::CreateTable { constraints, .. } => {
-						constraints.iter().any(deferrable)
-					}
-					Operation::AddConstraintDefinition { constraint, .. } => deferrable(constraint),
-					Operation::AddConstraint { constraint_sql, .. }
-					| Operation::AddConstraintRepair { constraint_sql, .. } => {
-						ProjectState::constraint_definition_from_sql(constraint_sql)
-							.and_then(|definition| definition.foreign_key_info)
-							.is_some_and(|foreign_key| foreign_key.deferrable.is_some())
-					}
-					_ => false,
-				}) {
+			&& migration.operations.iter().any(keys::requires_deferral)
+		{
 			return Err(MigrationError::InvalidMigration(format!(
 				"{}: MySQL does not support DEFERRABLE foreign keys",
 				migration.id()
 			)));
+		}
+		Ok(())
+	}
+
+	async fn preflight(&self, migrations: &[Migration], resolve_replacements: bool) -> Result<()> {
+		Self::validate_models(migrations)?;
+		if self.db_type != DatabaseType::Mysql {
+			return Ok(());
+		}
+		let applied: Vec<_> = self
+			.recorder
+			.get_applied_migrations_if_present()
+			.await?
+			.into_iter()
+			.map(|r| (r.app, r.name))
+			.collect();
+		let recorded: MigrationNames<'_> = applied
+			.iter()
+			.map(|(app, name)| (app.as_str(), name.as_str()))
+			.collect();
+		let pending = if resolve_replacements {
+			select_history(migrations, &applied).0
+		} else {
+			migrations.iter().collect()
+		};
+		for migration in pending {
+			if recorded.contains(&(migration.app_label.as_str(), migration.name.as_str()))
+				|| (resolve_replacements
+					&& replacement_history_is_fully_covered(migration, migrations, &applied))
+			{
+				continue;
+			}
+			self.validate_backend(migration)?;
 		}
 		Ok(())
 	}
@@ -588,10 +654,6 @@ impl DatabaseMigrationExecutor {
 		let applied_record_keys: Vec<_> = applied_records
 			.iter()
 			.map(|record| (record.app.clone(), record.name.clone()))
-			.collect();
-		let applied_record_set: HashSet<_> = applied_record_keys
-			.iter()
-			.map(|(app, name)| (app.as_str(), name.as_str()))
 			.collect();
 		let applied_keys: HashSet<_> = applied_record_keys
 			.iter()
@@ -615,46 +677,8 @@ impl DatabaseMigrationExecutor {
 			select_replacement_migrations(migrations, &applied_keys)?;
 		}
 
-		// A partly applied original history must continue on the original chain.
-		// Once every original is recorded (or no original is recorded), select the
-		// replacement so the normal reconciliation path can reduce it to one row.
-		let partial_replacements: HashSet<_> = migrations
-			.iter()
-			.filter(|migration| {
-				!migration.replaces.is_empty()
-					&& !replacement_history_is_fully_covered(
-						migration,
-						migrations,
-						&applied_record_keys,
-					) && migration
-					.replaces
-					.iter()
-					.any(|(app, name)| applied_record_set.contains(&(app.as_str(), name.as_str())))
-			})
-			.map(|migration| (migration.app_label.as_str(), migration.name.as_str()))
-			.collect();
-		let replaced_by_selected_replacements: HashSet<_> = migrations
-			.iter()
-			.filter(|migration| {
-				!partial_replacements
-					.contains(&(migration.app_label.as_str(), migration.name.as_str()))
-			})
-			.flat_map(|migration| {
-				migration
-					.replaces
-					.iter()
-					.map(|(app, name)| (app.as_str(), name.as_str()))
-			})
-			.collect();
-		let selected_migrations: Vec<_> = migrations
-			.iter()
-			.filter(|migration| {
-				!partial_replacements
-					.contains(&(migration.app_label.as_str(), migration.name.as_str()))
-					&& !replaced_by_selected_replacements
-						.contains(&(migration.app_label.as_str(), migration.name.as_str()))
-			})
-			.collect();
+		let (selected_migrations, partial_replacements) =
+			select_history(migrations, &applied_record_keys);
 		let partial_replacement_dependencies: HashMap<_, Vec<_>> = migrations
 			.iter()
 			.filter(|migration| {
@@ -1146,6 +1170,10 @@ impl DatabaseMigrationExecutor {
 		while index < plan.statements.len() {
 			#[cfg(feature = "sqlite")]
 			if let Some(group) = plan.sqlite_recreation_groups[index] {
+				if let Some(operation) = &plan.planned_operations[index] {
+					// Recreating a table checks its foreign keys immediately.
+					keys::verify_targets(editor, operation, None, &[]).await?;
+				}
 				let mut sql = Vec::new();
 				while index < plan.statements.len()
 					&& plan.sqlite_recreation_groups[index] == Some(group)
@@ -1191,6 +1219,10 @@ impl DatabaseMigrationExecutor {
 							name
 						);
 						continue;
+					}
+					if let Some(operation) = operation {
+						let later = &plan.planned_operations[index..];
+						keys::verify_targets(editor, operation, Some(statement), later).await?;
 					}
 					let context = planned_operation_context(operation);
 					editor
@@ -1259,6 +1291,7 @@ impl DatabaseMigrationExecutor {
 	/// # });
 	/// ```
 	pub async fn apply(&mut self, plan: &MigrationPlan) -> Result<ExecutionResult> {
+		self.preflight(&plan.migrations, false).await?;
 		#[cfg(feature = "postgres")]
 		if self.connection.is_cockroachdb() {
 			return self.apply_with_cockroachdb_schema_lock(plan).await;
@@ -1849,6 +1882,8 @@ impl DatabaseMigrationExecutor {
 		service: &MigrationService,
 	) -> Result<()> {
 		let migration = service.load_migration(app_label, migration_name).await?;
+		Self::validate_models(std::slice::from_ref(&migration))?;
+		self.validate_backend(&migration)?;
 		let mut validation_state = super::ProjectState::new();
 		for historical_migration in service.build_dependency_graph().await? {
 			if historical_migration.app_label == migration.app_label
@@ -2579,7 +2614,6 @@ fn sqlite_canonical_unique_sql(
 	sql
 }
 
-#[cfg(feature = "sqlite")]
 #[derive(Debug)]
 enum SqliteDdlToken {
 	Word(String),
@@ -2825,7 +2859,6 @@ pub(super) fn sqlite_unique_index_match_score(
 	Some(score)
 }
 
-#[cfg(feature = "sqlite")]
 fn tokenize_sqlite_definition(definition: &str) -> Vec<SqliteDdlToken> {
 	fn flush_word(tokens: &mut Vec<SqliteDdlToken>, word: &mut String) {
 		if !word.is_empty() {
@@ -2894,12 +2927,10 @@ fn tokenize_sqlite_definition(definition: &str) -> Vec<SqliteDdlToken> {
 	tokens
 }
 
-#[cfg(feature = "sqlite")]
 fn sqlite_token_is_word(token: &SqliteDdlToken, expected: &str) -> bool {
 	matches!(token, SqliteDdlToken::Word(word) if word.eq_ignore_ascii_case(expected))
 }
 
-#[cfg(feature = "sqlite")]
 fn sqlite_token_identifier(token: &SqliteDdlToken) -> Option<String> {
 	match token {
 		SqliteDdlToken::Word(identifier) | SqliteDdlToken::Identifier(identifier) => {

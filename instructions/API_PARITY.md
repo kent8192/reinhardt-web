@@ -24,6 +24,7 @@ The level applies per symbol. A type can be P1 while selected methods are P0.
 | `WebSocketSubscriptionOptions` | Stores the nonzero frame-size limit. | Stores the same limit for event decoding. |
 | `WebSocketSubscriptionOptions::new` | Constructs options from a nonzero byte limit. | Constructs the same options. |
 | `page!` controlled `bind:` directive and `control_binding` support types | Renders signal state during SSR and synchronizes values in native component tests. | Adopts the live control property during hydration, then synchronizes user and signal writes. |
+| `model_info::RelationKeyInfo<K>` and `InfoModel` identity constants (`APP_LABEL`, `MODEL_NAME`, `QUALIFIED_NAME`) | Carries key-only `{Model}Info` relationship payloads (`{"id": ...}`) and canonical app-qualified model identity for string-targeted and custom-key relationships. | Serializes and deserializes the same key-only `{Model}Info` payloads without linking target models, runtime registries, or database drivers. |
 
 Both targets apply browser text-fallback sanitization for unknown input types
 and ignore reactive type or select-cardinality changes that would invalidate an

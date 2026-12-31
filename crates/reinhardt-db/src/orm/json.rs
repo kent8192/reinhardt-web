@@ -119,6 +119,8 @@ pub(crate) fn deserialize_model_row<M: Model>(
 			.map_err(|error| FieldCodecError::Serialization(error.to_string()));
 	};
 
+	let mut decoded = serde_json::Map::new();
+	let mut decoded_nulls = HashSet::new();
 	for field in M::field_metadata() {
 		let column_name = field.db_column_name().to_string();
 		let source_name = if fields.contains_key(&field.name) {
@@ -157,12 +159,15 @@ pub(crate) fn deserialize_model_row<M: Model>(
 			database_value_from_json(parsed_value, field.storage_kind)?
 		};
 		let decoded_value = M::decode_database_field(&field.name, database_value)?;
+		let input_name = M::__database_input_name(&field.name);
 		if field.nullable && decoded_value.is_null() && preserves_json_null {
-			json_null_fields.insert(field.name.clone());
+			decoded_nulls.insert(input_name.to_owned());
 		}
 
-		fields.insert(field.name.clone(), decoded_value);
+		decoded.insert(input_name.to_owned(), decoded_value);
 	}
+	fields.extend(decoded);
+	json_null_fields.extend(decoded_nulls);
 
 	let renamed_fields: Vec<_> = M::field_metadata()
 		.into_iter()

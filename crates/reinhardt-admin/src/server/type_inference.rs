@@ -587,17 +587,18 @@ pub fn resolve_foreign_key_field_metadata(
 	let target_app = field_metadata
 		.params
 		.get("fk_target_app")
-		.map(String::as_str);
-	let target_model = registry.resolve_target(target_app, target).ok_or_else(|| {
-		let qualified_target = target_app
-			.filter(|_| !target.contains('.'))
-			.map(|app| format!("{app}.{target}"))
-			.unwrap_or_else(|| target.clone());
-		AdminError::ValidationError(format!(
-			"Target model '{}' for field '{}' is not registered",
-			qualified_target, relationship.field_name
-		))
-	})?;
+		.filter(|app| !app.is_empty() && !target.contains('.'));
+	let target_model = registry
+		.relationship_target(&field_metadata)
+		.ok_or_else(|| {
+			let qualified_target = target_app
+				.map(|app| format!("{app}.{target}"))
+				.unwrap_or_else(|| target.clone());
+			AdminError::ValidationError(format!(
+				"Target model '{}' for field '{}' is not registered",
+				qualified_target, relationship.field_name
+			))
+		})?;
 
 	Ok(ForeignKeyFieldMetadata {
 		logical_name: relationship.field_name.to_string(),

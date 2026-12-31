@@ -346,8 +346,112 @@ pub struct ModelInfo {
 	pub table_name: String,
 }
 
+use super::{DynamicRecord, ExecutionContextId, Model, QueryBuilderValue as Value, QueryRow};
+use reinhardt_core::exception::{Error, Result as OrmResult};
+use std::any::Any;
+
+type Snapshot = Option<Vec<Value>>;
+type Cached = Option<Option<DynamicRecord>>;
+type CacheRead = fn(&dyn Any, &str, Option<ExecutionContextId>, &[Value]) -> OrmResult<Cached>;
+type CacheWrite = fn(
+	&dyn Any,
+	&str,
+	Option<ExecutionContextId>,
+	Vec<Value>,
+	Option<DynamicRecord>,
+) -> OrmResult<()>;
+
+/// Type-erased ORM operations for one registered model (P0).
+#[derive(Clone, Copy)]
+pub struct ModelRuntimeDescriptor {
+	/// Decodes a complete row through the registered model's codecs.
+	pub decode_dynamic_record: fn(QueryRow) -> OrmResult<DynamicRecord>,
+	/// Reads the ordered shared and reference values, or a null reference.
+	pub relation_key_snapshot: fn(&dyn Any, &str) -> OrmResult<Snapshot>,
+	/// Looks up a cached hit or miss in the given scope.
+	pub get_cached_relation_value: CacheRead,
+	/// Stores the result of a relationship query.
+	pub cache_relation_value: CacheWrite,
+	/// Invalidates one relationship on one instance.
+	pub clear_relation_cache: fn(&dyn Any, &str) -> OrmResult<()>,
+	/// Reads a persisted field through its database codec.
+	pub field_value: fn(&dyn Any, &str) -> OrmResult<Value>,
+	/// Reads a present primary key through its database codec.
+	pub primary_key_value: fn(&dyn Any) -> OrmResult<Option<Value>>,
+}
+
+impl ModelRuntimeDescriptor {
+	fn for_model<M: Model + 'static>() -> Self {
+		Self {
+			decode_dynamic_record: DynamicRecord::decode::<M>,
+			relation_key_snapshot: |value, field| {
+				model_ref::<M>(value)?.__relation_key_snapshot(field)
+			},
+			get_cached_relation_value: |value, field, context, key| {
+				Ok(model_ref::<M>(value)?.__get_cached_relation_value(field, context, key))
+			},
+			cache_relation_value: |value, field, context, key, record| {
+				model_ref::<M>(value)?.__cache_relation_value(field, context, key, record);
+				Ok(())
+			},
+			clear_relation_cache: |value, field| {
+				model_ref::<M>(value)?.__clear_relation_cache(field);
+				Ok(())
+			},
+			field_value: |value, field| {
+				model_ref::<M>(value)?
+					.encode_database_fields()
+					.map_err(|e| Error::Validation(e.to_string()))?
+					.remove(field)
+					.map(super::database_value_to_query_value)
+					.ok_or_else(|| Error::Validation(format!("Missing field {field}")))
+			},
+			primary_key_value: |value| {
+				model_ref::<M>(value)?
+					.primary_key()
+					.map(|pk| {
+						M::primary_key_database_value(&pk)
+							.map(super::database_value_to_query_value)
+							.map_err(|e| Error::Validation(e.to_string()))
+					})
+					.transpose()
+			},
+		}
+	}
+}
+
+fn model_ref<M: Model + 'static>(value: &dyn Any) -> OrmResult<&M> {
+	value.downcast_ref::<M>().ok_or_else(|| {
+		Error::Validation(format!("Expected {}.{}", M::app_label(), M::model_name()))
+	})
+}
+
+#[cfg(feature = "migrations")]
+#[doc(hidden)]
+pub async fn load_relation<M: Model, E: super::OrmExecutor>(
+	source: &M,
+	field: &str,
+	db: &mut E,
+	reload: bool,
+) -> OrmResult<Option<DynamicRecord>> {
+	super::dynamic_record::load(source, field, db, reload).await
+}
+
+#[doc(hidden)]
+pub fn relation_value<T: super::DatabaseField>(value: &T) -> OrmResult<Value> {
+	use super::DatabaseScalar;
+	value
+		.encode_database()
+		.map(|stored| super::database_value_to_query_value(stored.into_database_value()))
+		.map_err(|e| Error::Validation(e.to_string()))
+}
+
+/// Registry of qualified model metadata and runtime adapters (P0).
+pub type ModelRegistry = GlobalModelRegistry;
+
 /// Global model registry for resolving foreign_key references
 pub struct GlobalModelRegistry {
+	runtimes: RwLock<HashMap<(&'static str, &'static str), ModelRuntimeDescriptor>>,
 	models: Arc<RwLock<HashMap<String, Definitions<ModelInfo>>>>,
 }
 
@@ -355,8 +459,25 @@ impl GlobalModelRegistry {
 	/// Creates a new instance.
 	pub fn new() -> Self {
 		Self {
+			runtimes: RwLock::default(),
 			models: Arc::new(RwLock::new(HashMap::new())),
 		}
+	}
+
+	/// Registers codecs and key adapters without resolving other models.
+	pub fn register_runtime<M: Model + 'static>(&self) {
+		self.runtimes
+			.write()
+			.unwrap_or_else(std::sync::PoisonError::into_inner)
+			.insert(
+				(M::app_label(), M::model_name()),
+				ModelRuntimeDescriptor::for_model::<M>(),
+			);
+	}
+
+	/// Looks up the exact qualified model without a short-name fallback.
+	pub fn runtime(&self, app: &str, model: &str) -> Option<ModelRuntimeDescriptor> {
+		self.runtimes.read().ok()?.get(&(app, model)).copied()
 	}
 
 	/// Register a model in the global registry
@@ -429,6 +550,10 @@ impl GlobalModelRegistry {
 
 	/// Clear all registered models
 	pub fn clear(&self) {
+		self.runtimes
+			.write()
+			.unwrap_or_else(std::sync::PoisonError::into_inner)
+			.clear();
 		if let Ok(mut models) = self.models.write() {
 			models.clear();
 		}

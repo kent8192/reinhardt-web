@@ -146,6 +146,7 @@ pub mod connection_ext; // reinhardt-query connection support
 mod connection_registry;
 /// Constraints module.
 pub mod constraints;
+mod dynamic_record;
 /// Expressions module.
 pub mod expressions;
 pub mod field_codec;
@@ -167,6 +168,7 @@ pub mod into_primary_key;
 pub mod json;
 /// Model module.
 pub mod model;
+pub use dynamic_record::DynamicRecord;
 pub mod query_fields;
 pub mod query_helpers; // Common query patterns using reinhardt-query
 pub mod query_types; // Type definitions for passing reinhardt-query objects
@@ -235,6 +237,8 @@ pub mod query_options;
 pub mod reflection;
 /// Registry module.
 pub mod registry;
+#[cfg(feature = "migrations")]
+mod relation_loading;
 pub mod relations;
 pub mod relationship;
 pub mod reverse_accessor;
@@ -274,8 +278,8 @@ pub use crate::backends::advisory_lock::{
 };
 pub use aggregation::{AggregateDateTime, AggregateResult, AggregateValue};
 pub use connection::{
-	DatabaseBackend, DatabaseConnection, DatabaseConnectionLease, OrmExecutor, QueryResult,
-	QueryRow, QueryValue, Row, RowLockCapabilities, RowStream, TransactionExecutor,
+	DatabaseBackend, DatabaseConnection, DatabaseConnectionLease, ExecutionContextId, OrmExecutor,
+	QueryResult, QueryRow, QueryValue, Row, RowLockCapabilities, RowStream, TransactionExecutor,
 };
 pub use constraints::{
 	CheckConstraint, Constraint, ForeignKeyConstraint, OnDelete, OnUpdate, UniqueConstraint,
@@ -381,7 +385,7 @@ pub use relations::{
 	GeneratedRelatedField, GeneratedRelationPath, GenericRelationConfig, GenericRelationSet,
 	PlannedRelationJoin, RelatedFieldRef, RelationDescriptor, RelationFieldOrigin,
 	RelationJoinGraph, RelationJoinKind, RelationMultiplicity, RelationPath, RelationPathLike,
-	RelationStep, RelationTarget, UnverifiedRelatedField, UnverifiedRelationPath,
+	RelationStep, RelationTarget, SharedColumns, UnverifiedRelatedField, UnverifiedRelationPath,
 };
 pub use relationship::{CascadeOption, Relationship, RelationshipDirection, RelationshipType};
 pub use session::{Session, SessionError};

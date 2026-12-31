@@ -22,7 +22,9 @@ use crate::orm::query_fields::{
 	AnnotationExpressionKind, GroupByFields, HavingPredicate, LabeledExpression, OrderedExpression,
 	TypedExpression,
 };
-use crate::orm::relations::{RelationJoinGraph, RelationJoinKind, RelationPathLike, RelationStep};
+use crate::orm::relations::{
+	RelationJoinGraph, RelationJoinKind, RelationMultiplicity, RelationPathLike, RelationStep,
+};
 use futures::{Stream, StreamExt};
 use reinhardt_core::exception::{DatabaseError, DatabaseErrorKind, Error};
 use reinhardt_query::prelude::{
@@ -45,6 +47,10 @@ use uuid::Uuid;
 
 #[path = "query/aggregate.rs"]
 mod aggregate;
+#[cfg(feature = "migrations")]
+mod hydration;
+#[cfg(feature = "migrations")]
+mod loading;
 pub use aggregate::AggregateInput;
 
 pub use reinhardt_query::query::{ExplainFormat, ExplainOptions};
@@ -1771,41 +1777,11 @@ where
 	T: super::Model,
 {
 	fn apply_select_related(self, queryset: &mut QuerySet<T>) {
-		for field in self {
-			queryset
-				.validate_relation_path(field)
-				.expect("invalid relation path passed to select_related");
-		}
-		for field in self {
-			if !queryset
-				.select_related_fields
-				.iter()
-				.any(|item| item == field)
-			{
-				queryset.select_related_fields.push((*field).to_string());
-			}
-		}
+		queryset.add_relation_paths(self, true);
 	}
 
 	fn apply_prefetch_related(self, queryset: &mut QuerySet<T>) {
-		assert!(
-			T::composite_primary_key().is_none_or(|key| key.field_count() == 1),
-			"typed prefetch_related does not support composite primary-key roots"
-		);
-		for field in self {
-			queryset
-				.validate_relation_path(field)
-				.expect("invalid relation path passed to prefetch_related");
-		}
-		for field in self {
-			if !queryset
-				.prefetch_related_fields
-				.iter()
-				.any(|item| item == field)
-			{
-				queryset.prefetch_related_fields.push((*field).to_string());
-			}
-		}
+		queryset.add_relation_paths(self, false);
 	}
 }
 
@@ -1841,43 +1817,11 @@ where
 	S: AsRef<str>,
 {
 	fn apply_select_related(self, queryset: &mut QuerySet<T>) {
-		for field in self {
-			queryset
-				.validate_relation_path(field.as_ref())
-				.expect("invalid relation path passed to select_related");
-		}
-		for field in self {
-			let field = field.as_ref();
-			if !queryset
-				.select_related_fields
-				.iter()
-				.any(|item| item == field)
-			{
-				queryset.select_related_fields.push(field.to_string());
-			}
-		}
+		queryset.add_relation_paths(self, true);
 	}
 
 	fn apply_prefetch_related(self, queryset: &mut QuerySet<T>) {
-		assert!(
-			T::composite_primary_key().is_none_or(|key| key.field_count() == 1),
-			"typed prefetch_related does not support composite primary-key roots"
-		);
-		for field in self {
-			queryset
-				.validate_relation_path(field.as_ref())
-				.expect("invalid relation path passed to prefetch_related");
-		}
-		for field in self {
-			let field = field.as_ref();
-			if !queryset
-				.prefetch_related_fields
-				.iter()
-				.any(|item| item == field)
-			{
-				queryset.prefetch_related_fields.push(field.to_string());
-			}
-		}
+		queryset.add_relation_paths(self, false);
 	}
 }
 
@@ -5823,6 +5767,47 @@ where
 		)]
 	}
 
+	fn add_relation_paths(&mut self, paths: &[impl AsRef<str>], joined: bool) {
+		#[cfg(feature = "migrations")]
+		let registered = crate::migrations::model_registry::global_registry()
+			.get_model(T::app_label(), T::model_name())
+			.is_some();
+		#[cfg(not(feature = "migrations"))]
+		let registered = false;
+		if !registered {
+			assert!(
+				joined || T::composite_primary_key().is_none_or(|key| key.field_count() == 1),
+				"typed prefetch_related does not support composite primary-key roots"
+			);
+			for path in paths {
+				let path = path.as_ref();
+				let method = if joined {
+					"select_related"
+				} else {
+					"prefetch_related"
+				};
+				if let Err(error) = self.validate_relation_path(path) {
+					panic!("invalid relation path passed to {method}: {error}");
+				}
+				assert!(
+					!path.is_empty() && !path.contains("__"),
+					"invalid relation path passed to {method}: {path}"
+				);
+			}
+		}
+		let destination = if joined {
+			&mut self.select_related_fields
+		} else {
+			&mut self.prefetch_related_fields
+		};
+		for field in paths {
+			let field = field.as_ref();
+			if !destination.iter().any(|name| name == field) {
+				destination.push(field.to_owned());
+			}
+		}
+	}
+
 	fn validate_relation_path(&self, path: &str) -> reinhardt_core::exception::Result<()> {
 		let relations = T::relationship_metadata();
 		if relations.is_empty() {
@@ -5960,13 +5945,46 @@ where
 					Alias::new(join.target_table.clone()),
 					Alias::new(&join.alias),
 				),
-				Expr::col((
-					Alias::new(&join.source_alias),
-					Alias::new(&join.source_column),
-				))
-				.equals((Alias::new(&join.alias), Alias::new(&join.target_column))),
+				Self::relation_key_condition(
+					&join.source_alias,
+					&join.alias,
+					&join.shared_columns,
+					(&join.source_column, &join.target_column),
+					join.multiplicity,
+				),
 			);
 		}
+	}
+
+	/// Matches every column of a relation key between two table aliases.
+	///
+	/// The referenced key is the left operand because SQLite compares two columns
+	/// with the collation of the left one, and checks foreign keys with the key's
+	/// collation. A hop with a single target follows a reference to that key, and
+	/// a hop with multiple targets reaches the rows which reference the source.
+	fn relation_key_condition(
+		source: &str,
+		target: &str,
+		shared: &super::relations::SharedColumns,
+		own: (&str, &str),
+		multiplicity: RelationMultiplicity,
+	) -> Condition {
+		shared
+			.iter()
+			.map(|(source, target)| (source.as_ref(), target.as_ref()))
+			.chain(std::iter::once(own))
+			.fold(
+				Condition::all(),
+				|condition, (source_column, target_column)| {
+					let source = (Alias::new(source), Alias::new(source_column));
+					let target = (Alias::new(target), Alias::new(target_column));
+					let (key, reference) = match multiplicity {
+						RelationMultiplicity::Single => (target, source),
+						RelationMultiplicity::Multiple => (source, target),
+					};
+					condition.add(Expr::col(key).equals(reference))
+				},
+			)
 	}
 
 	/// Build WHERE condition using reinhardt-query from accumulated filters
@@ -7125,9 +7143,10 @@ where
 	///
 	/// # Performance
 	///
-	/// Best for one-to-one and many-to-one relationships where JOIN won't create
-	/// significant data duplication. For one-to-many and many-to-many relationships,
-	/// consider using `prefetch_related()` instead.
+	/// Separate steps with `__`, as in `object__owner__manager`. Registered
+	/// relationships use left joins and cache both matches and missing rows
+	/// on forward fields. A collection at any step is a validation error.
+	/// Use [`Self::prefetch_related`] for paths containing collections.
 	///
 	/// # Examples
 	///
@@ -7211,8 +7230,8 @@ where
 	/// let stmt = queryset.select_related_query().expect("select-related query should compile");
 	/// // Generates:
 	/// // SELECT posts.*, author.*, category.* FROM posts
-	/// //   LEFT JOIN users AS author ON posts.author_id = author.id
-	/// //   LEFT JOIN categories AS category ON posts.category_id = category.id
+	/// //   LEFT JOIN users AS author ON author.id = posts.author_id
+	/// //   LEFT JOIN categories AS category ON category.id = posts.category_id
 	/// //   WHERE posts.published = $1
 	/// ```
 	pub fn select_related_query(&self) -> reinhardt_core::exception::Result<SelectStatement> {
@@ -7222,6 +7241,18 @@ where
 	fn select_related_query_with_condition(
 		&self,
 		where_condition: Option<Condition>,
+	) -> reinhardt_core::exception::Result<SelectStatement> {
+		self.select_with_joins(
+			where_condition,
+			#[cfg(feature = "migrations")]
+			self.loading_plan()?.as_ref(),
+		)
+	}
+
+	fn select_with_joins(
+		&self,
+		where_condition: Option<Condition>,
+		#[cfg(feature = "migrations")] plan: Option<&loading::Plan>,
 	) -> reinhardt_core::exception::Result<SelectStatement> {
 		self.validate_selected_fields()?;
 		let table_name = T::table_name();
@@ -7253,7 +7284,27 @@ where
 		// Add LEFT JOIN for each legacy related field that is not already covered
 		// by a typed join. The typed graph owns its aliases and join order.
 		let mut selected_relation_aliases = Vec::new();
-		for related_field in &self.select_related_fields {
+		#[cfg(feature = "migrations")]
+		if let Some(plan) = plan {
+			plan.select(self, &mut stmt);
+		}
+		#[cfg(feature = "migrations")]
+		let legacy = plan.is_none();
+		#[cfg(not(feature = "migrations"))]
+		let legacy = true;
+		for related_field in self.select_related_fields.iter().filter(|_| legacy) {
+			use super::relationship::RelationshipType;
+			if T::relationship_metadata().iter().any(|rel| {
+				rel.name == *related_field
+					&& matches!(
+						rel.relationship_type,
+						RelationshipType::OneToMany | RelationshipType::ManyToMany
+					)
+			}) {
+				return Err(Error::Validation(format!(
+					"select_related path '{related_field}' is a collection. Use prefetch_related instead"
+				)));
+			}
 			if let Some(alias) = relation_joins
 				.joins()
 				.iter()
@@ -7275,11 +7326,11 @@ where
 			let related_table = Alias::new(format!("{}s", related_field));
 			let related_alias = Alias::new(related_field);
 
-			// LEFT JOIN related_table AS related_field ON table.fk_field = related_field.id
+			// LEFT JOIN related_table AS related_field ON related_field.id = table.fk_field
 			stmt.left_join(
 				TableRef::table_alias(related_table, related_alias.clone()),
-				Expr::col((Alias::new(root_alias), fk_field))
-					.equals((related_alias.clone(), Alias::new("id"))),
+				Expr::col((related_alias.clone(), Alias::new("id")))
+					.equals((Alias::new(root_alias), fk_field)),
 			);
 
 			// Add related table columns to SELECT
@@ -7337,7 +7388,19 @@ where
 	///
 	/// Best for one-to-many and many-to-many relationships where JOINs would create
 	/// data duplication (e.g., a post with 100 comments would duplicate post data 100 times).
-	/// Uses 1 + N queries where N is the number of prefetch_related fields.
+	/// Registered paths share prefixes. Each step with at least one non-null
+	/// key runs one batch query after the root query, or one for every 500
+	/// distinct composite keys or 30,000 distinct single-column keys. Forward
+	/// fields retain hits and misses for the same key and execution context.
+	/// Collection steps supply the models for subsequent steps in a path.
+	///
+	/// A collection step names an explicit `#[rel(one_to_many)]` field, a
+	/// many-to-many field, or the reverse accessor of a reference.
+	///
+	/// Only the database can tell whether differently written text, decimal, or
+	/// float keys are equal. When a forward step finds targets for some of its
+	/// keys but not for one of these, it runs another query for every 100 such
+	/// keys without a target.
 	///
 	/// # Examples
 	///
@@ -7391,7 +7454,8 @@ where
 	/// Generate SELECT queries for prefetch_related fields
 	///
 	/// Returns a vector of (field_name, SelectStatement) tuples, one for each prefetch field.
-	/// Each query fetches related objects using IN clause with collected primary keys.
+	/// Registered paths follow joins from the supplied root primary keys.
+	/// Execution uses the actual key tuples from the decoded parents instead.
 	///
 	/// # Examples
 	///
@@ -7440,6 +7504,25 @@ where
 		for relation in &self.typed_prefetch_related {
 			let stmt = self.typed_prefetch_query(relation, pk_values);
 			queries.push((relation.field.clone(), stmt));
+		}
+
+		#[cfg(feature = "migrations")]
+		if let Some(root) = crate::migrations::model_registry::global_registry()
+			.get_model(T::app_label(), T::model_name())
+		{
+			if let Ok(Some(plan)) = self.loading_plan() {
+				for path in &self.prefetch_related_fields {
+					if !self
+						.typed_prefetch_related
+						.iter()
+						.any(|typed| typed.field == *path)
+						&& let Some(stmt) = plan.preview(&root, path, pk_values)
+					{
+						queries.push((path.clone(), stmt));
+					}
+				}
+			}
+			return queries;
 		}
 
 		for related_field in &self.prefetch_related_fields {
@@ -7497,6 +7580,20 @@ where
 			related_alias.clone(),
 		)
 		.column(ColumnRef::table_asterisk(related_alias.clone()));
+		if !step.shared_columns.is_empty() {
+			// The primary keys do not carry the shared values.
+			let root = "__root";
+			stmt.inner_join(
+				TableRef::table_alias(Alias::new(step.source_table.as_ref()), Alias::new(root)),
+				Self::relation_key_condition(
+					root,
+					&relation.alias,
+					&step.shared_columns,
+					(&step.source_column, &step.target_column),
+					step.multiplicity,
+				),
+			);
+		}
 
 		let values: Vec<reinhardt_query::value::Value> =
 			pk_values.iter().map(|&id| id.into()).collect();
@@ -8792,8 +8889,31 @@ where
 		}
 		self.ensure_backend_annotations_supported(conn.backend())?;
 		self.ensure_not_locking_without_transaction()?;
+		self.fetch_models(conn).await
+	}
+
+	async fn fetch_models<E: OrmExecutor + ?Sized>(
+		&self,
+		conn: &mut E,
+	) -> reinhardt_core::exception::Result<Vec<T>> {
+		#[cfg(feature = "migrations")]
+		let plan = self.loading_plan()?;
+		#[cfg(feature = "migrations")]
+		let projected = plan.as_ref().map(|plan| plan.project_keys(self));
+		#[cfg(feature = "migrations")]
+		let query = projected.as_deref().unwrap_or(self);
+		#[cfg(not(feature = "migrations"))]
+		let query = self;
 		let ((sql, values), context) = {
-			let stmt = self.build_select_statement()?;
+			let stmt = if query.has_select_related() {
+				query.select_with_joins(
+					query.build_where_condition()?,
+					#[cfg(feature = "migrations")]
+					plan.as_ref(),
+				)?
+			} else {
+				query.build_select_statement()?
+			};
 			let context = super::execution::pgvector_context_for_select(&stmt);
 			(
 				Self::build_select_for_backend(&stmt, conn.backend(), conn.is_cockroachdb())?,
@@ -8825,18 +8945,11 @@ where
 				return Err(error);
 			}
 		};
-		rows.into_iter()
-			.map(|row| {
-				QueryRow::from_backend_row(row)
-					.deserialize_model::<T>()
-					.map_err(|error| {
-						Error::from(DatabaseError::new(
-							DatabaseErrorKind::Serialization,
-							format!("Deserialization error: {error}"),
-						))
-					})
-			})
-			.collect()
+		#[cfg(feature = "migrations")]
+		if let Some(plan) = plan {
+			return plan.hydrate::<T, E>(rows, conn).await;
+		}
+		Self::decode_backend_rows(rows).map_err(Error::from)
 	}
 
 	/// Execute the queryset with an explicit database connection and return rows
@@ -9065,43 +9178,8 @@ where
 		}
 		self.ensure_backend_annotations_supported(Self::executor_backend(executor))?;
 		self.validate_select_for_update(executor.row_lock_capabilities(), executor.backend())?;
-		let ((sql, values), context) = {
-			let stmt = self.build_select_statement().map_err(executor_error)?;
-			let context = super::execution::pgvector_context_for_select(&stmt);
-			(
-				Self::build_select_for_backend(
-					&stmt,
-					Self::executor_backend(executor),
-					executor.is_cockroachdb(),
-				)?,
-				context,
-			)
-		};
-		let param_samples = values
-			.iter()
-			.map(|value| value.to_sql_literal())
-			.collect::<Vec<_>>();
-		let started = Instant::now();
-		let result = executor
-			.fetch_all_generated((sql.clone(), values), context)
-			.await
-			.map_err(executor_error);
-		let duration = started.elapsed();
-		let rows = match result {
-			Ok(rows) => {
-				super::instrumentation::instrumentation()
-					.orm_query_end_with_params(&sql, &param_samples, duration)
-					.await;
-				rows
-			}
-			Err(error) => {
-				super::instrumentation::instrumentation()
-					.orm_query_error(&sql, &format!("{error:?}"))
-					.await;
-				return Err(error);
-			}
-		};
-		Self::decode_backend_rows(rows)
+		let mut conn = super::write_unit::TransactionExecutorOrm::new(executor);
+		self.fetch_models(&mut conn).await.map_err(executor_error)
 	}
 
 	/// Executes the queryset through an active transaction and returns raw rows.
@@ -9315,8 +9393,18 @@ where
 			return Ok(None);
 		}
 
-		let mut results = self.all_with_db(conn).await?;
-		Ok(results.drain(..).next())
+		if (!self.select_related_fields.is_empty() || !self.prefetch_related_fields.is_empty())
+			&& self.limit.is_none()
+		{
+			return Ok(self
+				.clone()
+				.limit(1)
+				.all_with_db(conn)
+				.await?
+				.into_iter()
+				.next());
+		}
+		Ok(self.all_with_db(conn).await?.into_iter().next())
 	}
 
 	/// Execute the queryset and return the count of matching records
@@ -11203,6 +11291,9 @@ where
 	/// # Ok(())
 	/// # }
 	/// ```
+	///
+	/// Columns which `select_related` or `prefetch_related` need to find the
+	/// related rows are loaded even when they are deferred.
 	pub fn defer(mut self, fields: &[&str]) -> Self {
 		self.deferred_fields = fields.iter().map(|s| s.to_string()).collect();
 		self
@@ -11245,6 +11336,9 @@ where
 	/// # Ok(())
 	/// # }
 	/// ```
+	///
+	/// Loading models with `select_related` or `prefetch_related` also selects
+	/// the columns which find the related rows.
 	pub fn only(self, fields: &[&str]) -> Self {
 		self.values(fields)
 	}
@@ -14328,6 +14422,7 @@ mod tests {
 				target_table: "test_corpus_files".into(),
 				source_column: "corpus_file_id".into(),
 				target_column: "id".into(),
+				shared_columns: Default::default(),
 				default_join_kind: crate::orm::relations::RelationJoinKind::Inner,
 				multiplicity: crate::orm::relations::RelationMultiplicity::Single,
 			}]
@@ -14347,6 +14442,7 @@ mod tests {
 				target_table: "test_projects".into(),
 				source_column: "project_id".into(),
 				target_column: "id".into(),
+				shared_columns: Default::default(),
 				default_join_kind: crate::orm::relations::RelationJoinKind::Left,
 				multiplicity: crate::orm::relations::RelationMultiplicity::Single,
 			}]
@@ -14366,6 +14462,7 @@ mod tests {
 				target_table: "test_projects".into(),
 				source_column: "project_id".into(),
 				target_column: "id".into(),
+				shared_columns: Default::default(),
 				default_join_kind: crate::orm::relations::RelationJoinKind::Left,
 				multiplicity: crate::orm::relations::RelationMultiplicity::Single,
 			}]
@@ -14415,6 +14512,7 @@ mod tests {
 					target_table: "test_user_tags".into(),
 					source_column: "id".into(),
 					target_column: "test_user_id".into(),
+					shared_columns: Default::default(),
 					default_join_kind: crate::orm::relations::RelationJoinKind::Left,
 					multiplicity: crate::orm::relations::RelationMultiplicity::Multiple,
 				},
@@ -14424,6 +14522,7 @@ mod tests {
 					target_table: "test_tags".into(),
 					source_column: "tag_id".into(),
 					target_column: "id".into(),
+					shared_columns: Default::default(),
 					default_join_kind: crate::orm::relations::RelationJoinKind::Left,
 					multiplicity: crate::orm::relations::RelationMultiplicity::Single,
 				},
@@ -14444,6 +14543,7 @@ mod tests {
 				target_table: "test_projects".into(),
 				source_column: "id".into(),
 				target_column: "test_user_id".into(),
+				shared_columns: Default::default(),
 				default_join_kind: crate::orm::relations::RelationJoinKind::Left,
 				multiplicity: crate::orm::relations::RelationMultiplicity::Multiple,
 			}]
@@ -14463,6 +14563,7 @@ mod tests {
 				target_table: "test_projects".into(),
 				source_column: "username".into(),
 				target_column: "test_user_username".into(),
+				shared_columns: Default::default(),
 				default_join_kind: crate::orm::relations::RelationJoinKind::Left,
 				multiplicity: crate::orm::relations::RelationMultiplicity::Multiple,
 			}]
@@ -14482,6 +14583,7 @@ mod tests {
 				target_table: "projects".into(),
 				source_column: "id".into(),
 				target_column: "parent_id".into(),
+				shared_columns: Default::default(),
 				default_join_kind: crate::orm::relations::RelationJoinKind::Left,
 				multiplicity: crate::orm::relations::RelationMultiplicity::Multiple,
 			}]
@@ -14501,6 +14603,7 @@ mod tests {
 				target_table: "test_projects".into(),
 				source_column: "member_user_id".into(),
 				target_column: "test_membership_id".into(),
+				shared_columns: Default::default(),
 				default_join_kind: crate::orm::relations::RelationJoinKind::Left,
 				multiplicity: crate::orm::relations::RelationMultiplicity::Multiple,
 			}]
@@ -15346,7 +15449,7 @@ mod tests {
 
 		assert_eq!(
 			sql,
-			r#"SELECT "test_users".* FROM "test_users" INNER JOIN "test_corpus_files" AS "corpus_file" ON "test_users"."corpus_file_id" = "corpus_file"."id" WHERE "corpus_file"."normalized_path" = '/docs/index.md'"#
+			r#"SELECT "test_users".* FROM "test_users" INNER JOIN "test_corpus_files" AS "corpus_file" ON "corpus_file"."id" = "test_users"."corpus_file_id" WHERE "corpus_file"."normalized_path" = '/docs/index.md'"#
 		);
 	}
 
@@ -15387,8 +15490,8 @@ mod tests {
 			.expect("query SQL should compile");
 
 		assert!(sql.starts_with(r#"SELECT "u".* FROM "test_users" AS "u""#));
-		assert!(sql.contains(r#""u"."corpus_file_id" = "corpus_file"."id""#));
-		assert!(!sql.contains(r#""test_users"."corpus_file_id" = "corpus_file"."id""#));
+		assert!(sql.contains(r#""corpus_file"."id" = "u"."corpus_file_id""#));
+		assert!(!sql.contains(r#""corpus_file"."id" = "test_users"."corpus_file_id""#));
 	}
 
 	#[test]
@@ -15408,7 +15511,7 @@ mod tests {
 
 		assert_eq!(
 			sql,
-			r#"SELECT "corpus_file".* FROM "test_users" AS "corpus_file" INNER JOIN "test_corpus_files" AS "corpus_file__corpus_file" ON "corpus_file"."corpus_file_id" = "corpus_file__corpus_file"."id" WHERE "corpus_file__corpus_file"."normalized_path" = '/docs/index.md'"#
+			r#"SELECT "corpus_file".* FROM "test_users" AS "corpus_file" INNER JOIN "test_corpus_files" AS "corpus_file__corpus_file" ON "corpus_file__corpus_file"."id" = "corpus_file"."corpus_file_id" WHERE "corpus_file__corpus_file"."normalized_path" = '/docs/index.md'"#
 		);
 
 		let filter =
@@ -15426,7 +15529,7 @@ mod tests {
 
 		assert_eq!(
 			sql,
-			r#"SELECT "corpus_file".* FROM "test_users" AS "corpus_file" INNER JOIN "test_corpus_files" AS "corpus_file__corpus_file" ON "corpus_file"."corpus_file_id" = "corpus_file__corpus_file"."id" WHERE "corpus_file__corpus_file"."normalized_path" = '/docs/index.md'"#
+			r#"SELECT "corpus_file".* FROM "test_users" AS "corpus_file" INNER JOIN "test_corpus_files" AS "corpus_file__corpus_file" ON "corpus_file__corpus_file"."id" = "corpus_file"."corpus_file_id" WHERE "corpus_file__corpus_file"."normalized_path" = '/docs/index.md'"#
 		);
 	}
 
@@ -15454,7 +15557,7 @@ mod tests {
 			.expect("query SQL should compile");
 
 		assert!(sql.contains(
-			r#"LEFT JOIN "test_projects" AS "corpus_file__project__project" ON "corpus_file"."project_id" = "corpus_file__project__project"."id""#
+			r#"LEFT JOIN "test_projects" AS "corpus_file__project__project" ON "corpus_file__project__project"."id" = "corpus_file"."project_id""#
 		));
 		assert!(sql.ends_with(r#"WHERE "corpus_file__project__project"."name" = 'reinhardt'"#));
 	}
@@ -15476,8 +15579,8 @@ mod tests {
 		let sql = stmt.to_string(PostgresQueryBuilder);
 
 		assert!(sql.starts_with(r#"SELECT COUNT(*) AS "count" FROM "test_users" AS "u""#));
-		assert!(sql.contains(r#""u"."corpus_file_id" = "corpus_file"."id""#));
-		assert!(!sql.contains(r#""test_users"."corpus_file_id" = "corpus_file"."id""#));
+		assert!(sql.contains(r#""corpus_file"."id" = "u"."corpus_file_id""#));
+		assert!(!sql.contains(r#""corpus_file"."id" = "test_users"."corpus_file_id""#));
 	}
 
 	#[test]
@@ -15490,7 +15593,7 @@ mod tests {
 		let sql = stmt.to_string(PostgresQueryBuilder);
 
 		assert!(sql.contains(
-			r#"LEFT JOIN "test_projects" AS "corpus_file__project__project" ON "corpus_file"."project_id" = "corpus_file__project__project"."id""#
+			r#"LEFT JOIN "test_projects" AS "corpus_file__project__project" ON "corpus_file__project__project"."id" = "corpus_file"."project_id""#
 		));
 		assert!(sql.ends_with(r#"WHERE "corpus_file__project__project"."name" = 'reinhardt'"#));
 	}
@@ -15525,7 +15628,7 @@ mod tests {
 			.to_string(PostgresQueryBuilder);
 
 		assert!(sql.contains(
-			r#"LEFT JOIN "test_projects" AS "corpus_file__project" ON "corpus_file"."project_id" = "corpus_file__project"."id""#
+			r#"LEFT JOIN "test_projects" AS "corpus_file__project" ON "corpus_file__project"."id" = "corpus_file"."project_id""#
 		));
 		assert!(sql.ends_with(r#"WHERE "corpus_file__project"."name" = 'reinhardt'"#));
 		assert!(!sql.contains("corpus_file__project__project"));
@@ -15604,7 +15707,7 @@ mod tests {
 			.expect("query SQL should compile");
 
 		assert!(sql.contains(
-			r#"INNER JOIN "test_corpus_files" AS "corpus_file__corpus_file" ON "test_users"."corpus_file_id" = "corpus_file__corpus_file"."id""#
+			r#"INNER JOIN "test_corpus_files" AS "corpus_file__corpus_file" ON "corpus_file__corpus_file"."id" = "test_users"."corpus_file_id""#
 		));
 		assert!(
 			sql.ends_with(
@@ -15962,7 +16065,7 @@ mod tests {
 
 		assert_eq!(
 			sql,
-			r#"SELECT "test_users".* FROM "test_users" LEFT JOIN "test_corpus_files" AS "corpus_file" ON "test_users"."corpus_file_id" = "corpus_file"."id" WHERE "corpus_file"."normalized_path" IS NULL"#
+			r#"SELECT "test_users".* FROM "test_users" LEFT JOIN "test_corpus_files" AS "corpus_file" ON "corpus_file"."id" = "test_users"."corpus_file_id" WHERE "corpus_file"."normalized_path" IS NULL"#
 		);
 	}
 
@@ -15984,7 +16087,7 @@ mod tests {
 			1
 		);
 		assert!(sql.contains(
-			r#"INNER JOIN "test_corpus_files" AS "corpus_file" ON "test_users"."corpus_file_id" = "corpus_file"."id""#
+			r#"INNER JOIN "test_corpus_files" AS "corpus_file" ON "corpus_file"."id" = "test_users"."corpus_file_id""#
 		));
 	}
 
@@ -16030,7 +16133,7 @@ mod tests {
 
 		assert_eq!(
 			values_sql,
-			r#"SELECT "test_users"."id", "corpus_file".* FROM "test_users" INNER JOIN "test_corpus_files" AS "corpus_file" ON "test_users"."corpus_file_id" = "corpus_file"."id""#
+			r#"SELECT "test_users"."id", "corpus_file".* FROM "test_users" INNER JOIN "test_corpus_files" AS "corpus_file" ON "corpus_file"."id" = "test_users"."corpus_file_id""#
 		);
 		assert_eq!(only_sql, values_sql);
 	}
@@ -16050,7 +16153,7 @@ mod tests {
 
 		assert!(!sql.contains(r#"LEFT JOIN "corpus_files""#));
 		assert!(sql.contains(
-			r#"INNER JOIN "test_corpus_files" AS "corpus_file__corpus_file" ON "corpus_file"."corpus_file_id" = "corpus_file__corpus_file"."id""#
+			r#"INNER JOIN "test_corpus_files" AS "corpus_file__corpus_file" ON "corpus_file__corpus_file"."id" = "corpus_file"."corpus_file_id""#
 		));
 	}
 
@@ -16067,7 +16170,7 @@ mod tests {
 
 		assert_eq!(
 			sql,
-			r#"SELECT "test_users".*, "corpus_file".* FROM "test_users" INNER JOIN "test_corpus_files" AS "corpus_file" ON "test_users"."corpus_file_id" = "corpus_file"."id""#
+			r#"SELECT "test_users".*, "corpus_file".* FROM "test_users" INNER JOIN "test_corpus_files" AS "corpus_file" ON "corpus_file"."id" = "test_users"."corpus_file_id""#
 		);
 	}
 
@@ -16107,7 +16210,7 @@ mod tests {
 			r#"SELECT "corpus_file__project".*, "corpus_file".*, "corpus_file__project__project".* FROM "test_users" AS "corpus_file__project""#
 		));
 		assert!(sql.contains(
-			r#"LEFT JOIN "test_projects" AS "corpus_file__project__project" ON "corpus_file"."project_id" = "corpus_file__project__project"."id""#
+			r#"LEFT JOIN "test_projects" AS "corpus_file__project__project" ON "corpus_file__project__project"."id" = "corpus_file"."project_id""#
 		));
 	}
 
@@ -16192,7 +16295,7 @@ mod tests {
 
 		assert_eq!(
 			sql,
-			r#"SELECT "test_users".* FROM "test_users" INNER JOIN "test_corpus_files" AS "corpus_file" ON "test_users"."corpus_file_id" = "corpus_file"."id" WHERE ("corpus_file"."normalized_path" = '/docs/index.md' AND "test_users"."id" = 1) ORDER BY "test_users"."id" ASC"#
+			r#"SELECT "test_users".* FROM "test_users" INNER JOIN "test_corpus_files" AS "corpus_file" ON "corpus_file"."id" = "test_users"."corpus_file_id" WHERE ("corpus_file"."normalized_path" = '/docs/index.md' AND "test_users"."id" = 1) ORDER BY "test_users"."id" ASC"#
 		);
 	}
 
@@ -16688,7 +16791,7 @@ mod tests {
 
 		assert_eq!(
 			sql,
-			r#"SELECT "test_users".* FROM "test_users" INNER JOIN "test_corpus_files" AS "corpus_file" ON "test_users"."corpus_file_id" = "corpus_file"."id" WHERE "corpus_file"."email_addr" = 'person@example.com'"#
+			r#"SELECT "test_users".* FROM "test_users" INNER JOIN "test_corpus_files" AS "corpus_file" ON "corpus_file"."id" = "test_users"."corpus_file_id" WHERE "corpus_file"."email_addr" = 'person@example.com'"#
 		);
 	}
 
@@ -16713,7 +16816,7 @@ mod tests {
 
 		assert_eq!(
 			sql,
-			r#"SELECT "test_users".* FROM "test_users" INNER JOIN "test_corpus_files" AS "corpus_file" ON "test_users"."corpus_file_id" = "corpus_file"."id" WHERE ("corpus_file"."normalized_path" = '/docs/index.md' AND "test_users"."username" = "test_users"."email")"#
+			r#"SELECT "test_users".* FROM "test_users" INNER JOIN "test_corpus_files" AS "corpus_file" ON "corpus_file"."id" = "test_users"."corpus_file_id" WHERE ("corpus_file"."normalized_path" = '/docs/index.md' AND "test_users"."username" = "test_users"."email")"#
 		);
 	}
 
@@ -16732,7 +16835,7 @@ mod tests {
 
 		assert_eq!(
 			sql,
-			r#"SELECT "test_users".* FROM "test_users" INNER JOIN "test_corpus_files" AS "corpus_file" ON "test_users"."corpus_file_id" = "corpus_file"."id" WHERE "corpus_file"."normalized_path" = '/docs/index.md' GROUP BY "test_users"."id""#
+			r#"SELECT "test_users".* FROM "test_users" INNER JOIN "test_corpus_files" AS "corpus_file" ON "corpus_file"."id" = "test_users"."corpus_file_id" WHERE "corpus_file"."normalized_path" = '/docs/index.md' GROUP BY "test_users"."id""#
 		);
 	}
 

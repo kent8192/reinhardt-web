@@ -252,7 +252,8 @@ fn test_circular_relationship_detection() {
 
 /// Test 5: Comprehensive validation
 ///
-/// Test that validate_registry() detects all types of errors.
+/// Test that validate_registry() detects every error type and accepts cycles,
+/// which mutual foreign keys between models require.
 #[rstest]
 #[serial(app_registry)]
 fn test_comprehensive_validation() {
@@ -261,6 +262,7 @@ fn test_comprehensive_validation() {
 	// Should detect two types of errors:
 	// 1. Duplicate model name (duplicates.User)
 	// 2. Duplicate table name (shared_users)
+	// The circular relationship (ModelA ↔ ModelB) is not an error.
 
 	let has_duplicate_model = all_errors.iter().any(|e| {
 		matches!(e,
@@ -279,13 +281,9 @@ fn test_comprehensive_validation() {
 		)
 	});
 
-	let has_circular_relationship = all_errors.iter().any(|e| {
-		matches!(e,
-			ValidationError::CircularRelationship { path }
-			if path.iter().any(|p| p.contains("ModelA"))
-				&& path.iter().any(|p| p.contains("ModelB"))
-		)
-	});
+	let has_circular_relationship = all_errors
+		.iter()
+		.any(|e| matches!(e, ValidationError::CircularRelationship { .. }));
 
 	assert!(
 		has_duplicate_model,
@@ -297,7 +295,7 @@ fn test_comprehensive_validation() {
 	);
 	assert!(
 		!has_circular_relationship,
-		"valid model cycles are diagnostic only"
+		"validate_registry() should accept circular relationships"
 	);
 }
 

@@ -544,7 +544,7 @@ fn test_related_field_accessor_uses_physical_column_in_filter() {
 
 	assert_eq!(
 		sql,
-		r#"SELECT "traversal_posts".* FROM "traversal_posts" INNER JOIN "traversal_authors" AS "author" ON "traversal_posts"."author_slug" = "author"."author_slug" WHERE "author"."email_address" = 'person@example.com'"#
+		r#"SELECT "traversal_posts".* FROM "traversal_posts" INNER JOIN "traversal_authors" AS "author" ON "author"."author_slug" = "traversal_posts"."author_slug" WHERE "author"."email_address" = 'person@example.com'"#
 	);
 }
 
@@ -572,7 +572,7 @@ async fn generated_relation_accessors_render_configured_physical_columns() {
 		.expect("generated primary-key loader must use the supplied executor");
 	assert!(primary_result.is_none());
 	assert_eq!(primary_loader.calls.len(), 1);
-	assert_eq!(primary_loader.calls[0].kind, "fetch_all");
+	assert_eq!(primary_loader.calls[0].kind, "fetch_optional");
 	assert!(
 		primary_loader.calls[0]
 			.sql
@@ -621,7 +621,7 @@ async fn generated_relation_accessors_render_configured_physical_columns() {
 		.expect("generated to_field loader must use the supplied executor");
 	assert!(to_field_result.is_none());
 	assert_eq!(to_field_loader.calls.len(), 1);
-	assert_eq!(to_field_loader.calls[0].kind, "fetch_all");
+	assert_eq!(to_field_loader.calls[0].kind, "fetch_optional");
 	assert!(
 		to_field_loader.calls[0]
 			.sql

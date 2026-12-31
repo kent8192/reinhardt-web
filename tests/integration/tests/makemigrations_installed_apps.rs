@@ -11,9 +11,9 @@ use reinhardt_db::migrations::{
 	SequenceDefault, SequenceDefinition, SequenceKey, SequenceOperation,
 };
 use reinhardt_db::orm::Model;
-use rstest::{fixture, rstest};
+use rstest::rstest;
 use serial_test::serial;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 use tempfile::TempDir;
 
@@ -46,67 +46,9 @@ struct Identity {
 #[derive(Default)]
 struct MigrationSettings;
 
-struct ModelRegistryGuard {
-	previous: Vec<ModelMetadata>,
-	previous_sequences: Vec<SequenceDefinition>,
-}
-
-impl ModelRegistryGuard {
-	fn clear() -> Self {
-		let previous = global_registry().get_models();
-		let previous_sequences = global_registry()
-			.try_get_sequences()
-			.unwrap()
-			.into_values()
-			.collect();
-		global_registry().clear();
-		Self {
-			previous,
-			previous_sequences,
-		}
-	}
-}
-
-impl Drop for ModelRegistryGuard {
-	fn drop(&mut self) {
-		global_registry().clear();
-		for metadata in &self.previous {
-			global_registry().register_model(metadata.clone());
-		}
-		for sequence in &self.previous_sequences {
-			global_registry()
-				.register_sequence(sequence.clone())
-				.unwrap();
-		}
-	}
-}
-
-struct ProjectDirGuard {
-	previous: PathBuf,
-}
-
-impl ProjectDirGuard {
-	fn enter(path: &Path) -> Self {
-		let previous = std::env::current_dir().expect("current directory should be readable");
-		std::env::set_current_dir(path).expect("temporary project should be enterable");
-		Self { previous }
-	}
-}
-
-impl Drop for ProjectDirGuard {
-	fn drop(&mut self) {
-		std::env::set_current_dir(&self.previous).expect("working directory should be restored");
-	}
-}
-
-#[fixture]
-fn project() -> TempDir {
-	let project = TempDir::new_in("/tmp").expect("temporary project should be created");
-	std::fs::create_dir_all(project.path().join("src/bin")).expect("src/bin should be created");
-	std::fs::write(project.path().join("src/bin/manage.rs"), "fn main() {}\n")
-		.expect("manage.rs should be written");
-	project
-}
+#[path = "relationships/project.rs"]
+mod support;
+use support::{ModelRegistryGuard, ProjectDirGuard, project};
 
 fn context(project: &Path, installed_apps: Option<&[&str]>) -> CommandContext {
 	let mut context = CommandContext::default();

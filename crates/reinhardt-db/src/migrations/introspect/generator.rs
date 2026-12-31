@@ -1210,6 +1210,7 @@ mod tests {
 			},
 		);
 		job.foreign_keys = vec![ForeignKeyInfo {
+			deferrable: None,
 			name: "jobs_project_fk".to_string(),
 			columns: vec!["project".to_string()],
 			referenced_table: "projects".to_string(),
@@ -1282,6 +1283,7 @@ mod tests {
 			},
 		);
 		invoices.foreign_keys = vec![ForeignKeyInfo {
+			deferrable: None,
 			name: "invoices_account_external_id_fk".to_string(),
 			columns: vec!["account_external_id".to_string()],
 			referenced_table: "accounts".to_string(),
@@ -1507,6 +1509,7 @@ mod tests {
 			},
 		);
 		invoices.foreign_keys = vec![ForeignKeyInfo {
+			deferrable: None,
 			name: "invoices_account_external_id_fk".to_string(),
 			columns: vec!["account_external_id".to_string()],
 			referenced_table: "string".to_string(),
@@ -1639,6 +1642,7 @@ mod tests {
 			},
 		);
 		profiles.foreign_keys = vec![ForeignKeyInfo {
+			deferrable: None,
 			name: "profiles_user_email_fkey".to_string(),
 			columns: vec!["user_email".to_string()],
 			referenced_table: "users".to_string(),
@@ -1714,6 +1718,7 @@ mod tests {
 		let mut profile = create_test_table();
 		profile.name = "profiles".to_string();
 		profile.foreign_keys = vec![ForeignKeyInfo {
+			deferrable: None,
 			name: "profiles_id_fkey".to_string(),
 			columns: vec!["id".to_string()],
 			referenced_table: "users".to_string(),

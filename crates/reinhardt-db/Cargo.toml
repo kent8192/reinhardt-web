@@ -74,6 +74,7 @@ petgraph = { version = "0.8.3", optional = true }
 regex = { version = "1.11", optional = true }
 strsim = { version = "0.11", optional = true }
 indexmap = { version = "2.7", optional = true }
+inventory = { workspace = true, optional = true }
 ctor = { workspace = true, optional = true }
 linkme = { workspace = true, optional = true }
 toml = { workspace = true, optional = true }
@@ -177,6 +178,7 @@ orm = ["backends", "db-deps", "dep:cap-std", "hybrid"]
 file-storage = ["orm", "dep:reinhardt-storages"]
 migrations = [
   "db-deps",
+  "dep:inventory",
   "dep:cap-fs-ext",
   "dep:cap-std",
   "dep:libc",
@@ -308,3 +310,6 @@ sqlx = { workspace = true, features = ["runtime-tokio", "postgres"] }
 tokio = { workspace = true, features = ["full", "macros", "rt", "test-util", "time"]}
 testcontainers = { workspace = true }
 testcontainers-modules = { workspace = true }
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(native)', 'cfg(wasm)'] }

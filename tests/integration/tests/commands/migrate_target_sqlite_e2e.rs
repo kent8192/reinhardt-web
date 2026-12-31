@@ -185,7 +185,14 @@ async fn missing_target_is_rejected_before_any_recorder_mutation() {
 		error.to_string(),
 		"Execution error: Migration myapp:0099_missing does not exist on disk"
 	);
-	assert!(applied_names(&database_url).await.is_empty());
+	let connection = DatabaseConnection::connect_sqlite(&database_url)
+		.await
+		.expect("reconnect SQLite database");
+	let recorder = DatabaseMigrationRecorder::new(connection);
+	assert!(
+		recorder.get_applied_migrations().await.is_err(),
+		"rejecting an unknown target must not create the recorder table"
+	);
 }
 
 #[tokio::test]

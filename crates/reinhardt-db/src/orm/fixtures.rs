@@ -2170,17 +2170,15 @@ fn related_model_metadata(
 fn fixture_foreign_key_target_metadata(
 	field: &crate::migrations::model_registry::FieldMetadata,
 ) -> Option<crate::migrations::model_registry::ModelMetadata> {
-	if let Some(target) = field.params.get("fk_target") {
-		return related_model_metadata(
-			field.params.get("fk_target_app").map(String::as_str),
-			target,
-		);
+	let registry = crate::migrations::model_registry::global_registry();
+	if field.params.contains_key("fk_target") || field.params.contains_key("fk_target_model") {
+		return registry.relationship_target(field);
 	}
 	let referenced_table = &field.foreign_key.as_ref()?.referenced_table;
-	crate::migrations::model_registry::global_registry()
+	registry
 		.get_models()
 		.into_iter()
-		.find(|metadata| metadata.table_name.eq_ignore_ascii_case(referenced_table))
+		.find(|metadata| metadata.table_name == *referenced_table)
 }
 
 #[cfg(feature = "migrations")]
@@ -2205,10 +2203,19 @@ fn fixture_foreign_key_referenced_column(
 	field: &crate::migrations::model_registry::FieldMetadata,
 	target_metadata: &crate::migrations::model_registry::ModelMetadata,
 ) -> String {
-	let database_column = field
+	let selected = field.params.get("fk_target_field").map(String::as_str);
+	let legacy_column = field
 		.foreign_key
 		.as_ref()
-		.map(|foreign_key| foreign_key.referenced_column.clone())
+		.and_then(crate::migrations::ForeignKeyInfo::declared_column);
+	let database_column = selected
+		.or(legacy_column)
+		.map(|name| {
+			target_metadata
+				.relation_column(Some(name))
+				.map_or(name, |(column, _)| column)
+				.to_owned()
+		})
 		.unwrap_or_else(|| fixture_primary_key_field_name(target_metadata));
 	let target_label = canonical_label(&target_metadata.app_label, &target_metadata.model_name);
 	global_fixture_registry()
@@ -2647,14 +2654,18 @@ fn fixture_foreign_key_target(
 			)));
 		}
 		let qualified;
-		let identity = if field.params.contains_key("fk_target_app") && !target_model.contains('.')
+		let lookup = if !target_model.contains('.')
+			&& field
+				.params
+				.get("fk_target_app")
+				.is_some_and(|app| !app.is_empty())
 		{
-			qualified = format!("{target_app}.{target_model}");
+			qualified = canonical_label(target_app, target_model);
 			&qualified
 		} else {
 			target_model
 		};
-		let target_handler = fixture_related_model_handler(target_app, identity)?;
+		let target_handler = fixture_related_model_handler(target_app, lookup)?;
 		let referenced_column = target_handler
 			.as_ref()
 			.and_then(|handler| handler.fixture_field_name_for_database_column(&referenced_column))
@@ -6063,19 +6074,31 @@ mod tests {
 	#[test]
 	#[serial_test::serial(fixture_model_registry)]
 	fn many_to_many_fixture_specs_resolve_qualified_cross_app_targets() {
+		#[derive(Clone, Serialize, Deserialize)]
+		struct FixtureQualifiedM2mPost {
+			id: Option<String>,
+		}
+		impl_registered_m2m_model!(
+			FixtureQualifiedM2mPost,
+			String,
+			"fixture_qualified_m2m_source_post",
+			"fixture_qualified_m2m_source",
+			"String"
+		);
+
 		let mut post = crate::migrations::ModelMetadata::new(
-			"fixture_text_m2m",
-			"FixtureTextM2mPost",
-			"fixture_text_m2m_post",
+			"fixture_qualified_m2m_source",
+			"FixtureQualifiedM2mPost",
+			"fixture_qualified_m2m_source_post",
 		);
 		post.add_many_to_many(crate::migrations::ManyToManyMetadata::new(
 			"tags",
-			"fixture_external_m2m.FixtureTextM2mTag",
+			"fixture_external_m2m.FixtureQualifiedM2mTag",
 		));
 		let mut local_tag = crate::migrations::ModelMetadata::new(
-			"fixture_text_m2m",
-			"FixtureTextM2mTag",
-			"fixture_text_m2m_tag",
+			"fixture_qualified_m2m_source",
+			"FixtureQualifiedM2mTag",
+			"fixture_qualified_m2m_source_tag",
 		);
 		local_tag.add_field(
 			"id".to_string(),
@@ -6084,7 +6107,7 @@ mod tests {
 		);
 		let mut external_tag = crate::migrations::ModelMetadata::new(
 			"fixture_external_m2m",
-			"FixtureTextM2mTag",
+			"FixtureQualifiedM2mTag",
 			"fixture_external_m2m_tag",
 		);
 		external_tag.add_field(
@@ -6096,7 +6119,7 @@ mod tests {
 		let _local_tag = FixtureModelRegistration::new(local_tag);
 		let _external_tag = FixtureModelRegistration::new(external_tag);
 
-		let spec = many_to_many_specs_for::<FixtureTextM2mPost>()
+		let spec = many_to_many_specs_for::<FixtureQualifiedM2mPost>()
 			.expect("many-to-many fixture metadata must resolve targets")
 			.into_iter()
 			.next()
@@ -6291,10 +6314,22 @@ mod tests {
 	#[test]
 	#[serial_test::serial(fixture_model_registry)]
 	fn explicit_through_many_to_many_fixture_fields_are_rejected() {
+		#[derive(Clone, Serialize, Deserialize)]
+		struct FixtureExplicitM2mPost {
+			id: Option<i64>,
+		}
+		impl_registered_m2m_model!(
+			FixtureExplicitM2mPost,
+			i64,
+			"fixture_explicit_m2m_source_post",
+			"fixture_explicit_m2m_source",
+			"i64"
+		);
+
 		let mut post = crate::migrations::ModelMetadata::new(
-			"fixture_m2m",
-			"FixtureM2mPost",
-			"fixture_m2m_post",
+			"fixture_explicit_m2m_source",
+			"FixtureExplicitM2mPost",
+			"fixture_explicit_m2m_source_post",
 		);
 		post.add_many_to_many(
 			crate::migrations::ManyToManyMetadata::new("tags", "Tag")
@@ -6334,7 +6369,7 @@ mod tests {
 			Value::Array(vec![Value::from(1), Value::from(2)]),
 		);
 
-		let error = extract_many_to_many_assignments::<FixtureM2mPost>(&mut object)
+		let error = extract_many_to_many_assignments::<FixtureExplicitM2mPost>(&mut object)
 			.expect_err("explicit-through many-to-many fixture fields must be rejected");
 
 		assert!(error.to_string().contains("explicit through"));

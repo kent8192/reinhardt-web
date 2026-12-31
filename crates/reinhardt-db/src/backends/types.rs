@@ -647,6 +647,19 @@ fn validate_savepoint_name(name: &str) -> Result<(), String> {
 	Ok(())
 }
 
+/// Identifies one connection lease or transaction for instance-local caches (P0).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct ExecutionContextId(u64);
+
+impl ExecutionContextId {
+	/// Allocates an identity for a new execution scope.
+	pub fn next() -> Self {
+		use std::sync::atomic::{AtomicU64, Ordering};
+		static NEXT: AtomicU64 = AtomicU64::new(1);
+		Self(NEXT.fetch_add(1, Ordering::Relaxed))
+	}
+}
+
 /// Transaction executor trait for database-specific transaction handling
 ///
 /// This trait represents a dedicated database connection that is used for
@@ -662,6 +675,14 @@ fn validate_savepoint_name(name: &str) -> Result<(), String> {
 /// maintains connection affinity.
 #[async_trait::async_trait]
 pub trait TransactionExecutor: Send + Sync {
+	/// Visibility scope for relationship caching. Unknown executors bypass the cache.
+	///
+	/// The identifier must change whenever [`Self::rollback_to_savepoint`] runs,
+	/// because relationships cached earlier may hold rows the rollback removed.
+	fn execution_context_id(&self) -> Option<ExecutionContextId> {
+		None
+	}
+
 	/// Stream an owned generated pair without materializing all rows (native-only, P0).
 	///
 	/// The stream borrows this executor; dropping it releases its cursor. Native

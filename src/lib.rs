@@ -262,6 +262,7 @@ pub mod reinhardt_core {
 #[cfg(not(native))]
 #[doc(hidden)]
 pub mod reinhardt_core {
+	pub use ::reinhardt_core::{__private_serde, __private_serde_json};
 	pub use reinhardt_core::model_form;
 	pub use reinhardt_core::model_info;
 	// Pages enables validators for generated model-form payloads independently of core.
@@ -811,15 +812,15 @@ pub mod db {
 
 		/// Marker type for foreign-key relationship fields.
 		#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-		pub struct ForeignKeyField<T>(PhantomData<T>);
+		pub struct ForeignKeyField<T, K = ()>(PhantomData<(T, K)>);
 
-		impl<T> Default for ForeignKeyField<T> {
+		impl<T, K> Default for ForeignKeyField<T, K> {
 			fn default() -> Self {
 				Self(PhantomData)
 			}
 		}
 
-		impl<T> ForeignKeyField<T> {
+		impl<T, K> ForeignKeyField<T, K> {
 			/// Creates a new foreign-key marker.
 			pub const fn new() -> Self {
 				Self(PhantomData)
@@ -845,15 +846,15 @@ pub mod db {
 
 		/// Marker type for one-to-one relationship fields.
 		#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-		pub struct OneToOneField<T>(PhantomData<T>);
+		pub struct OneToOneField<T, K = ()>(PhantomData<(T, K)>);
 
-		impl<T> Default for OneToOneField<T> {
+		impl<T, K> Default for OneToOneField<T, K> {
 			fn default() -> Self {
 				Self(PhantomData)
 			}
 		}
 
-		impl<T> OneToOneField<T> {
+		impl<T, K> OneToOneField<T, K> {
 			/// Creates a new one-to-one marker.
 			pub const fn new() -> Self {
 				Self(PhantomData)

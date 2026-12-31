@@ -1242,8 +1242,8 @@ use reinhardt_db::prelude::*;
 use serde::{Serialize, Deserialize};
 use chrono::{DateTime, NaiveDate, Utc};
 
-#[derive(Serialize, Deserialize)]
 #[model(app_label = "myapp", table_name = "users")]
+#[derive(Serialize, Deserialize)]
 pub struct User {
     /// Primary key
     #[field(primary_key = true)]
@@ -1383,8 +1383,8 @@ pub struct StyleSettings {
     pub indent_width: u8,
 }
 
-#[derive(Serialize, Deserialize)]
 #[model(app_label = "myapp", table_name = "projects")]
+#[derive(Serialize, Deserialize)]
 pub struct Project {
     #[field(primary_key = true)]
     pub id: i64,
@@ -1693,12 +1693,12 @@ use reinhardt_db::model;
 use reinhardt_db::orm::Model;
 use serde::{Deserialize, Serialize};
 
-#[derive(Serialize, Deserialize)]
 #[model(
     app_label = "events",
     table_name = "events",
     get_latest_by = ("created_at", "id")
 )]
+#[derive(Serialize, Deserialize)]
 struct Event {
     #[field(primary_key = true)]
     id: i64,

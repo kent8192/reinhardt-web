@@ -100,6 +100,7 @@ standard = [
 
 # Individual feature flags for fine-grained control
 database = [
+  "reinhardt-core/serde",
   "reinhardt-core/relationship-registry",
   "reinhardt-db",
   "reinhardt-db/orm",

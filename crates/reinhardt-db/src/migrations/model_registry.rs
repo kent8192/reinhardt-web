@@ -12,14 +12,18 @@
 //! See [`ModelMetadata`] for the architecture comparison diagram.
 
 use super::autodetector::{
-	FieldState, IndexDefinition, ModelState, default_index_name, index_definitions_equivalent,
-	to_snake_case,
+	FieldState, ForeignKeyInfo, IndexDefinition, ModelState, default_index_name,
+	index_definitions_equivalent, to_snake_case,
 };
 use super::{ConstraintDefinition, GeneratedColumnDefinition};
 use crate::field_domain::FieldDomain;
 use crate::model_definitions::Definitions;
 use crate::naming::{enum_domain_constraint_name, generated_unique_constraint_names};
+use std::any::TypeId;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+
+mod relationships;
+pub use relationships::RelationshipWarning;
 use std::sync::{Arc, RwLock};
 
 type ModelDefinitions = HashMap<(String, String), Definitions<ModelMetadata>>;
@@ -57,7 +61,7 @@ type ModelDefinitions = HashMap<(String, String), Definitions<ModelMetadata>>;
 /// built with [`ModelMetadata::new`] and populated through
 /// [`ModelMetadata::add_field`], [`ModelMetadata::add_constraint`],
 /// [`ModelMetadata::add_index`], and the other mutation methods.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 pub struct ModelMetadata {
 	/// Application label (e.g., "auth", "blog")
@@ -181,7 +185,60 @@ impl ModelMetadata {
 		self.to_model_state_with_registry(global_registry())
 	}
 
-	fn to_model_state_with_registry(&self, registry: &ModelRegistry) -> ModelState {
+	/// Finds a logical field or the primary key and returns its physical column.
+	pub fn relation_column(&self, logical: Option<&str>) -> Option<(&str, &FieldMetadata)> {
+		let ((_, name), field) = self
+			.fields
+			.iter()
+			.filter_map(|(name, field)| {
+				let priority = match logical {
+					Some(key) => [
+						field.params.get("logical_name"),
+						field.params.get("rust_field_name"),
+						Some(name),
+						field.params.get("db_column"),
+					]
+					.iter()
+					.position(|candidate| candidate.is_some_and(|value| value == key))?,
+					None if field
+						.params
+						.get("primary_key")
+						.is_some_and(|value| value == "true") =>
+					{
+						0
+					}
+					None => return None,
+				};
+				Some(((priority, name), field))
+			})
+			.min_by_key(|(key, _)| *key)?;
+		Some((field.params.get("db_column").unwrap_or(name), field))
+	}
+
+	/// Finds the column of this model which a relationship field references.
+	///
+	/// `logical` is the `fk_target_field` parameter. Without it, the physical
+	/// column [`ForeignKeyInfo::declared_column`] applies, then the primary key.
+	pub fn referenced_column(
+		&self,
+		logical: Option<&str>,
+		foreign_key: Option<&ForeignKeyInfo>,
+	) -> Option<(&str, &FieldMetadata)> {
+		let Some(declared) = foreign_key
+			.filter(|_| logical.is_none())
+			.and_then(ForeignKeyInfo::declared_column)
+		else {
+			return self.relation_column(logical);
+		};
+		self.fields
+			.iter()
+			.map(|(name, field)| (field.params.get("db_column").unwrap_or(name), field))
+			.find(|(column, _)| *column == declared)
+			.map(|(column, field)| (column.as_str(), field))
+	}
+
+	/// Resolves available targets, leaving declarations intact in a partial registry.
+	pub fn to_model_state_with_registry(&self, registry: &ModelRegistry) -> ModelState {
 		let mut model_state = ModelState::new(&self.app_label, &self.model_name);
 
 		// Set the correct table name from metadata
@@ -209,20 +266,42 @@ impl ModelMetadata {
 			}
 			field_state.generated = field_meta.generated.clone();
 			field_state.domain = field_meta.domain.clone();
-			// Resolve qualified string FK targets after all model metadata has been
-			// registered so explicit table-name overrides are preserved (#5673).
-			let mut foreign_key = field_meta.foreign_key.clone();
-			if let Some(fk_info) = &mut foreign_key
-				&& let (Some(target_app), Some(target_model)) = (
-					field_meta.params.get("fk_target_app"),
-					field_meta.params.get("fk_target_model"),
-				) {
-				fk_info.referenced_table = registry
-					.get_model(target_app, target_model)
-					.map(|metadata| metadata.table_name)
-					.unwrap_or_else(|| format!("{}_{}", target_app, to_snake_case(target_model)));
+			field_state.foreign_key = field_meta.foreign_key.clone();
+			if let Some(fk) = &mut field_state.foreign_key {
+				if let Some(target) = registry.relationship_target(field_meta) {
+					fk.referenced_table.clone_from(&target.table_name);
+					if let Some((column, field)) = target.referenced_column(
+						field_meta.params.get("fk_target_field").map(String::as_str),
+						field_meta.foreign_key.as_ref(),
+					) {
+						fk.referenced_column = column.into();
+						field_state.field_type = registry.stored_field(field).field_type.clone();
+						if field_meta.params.contains_key("fk_target") {
+							field_state
+								.params
+								.insert("fk_target_column".into(), column.into());
+						}
+					}
+					fk.shared_columns = field_meta
+						.shared_fields()
+						.map(|(local, remote)| {
+							(
+								self.relation_column(Some(local))
+									.map_or(local, |(column, _)| column)
+									.to_owned(),
+								target
+									.relation_column(Some(remote))
+									.map_or(remote, |(column, _)| column)
+									.to_owned(),
+							)
+						})
+						.collect();
+				} else if !field_meta.params.contains_key("fk_target")
+					&& let Some((Some(app), model)) = field_meta.target()
+				{
+					fk.referenced_table = format!("{}_{}", app, to_snake_case(model));
+				}
 			}
-			field_state.foreign_key = foreign_key;
 			model_state.add_field(field_state);
 		}
 
@@ -230,14 +309,15 @@ impl ModelMetadata {
 		model_state.options = self.options.clone();
 
 		// Generate ForeignKey constraints from fields
-		for (field_name, field_meta) in &self.fields {
-			if field_meta.foreign_key.is_some() {
-				let column_name = field_meta
-					.params
-					.get("db_column")
-					.map_or(field_name, |name| name);
-				model_state.add_foreign_key_constraint_from_field(column_name);
-			}
+		let mut references = model_state
+			.fields
+			.iter()
+			.filter(|(_, field)| field.foreign_key.is_some())
+			.map(|(column, _)| column.clone())
+			.collect::<Vec<_>>();
+		references.sort();
+		for column in references {
+			model_state.add_foreign_key_constraint_from_field(&column);
 		}
 
 		// Copy ManyToMany relationship metadata
@@ -378,9 +458,11 @@ impl ModelMetadata {
 /// build it with a struct literal (struct update syntax does not bypass this).
 /// Use [`FieldMetadata::new`] and the chained `with_*` builders; public fields
 /// stay readable and assignable after construction.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 pub struct FieldMetadata {
+	rust_type_id: Option<std::any::TypeId>,
+	rust_type_name: Option<&'static str>,
 	/// Field type (e.g., CharField, IntegerField, ForeignKey)
 	pub field_type: super::FieldType,
 	/// Whether this field is nullable (`NULL` is allowed).
@@ -396,10 +478,27 @@ pub struct FieldMetadata {
 	/// Structured database value domain.
 	pub domain: Option<FieldDomain>,
 	/// ForeignKey information if this field is a foreign key
-	pub foreign_key: Option<super::autodetector::ForeignKeyInfo>,
+	pub foreign_key: Option<ForeignKeyInfo>,
 }
 
 impl FieldMetadata {
+	/// Records the Rust type of the stored value before optional wrapping.
+	pub fn with_rust_type<T: 'static>(mut self) -> Self {
+		self.rust_type_id = Some(std::any::TypeId::of::<T>());
+		self.rust_type_name = Some(std::any::type_name::<T>());
+		self
+	}
+
+	/// Returns the underlying Rust type identity for key compatibility checks.
+	pub fn rust_type_id(&self) -> Option<std::any::TypeId> {
+		self.rust_type_id
+	}
+
+	/// Returns the Rust type name for diagnostics.
+	pub fn rust_type_name(&self) -> Option<&'static str> {
+		self.rust_type_name
+	}
+
 	/// Declares a structured PostgreSQL identity sequence on this field.
 	pub fn with_identity(mut self, identity: super::IdentityDefinition) -> Self {
 		self.params.insert(
@@ -421,6 +520,8 @@ impl FieldMetadata {
 	pub fn new(field_type: super::FieldType) -> Self {
 		Self {
 			field_type,
+			rust_type_id: None,
+			rust_type_name: None,
 			nullable: false,
 			params: HashMap::new(),
 			generated: None,
@@ -482,7 +583,7 @@ impl FieldMetadata {
 	}
 
 	/// Sets the foreign key and returns self for chaining.
-	pub fn with_foreign_key(mut self, foreign_key: super::autodetector::ForeignKeyInfo) -> Self {
+	pub fn with_foreign_key(mut self, foreign_key: ForeignKeyInfo) -> Self {
 		self.foreign_key = Some(foreign_key);
 		self
 	}
@@ -661,6 +762,8 @@ impl ManyToManyMetadata {
 pub struct ModelRegistry {
 	/// Models: (app_label, model_name) -> ModelMetadata
 	models: Arc<RwLock<ModelDefinitions>>,
+	/// Compatible Rust key types and whether both use the same scalar storage.
+	compatible_keys: Arc<RwLock<BTreeMap<(TypeId, TypeId), bool>>>,
 	sequences: Arc<RwLock<BTreeMap<super::SequenceKey, super::SequenceMetadata>>>,
 }
 
@@ -694,7 +797,8 @@ impl ModelRegistry {
 	/// Creates a new instance.
 	pub fn new() -> Self {
 		Self {
-			models: Arc::new(RwLock::new(HashMap::new())),
+			models: Arc::default(),
+			compatible_keys: Arc::default(),
 			sequences: Arc::new(RwLock::new(BTreeMap::new())),
 		}
 	}
@@ -711,6 +815,7 @@ impl ModelRegistry {
 	///         # Handle conflicts...
 	///     app_models[model_name] = model
 	/// ```
+	#[track_caller]
 	pub fn register_model(&self, metadata: ModelMetadata) {
 		let key = (metadata.app_label.clone(), metadata.model_name.clone());
 		let (path, origin, id) = match metadata.declaration {
@@ -990,10 +1095,9 @@ impl ModelRegistry {
 
 	/// Remove a model from the registry
 	pub fn remove_model(&self, app_label: &str, model_name: &str) -> bool {
+		let key = (app_label.to_owned(), model_name.to_owned());
 		if let Ok(mut models) = self.models.write() {
-			models
-				.remove(&(app_label.to_string(), model_name.to_string()))
-				.is_some()
+			models.remove(&key).is_some()
 		} else {
 			false
 		}
@@ -1007,6 +1111,9 @@ impl ModelRegistry {
 
 		if let Ok(mut models) = self.models.write() {
 			models.clear();
+		}
+		if let Ok(mut pairs) = self.compatible_keys.write() {
+			pairs.clear();
 		}
 	}
 
@@ -1038,7 +1145,7 @@ pub fn global_registry() -> &'static ModelRegistry {
 #[cfg(test)]
 mod tests {
 	use super::*;
-	use crate::migrations::autodetector::{ForeignKeyInfo, MigrationAutodetector, ProjectState};
+	use crate::migrations::autodetector::{MigrationAutodetector, ProjectState};
 	use crate::migrations::operations::{Constraint, Operation, SqlDialect};
 	use crate::migrations::{FieldType, GeneratedStorage, SchemaExpr};
 	use crate::naming::stable_constraint_name_hash;

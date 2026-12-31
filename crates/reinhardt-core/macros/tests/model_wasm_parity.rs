@@ -42,10 +42,7 @@ json = {{ package = "serde_json", version = "1.0" }}
 serde = {{ version = "1.0", features = ["derive"] }}
 time = {{ package = "chrono", version = "0.4", features = ["serde"] }}
 
-[target.'cfg(not(all(target_family = "wasm", target_os = "unknown")))'.dependencies]
-ctor = "0.8.0"
-linkme = "0.3"
-
+# Registration must work through the facade without ctor or linkme dependencies.
 [dev-dependencies]
 rstest = "0.26"
 wasm-bindgen-test = "={}"
@@ -166,6 +163,7 @@ serial_test = "3"
 		"WASM model macro parity fixture must execute upload deferral validation\n{runtime_output}",
 	);
 	for test_name in [
+		"external_reference_info_round_trips_without_the_target",
 		"nullable_relation_ids_round_trip_without_model_forms::case_1_null",
 		"nullable_relation_ids_round_trip_without_model_forms::case_2_present",
 		"patch_rejects_nonnullable_null_before_cleaning",
@@ -213,6 +211,7 @@ fn wasm_fixture_test_command(
 			wasm_bindgen_test_runner,
 		)
 		.arg("test")
+		.args(["-p", "reinhardt-model-wasm-parity-fixture"])
 		.arg("--manifest-path")
 		.arg(manifest_path)
 		.arg("--target")
@@ -226,6 +225,7 @@ fn native_fixture_test_command(manifest_path: &Path, target_path: &Path) -> Comm
 	let mut command = Command::new(std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into()));
 	command
 		.arg("test")
+		.args(["-p", "reinhardt-model-wasm-parity-fixture"])
 		.arg("--lib")
 		.arg("--manifest-path")
 		.arg(manifest_path)
@@ -240,6 +240,7 @@ fn wasm_dependency_tree_command(manifest_path: &Path) -> Command {
 	let mut command = Command::new(std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into()));
 	command
 		.arg("tree")
+		.args(["-p", "reinhardt-model-wasm-parity-fixture"])
 		.arg("--manifest-path")
 		.arg(manifest_path)
 		.arg("--target")

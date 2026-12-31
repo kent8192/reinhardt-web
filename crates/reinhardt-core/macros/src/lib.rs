@@ -1013,28 +1013,31 @@ pub fn injectable(args: TokenStream, input: TokenStream) -> TokenStream {
 /// This provides a cleaner syntax by eliminating the need to explicitly write
 /// `#[derive(Model)]` on every model struct.
 ///
-/// # Relationship ID Fields
+/// # Declaring relationships with `#[rel]`
 ///
 /// `#[rel(foreign_key)]` and `#[rel(one_to_one)]` generate a `{field}_id` field
-/// using the related model's primary-key type, with the relation field's
-/// visibility. With `null = true`, its type is
-/// `Option<PrimaryKey>`; otherwise it is `PrimaryKey`. This applies independently
-/// of model-form generation. Nullable IDs accept `None` for SQL NULL and
-/// `Some(id)` for an existing relationship, including on models without `form`.
-/// Code that previously assigned a bare ID to a nullable relation must wrap it
-/// in `Some(...)`.
+/// with the visibility of the relationship. `ForeignKeyField<User>` uses
+/// the primary key of `User`. Use `ForeignKeyField<User, String>` and
+/// `to_field = "code"` for a string-valued alternate key. Set `null = true`
+/// to store an `Option` around the key.
 ///
-/// # Shared-Column Foreign Keys
+/// A string target lets the source crate compile without the target crate.
+/// Use `ForeignKeyField<"storage.Object", String>` with
+/// `#[rel(foreign_key, to_field = "code", null = true)]` to store the object's
+/// code in an `Option<String>`, even when its primary key is a UUID.
+/// The second argument must name the underlying key type. An unqualified
+/// name such as `"Object"` selects the declaring app.
 ///
-/// `#[rel(foreign_key, shared_fields = ["tenant"])]` puts fields that both
-/// models carry under the same name in front of the `{field}_id` column, so the
-/// key becomes `(tenant, task_id) REFERENCES tasks (tenant, id)`. Each entry
-/// names a non-relationship field; its column on either side follows that
-/// model's `db_column`. The referenced model needs a unique constraint over the
-/// same columns. `on_delete` and `on_update` cannot be `SetNull` or
-/// `SetDefault`, because those actions would overwrite the shared columns.
-/// `db_constraint = "..."` names the constraint instead of the generated
-/// `fk_{table}_{column}` name.
+/// The application links both crates. Before `Apps::populate()` validates
+/// their relationships, register distinct but compatible Rust key types with
+/// `global_registry().register_key_compatibility::<ExternalUserId, UserId>()?`.
+/// Each pair needs its own registration. Storage, domain and field constraints
+/// must still match.
+///
+/// On native builds, `row.owner(&mut db).await?` returns an optional read-only
+/// `DynamicRecord` for a string target or the concrete model for a typed target.
+/// Hits and misses are cached per instance, key and execution scope. Call
+/// `row.reload_owner(&mut db).await?` after writes that may change the result.
 ///
 /// # Serialization (P2)
 ///
@@ -1046,16 +1049,37 @@ pub fn injectable(args: TokenStream, input: TokenStream) -> TokenStream {
 ///
 /// # Info Companion Type (Issues #4194, #5272)
 ///
-/// By default, generates a `{Model}Info` companion struct with `pub` fields,
-/// bidirectional `From` conversions, and a typestate builder. Relationship
-/// fields use lightweight `RelationInfo<T>` and `ManyToManyInfo<Source, Target>`
-/// payloads instead of ORM marker fields or flattened `*_id` fields. FK and
-/// OneToOne builder setters accept `impl IntoPrimaryKey<T>`, and generated
-/// `*_id()` accessors return the related primary-key value rather than a
-/// reference so shared native/WASM model code can call the same method.
-/// Validation attributes are derived from `#[field(...)]` config. Opt out
-/// with `#[model(info = false)]`. Exclude individual fields with
-/// `#[field(skip_info = true)]`.
+/// # Shared columns and deferral
+///
+/// `shared_fields = ["tenant"]` matches the non-nullable tenant on both sides
+/// using each model's `db_column`. For example, a `user` field declared as
+/// `OneToOneField<"auth.User", i64>` with
+/// `#[rel(one_to_one, shared_fields = ["tenant"])]` enforces uniqueness on
+/// `(tenant, user_id)` and allows different tenants to reuse a user ID.
+/// Every shared field must be required on both models, even if a SQL check
+/// pairs the nullability of two columns. The reference itself can remain optional.
+/// `SetNull` and `SetDefault` would overwrite shared columns and are rejected.
+///
+/// `db_constraint` names the constraint. On SQLite and PostgreSQL,
+/// `deferrable = Immediate` starts with immediate checks and allows a transaction
+/// to defer them. `deferrable = Deferred` checks at commit by default, so a
+/// transaction can insert both halves of a required cycle. MySQL rejects either
+/// explicit mode before applying the migration. Omit `deferrable` to keep the
+/// backend's default timing.
+///
+/// # Info companion and serialization
+///
+/// `{Model}Info` carries `RelationInfo<T>` for implicit primary keys and
+/// `RelationKeyInfo<K>` for explicit keys. Both serialize as `{"id": ...}`
+/// on native and WASM (P2). Use `skip_info = true` on fields to exclude them.
+/// `info = false` disables the companion. By default, the model and companion
+/// derive Serde traits. Place explicit derives after `#[model]` or set
+/// `serde = false` for earlier derives or handwritten implementations.
+/// `info_serde` overrides that default for the companion alone. Without a
+/// serializable companion, the dynamic record only supports model recovery.
+///
+/// The relationship markers contain an instance cache on native builds.
+/// Code that copied a marker by value must use `clone()` to copy its cache.
 ///
 /// # Model Attributes
 ///
@@ -1210,7 +1234,8 @@ pub fn user(args: TokenStream, input: TokenStream) -> TokenStream {
 		rel,
 		fk_id_field,
 		serde,
-		reinhardt_internal_relation_serde_skip
+		reinhardt_internal_relation_serde_skip,
+		reinhardt_internal_rel_target
 	)
 )]
 pub fn derive_model(input: TokenStream) -> TokenStream {

@@ -1,0 +1,9 @@
+[workspace]
+members = ["app_a", "app_b", "linked"]
+resolver = "3"
+
+[workspace.dependencies]
+reinhardt = { package = "reinhardt-web", path = "../../../..", default-features = false, features = ["database"] }
+
+[profile.test]
+debug = 0

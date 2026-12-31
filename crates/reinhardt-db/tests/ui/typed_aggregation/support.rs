@@ -215,6 +215,7 @@ impl ModelRecord {
 				target_table: Cow::Borrowed("related_records"),
 				source_column: Cow::Borrowed("related_id"),
 				target_column: Cow::Borrowed("id"),
+				shared_columns: Default::default(),
 				default_join_kind: RelationJoinKind::Inner,
 				multiplicity: RelationMultiplicity::Single,
 			}])

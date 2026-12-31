@@ -19,8 +19,8 @@ use super::write_unit::WriteUnit;
 pub use crate::backends::connection::DatabaseConnection as BackendsConnection;
 use crate::backends::types::DatabaseType;
 pub use crate::backends::types::{
-	IsolationLevel, QueryResult, QueryValue, Row, RowLockCapabilities, RowStream,
-	TransactionExecutor,
+	ExecutionContextId, IsolationLevel, QueryResult, QueryValue, Row, RowLockCapabilities,
+	RowStream, TransactionExecutor,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -349,6 +349,13 @@ impl QueryRow {
 #[async_trait]
 /// Typed capability for executing ORM statements against one backend.
 pub trait OrmExecutor: Send {
+	/// Visibility scope for relationship caching. Unknown executors bypass the cache.
+	///
+	/// The identifier changes after a savepoint rollback.
+	fn execution_context_id(&self) -> Option<crate::orm::ExecutionContextId> {
+		None
+	}
+
 	/// Execute an owned renderer pair with native arguments (native-only, P0).
 	///
 	/// Native providers preserve the complete codecs; legacy custom providers
@@ -744,6 +751,7 @@ pub trait OrmExecutor: Send {
 /// already resolved the backend are allowed to finish.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct DatabaseConnection {
+	context_id: crate::orm::ExecutionContextId,
 	slot: ConnectionSlot,
 	generation: Generation,
 	backend: DatabaseBackend,
@@ -756,6 +764,7 @@ pub struct DatabaseConnection {
 /// but no copied handle extends the lease lifetime.
 #[derive(Clone)]
 pub struct DatabaseConnectionLease {
+	context_id: crate::orm::ExecutionContextId,
 	registration: RegisteredConnection,
 }
 
@@ -763,6 +772,7 @@ impl DatabaseConnectionLease {
 	/// Registers a backend connection and owns its registry lifetime.
 	pub fn register(owner: BackendsConnection) -> Result<Self> {
 		Ok(Self {
+			context_id: ExecutionContextId::next(),
 			registration: connection_registry::register(owner)?,
 		})
 	}
@@ -771,6 +781,7 @@ impl DatabaseConnectionLease {
 	pub fn handle(&self) -> DatabaseConnection {
 		let (slot, generation, backend) = self.registration.handle_parts();
 		DatabaseConnection {
+			context_id: self.context_id,
 			slot,
 			generation,
 			backend,
@@ -976,6 +987,10 @@ impl DatabaseConnection {
 
 #[async_trait]
 impl OrmExecutor for DatabaseConnection {
+	fn execution_context_id(&self) -> Option<crate::orm::ExecutionContextId> {
+		self.resolve().ok().map(|_| self.context_id)
+	}
+
 	fn event_scope(&self) -> Option<EventScope> {
 		let owner = self.resolve().ok()?;
 		EventScope::from_hooks(owner.event_hooks().cloned(), 0)

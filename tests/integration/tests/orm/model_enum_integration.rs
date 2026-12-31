@@ -86,6 +86,15 @@ impl DatabaseField for RejectingStatus {
 	}
 }
 
+#[model(app_label = "jobs", table_name = "owners")]
+#[derive(Clone, Debug, Serialize, Deserialize)]
+struct CodecOwner {
+	#[field(primary_key = true)]
+	id: Option<i64>,
+	#[field(max_length = 40)]
+	name: String,
+}
+
 #[model(app_label = "jobs", table_name = "codec_jobs")]
 #[derive(Clone, Debug, Serialize, Deserialize)]
 struct CodecJob {
@@ -93,6 +102,8 @@ struct CodecJob {
 	id: Option<i64>,
 	#[field(max_length = 40)]
 	status: RejectingStatus,
+	#[rel(foreign_key, null = true)]
+	owner: ForeignKeyField<CodecOwner>,
 }
 
 #[model(app_label = "jobs", table_name = "byte_records")]

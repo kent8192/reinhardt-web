@@ -549,13 +549,17 @@ impl DatabaseBackend for MySqlBackend {
 
 /// MySQL transaction executor
 pub struct MySqlTransactionExecutor {
+	context_id: crate::backends::types::ExecutionContextId,
 	tx: Option<Transaction<'static, MySql>>,
 }
 
 impl MySqlTransactionExecutor {
 	/// Creates a new MySQL transaction executor.
 	pub fn new(tx: Transaction<'static, MySql>) -> Self {
-		Self { tx: Some(tx) }
+		Self {
+			context_id: crate::backends::types::ExecutionContextId::next(),
+			tx: Some(tx),
+		}
 	}
 
 	fn bind_value<'q>(
@@ -632,6 +636,10 @@ impl MySqlTransactionExecutor {
 
 #[async_trait]
 impl TransactionExecutor for MySqlTransactionExecutor {
+	fn execution_context_id(&self) -> Option<crate::backends::types::ExecutionContextId> {
+		Some(self.context_id)
+	}
+
 	fn event_hooks(
 		&self,
 	) -> Option<std::sync::Arc<dyn crate::backends::events::ConnectionEventHooks>> {
@@ -911,6 +919,7 @@ impl TransactionExecutor for MySqlTransactionExecutor {
 	}
 
 	async fn rollback_to_savepoint(&mut self, name: &str) -> Result<()> {
+		self.context_id = crate::backends::types::ExecutionContextId::next();
 		let sql = mysql_rollback_to_savepoint_sql(name);
 		let tx = self.tx.as_mut().ok_or_else(transaction_consumed_error)?;
 
@@ -986,6 +995,7 @@ impl<T: CloseOnDrop> Drop for CloseOnDropGuard<T> {
 /// when we need to execute `SET TRANSACTION ISOLATION LEVEL` before `BEGIN` on
 /// the same connection to avoid the race condition with connection pools.
 struct MySqlRawTransactionExecutor {
+	context_id: crate::backends::types::ExecutionContextId,
 	conn: Option<CloseOnDropGuard<sqlx::pool::PoolConnection<MySql>>>,
 }
 
@@ -993,7 +1003,10 @@ impl MySqlRawTransactionExecutor {
 	/// Creates a new raw transaction executor wrapping a pool connection
 	/// that already has an active transaction (BEGIN was sent manually).
 	fn new(conn: CloseOnDropGuard<sqlx::pool::PoolConnection<MySql>>) -> Self {
-		Self { conn: Some(conn) }
+		Self {
+			context_id: crate::backends::types::ExecutionContextId::next(),
+			conn: Some(conn),
+		}
 	}
 
 	fn connection_mut(&mut self) -> Result<&mut sqlx::pool::PoolConnection<MySql>> {
@@ -1024,6 +1037,10 @@ impl Drop for MySqlRawTransactionExecutor {
 
 #[async_trait]
 impl TransactionExecutor for MySqlRawTransactionExecutor {
+	fn execution_context_id(&self) -> Option<crate::backends::types::ExecutionContextId> {
+		Some(self.context_id)
+	}
+
 	fn event_hooks(
 		&self,
 	) -> Option<std::sync::Arc<dyn crate::backends::events::ConnectionEventHooks>> {
@@ -1320,6 +1337,7 @@ impl TransactionExecutor for MySqlRawTransactionExecutor {
 	}
 
 	async fn rollback_to_savepoint(&mut self, name: &str) -> Result<()> {
+		self.context_id = crate::backends::types::ExecutionContextId::next();
 		let sql = mysql_rollback_to_savepoint_sql(name);
 		let conn = self.connection_mut()?;
 
@@ -1431,8 +1449,14 @@ mod tests {
 
 	#[test]
 	fn test_transaction_executors_report_mysql_backend() {
-		let transaction_executor = MySqlTransactionExecutor { tx: None };
-		let raw_transaction_executor = MySqlRawTransactionExecutor { conn: None };
+		let transaction_executor = MySqlTransactionExecutor {
+			context_id: crate::backends::types::ExecutionContextId::next(),
+			tx: None,
+		};
+		let raw_transaction_executor = MySqlRawTransactionExecutor {
+			context_id: crate::backends::types::ExecutionContextId::next(),
+			conn: None,
+		};
 
 		assert_eq!(transaction_executor.backend(), DatabaseType::Mysql);
 		assert_eq!(raw_transaction_executor.backend(), DatabaseType::Mysql);

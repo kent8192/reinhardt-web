@@ -1,0 +1,17 @@
+[package]
+name = "linked"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[features]
+complete = ["dep:app_b"]
+
+[dependencies]
+app_a = { path = "../app_a" }
+app_b = { path = "../app_b", optional = true }
+reinhardt = { workspace = true, features = ["db-sqlite"] }
+reinhardt-apps = { path = "../../../../../crates/reinhardt-apps", features = ["testing"] }
+rstest = "0.26"
+serial_test = "3"
+tokio = { version = "1", features = ["macros", "rt"] }

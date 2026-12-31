@@ -109,6 +109,8 @@ pub(crate) struct RelAttribute {
 	pub on_delete: CascadeAction,
 	/// Cascade action for UPDATE
 	pub on_update: CascadeAction,
+	/// Qualified `app_label.ModelName` when the target is not a Rust type.
+	pub string_target: Option<String>,
 	/// Whether the field is nullable
 	pub null: Option<bool>,
 	/// Whether to create a database index
@@ -153,6 +155,7 @@ impl Default for RelAttribute {
 			related_name: None,
 			on_delete: CascadeAction::default(),
 			on_update: CascadeAction::default(),
+			string_target: None,
 			null: None,
 			db_index: None,
 			db_column: None,
@@ -283,10 +286,13 @@ impl RelAttribute {
 		if self.shared_fields.is_empty() {
 			return Ok(());
 		}
-		if self.rel_type != RelationType::ForeignKey {
+		if !matches!(
+			self.rel_type,
+			RelationType::ForeignKey | RelationType::OneToOne
+		) {
 			return Err(syn::Error::new(
 				self.span,
-				"'shared_fields' is only supported by #[rel(foreign_key, ...)]",
+				"'shared_fields' requires foreign_key or one_to_one",
 			));
 		}
 		// PostgreSQL applies SET NULL and SET DEFAULT to every referencing
@@ -488,19 +494,24 @@ mod tests {
 		assert_eq!(rel.shared_fields, vec!["tenant", "region"]);
 	}
 
-	#[test]
-	fn test_shared_fields_require_foreign_key() {
-		// Arrange
-		let attr: syn::Attribute =
-			syn::parse_quote!(#[rel(one_to_one, shared_fields = ["tenant"])]);
+	#[rstest::rstest]
+	fn scoped_one_to_one_allows_deferral() {
+		let attr = syn::parse_quote!(#[rel(one_to_one, shared_fields = ["tenant"], deferrable = Deferred)]);
+		let rel = RelAttribute::from_attribute(&attr).unwrap();
+		assert_eq!(rel.shared_fields, ["tenant"]);
+		assert_eq!(rel.deferrable.unwrap(), "Deferred");
+	}
 
-		// Act
-		let error = RelAttribute::from_attribute(&attr).expect_err("one_to_one must reject it");
-
-		// Assert
-		assert_eq!(
-			error.to_string(),
-			"'shared_fields' is only supported by #[rel(foreign_key, ...)]"
+	#[rstest::rstest]
+	#[case(syn::parse_quote!(#[rel(many_to_many, shared_fields = ["tenant"])]), "shared_fields")]
+	#[case(syn::parse_quote!(#[rel(many_to_many, deferrable = Deferred)]), "deferrable")]
+	#[case(syn::parse_quote!(#[rel(foreign_key, deferrable = Later)]), "Immediate or Deferred")]
+	fn invalid_relation_options(#[case] attr: syn::Attribute, #[case] expected: &str) {
+		assert!(
+			RelAttribute::from_attribute(&attr)
+				.unwrap_err()
+				.to_string()
+				.contains(expected)
 		);
 	}
 

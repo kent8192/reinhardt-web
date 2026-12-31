@@ -1,5 +1,7 @@
 //! Migration autodetector
 
+pub(super) mod cycles;
+
 use petgraph::Undirected;
 use petgraph::graph::Graph;
 use petgraph::visit::EdgeRef;
@@ -136,6 +138,16 @@ pub struct ForeignKeyInfo {
 	/// Constraint name to use instead of the generated
 	/// [`foreign_key_constraint_name`].
 	pub constraint_name: Option<String>,
+}
+
+impl ForeignKeyInfo {
+	/// Returns the explicitly declared [`Self::referenced_column`].
+	///
+	/// The `#[model]` macro writes `"id"` while it cannot know the target's key,
+	/// so that name, like an empty one, stands for the target's primary key.
+	pub fn declared_column(&self) -> Option<&str> {
+		Some(self.referenced_column.as_str()).filter(|column| !matches!(*column, "" | "id"))
+	}
 }
 
 /// Field state for migration detection
@@ -721,6 +733,30 @@ impl ConstraintDefinition {
 			),
 			foreign_key_info: None,
 		}
+	}
+
+	/// Returns the database constraints which this definition creates.
+	///
+	/// A one-to-one constraint is a unique constraint and a foreign key. The
+	/// two can be created by different operations, as in a reference cycle, so
+	/// states always hold them separately. The foreign key comes last because
+	/// MySQL refuses to roll back the index of an existing foreign key.
+	fn into_parts(self) -> Vec<Self> {
+		if self.constraint_type != "one_to_one" {
+			return vec![self];
+		}
+		let unique = Self {
+			name: format!("{}_unique", self.name),
+			constraint_type: "unique".to_string(),
+			fields: self.fields.clone(),
+			expression: None,
+			foreign_key_info: None,
+		};
+		let foreign_key = Self {
+			constraint_type: "foreign_key".to_string(),
+			..self
+		};
+		vec![unique, foreign_key]
 	}
 
 	/// Convert ConstraintDefinition to operations::Constraint
@@ -1963,7 +1999,10 @@ impl ProjectState {
 	/// ```
 	pub fn from_migrations(migrations: &[super::migration::Migration]) -> Self {
 		let mut state = Self::new();
-		for migration in migrations {
+		for migration in migrations
+			.iter()
+			.filter(|migration| !migration.database_only)
+		{
 			state.apply_migration_operations(&migration.operations, &migration.app_label);
 		}
 		state
@@ -2020,7 +2059,7 @@ impl ProjectState {
 					for constraint in constraints {
 						model
 							.constraints
-							.push(Self::constraint_to_definition(constraint));
+							.extend(Self::constraint_definitions(constraint));
 					}
 
 					self.add_model(model);
@@ -2428,13 +2467,14 @@ impl ProjectState {
 						{
 							field.domain = Some(domain.clone().canonicalized());
 						}
-						let constraint = Self::constraint_to_definition(constraint);
-						if !model
-							.constraints
-							.iter()
-							.any(|existing| existing.name == constraint.name)
-						{
-							model.constraints.push(constraint);
+						for constraint in Self::constraint_definitions(constraint) {
+							if !model
+								.constraints
+								.iter()
+								.any(|existing| existing.name == constraint.name)
+							{
+								model.constraints.push(constraint);
+							}
 						}
 					}
 				}
@@ -2557,7 +2597,24 @@ impl ProjectState {
 			.collect()
 	}
 
-	pub(crate) fn constraint_to_definition(
+	/// Separates the constraints of every one-to-one relationship.
+	fn split_one_to_one_constraints(mut self) -> Self {
+		for model in self.models.values_mut() {
+			model.constraints = std::mem::take(&mut model.constraints)
+				.into_iter()
+				.flat_map(ConstraintDefinition::into_parts)
+				.collect();
+		}
+		self
+	}
+
+	pub(crate) fn constraint_definitions(
+		constraint: &super::operations::Constraint,
+	) -> Vec<ConstraintDefinition> {
+		Self::constraint_to_definition(constraint).into_parts()
+	}
+
+	fn constraint_to_definition(
 		constraint: &super::operations::Constraint,
 	) -> ConstraintDefinition {
 		match constraint {
@@ -3332,17 +3389,6 @@ fn topological_sort_model_keys(
 			.filter(|node| !ordered.contains(node))
 			.collect();
 		remaining.sort();
-		eprintln!(
-			"⚠️  Warning: Circular dependency detected in models: [{}]",
-			remaining
-				.iter()
-				.map(|(app, name)| format!("{app}.{name}"))
-				.collect::<Vec<_>>()
-				.join(", ")
-		);
-		eprintln!(
-			"    Falling back to lexicographic order for remaining models. Migration operations may need manual reordering."
-		);
 		ordered.extend(remaining);
 	}
 
@@ -5259,20 +5305,6 @@ impl InteractiveAutodetector for MigrationAutodetector {
 		// Detect and order dependencies
 		self.detect_model_dependencies(&mut changes);
 
-		// Check for circular dependencies
-		if let Err(cycle) = changes.check_circular_dependencies() {
-			println!("\n⚠️  Warning: Circular dependency detected: {:?}", cycle);
-
-			let should_continue = dialoguer::Confirm::new()
-				.with_prompt("Continue anyway? (may require manual intervention)")
-				.default(false)
-				.interact()?;
-
-			if !should_continue {
-				return Err("Aborted due to circular dependency".into());
-			}
-		}
-
 		Ok(changes)
 	}
 
@@ -5359,8 +5391,8 @@ impl MigrationAutodetector {
 	/// ```
 	pub fn new(from_state: ProjectState, to_state: ProjectState) -> Self {
 		Self {
-			from_state,
-			to_state,
+			from_state: from_state.split_one_to_one_constraints(),
+			to_state: to_state.split_one_to_one_constraints(),
 			similarity_config: SimilarityConfig::default(),
 		}
 	}
@@ -5384,8 +5416,8 @@ impl MigrationAutodetector {
 		similarity_config: SimilarityConfig,
 	) -> Self {
 		Self {
-			from_state,
-			to_state,
+			from_state: from_state.split_one_to_one_constraints(),
+			to_state: to_state.split_one_to_one_constraints(),
 			similarity_config,
 		}
 	}
@@ -7848,6 +7880,7 @@ impl MigrationAutodetector {
 		// same migration.
 		sorted.extend(Self::topological_sort_create_tables(create_tables));
 		sorted.extend(operations);
+		cycles::order_indexes(&mut sorted);
 
 		super::sequences::order_operations(&mut sorted);
 		sorted
@@ -10305,6 +10338,9 @@ impl MigrationAutodetector {
 			super::Operation::CreateTable { constraints, .. } => {
 				Self::referenced_tables_from_constraints(constraints)
 			}
+			super::Operation::AddConstraintDefinition { constraint, .. } => {
+				Self::referenced_tables_from_constraints(std::slice::from_ref(constraint))
+			}
 			super::Operation::AddConstraint { constraint_sql, .. } => {
 				Self::referenced_tables_from_constraint_sql(constraint_sql)
 			}
@@ -10362,7 +10398,7 @@ impl MigrationAutodetector {
 		tables
 	}
 
-	fn order_create_tables_by_foreign_keys(operations: &mut [super::Operation]) {
+	fn order_create_tables_by_foreign_keys(operations: &mut Vec<super::Operation>) {
 		let create_indices: Vec<usize> = operations
 			.iter()
 			.enumerate()
@@ -10370,20 +10406,25 @@ impl MigrationAutodetector {
 			.map(|(i, _)| i)
 			.collect();
 		if create_indices.len() <= 1 {
+			cycles::order_indexes(operations);
 			return;
 		}
 		let create_ops: Vec<super::Operation> = create_indices
 			.iter()
 			.map(|&i| operations[i].clone())
 			.collect();
-		let sorted = Self::topological_sort_create_tables(create_ops);
+		let mut sorted = Self::topological_sort_create_tables(create_ops);
+		let deferred = sorted.split_off(create_indices.len());
+		let after_tables = create_indices[create_indices.len() - 1] + 1;
 		for (slot, op) in create_indices.into_iter().zip(sorted) {
 			operations[slot] = op;
 		}
+		operations.splice(after_tables..after_tables, deferred);
+		cycles::order_indexes(operations);
 	}
 
 	fn topological_sort_create_tables(
-		create_tables: Vec<super::Operation>,
+		mut create_tables: Vec<super::Operation>,
 	) -> Vec<super::Operation> {
 		use std::collections::{BTreeMap, BTreeSet};
 
@@ -10391,6 +10432,7 @@ impl MigrationAutodetector {
 			return create_tables;
 		}
 
+		let deferred = cycles::split_tables(&mut create_tables);
 		let names: Vec<String> = create_tables
 			.iter()
 			.filter_map(|op| match op {
@@ -10414,11 +10456,13 @@ impl MigrationAutodetector {
 				if referenced == *name || !name_set.contains(&referenced) {
 					continue;
 				}
-				*in_degree.entry(name.clone()).or_insert(0) += 1;
-				dependents
+				if dependents
 					.entry(referenced)
 					.or_default()
-					.insert(name.clone());
+					.insert(name.clone())
+				{
+					*in_degree.entry(name.clone()).or_insert(0) += 1;
+				}
 			}
 		}
 
@@ -10474,6 +10518,7 @@ impl MigrationAutodetector {
 			.collect();
 		sorted.extend(by_name.into_values());
 		sorted.extend(extras);
+		sorted.extend(deferred);
 		sorted
 	}
 
@@ -19407,8 +19452,7 @@ mod tests {
 
 	#[rstest]
 	fn generate_migrations_survives_circular_foreign_keys() {
-		// Arrange: A <-> B. Cycles must warn rather than panic, and both
-		// tables must still be created.
+		// Arrange a mutual reference whose two tables must both survive splitting.
 		let mut to_state = ProjectState::new();
 		to_state.add_model(model_with_table(
 			"cycles",

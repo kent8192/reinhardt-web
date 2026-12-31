@@ -15,6 +15,7 @@ use serde::{Deserialize, Serialize};
 #[test]
 fn test_auto_derive_all_traits() {
 	#[model(app_label = "test", table_name = "users")]
+	#[derive(Serialize, Deserialize)]
 	pub(crate) struct User {
 		#[field(primary_key = true)]
 		pub id: i64,

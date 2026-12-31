@@ -5,13 +5,14 @@ mod snapshot;
 mod validation;
 
 pub use reverse::{ReverseAccessor, resolve_reverse_accessor, reverse_accessors_for_model};
+pub(crate) use reverse::{assign_reverse_accessors, canonical_name};
 pub use snapshot::{
 	RegistrySnapshot, RelationshipLookupError, relationships_for_model, relationships_to_model,
 	resolve_model,
 };
 pub use validation::{
 	CycleSeedingWarning, RegistryValidationReport, RelationshipCycle, detect_relationship_cycles,
-	validate_registry,
+	register_compatible_key_types, validate_registry,
 };
 
 use linkme::distributed_slice;

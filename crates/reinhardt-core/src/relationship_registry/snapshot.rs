@@ -1,5 +1,6 @@
 //! Resolve identities only after collecting all declarations.
 use super::{MODEL_DECLARATIONS, ModelDeclaration, RELATIONSHIPS, RelationshipMetadata};
+use crate::relationships::{COLLECTIONS, CollectionMetadata};
 use std::collections::BTreeMap;
 use std::sync::LazyLock;
 
@@ -53,6 +54,8 @@ pub(super) type Lookup<T> = Result<T, RelationshipLookupError>;
 pub struct RegistrySnapshot {
 	pub(super) models: BTreeMap<&'static str, Vec<ModelDeclaration>>,
 	pub(super) edges: Vec<RelationshipMetadata>,
+	/// Explicit collections, which reserve names on their declaring model.
+	pub(super) collections: &'static [CollectionMetadata],
 }
 
 pub(super) static LINKED: LazyLock<RegistrySnapshot> = LazyLock::new(RegistrySnapshot::linked);
@@ -96,6 +99,7 @@ impl RegistrySnapshot {
 	pub fn linked() -> Self {
 		let mut snapshot = Self::new(&MODEL_DECLARATIONS);
 		snapshot.edges.extend_from_slice(&RELATIONSHIPS);
+		snapshot.collections = &COLLECTIONS;
 		snapshot.sort_edges();
 		snapshot
 	}

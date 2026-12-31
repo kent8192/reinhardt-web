@@ -1,0 +1,5 @@
+error: expected a relationship target of the form Model or app_label.Model
+ --> tests/ui/model/fail/invalid_relationship_target.rs:9:43
+  |
+9 |     owner: db::associations::ForeignKeyField<"auth..User", i64>,
+  |                                              ^^^^^^^^^^^^

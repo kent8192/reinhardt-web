@@ -2272,7 +2272,7 @@ impl Operation {
 				}
 				model.constraints = constraints
 					.iter()
-					.map(ProjectState::constraint_to_definition)
+					.flat_map(ProjectState::constraint_definitions)
 					.collect();
 				if without_rowid == &Some(true) {
 					model
@@ -2369,13 +2369,14 @@ impl Operation {
 					{
 						field.domain = Some(domain.clone().canonicalized());
 					}
-					let definition = ProjectState::constraint_to_definition(constraint);
-					if !model
-						.constraints
-						.iter()
-						.any(|existing| existing.name == definition.name)
-					{
-						model.constraints.push(definition);
+					for definition in ProjectState::constraint_definitions(constraint) {
+						if !model
+							.constraints
+							.iter()
+							.any(|existing| existing.name == definition.name)
+						{
+							model.constraints.push(definition);
+						}
 					}
 				}
 			}
@@ -5366,20 +5367,20 @@ impl Operation {
 				constraint_name: _,
 			} => {}
 			Operation::DropConstraintDefinition { table, constraint } => {
-				if let Some(model) = state.find_model_by_table_mut(table) {
-					let definition = ProjectState::constraint_to_definition(constraint);
-					if !model
+				if let Some(model) = state.find_model_by_table_mut(table)
+					&& !model
 						.constraints
 						.iter()
 						.any(|item| item.name == constraint.name())
+				{
+					if let Constraint::EnumDomain { column, domain, .. } = constraint
+						&& let Some(field) = model.fields.get_mut(column)
 					{
-						if let Constraint::EnumDomain { column, domain, .. } = constraint
-							&& let Some(field) = model.fields.get_mut(column)
-						{
-							field.domain = Some(domain.clone().canonicalized());
-						}
-						model.constraints.push(definition);
+						field.domain = Some(domain.clone().canonicalized());
 					}
+					model
+						.constraints
+						.extend(ProjectState::constraint_definitions(constraint));
 				}
 			}
 			Operation::CreateNamedIndex { table, name, .. } => {
@@ -6072,8 +6073,17 @@ impl<'de> Deserialize<'de> for GeneratedColumnDefinition {
 ///    `use`-imported ident, absolute path, or crate-relative path).
 ///    The qualified lookup is therefore trusted as the primary
 ///    resolution path.
-/// 2. **By-name lookup.** Legacy metadata without an app label must
-///    identify exactly one registered model. A qualified miss stays unresolved.
+/// 2. **By-name lookup.** Only legacy metadata without an app label may
+///    use a unique short name. A qualified miss stays unresolved.
+///
+/// When both paths return `None` and the name is ambiguous across two
+/// or more apps (`ModelRegistry::count_models_by_name > 1`), the
+/// resolver emits a `tracing::warn!` so operators see a targeted
+/// diagnostic. A genuinely missing name returns `None` silently —
+/// that case is normal during partial registry population at startup.
+///
+/// See issue #4436 and PR #4440 review threads on `model_derive.rs`
+/// line 2863 and `operations.rs` line 2836.
 fn resolve_foreign_key_column_type(field_state: &FieldState) -> Option<FieldType> {
 	resolve_foreign_key_column_type_with(field_state, super::model_registry::global_registry())
 }
@@ -6090,23 +6100,45 @@ fn resolve_foreign_key_column_type_with(
 	registry: &super::model_registry::ModelRegistry,
 ) -> Option<FieldType> {
 	let target_model = field_state.params.get("fk_target")?;
-	let target = registry.resolve_target(
-		field_state.params.get("fk_target_app").map(String::as_str),
-		target_model,
-	)?;
-	let field = if let Some(column) = field_state.params.get("fk_target_column") {
-		target
-			.fields
-			.iter()
-			.find(|(name, f)| f.params.get("db_column").unwrap_or(name) == column)?
-			.1
-	} else {
-		target
-			.fields
-			.values()
-			.find(|f| f.params.get("primary_key").is_some_and(|v| v == "true"))?
+	let target_app = field_state
+		.params
+		.get("fk_target_app")
+		.map(String::as_str)
+		.filter(|app| !app.is_empty());
+	let target = match registry.resolve_target(target_app, target_model) {
+		Some(target) => target,
+		None => {
+			// Lookups return `None` for both "missing" and "ambiguous". Warn only
+			// on ambiguity: a missing target is normal during partial registry
+			// population at startup.
+			if registry.count_models_by_name(target_model) > 1 {
+				tracing::warn!(
+					model_name = %target_model,
+					fk_target_app = ?target_app,
+					"FK target name is ambiguous across apps and the qualified \
+					 lookup did not resolve a unique target. Refusing to resolve \
+					 to avoid silent wrong-target resolution. Ensure the FK \
+					 target type is registered and that its `Model::app_label()` \
+					 matches one of the registered apps.",
+				);
+			}
+			return None;
+		}
 	};
-	Some(field.field_type.clone())
+	// States without foreign key details still carry the selected column.
+	let selected = field_state
+		.params
+		.get("fk_target_field")
+		.or_else(|| {
+			field_state
+				.params
+				.get("fk_target_column")
+				.filter(|_| field_state.foreign_key.is_none())
+		})
+		.map(String::as_str);
+	target
+		.referenced_column(selected, field_state.foreign_key.as_ref())
+		.map(|(_, field)| field.field_type.clone())
 }
 
 /// Convert a field type string (e.g., "reinhardt.orm.models.CharField") to FieldType.
@@ -14899,10 +14931,8 @@ mod tests {
 			assert_eq!(resolved, Some(FieldType::BigInteger));
 		}
 
-		#[test]
-		fn qualified_miss_never_uses_another_app() {
-			// Arrange: target registered under a different app than the
-			// macro emitted (simulates the `use`-import edge case).
+		#[rstest::rstest]
+		fn qualified_miss_never_selects_another_app() {
 			let registry = ModelRegistry::new();
 			registry.register_model(target_model(
 				"reinhardt_auth",
@@ -14910,14 +14940,28 @@ mod tests {
 				"auth_user",
 				FieldType::Uuid,
 			));
-			// Macro emitted the current crate's app, which is wrong here.
 			let fs = fk_field_state("User", Some("blog"));
+			assert_eq!(resolve_foreign_key_column_type_with(&fs, &registry), None);
+		}
 
-			// Act
-			let resolved = resolve_foreign_key_column_type_with(&fs, &registry);
+		#[rstest::rstest]
+		#[case(None)]
+		#[case(Some(""))]
+		#[case(Some("auth"))]
+		fn selected_field_uses_rust_name_and_legacy_unqualified_lookup(#[case] app: Option<&str>) {
+			let registry = ModelRegistry::new();
+			let mut user = target_model("auth", "User", "accounts", FieldType::Uuid);
+			user.add_field(
+				"external_code".into(),
+				FieldMetadata::new(FieldType::VarChar(32)).with_param("rust_field_name", "code"),
+			);
+			registry.register_model(user);
+			let mut field = fk_field_state("User", app);
+			field.params.insert("fk_target_field".into(), "code".into());
 
-			// Assert
-			assert_eq!(resolved, None);
+			let resolved = resolve_foreign_key_column_type_with(&field, &registry);
+
+			assert_eq!(resolved, Some(FieldType::VarChar(32)));
 		}
 
 		#[test]
@@ -14980,9 +15024,7 @@ mod tests {
 
 		#[test]
 		fn qualified_miss_with_ambiguous_by_name_returns_none() {
-			// Arrange: qualified lookup misses AND the by-name fallback
-			// is itself ambiguous. The resolver must still refuse to
-			// guess.
+			// A qualified miss must remain unresolved even with several namesakes.
 			let registry = ModelRegistry::new();
 			registry.register_model(target_model(
 				"auth",
@@ -14996,7 +15038,7 @@ mod tests {
 				"billing_user",
 				FieldType::Uuid,
 			));
-			let fs = fk_field_state("User", Some("blog")); // misses; falls back; ambiguous.
+			let fs = fk_field_state("User", Some("blog"));
 
 			// Act
 			let resolved = resolve_foreign_key_column_type_with(&fs, &registry);

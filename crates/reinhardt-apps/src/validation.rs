@@ -192,6 +192,9 @@ pub fn validate_linked_models()
 	if let Some(error) = check_duplicate_model_names().into_iter().next() {
 		return Err(crate::AppError::RegistryState(error.to_string()));
 	}
+	for validator in inventory::iter::<reinhardt_core::relationships::RelationshipValidator> {
+		(validator.validate)().map_err(crate::AppError::RegistryState)?;
+	}
 	Ok(report)
 }
 

@@ -6,6 +6,29 @@ use super::{
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
+use std::sync::{PoisonError, RwLock};
+
+/// Pairs of distinct Rust key types which may reference each other.
+static COMPATIBLE_KEY_TYPES: RwLock<BTreeSet<(&str, &str)>> = RwLock::new(BTreeSet::new());
+
+/// Permits references between exactly these two key types in either direction.
+///
+/// The ORM also compares their storage, so an entry here never replaces its checks.
+#[doc(hidden)]
+pub fn register_compatible_key_types(left: &'static str, right: &'static str) {
+	COMPATIBLE_KEY_TYPES
+		.write()
+		.unwrap_or_else(PoisonError::into_inner)
+		.insert((left.min(right), left.max(right)));
+}
+
+fn compatible_key_types(left: &str, right: &str) -> bool {
+	left == right
+		|| COMPATIBLE_KEY_TYPES
+			.read()
+			.unwrap_or_else(PoisonError::into_inner)
+			.contains(&(left.min(right), left.max(right)))
+}
 
 /// One elementary cycle in forward declaration order.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -210,7 +233,7 @@ impl RegistrySnapshot {
 			let target = self.target(edge)?;
 			let check = self.target_key(target, detail.to_field).and_then(|key| {
 				if let Some(reference) = detail.reference_key_type
-					&& reference() != key
+					&& !compatible_key_types(reference(), key)
 				{
 					return Err(format!(
 						"incompatible reference type {} and target {}.{} of type {key}",

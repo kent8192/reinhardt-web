@@ -491,6 +491,7 @@ mod tests {
 			target_table: Cow::Borrowed("posts"),
 			source_column: Cow::Borrowed("author_pk"),
 			target_column: Cow::Borrowed("author_id"),
+			shared_columns: Default::default(),
 			default_join_kind: RelationJoinKind::Inner,
 			multiplicity: RelationMultiplicity::Multiple,
 		}
@@ -503,6 +504,7 @@ mod tests {
 			target_table: target.into(),
 			source_column: "author_pk".into(),
 			target_column: "author_id".into(),
+			shared_columns: Default::default(),
 			default_join_kind: RelationJoinKind::Inner,
 			multiplicity: RelationMultiplicity::Multiple,
 		}

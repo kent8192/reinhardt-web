@@ -23,8 +23,6 @@ use reinhardt_db::backends::{DatabaseConnection, DatabaseType};
 #[cfg(all(feature = "reinhardt-db", not(feature = "migrations")))]
 use reinhardt_db::backends::DatabaseConnection;
 
-// Import ShutdownCoordinator for runall command
-
 // Validate all linked declarations before filtering apps, connecting to a
 // database, reading migration files, or writing the first generated file.
 #[cfg(feature = "migrations")]
@@ -263,28 +261,15 @@ impl BaseCommand for MigrateCommand {
 				})?;
 
 				let recorder = DatabaseMigrationRecorder::new(connection.clone());
-				// For real execution, ensure the recorder table exists so the rollback
-				// can persist its unapply records (`apply_migrations` does the same
-				// before recording). For `--plan` we must NOT create the table; instead
-				// `probe_applied_migrations` probes for it: a missing table on a fresh DB
-				// degrades to an empty set, while a genuine DB error fails fast so the
-				// preview never misreports the applied state.
-				let applied = if is_plan {
-					probe_applied_migrations(&connection, &recorder).await?
-				} else {
-					recorder.ensure_schema_table().await.map_err(|e| {
-						crate::CommandError::ExecutionError(format!(
-							"Failed to ensure migration recorder table: {}",
-							e
-						))
-					})?;
-					recorder.get_applied_migrations().await.map_err(|e| {
-						crate::CommandError::ExecutionError(format!(
-							"Failed to query applied migrations: {}",
-							e
-						))
-					})?
-				};
+				let applied = probe_applied_migrations(&connection, &recorder).await?;
+				// The executor creates the table once it accepts a plan. Fakes and
+				// rollbacks to zero without history never reach it.
+				if !is_plan && (is_fake || target_name == "zero") {
+					recorder
+						.ensure_schema_table()
+						.await
+						.map_err(|error| crate::CommandError::ExecutionError(error.to_string()))?;
+				}
 				if all_migrations
 					.iter()
 					.all(|migration| migration.replaces.is_empty())
@@ -2182,6 +2167,7 @@ pub(crate) async fn prepare_makemigrations_state(
 	database_url: Option<&str>,
 	dependency_context: &reinhardt_db::migrations::DependencyResolutionContext,
 ) -> Result<reinhardt_db::migrations::ProjectState, crate::CommandError> {
+	validate_model_registry(ctx)?;
 	match source {
 		MigrationStateSource::Files => {
 			build_from_state_from_files(ctx, migrations_dir, dependency_context).await
@@ -2353,8 +2339,10 @@ pub(crate) async fn execute_makemigrations_with_state(
 	ctx: &CommandContext,
 	prepared_state: Option<reinhardt_db::migrations::ProjectState>,
 ) -> CommandResult<()> {
-	validate_model_registry(ctx)?;
 	let has_prepared_state = prepared_state.is_some();
+	if !has_prepared_state {
+		validate_model_registry(ctx)?;
+	}
 	use std::path::PathBuf;
 	ctx.info("Detecting model changes...");
 
@@ -2956,6 +2944,12 @@ pub(crate) async fn execute_makemigrations_with_state(
 				e
 			))
 		})?;
+		for warning in reinhardt_db::migrations::executor::unverified_target_keys(
+			&target_project_state,
+			existing_migrations.iter().chain(&generated_migrations),
+		) {
+			ctx.warning(&warning);
+		}
 		if !existing_migrations.is_empty() {
 			let graph = build_migration_graph(&existing_migrations);
 
@@ -9999,6 +9993,267 @@ name = "db.sqlite3"
 
 		// Should succeed (creates an empty migration)
 		assert!(result.is_ok(), "Failed with: {:?}", result.err());
+	}
+
+	#[cfg(feature = "migrations")]
+	fn in_isolated_registry(test: &str) -> bool {
+		const CHILD: &str = "REINHARDT_ISOLATED_REGISTRY_TEST";
+		if std::env::var(CHILD).as_deref() == Ok(test) {
+			return true;
+		}
+		let output = std::process::Command::new(std::env::current_exe().unwrap())
+			.env(CHILD, test)
+			.arg(test)
+			.arg("--nocapture")
+			.output()
+			.unwrap();
+		assert!(
+			output.status.success(),
+			"{}\n{}",
+			String::from_utf8_lossy(&output.stdout),
+			String::from_utf8_lossy(&output.stderr)
+		);
+		assert!(String::from_utf8_lossy(&output.stdout).contains("1 passed"));
+		false
+	}
+
+	#[cfg(feature = "migrations")]
+	#[rstest::rstest]
+	#[tokio::test]
+	#[serial_test::serial(builtin_env)]
+	async fn string_targeted_references_replay_typed_history_without_changes() {
+		use reinhardt_db::migrations::{
+			ConstraintDefinition, FieldMetadata, FieldType, ForeignKeyAction, ForeignKeyInfo,
+			ModelMetadata, global_registry,
+		};
+		if !in_isolated_registry("string_targeted_references_replay_typed_history_without_changes")
+		{
+			return;
+		}
+		let project = tempfile::tempdir().unwrap();
+		std::fs::create_dir_all(project.path().join("src/bin")).unwrap();
+		std::fs::write(project.path().join("src/bin/manage.rs"), "fn main() {}").unwrap();
+		let _cwd = CurrentDirGuard::enter(project.path());
+
+		let register = |typed: bool| {
+			let registry = global_registry();
+			let int = || FieldMetadata::new(FieldType::Integer).with_rust_type::<i32>();
+			let mut target = ModelMetadata::new("media", "Object", "stored_objects");
+			target.add_field("id".into(), int().with_param("primary_key", "true"));
+			target.add_field("tenant".into(), int().with_param("db_column", "owner_id"));
+			target.add_field(
+				"code".into(),
+				FieldMetadata::new(FieldType::VarChar(32))
+					.with_rust_type::<String>()
+					.with_param("db_column", "external_code"),
+			);
+			target.add_constraint(ConstraintDefinition {
+				name: "object_per_tenant".into(),
+				constraint_type: "unique".into(),
+				fields: vec!["owner_id".into(), "external_code".into()],
+				expression: None,
+				foreign_key_info: None,
+			});
+			let mut sources = Vec::new();
+			for (name, table, fields, optional) in [
+				(
+					"ChannelAttachment",
+					"attachments",
+					&["object", "wav_object"][..],
+					true,
+				),
+				("RemoteConnectionCall", "calls", &["grant"][..], false),
+			] {
+				let mut source = ModelMetadata::new("media", name, table);
+				source.add_field("id".into(), int().with_param("primary_key", "true"));
+				source.add_field("tenant".into(), int().with_param("db_column", "scope_id"));
+				for &field in fields {
+					let column = if typed { "external_code" } else { "code" };
+					source.add_field(
+						format!("{field}_ref"),
+						FieldMetadata::new(FieldType::Text)
+							.with_rust_type::<String>()
+							.with_nullable(optional)
+							.with_param("rust_field_name", field)
+							.with_param("fk_target_app", "media")
+							.with_param("fk_target", "Object")
+							.with_param("fk_target_field", "code")
+							.with_param("fk_target_column", column)
+							.with_param("fk_shared_fields", "tenant")
+							.with_param("db_index", "false")
+							.with_foreign_key(ForeignKeyInfo {
+								referenced_table: if typed {
+									"stored_objects".into()
+								} else {
+									String::new()
+								},
+								referenced_column: column.into(),
+								constraint_name: Some(format!("{table}_{field}_fk")),
+								shared_columns: vec![(
+									"scope_id".into(),
+									if typed { "owner_id" } else { "tenant" }.into(),
+								)],
+								deferrable: None,
+								on_delete: ForeignKeyAction::Restrict,
+								on_update: ForeignKeyAction::Cascade,
+							}),
+					);
+				}
+				registry.register_model(source.clone());
+				sources.push(source);
+			}
+			registry.register_model(target);
+			sources
+				.into_iter()
+				.map(|model| model.to_model_state())
+				.collect::<Vec<_>>()
+		};
+		let command = |flags: &[&str]| {
+			let mut context = CommandContext::default();
+			context.add_arg("media".into());
+			for &flag in flags {
+				context.set_option(flag.into(), "true".into());
+			}
+			context
+		};
+
+		let typed = register(true);
+		MakeMigrationsCommand
+			.execute(&command(&["force-empty-state"]))
+			.await
+			.unwrap();
+		global_registry().clear();
+		let string = register(false);
+
+		assert_eq!(typed, string);
+		MakeMigrationsCommand
+			.execute(&command(&["check", "dry-run"]))
+			.await
+			.unwrap();
+	}
+
+	#[cfg(feature = "migrations")]
+	#[rstest::rstest]
+	#[tokio::test]
+	#[serial_test::serial(builtin_env)]
+	async fn missing_qualified_target_blocks_startup_and_both_migration_commands() {
+		use reinhardt_db::migrations::{FieldMetadata, FieldType, ModelMetadata, global_registry};
+		if !in_isolated_registry(
+			"missing_qualified_target_blocks_startup_and_both_migration_commands",
+		) {
+			return;
+		}
+		let mut invoice = ModelMetadata::new("billing", "Invoice", "invoices");
+		invoice.add_field(
+			"customer_id".into(),
+			FieldMetadata::new(FieldType::Integer)
+				.with_param("rust_field_name", "customer")
+				.with_param("fk_target_app", "customers")
+				.with_param("fk_target", "Account"),
+		);
+		global_registry().register_model(invoice);
+		global_registry().register_model(ModelMetadata::new("billing", "Account", "accounts"));
+
+		let apps = reinhardt_apps::apps::Apps::new(vec!["billing".into()]);
+		let ctx = CommandContext::default();
+		let errors = [
+			apps.populate().unwrap_err().to_string(),
+			MakeMigrationsCommand
+				.execute(&ctx)
+				.await
+				.unwrap_err()
+				.to_string(),
+			MigrateCommand.execute(&ctx).await.unwrap_err().to_string(),
+		];
+
+		assert!(!apps.is_models_ready());
+		for error in errors {
+			assert!(
+				error.contains("billing.Invoice.customer") && error.contains("customers.Account"),
+				"{error}"
+			);
+		}
+	}
+
+	#[cfg(feature = "migrations")]
+	#[rstest::rstest]
+	#[tokio::test]
+	#[serial_test::serial(builtin_env)]
+	async fn cyclic_app_stages_are_numbered_and_replay_without_changes() {
+		use reinhardt_db::migrations::{
+			DeferrableOption, FieldType, ForeignKeyAction, ForeignKeyInfo,
+			model_registry::{FieldMetadata, ModelMetadata, global_registry},
+		};
+
+		// Arrange two apps with mutually dependent, deferred references.
+		let project = tempfile::tempdir().unwrap();
+		std::fs::create_dir_all(project.path().join("src/bin")).unwrap();
+		std::fs::write(project.path().join("src/bin/manage.rs"), "fn main() {}").unwrap();
+		let _cwd = CurrentDirGuard::enter(project.path());
+		for (app, target) in [("cycle_a", "cycle_b"), ("cycle_b", "cycle_a")] {
+			let mut model = ModelMetadata::new(app, "Item", format!("{app}_item"));
+			model.add_field(
+				"id".into(),
+				FieldMetadata::new(FieldType::Integer).with_param("primary_key", "true"),
+			);
+			model.add_field(
+				"peer_id".into(),
+				FieldMetadata::new(FieldType::Integer)
+					.with_param("fk_target_app", target)
+					.with_param("fk_target", "Item")
+					.with_param("rust_field_name", "peer")
+					.with_foreign_key(ForeignKeyInfo {
+						referenced_table: String::new(),
+						referenced_column: "id".into(),
+						constraint_name: Some(format!("{app}_peer_fk")),
+						shared_columns: vec![],
+						deferrable: Some(DeferrableOption::Deferred),
+						on_update: ForeignKeyAction::NoAction,
+						on_delete: ForeignKeyAction::Cascade,
+					}),
+			);
+			global_registry().register_model(model);
+		}
+		let context = || {
+			let mut ctx = CommandContext::default();
+			ctx.add_arg("cycle_b".into());
+			ctx.set_option(
+				"migrations-dir".into(),
+				project.path().join("migrations").display().to_string(),
+			);
+			ctx
+		};
+
+		// Act through the command, including provider expansion and file loading.
+		let mut generate = context();
+		generate.set_option("force-empty-state".into(), "true".into());
+		MakeMigrationsCommand.execute(&generate).await.unwrap();
+		let mut check = context();
+		check.set_option("check".into(), "true".into());
+		check.set_option("dry-run".into(), "true".into());
+		let replay = MakeMigrationsCommand.execute(&check).await;
+
+		// Assert the later stage references both concrete initial migrations.
+		let stage = std::fs::read_dir(project.path().join("migrations/cycle_b"))
+			.unwrap()
+			.map(|entry| entry.unwrap().path())
+			.find(|path| {
+				path.file_name()
+					.unwrap()
+					.to_string_lossy()
+					.starts_with("0002_")
+			})
+			.unwrap();
+		let source = std::fs::read_to_string(stage).unwrap();
+		assert!(
+			source.contains("cycle_b_peer_fk") && source.contains("Deferred"),
+			"{source}"
+		);
+		assert!(
+			source.contains("cycle_a") && source.matches("0001_initial").count() == 2,
+			"{source}"
+		);
+		replay.unwrap();
 	}
 
 	#[tokio::test]

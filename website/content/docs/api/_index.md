@@ -235,8 +235,8 @@ use reinhardt::model;
 use reinhardt::db::orm::Model;
 use serde::{Deserialize, Serialize};
 
-#[derive(Serialize, Deserialize)]
 #[model(app_label = "accounts", table_name = "users")]
+#[derive(Serialize, Deserialize)]
 struct User {
     #[field(primary_key = true)]
     id: i64,
