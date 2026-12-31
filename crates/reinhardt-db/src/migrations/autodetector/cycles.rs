@@ -770,6 +770,30 @@ mod tests {
 		}
 	}
 
+	/// Tells whether `operation` creates the unique index on `nodes.code`.
+	///
+	/// Only builds with `pgvector` keep the name of an ordinary index.
+	fn creates_the_code_index(operation: &Operation) -> bool {
+		match operation {
+			#[cfg(feature = "pgvector")]
+			Operation::CreateNamedIndex {
+				table,
+				name,
+				columns,
+				unique,
+				..
+			} => table == "nodes" && name == "nodes_code_key" && columns == &["code"] && *unique,
+			#[cfg(not(feature = "pgvector"))]
+			Operation::CreateIndex {
+				table,
+				columns,
+				unique,
+				..
+			} => table == "nodes" && columns == &["code"] && *unique,
+			_ => false,
+		}
+	}
+
 	#[rstest]
 	fn self_references_follow_the_unique_index_they_need() {
 		let migrations = self_reference();
@@ -780,13 +804,13 @@ mod tests {
 				migrations[0].operations.as_slice(),
 				[
 					Operation::CreateTable { constraints, .. },
-					Operation::CreateNamedIndex { name: index, .. },
+					index,
 					Operation::AddConstraintDefinition {
 						constraint: Constraint::ForeignKey { name, .. },
 						..
 					},
 				] if constraints.iter().all(|constraint| target(constraint).is_none())
-					&& index == "nodes_code_key"
+					&& creates_the_code_index(index)
 					&& name == "nodes_parent_fk"
 			),
 			"{:?}",
