@@ -1,8 +1,8 @@
 use reinhardt::{ModelEnum, model};
 use reinhardt_db::{
-	associations::ForeignKeyField,
+	associations::{ForeignKeyField, OneToOneField},
 	backends::DatabaseConnection,
-	migrations::{FieldType, global_registry},
+	migrations::{FieldType, MigrationAutodetector, Operation, ProjectState, global_registry},
 	orm::{
 		DatabaseConnectionLease, DatabaseField, FieldCodecContext, FieldCodecError, Model,
 		OrmExecutor,
@@ -198,6 +198,68 @@ async fn references_accept_the_explicit_type_of_their_target() {
 		let typed = reply.typed(&mut db).await.unwrap().unwrap();
 		assert_eq!(named.try_into_model::<Topic>().unwrap().slug, "rust");
 		assert_eq!(typed.slug, "sql");
+	}
+}
+
+#[model(app_label = "chains", table_name = "assets")]
+struct Asset {
+	#[field(primary_key = true)]
+	id: i64,
+	#[field(max_length = 32, unique = true)]
+	code: String,
+}
+
+#[model(app_label = "chains", table_name = "asset_details")]
+struct AssetDetail {
+	#[field(primary_key = true)]
+	id: i64,
+	#[rel(one_to_one, to_field = "code")]
+	asset: OneToOneField<Asset, String>,
+}
+
+#[model(app_label = "chains", table_name = "detail_notes")]
+struct DetailNote {
+	#[field(primary_key = true)]
+	id: i64,
+	#[rel(foreign_key, to_field = "asset")]
+	detail: ForeignKeyField<"AssetDetail", String>,
+}
+
+#[rstest]
+#[serial(global_registry)]
+fn migrations_follow_references_to_the_declared_storage() {
+	// Arrange
+	let registry = global_registry();
+	let _guard = ModelRegistryGuard::snapshot();
+	let mut state = ProjectState::new();
+	for model in ["Asset", "AssetDetail", "DetailNote"] {
+		state.add_model(
+			registry
+				.get_model("chains", model)
+				.unwrap()
+				.to_model_state(),
+		);
+	}
+
+	// Act
+	let operations = MigrationAutodetector::new(ProjectState::new(), state)
+		.try_generate_operations()
+		.unwrap();
+
+	// Assert
+	for (table, column) in [
+		("assets", "code"),
+		("asset_details", "asset_id"),
+		("detail_notes", "detail_id"),
+	] {
+		let storage = operations.iter().find_map(|operation| match operation {
+			Operation::CreateTable { name, columns, .. } if name == table => columns
+				.iter()
+				.find(|definition| definition.name == column)
+				.map(|definition| &definition.type_definition),
+			_ => None,
+		});
+		assert_eq!(storage, Some(&FieldType::VarChar(32)), "{table}.{column}");
 	}
 }
 

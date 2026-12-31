@@ -2255,7 +2255,8 @@ where
 	let target_metadata = fixture_foreign_key_target_metadata(source_field)?;
 	let referenced_column = fixture_foreign_key_referenced_column(source_field, &target_metadata);
 	target_metadata.fields.get(&referenced_column).map(|field| {
-		if is_fixture_text_migration_field_type(&field.field_type) {
+		let stored = crate::migrations::model_registry::global_registry().stored_field(field);
+		if is_fixture_text_migration_field_type(&stored.field_type) {
 			FixturePrimaryKeyBinding::Text
 		} else {
 			FixturePrimaryKeyBinding::Generic
@@ -5959,6 +5960,59 @@ mod tests {
 				.iter()
 				.any(|value| matches!(value, QueryValue::Uuid(_))),
 			"generated text foreign keys must not be rebound as UUID parameters"
+		);
+	}
+
+	#[cfg(feature = "migrations")]
+	#[rstest::rstest]
+	#[serial_test::serial(fixture_model_registry)]
+	fn fixture_upserts_bind_chained_text_foreign_keys_as_strings() {
+		// Arrange
+		use crate::migrations::{FieldMetadata, FieldType, ModelMetadata};
+		const APP: &str = "fixture_text_foreign_key";
+		let reference = |target: &str, field: &str| {
+			FieldMetadata::new(FieldType::Uuid)
+				.with_param("fk_target", target)
+				.with_param("fk_target_app", APP)
+				.with_param("fk_target_field", field)
+		};
+		let mut account = ModelMetadata::new(APP, "FixtureChainedAccount", "fixture_accounts");
+		account.add_field("code".to_string(), FieldMetadata::new(FieldType::Char(36)));
+		let mut author = ModelMetadata::new(APP, "FixtureChainedAuthor", "fixture_authors");
+		author.add_field(
+			"account_id".to_string(),
+			reference("FixtureChainedAccount", "code"),
+		);
+		let mut post = ModelMetadata::new(
+			APP,
+			"FixtureTextForeignKeyPost",
+			"fixture_text_foreign_key_post",
+		);
+		post.add_field(
+			"author_id".to_string(),
+			reference("FixtureChainedAuthor", "account_id"),
+		);
+		let _models = [account, author, post].map(FixtureModelRegistration::new);
+		let author_id = "123e4567-e89b-12d3-a456-426614174000";
+		let object = Map::from_iter([
+			("id".to_string(), Value::from(1)),
+			("author_id".to_string(), Value::from(author_id)),
+		]);
+
+		// Act
+		let (_, values) = build_fixture_upsert_sql_values::<FixtureTextForeignKeyPost>(
+			DatabaseBackend::Postgres,
+			&object,
+		)
+		.unwrap();
+
+		// Assert
+		assert_eq!(
+			values,
+			[
+				QueryValue::Int(1),
+				QueryValue::String(author_id.to_string())
+			]
 		);
 	}
 

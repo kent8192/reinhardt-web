@@ -6138,7 +6138,7 @@ fn resolve_foreign_key_column_type_with(
 		.map(String::as_str);
 	target
 		.referenced_column(selected, field_state.foreign_key.as_ref())
-		.map(|(_, field)| field.field_type.clone())
+		.map(|(_, field)| registry.stored_field(field).field_type.clone())
 }
 
 /// Convert a field type string (e.g., "reinhardt.orm.models.CharField") to FieldType.
@@ -14961,6 +14961,34 @@ mod tests {
 
 			let resolved = resolve_foreign_key_column_type_with(&field, &registry);
 
+			assert_eq!(resolved, Some(FieldType::VarChar(32)));
+		}
+
+		#[rstest::rstest]
+		fn selected_reference_uses_the_storage_which_its_target_declares() {
+			// Arrange
+			let registry = ModelRegistry::new();
+			let mut asset = target_model("chains", "Asset", "assets", FieldType::BigInteger);
+			asset.add_field("code".into(), FieldMetadata::new(FieldType::VarChar(32)));
+			registry.register_model(asset);
+			let mut detail = target_model("chains", "Detail", "details", FieldType::BigInteger);
+			detail.add_field(
+				"asset_id".into(),
+				FieldMetadata::new(FieldType::Text)
+					.with_param("fk_target", "Asset")
+					.with_param("fk_target_app", "chains")
+					.with_param("fk_target_field", "code"),
+			);
+			registry.register_model(detail);
+			let mut field = fk_field_state("Detail", Some("chains"));
+			field
+				.params
+				.insert("fk_target_field".into(), "asset_id".into());
+
+			// Act
+			let resolved = resolve_foreign_key_column_type_with(&field, &registry);
+
+			// Assert
 			assert_eq!(resolved, Some(FieldType::VarChar(32)));
 		}
 
