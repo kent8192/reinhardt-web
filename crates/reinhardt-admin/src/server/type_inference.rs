@@ -725,15 +725,15 @@ fn find_field_metadata(model: &ModelMetadata, field_name: &str) -> Option<FieldM
 	if let Some((_, meta)) = find_field_entry(model, field_name) {
 		let mut meta = meta.clone();
 		if meta.foreign_key.is_some()
-			&& let (Some(target_app), Some(target_model)) = (
-				meta.params.get("fk_target_app"),
-				meta.params.get("fk_target"),
-			) && let Some(target) = global_registry().find_model_qualified(target_app, target_model)
-			&& let Some(target_field) = meta
-				.params
-				.get("fk_target_column")
-				.and_then(|column| find_field_entry(&target, column))
-				.map(|(_, field)| field)
+			&& let Some(target_model) = meta.params.get("fk_target")
+			&& let Some(target) = global_registry().resolve_target(
+				meta.params.get("fk_target_app").map(String::as_str),
+				target_model,
+			) && let Some(target_field) = meta
+			.params
+			.get("fk_target_column")
+			.and_then(|column| find_field_entry(&target, column))
+			.map(|(_, field)| field)
 		{
 			meta.field_type = target_field.field_type.clone();
 		}
@@ -824,7 +824,7 @@ pub(crate) fn resolve_list_select_related(
 			))
 		})?;
 		let target_model = global_registry()
-			.find_model_qualified(target_app, target_model_name)
+			.resolve_target(Some(target_app), target_model_name)
 			.ok_or_else(|| {
 				AdminError::ValidationError(format!(
 					"list_select_related foreign key '{relation_name}' cannot resolve target model '{target_app}.{target_model_name}'"

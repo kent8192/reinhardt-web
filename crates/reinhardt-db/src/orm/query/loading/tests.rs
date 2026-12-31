@@ -1073,6 +1073,8 @@ struct Volume {
 	shelf: ForeignKeyField<"Shelf", i64>,
 	#[rel(foreign_key, related_name = "archived")]
 	archive: ForeignKeyField<"Shelf", i64>,
+	#[rel(foreign_key)]
+	overflow: ForeignKeyField<"Shelf", i64>,
 }
 
 #[model(app_label = "eager", table_name = "notes")]
@@ -1087,7 +1089,7 @@ struct Note {
 #[case::declared_reference("volumes", r#""volumes" WHERE "volumes"."shelf_ref" IN ("#, 5)]
 #[case::plain_column("notes", r#""notes" WHERE "notes"."subject_ref" IN ("#, 7)]
 #[case::reverse_accessor(
-	"eager_volume_shelf_set_2",
+	"eager_volume_shelf_set_cfc9b3008688",
 	r#""volumes" WHERE "volumes"."shelf_ref" IN ("#,
 	5
 )]

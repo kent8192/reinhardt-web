@@ -2,8 +2,9 @@ use super::{FieldMetadata, ModelMetadata, ModelRegistry};
 use crate::migrations::{
 	DeferrableOption, FieldType, ForeignKeyAction, ForeignKeyInfo, MigrationError, Result,
 };
+use reinhardt_core::relationship_registry::get_relationships_for_model;
 use reinhardt_core::relationships::{
-	CollectionMetadata, HIDDEN_REVERSE_NAME, RelationshipContext, RelationshipValidator,
+	CollectionMetadata, HIDDEN_REVERSE_NAME, RelationshipValidator,
 };
 use std::any::TypeId;
 use std::borrow::Cow;
@@ -12,16 +13,10 @@ use std::collections::{BTreeMap, BTreeSet};
 inventory::submit! {
 	RelationshipValidator {
 		validate: || {
-			let registry = super::global_registry();
-			let warnings = registry.validate_relationships().map_err(|error| error.to_string())?;
-			let fields = registry.try_get_models().map_err(|error| error.to_string())?
-				.into_iter()
-				.map(|model| (model.qualified(), model.relationship_field_names()))
-				.collect();
-			Ok(RelationshipContext {
-				fields,
-				warnings: warnings.into_iter().map(|warning| warning.to_string()).collect(),
-			})
+			super::global_registry()
+				.validate_relationships()
+				.map(drop)
+				.map_err(|error| error.to_string())
 		}
 	}
 }
@@ -193,6 +188,10 @@ impl ModelRegistry {
 				<SourceKey::Storage as crate::orm::DatabaseScalar>::STORAGE_KIND
 					== <TargetKey::Storage as crate::orm::DatabaseScalar>::STORAGE_KIND,
 			);
+		reinhardt_core::relationship_registry::register_compatible_key_types(
+			std::any::type_name::<SourceKey>(),
+			std::any::type_name::<TargetKey>(),
+		);
 		Ok(())
 	}
 
@@ -316,7 +315,7 @@ impl ModelRegistry {
 				continue;
 			}
 			let from = source.qualified();
-			let linked = reinhardt_core::relationships::get_relationships_for_model(&from);
+			let linked = get_relationships_for_model(&from);
 			let mut fields = source.fields.iter().collect::<Vec<_>>();
 			fields.sort_by_key(|(name, _)| *name);
 			for (name, field) in fields {

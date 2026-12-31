@@ -328,6 +328,19 @@ Mount the `OAuthHandler` authorization and token endpoints, then have clients us
 - merge main into develop/0.4.0
 - merge anyhow removal into atomic transactions
 
+## [0.3.27](https://github.com/kent8192/reinhardt-web/compare/reinhardt-auth@v0.3.26...reinhardt-auth@v0.3.27) - 2026-12-30
+
+### Maintenance
+
+- update Cargo.toml dependencies
+
+## [0.3.26](https://github.com/kent8192/reinhardt-web/compare/reinhardt-auth@v0.3.25...reinhardt-auth@v0.3.26) - 2026-12-15
+
+### Fixed
+
+- *(auth)* remove the unused p256 dependency
+- *(deps)* restore removed feature edges as empty features
+
 ## [0.3.25](https://github.com/kent8192/reinhardt-web/compare/reinhardt-auth@v0.3.24...reinhardt-auth@v0.3.25) - 2026-10-20
 
 ### Security

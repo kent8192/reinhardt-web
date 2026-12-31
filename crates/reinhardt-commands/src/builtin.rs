@@ -23,12 +23,13 @@ use reinhardt_db::backends::{DatabaseConnection, DatabaseType};
 #[cfg(all(feature = "reinhardt-db", not(feature = "migrations")))]
 use reinhardt_db::backends::DatabaseConnection;
 
+// Validate all linked declarations before filtering apps, connecting to a
+// database, reading migration files, or writing the first generated file.
 #[cfg(feature = "migrations")]
-fn validate_model_relationships(ctx: &CommandContext) -> CommandResult<()> {
-	let warnings = reinhardt_db::migrations::global_registry()
-		.validate_relationships()
+fn validate_model_registry(ctx: &CommandContext) -> CommandResult<()> {
+	let report = reinhardt_apps::validation::validate_linked_models()
 		.map_err(|error| crate::CommandError::ExecutionError(error.to_string()))?;
-	for warning in warnings {
+	for warning in report.warnings {
 		ctx.warning(&warning.to_string());
 	}
 	Ok(())
@@ -78,6 +79,8 @@ impl BaseCommand for MigrateCommand {
 	}
 
 	async fn execute(&self, ctx: &CommandContext) -> CommandResult<()> {
+		#[cfg(feature = "migrations")]
+		validate_model_registry(ctx)?;
 		ctx.info("Running migrations...");
 
 		let app_label = ctx.arg(0).map(|s| s.to_string());
@@ -113,7 +116,6 @@ impl BaseCommand for MigrateCommand {
 			use std::sync::Arc;
 			use tokio::sync::Mutex;
 
-			validate_model_relationships(ctx)?;
 			ctx.verbose("Loading migrations from disk...");
 			let migrations_dir = ctx
 				.option("migrations-dir")
@@ -2165,7 +2167,7 @@ pub(crate) async fn prepare_makemigrations_state(
 	database_url: Option<&str>,
 	dependency_context: &reinhardt_db::migrations::DependencyResolutionContext,
 ) -> Result<reinhardt_db::migrations::ProjectState, crate::CommandError> {
-	validate_model_relationships(ctx)?;
+	validate_model_registry(ctx)?;
 	match source {
 		MigrationStateSource::Files => {
 			build_from_state_from_files(ctx, migrations_dir, dependency_context).await
@@ -2339,7 +2341,7 @@ pub(crate) async fn execute_makemigrations_with_state(
 ) -> CommandResult<()> {
 	let has_prepared_state = prepared_state.is_some();
 	if !has_prepared_state {
-		validate_model_relationships(ctx)?;
+		validate_model_registry(ctx)?;
 	}
 	use std::path::PathBuf;
 	ctx.info("Detecting model changes...");

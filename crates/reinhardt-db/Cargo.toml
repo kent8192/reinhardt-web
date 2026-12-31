@@ -75,6 +75,7 @@ regex = { version = "1.11", optional = true }
 strsim = { version = "0.11", optional = true }
 indexmap = { version = "2.7", optional = true }
 inventory = { workspace = true, optional = true }
+ctor = { workspace = true, optional = true }
 linkme = { workspace = true, optional = true }
 toml = { workspace = true, optional = true }
 syn = { version = "2.0", features = ["full", "parsing", "visit"], optional = true }
@@ -123,6 +124,8 @@ default = [
 
 # Module features (conditionally compiled when feature is enabled)
 db-deps = [
+  "reinhardt-core/relationship-registry",
+  "dep:ctor",
   "dep:aes-gcm",
   "dep:aho-corasick",
   "dep:aquamarine",
@@ -264,7 +267,6 @@ rust_decimal = { workspace = true }
 tempfile = { workspace = true }
 proptest = { workspace = true }
 trybuild = "1.0"
-ctor = "0.6.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 
 [target.'cfg(any(target_os = "linux", target_os = "android"))'.dependencies]

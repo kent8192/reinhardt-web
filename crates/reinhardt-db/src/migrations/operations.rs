@@ -6100,25 +6100,21 @@ fn resolve_foreign_key_column_type_with(
 	registry: &super::model_registry::ModelRegistry,
 ) -> Option<FieldType> {
 	let target_model = field_state.params.get("fk_target")?;
-	let target = match field_state
+	let target_app = field_state
 		.params
 		.get("fk_target_app")
-		.filter(|app| !app.is_empty())
-	{
-		Some(app) => registry.find_model_qualified(app, target_model),
-		None => registry.find_model_by_name(target_model),
-	};
-	let target = match target {
-		Some(t) => t,
+		.map(String::as_str)
+		.filter(|app| !app.is_empty());
+	let target = match registry.resolve_target(target_app, target_model) {
+		Some(target) => target,
 		None => {
-			// `find_model_by_name` returns `None` for both "missing"
-			// and "ambiguous". Warn only on ambiguity so operators see
-			// a targeted message; silent on genuinely missing targets
-			// (normal during partial registry population at startup).
+			// Lookups return `None` for both "missing" and "ambiguous". Warn only
+			// on ambiguity: a missing target is normal during partial registry
+			// population at startup.
 			if registry.count_models_by_name(target_model) > 1 {
 				tracing::warn!(
 					model_name = %target_model,
-					fk_target_app = ?field_state.params.get("fk_target_app"),
+					fk_target_app = ?target_app,
 					"FK target name is ambiguous across apps and the qualified \
 					 lookup did not resolve a unique target. Refusing to resolve \
 					 to avoid silent wrong-target resolution. Ensure the FK \
@@ -6129,12 +6125,19 @@ fn resolve_foreign_key_column_type_with(
 			return None;
 		}
 	};
-	let logical = field_state
+	// States without foreign key details still carry the selected column.
+	let selected = field_state
 		.params
 		.get("fk_target_field")
+		.or_else(|| {
+			field_state
+				.params
+				.get("fk_target_column")
+				.filter(|_| field_state.foreign_key.is_none())
+		})
 		.map(String::as_str);
 	target
-		.referenced_column(logical, field_state.foreign_key.as_ref())
+		.referenced_column(selected, field_state.foreign_key.as_ref())
 		.map(|(_, field)| field.field_type.clone())
 }
 

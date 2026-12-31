@@ -977,14 +977,8 @@ fn resolve_relation_with_registry(
 		.find(|relation| relation.field_name == field_name)
 		.ok_or_else(|| validation_error("configured selector is not a many-to-many relation"))?;
 
-	let target_metadata =
-		if let Some((app_label, model_name)) = relation.to_model.split_once('.') {
-			registry.find_model_qualified(app_label, model_name)
-		} else {
-			registry
-				.find_model_qualified(&source_metadata.app_label, &relation.to_model)
-				.or_else(|| registry.find_model_by_name(&relation.to_model))
-		}
+	let target_metadata = registry
+		.resolve_target(None, &relation.to_model)
 		.ok_or_else(|| validation_error("target model metadata is not registered"))?;
 	let target_admin = site.get_model_admin_by_table_name(&target_metadata.table_name)?;
 	if target_admin.table_name() != target_metadata.table_name {

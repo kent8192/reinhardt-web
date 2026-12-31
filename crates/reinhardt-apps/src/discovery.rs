@@ -22,7 +22,6 @@ use crate::registry::{
 	ModelMetadata, ReverseRelationMetadata, ReverseRelationType, get_models_for_app,
 	get_registered_models, register_reverse_relation,
 };
-use reinhardt_core::relationships::canonical_reverse_name;
 use std::borrow::Cow;
 
 /// Discover all models for a given application
@@ -131,8 +130,7 @@ impl RelationMetadata {
 	/// Get the reverse relation name
 	///
 	/// Returns the related_name if specified, otherwise generates a default name
-	/// in the format `{app}_{model}_{field}_set` for qualified models.
-	/// Legacy unqualified declarations use `{from_model}_set`.
+	/// in the format `{from_model}_set` (e.g., "post_set" for a Post model).
 	///
 	/// # Examples
 	///
@@ -162,7 +160,8 @@ impl RelationMetadata {
 		if let Some(name) = self.related_name {
 			Cow::Borrowed(name)
 		} else {
-			Cow::Owned(canonical_reverse_name(self.from_model, self.field_name))
+			// Generate default name: {model}_set (e.g., post_set)
+			Cow::Owned(format!("{}_set", self.from_model.to_lowercase()))
 		}
 	}
 }
@@ -194,47 +193,41 @@ impl RelationMetadata {
 ///
 /// # Errors
 ///
-/// Returns [`crate::AppError::RegistryState`] for invalid or conflicting declarations.
+/// Returns [`crate::AppError::RegistryState`] if a target or accessor cannot be resolved.
 pub fn build_reverse_relations() -> Result<(), crate::AppError> {
-	publish_reverse_relations(crate::validation::validate_relationships()?)
-}
-
-pub(crate) fn publish_reverse_relations(
-	context: reinhardt_core::relationships::RelationshipContext,
-) -> Result<(), crate::AppError> {
-	for warning in &context.warnings {
-		eprintln!("Warning: {warning}");
-	}
-	let models: Vec<_> = context.fields.keys().cloned().collect();
-	let reverse = reverse_accessors(
-		crate::registry::get_registered_relationships(),
-		context.fields,
-	)?;
-	crate::registry::register_discovered_relations(models, reverse);
-	Ok(())
-}
-
-fn reverse_accessors(
-	relations: &[crate::registry::RelationshipMetadata],
-	mut reserved: std::collections::BTreeMap<String, std::collections::BTreeSet<String>>,
-) -> Result<Vec<ReverseRelationMetadata>, crate::AppError> {
-	use crate::registry::RelationshipType;
-	let targets: std::collections::BTreeSet<_> = relations.iter().map(|rel| rel.to_model).collect();
-	let mut reverse = Vec::new();
+	use crate::registry::{
+		RelationshipType, get_registered_relationships, register_discovered, relationship_snapshot,
+	};
+	let snapshot = relationship_snapshot();
+	let targets: std::collections::BTreeSet<_> = get_registered_relationships()
+		.iter()
+		.map(|r| r.to_model)
+		.collect();
+	let mut relations = Vec::new();
 	for target in targets {
-		let names = reserved.remove(target).unwrap_or_default();
-		let accessors = reinhardt_core::relationships::reverse_accessors(relations, target, names)
-			.map_err(crate::AppError::RegistryState)?;
-		reverse.extend(accessors.into_iter().map(|(name, rel)| {
-			let kind = match rel.relationship_type {
+		let accessors = snapshot
+			.reverse_accessors_for_model(target)
+			.map_err(|error| crate::AppError::RegistryState(error.to_string()))?;
+		for accessor in accessors {
+			let edge = accessor.relationship;
+			let kind = match edge.relationship_type {
 				RelationshipType::ForeignKey => ReverseRelationType::ReverseOneToMany,
 				RelationshipType::OneToOne => ReverseRelationType::ReverseOneToOne,
 				RelationshipType::ManyToMany => ReverseRelationType::ReverseManyToMany,
 			};
-			ReverseRelationMetadata::new(rel.to_model, name, rel.from_model, kind, rel.field_name)
-		}));
+			for name in std::iter::once(accessor.canonical_name).chain(accessor.legacy_alias) {
+				relations.push(ReverseRelationMetadata::new(
+					edge.to_model,
+					name,
+					edge.from_model,
+					kind,
+					edge.field_name,
+				));
+			}
+		}
 	}
-	Ok(reverse)
+	register_discovered(relations);
+	Ok(())
 }
 
 /// Create a reverse relation descriptor and register it
@@ -245,7 +238,7 @@ fn reverse_accessors(
 /// # Reverse Accessor Naming
 ///
 /// - If `related_name` is specified, use that name
-/// - Qualified models use `{app}_{model}_{field}_set`. Legacy names use `{from_model_lowercase}_set`.
+/// - Otherwise, generate default name: `{from_model_lowercase}_set`
 ///   - Example: For Post.author -> User, reverse name is "post_set"
 ///
 /// # Relation Type Mapping
@@ -512,148 +505,8 @@ mod tests {
 	use super::*;
 	use crate::registry::{MODELS, ModelMetadata, ReverseRelationType};
 	use linkme::distributed_slice;
-	use reinhardt_core::relationships::{
-		COLLECTIONS, CollectionMetadata, RelationshipMetadata as CoreRelationshipMetadata,
-		RelationshipType as CoreRelationshipType, reverse_accessors as core_reverse_accessors,
-	};
 	use rstest::*;
 	use serial_test::serial;
-
-	#[rstest]
-	fn reverse_names_reserve_fields_and_explicit_names_before_allocating_aliases() {
-		use crate::registry::{RelationshipMetadata as Rel, RelationshipType::ForeignKey};
-		let mut declarations = [
-			Rel::new(
-				"files.HTTPPost",
-				"auth.User",
-				ForeignKey,
-				"author",
-				None,
-				None,
-				None,
-			),
-			Rel::new(
-				"files.HTTPPost",
-				"auth.User",
-				ForeignKey,
-				"editor",
-				None,
-				None,
-				None,
-			),
-			Rel::new(
-				"files.HttpPost",
-				"auth.User",
-				ForeignKey,
-				"editor",
-				None,
-				None,
-				None,
-			),
-			Rel::new(
-				"files.Story",
-				"auth.User",
-				ForeignKey,
-				"author",
-				None,
-				None,
-				None,
-			),
-			Rel::new(
-				"files.Article",
-				"auth.User",
-				ForeignKey,
-				"editor",
-				Some("files_http_post_author_set"),
-				None,
-				None,
-			),
-		];
-		let reverse = reverse_accessors(&declarations, Default::default()).unwrap();
-		declarations.reverse();
-
-		assert_eq!(
-			reverse_accessors(&declarations, Default::default()).unwrap(),
-			reverse
-		);
-		let names: std::collections::BTreeSet<_> =
-			reverse.iter().map(|r| r.accessor_name.as_str()).collect();
-		assert_eq!(names.len(), 6);
-		assert!(names.contains("files_http_post_author_set_2"));
-		assert!(names.contains("files_http_post_editor_set"));
-		assert!(names.contains("files_http_post_editor_set_2"));
-		assert!(names.contains("story_set"));
-		assert!(!names.contains("httppost_set"));
-		let reserved = std::collections::BTreeMap::from([(
-			"auth.User".into(),
-			std::collections::BTreeSet::from(["files_http_post_author_set".into()]),
-		)]);
-		assert!(reverse_accessors(&declarations, reserved).is_err());
-		declarations[1].related_name = declarations[0].related_name;
-		assert!(reverse_accessors(&declarations, Default::default()).is_err());
-	}
-
-	const CART: &str = "collection_test.Cart";
-	const ITEM: &str = "collection_test.Item";
-
-	const fn collection(field_name: &'static str) -> CollectionMetadata {
-		CollectionMetadata {
-			from_model: CART,
-			field_name,
-			to_model: || ITEM.into(),
-			foreign_key: "cart_id",
-			to_field: None,
-		}
-	}
-
-	#[distributed_slice(COLLECTIONS)]
-	static COLLECTION_TEST_ITEMS: CollectionMetadata = collection("items");
-
-	#[distributed_slice(COLLECTIONS)]
-	static COLLECTION_TEST_GENERATED: CollectionMetadata =
-		collection("collection_test_item_other_set");
-
-	fn reverse_names(
-		from_model: &'static str,
-		field_name: &'static str,
-		db_column: &'static str,
-		related_name: Option<&'static str>,
-	) -> Result<Vec<String>, String> {
-		let declaration = CoreRelationshipMetadata::new(
-			from_model,
-			CART,
-			CoreRelationshipType::ForeignKey,
-			field_name,
-			related_name,
-			Some(db_column),
-			None,
-		);
-		core_reverse_accessors(&[declaration], CART, Default::default())
-			.map(|names| names.into_iter().map(|(name, _)| name).collect())
-	}
-
-	#[rstest]
-	#[case::same_column(ITEM, "basket", "cart_id", true)]
-	#[case::same_field(ITEM, "cart", "cart_ref", true)]
-	#[case::other_field(ITEM, "basket", "basket_id", false)]
-	#[case::other_model("collection_test.Coupon", "cart", "cart_id", false)]
-	fn related_names_only_share_the_collection_they_reverse(
-		#[case] from: &'static str,
-		#[case] field: &'static str,
-		#[case] column: &'static str,
-		#[case] accepted: bool,
-	) {
-		let names = reverse_names(from, field, column, Some("items"));
-
-		assert_eq!(names.ok(), accepted.then(|| vec!["items".to_owned()]));
-	}
-
-	#[rstest]
-	fn generated_reverse_names_avoid_explicit_collections() {
-		let names = reverse_names(ITEM, "other", "other_id", None).unwrap();
-
-		assert_eq!(names, ["collection_test_item_other_set_2", "item_set"]);
-	}
 
 	// Test models for discovery
 	#[distributed_slice(MODELS)]

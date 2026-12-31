@@ -49,19 +49,6 @@ fn test_auto_derive_all_traits() {
 	assert_eq!(deserialized.name, "Alice");
 }
 
-// Note: Attribute macro limitation
-//
-// When #[derive(...)] is placed ABOVE #[model(...)], the derive attribute
-// is NOT visible to the model attribute macro (input.attrs is empty).
-// This is a fundamental limitation of Rust's attribute macro system.
-//
-// Correct usage pattern:
-//   #[model(app_label = "test", table_name = "users")]  // FIRST
-//   #[derive(Serialize, Deserialize)]                   // SECOND (optional)
-//   pub struct User { ... }
-//
-// The #[model] macro will automatically add Debug, Clone, PartialEq.
-
 #[test]
 fn test_model_first_derive_second() {
 	// Correct pattern: #[model] before #[derive]

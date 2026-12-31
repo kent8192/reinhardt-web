@@ -65,7 +65,8 @@ fluent-bundle = { version = "0.15", optional = true }
 
 # Server-side dependencies (not available on WASM)
 [target.'cfg(not(all(target_family = "wasm", target_os = "unknown")))'.dependencies]
-linkme = { workspace = true }
+linkme = { workspace = true, optional = true }
+heck = { version = "0.5", optional = true }
 tokio = { workspace = true, features = ["rt", "sync", "time"] }
 hyper = { workspace = true }
 jsonschema = { version = "0.26", optional = true }
@@ -117,7 +118,9 @@ macros = ["dep:reinhardt-macros"]
 pgvector = ["macros", "reinhardt-macros?/pgvector"]
 
 # Aggregate all core features
+relationship-registry = ["dep:linkme", "dep:heck"]
 core-full = [
+  "relationship-registry",
   "types",
   "exception",
   "signals",

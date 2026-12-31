@@ -1039,6 +1039,16 @@ pub fn injectable(args: TokenStream, input: TokenStream) -> TokenStream {
 /// Hits and misses are cached per instance, key and execution scope. Call
 /// `row.reload_owner(&mut db).await?` after writes that may change the result.
 ///
+/// # Serialization (P2)
+///
+/// Both the model and its Info companion derive Serde traits by default.
+/// Explicit derives after `#[model]` are preserved. For earlier derives or
+/// handwritten implementations, set `serde = false`. The ORM still requires
+/// both traits. Set `info_serde = true` to restore automatic derives only on
+/// the companion, or `info_serde = false` to disable them independently.
+///
+/// # Info Companion Type (Issues #4194, #5272)
+///
 /// # Shared columns and deferral
 ///
 /// `shared_fields = ["tenant"]` matches the non-nullable tenant on both sides
@@ -1223,6 +1233,7 @@ pub fn user(args: TokenStream, input: TokenStream) -> TokenStream {
 		form,
 		rel,
 		fk_id_field,
+		serde,
 		reinhardt_internal_relation_serde_skip,
 		reinhardt_internal_rel_target
 	)

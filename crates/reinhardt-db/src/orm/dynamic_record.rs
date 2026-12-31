@@ -391,8 +391,9 @@ mod tests {
 			let restored = replay.get_model("wave_sources", "invoices").unwrap();
 			assert_eq!(&restored.constraints[0], definition);
 		}
-		let declarations =
-			crate::relationships::get_relationships_for_model("wave_sources.Invoice");
+		let declarations = reinhardt_core::relationship_registry::get_relationships_for_model(
+			"wave_sources.Invoice",
+		);
 		assert_eq!(declarations.len(), 3);
 		assert_eq!(
 			declarations

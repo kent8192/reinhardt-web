@@ -69,7 +69,7 @@ static COLLISION_TABLE_APP2_USER: ModelMetadata = ModelMetadata {
 	table_name: "shared_users",
 };
 
-// Test 4: Circular relationships (ERROR case)
+// Test 4: Circular relationships (diagnostic only)
 // ModelA → ModelB
 #[distributed_slice(MODELS)]
 static COLLISION_CIRCULAR_A: ModelMetadata = ModelMetadata {
@@ -259,7 +259,7 @@ fn test_circular_relationship_detection() {
 fn test_comprehensive_validation() {
 	let all_errors = validate_registry();
 
-	// Should detect both types of errors:
+	// Should detect two types of errors:
 	// 1. Duplicate model name (duplicates.User)
 	// 2. Duplicate table name (shared_users)
 	// The circular relationship (ModelA ↔ ModelB) is not an error.

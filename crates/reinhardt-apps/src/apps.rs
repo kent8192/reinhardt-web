@@ -474,7 +474,11 @@ impl Apps {
 
 	/// Populate the registry with application configurations
 	///
-	/// This method initializes all registered applications by:
+	/// On native targets this validates all linked models before initialization.
+	/// Invalid declarations prevent startup. A cycle of required, immediately
+	/// checked references produces a warning about inserting initial data.
+	///
+	/// Initialization proceeds in four steps.
 	/// 1. Creating AppConfig instances for each installed app
 	/// 2. Calling the ready() method on each AppConfig
 	/// 3. Loading model definitions from the global registry
@@ -489,6 +493,11 @@ impl Apps {
 	/// apps.populate().expect("Failed to populate apps");
 	/// ```
 	pub fn populate(&self) -> AppResult<()> {
+		#[cfg(native)]
+		for warning in crate::validation::validate_linked_models()?.warnings {
+			tracing::warn!("{warning}");
+		}
+
 		// Mark as apps_ready
 		*self
 			.apps_ready
@@ -549,7 +558,7 @@ impl Apps {
 		// The models are already registered via #[derive(Model)] macro
 		// which automatically registers them at construction time
 
-		// 4. Validate linked models and build reverse relations before publishing readiness.
+		// 4. Build reverse relations between models.
 		//    The discovery + registry layers depend on `linkme` distributed
 		//    slices and on server-only crates, so this step only runs on
 		//    native targets. On `wasm32-unknown-unknown`, model registration
@@ -560,8 +569,7 @@ impl Apps {
 			.lock()
 			.unwrap_or_else(PoisonError::into_inner)
 		{
-			let context = crate::validation::validate_relationships()?;
-			crate::discovery::publish_reverse_relations(context)?;
+			crate::discovery::build_reverse_relations()?;
 			// Finalize reverse relations to make them immutable
 			crate::registry::finalize_reverse_relations();
 		}

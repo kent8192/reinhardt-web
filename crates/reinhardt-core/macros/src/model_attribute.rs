@@ -1,9 +1,9 @@
 //! Attribute macro implementation for `#[model(...)]`
 
-use crate::crate_paths::get_reinhardt_crate;
+use crate::crate_paths::{get_reinhardt_crate, get_serde_crate};
 use crate::model_derive::{generate_named_model_form_contract, parse_model_attributes};
 use proc_macro2::TokenStream;
-use quote::{ToTokens, quote};
+use quote::quote;
 use syn::parse::Parser;
 use syn::{Attribute, Field, ItemStruct, Result, Type};
 
@@ -119,31 +119,37 @@ pub(crate) fn model_attribute_impl(
 		false
 	});
 
-	let core = crate::crate_paths::get_reinhardt_core_crate();
-	let derive_serde = model_attributes.serde.unwrap_or(true);
+	// Earlier derives have already expanded. Those and handwritten implementations
+	// opt out with `serde = false`. Preserve any derives still visible here.
+	let automatic = model_attributes.serde.unwrap_or(true);
 	let serialize = has_derive_trait(&input.attrs, "Serialize");
 	let deserialize = has_derive_trait(&input.attrs, "Deserialize");
-	let has_serde = derive_serde || serialize || deserialize;
-	let add_serde = |input: &mut ItemStruct| {
-		if derive_serde && !(serialize && deserialize) {
-			let mut derives = Vec::new();
-			if !serialize {
-				derives.push(quote!(#core::__private_serde::Serialize));
-			}
-			if !deserialize {
-				derives.push(quote!(#core::__private_serde::Deserialize));
-			}
-			input
-				.attrs
-				.insert(0, syn::parse_quote!(#[derive(#(#derives),*)]));
-			if !input.attrs.iter().any(|a| {
-				a.path().is_ident("serde") && a.meta.to_token_stream().to_string().contains("crate")
-			}) {
-				let path = quote!(#core::__private_serde).to_string();
-				input.attrs.push(syn::parse_quote!(#[serde(crate = #path)]));
-			}
+	let model_serde = automatic || serialize || deserialize;
+	if automatic && (!serialize || !deserialize) {
+		let serde = get_serde_crate();
+		let mut derives = Vec::new();
+		if !serialize {
+			derives.push(quote!(#serde::Serialize));
 		}
-	};
+		if !deserialize {
+			derives.push(quote!(#serde::Deserialize));
+		}
+		input
+			.attrs
+			.push(syn::parse_quote!(#[derive(#(#derives),*)]));
+	}
+	if model_serde
+		&& !input.attrs.iter().any(|attr| {
+			attr.path().is_ident("serde")
+				&& attr
+					.parse_args_with(
+						syn::punctuated::Punctuated::<syn::Meta, syn::Token![,]>::parse_terminated,
+					)
+					.is_ok_and(|items| items.iter().any(|m| m.path().is_ident("crate")))
+		}) {
+		let path = get_serde_crate().to_string();
+		input.attrs.push(syn::parse_quote!(#[serde(crate = #path)]));
+	}
 	let config_attr: Attribute = syn::parse_quote! { #[model_config(#args)] };
 
 	/// Check if a specific trait is already in `#[derive(...)]` attributes
@@ -218,7 +224,7 @@ pub(crate) fn model_attribute_impl(
 			} else {
 				quote!(#key)
 			};
-			let default = has_serde.then(|| quote!(#[serde(default)]));
+			let default = model_serde.then(|| quote!(#[serde(default)]));
 			let vis = &field.vis;
 			fk_id_fields.push(syn::parse_quote! {
 			 #[fk_id_field]
@@ -247,7 +253,7 @@ pub(crate) fn model_attribute_impl(
 			// Check if this is a ForeignKey or OneToOne field
 			let is_fk_field = matches!(&field.ty, Type::Path(p) if p.path.segments.last().is_some_and(|s| s.ident=="ForeignKeyField" || s.ident=="OneToOneField"));
 
-			if has_serde && (has_many_to_many || is_fk_field) {
+			if model_serde && (has_many_to_many || is_fk_field) {
 				// Check if #[serde(skip)] already exists
 				let has_serde_skip = field.attrs.iter().any(|attr| {
 					if attr.path().is_ident("serde")
@@ -281,7 +287,6 @@ pub(crate) fn model_attribute_impl(
 		// The active attribute is removed before the derive runs, so forward it
 		// through the registered helper attribute after relation normalization.
 		input.attrs.insert(derive_model_idx + 1, config_attr);
-		add_serde(&mut input);
 		return Ok(if let Some(contract) = named_contract_output {
 			quote! {
 				#contract
@@ -303,7 +308,6 @@ pub(crate) fn model_attribute_impl(
 	// Note: Eq and Hash are NOT included by default because:
 	// - Not all types implement Eq/Hash (e.g., f64, f32)
 	// - Most models don't need these traits for database operations
-	// - Users can manually add them when needed
 	let required_traits = ["Debug", "Clone", "PartialEq"];
 
 	let mut additional_traits = Vec::new();
@@ -364,7 +368,6 @@ pub(crate) fn model_attribute_impl(
 	};
 	input.attrs.insert(config_insert_pos, config_attr);
 
-	add_serde(&mut input);
 	Ok(if let Some(contract) = named_contract_output {
 		quote! {
 			#contract

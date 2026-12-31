@@ -774,6 +774,7 @@ impl DatabaseMigrationExecutor {
 				continue;
 			}
 			migration.ensure_executable()?;
+			self.validate_backend(migration)?;
 		}
 
 		// Apply migrations in dependency-resolved order
@@ -1064,6 +1065,7 @@ impl DatabaseMigrationExecutor {
 		state: &ProjectState,
 	) -> Result<()> {
 		migration.ensure_executable()?;
+		self.validate_backend(migration)?;
 
 		// Skip database operations if state_only flag is set
 		// (Django's SeparateDatabaseAndState equivalent with state_operations only)
@@ -1318,6 +1320,7 @@ impl DatabaseMigrationExecutor {
 				.await?
 			{
 				migration.ensure_executable()?;
+				self.validate_backend(migration)?;
 			}
 		}
 
@@ -5472,6 +5475,64 @@ mod run_rust_tests {
 		assert_eq!(error.to_string(), REJECTION);
 		assert!(!table_exists(&executor, "rusttest_items").await);
 		assert!(!is_recorded(&executor, &migration).await);
+	}
+
+	#[rstest]
+	#[tokio::test]
+	async fn mysql_rejects_deferrable_foreign_keys_before_any_ddl(
+		#[values(false, true)] plan: bool,
+		#[values(false, true)] existing_table: bool,
+	) {
+		// Arrange
+		let table = |name: &str, constraints| Operation::CreateTable {
+			name: name.to_string(),
+			columns: vec![ColumnDefinition::new("id", FieldType::Integer)],
+			constraints,
+			without_rowid: None,
+			interleave_in_parent: None,
+			partition: None,
+		};
+		let first = Migration::new("0001_initial", "timing")
+			.add_operation(table("timing_parents", Vec::new()));
+		let foreign_key = super::super::Constraint::ForeignKey {
+			name: "timing_children_fk".to_string(),
+			columns: vec!["id".to_string()],
+			referenced_table: "timing_parents".to_string(),
+			referenced_columns: vec!["id".to_string()],
+			on_delete: super::super::ForeignKeyAction::Cascade,
+			on_update: super::super::ForeignKeyAction::Cascade,
+			deferrable: Some(super::super::DeferrableOption::Deferred),
+		};
+		let second = Migration::new("0002_child", "timing")
+			.add_dependency("timing", "0001_initial")
+			.add_operation(if existing_table {
+				Operation::AddConstraint {
+					table: "timing_parents".to_string(),
+					constraint_sql: foreign_key.to_string(),
+				}
+			} else {
+				table("timing_children", vec![foreign_key])
+			});
+		let mut executor = make_executor().await;
+		executor.db_type = DatabaseType::Mysql;
+
+		// Act
+		let result = if plan {
+			let plan = MigrationPlan::new()
+				.with_migration(first.clone())
+				.with_migration(second);
+			executor.apply(&plan).await
+		} else {
+			executor.apply_migrations(&[first.clone(), second]).await
+		};
+
+		// Assert
+		assert_eq!(
+			result.unwrap_err().to_string(),
+			"Invalid migration: timing.0002_child: MySQL does not support DEFERRABLE foreign keys"
+		);
+		assert!(!table_exists(&executor, "timing_parents").await);
+		assert!(!is_recorded(&executor, &first).await);
 	}
 
 	#[rstest]

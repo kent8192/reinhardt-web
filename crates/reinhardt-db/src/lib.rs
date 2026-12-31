@@ -631,7 +631,25 @@
 //! macro-generated metadata surfaces that need to compile on WASM without
 //! enabling ORM, migrations, connection pools, or database drivers.
 
+#[cfg(any(feature = "orm", feature = "migrations"))]
+mod model_definitions;
+
 pub mod naming;
+
+/// Read-only native queries over all linked model declarations (P0).
+#[cfg(all(
+	feature = "db-deps",
+	not(all(target_family = "wasm", target_os = "unknown"))
+))]
+pub mod relationships {
+	pub use reinhardt_core::relationship_registry::{
+		CycleSeedingWarning, DeclaredField, DeclaredRelationshipEdge, Deferrable, KeyType,
+		ModelDeclaration, RegistrySnapshot, RegistryValidationReport, RelationshipCycle,
+		RelationshipLookupError, RelationshipMetadata, RelationshipType, ReverseAccessor,
+		detect_relationship_cycles, relationships_for_model, relationships_to_model, resolve_model,
+		resolve_reverse_accessor, reverse_accessors_for_model, validate_registry,
+	};
+}
 
 #[cfg(feature = "associations")]
 pub mod associations;
@@ -658,6 +676,10 @@ pub mod pool;
 
 #[cfg(feature = "model-info")]
 pub use reinhardt_core::model_info;
+
+#[cfg(feature = "db-deps")]
+#[doc(hidden)]
+pub use {ctor, linkme};
 
 /// Prelude module for convenient imports
 ///
@@ -716,9 +738,3 @@ pub use orm::Json;
 
 #[cfg(feature = "pool")]
 pub use pool::{ConnectionPool, PoolConfig, PoolError};
-
-/// Forward relationship declarations from all linked models (P0, native only).
-#[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
-pub mod relationships {
-	pub use reinhardt_core::relationships::*;
-}

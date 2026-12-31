@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Breaking**. Starting with 0.4, `#[model]` supplies both Serde derives on
+  models and generated Info types even in database-only libraries. Earlier
+  derives are invisible to an attribute macro. Move `#[derive(Serialize,
+  Deserialize)]` below `#[model(app_label = "billing")]` or remove it.
+  To keep earlier derives or handwritten implementations, use
+  `#[model(app_label = "billing", serde = false)]`. Add `info_serde = true`
+  to derive on the companion alone. Use `info_serde = false` alone to
+  supply only the companion's implementations yourself.
+
 ## [0.4.0-alpha.22](https://github.com/kent8192/reinhardt-web/compare/reinhardt-macros@v0.4.0-alpha.21...reinhardt-macros@v0.4.0-alpha.22) - 2026-10-22
 
 ### Added
@@ -414,6 +425,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - *(macros)* resolve bare string foreign keys within their source app
+
+## [0.3.27](https://github.com/kent8192/reinhardt-web/compare/reinhardt-macros@v0.3.26...reinhardt-macros@v0.3.27) - 2026-12-30
+
+### Maintenance
+
+- update Cargo.toml dependencies
+
+## [0.3.26](https://github.com/kent8192/reinhardt-web/compare/reinhardt-macros@v0.3.25...reinhardt-macros@v0.3.26) - 2026-12-15
+
+### Fixed
+
+- *(ci)* retry DTO schema fixture after offline dependency resolution
 
 ## [0.3.21](https://github.com/kent8192/reinhardt-web/compare/reinhardt-macros@v0.3.20...reinhardt-macros@v0.3.21) - 2026-10-05
 

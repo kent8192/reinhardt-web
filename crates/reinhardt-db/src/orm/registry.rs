@@ -1,3 +1,4 @@
+use crate::model_definitions::Definitions;
 use std::collections::HashMap;
 use std::sync::{Arc, RwLock};
 
@@ -451,7 +452,7 @@ pub type ModelRegistry = GlobalModelRegistry;
 /// Global model registry for resolving foreign_key references
 pub struct GlobalModelRegistry {
 	runtimes: RwLock<HashMap<(&'static str, &'static str), ModelRuntimeDescriptor>>,
-	models: Arc<RwLock<HashMap<String, ModelInfo>>>,
+	models: Arc<RwLock<HashMap<String, Definitions<ModelInfo>>>>,
 }
 
 impl GlobalModelRegistry {
@@ -481,9 +482,32 @@ impl GlobalModelRegistry {
 
 	/// Register a model in the global registry
 	pub fn register(&self, model_info: ModelInfo) {
+		self.register_declared(model_info, None, None);
+	}
+
+	/// Register a macro declaration with its source location and concrete type.
+	#[doc(hidden)]
+	pub fn register_declared(
+		&self,
+		model_info: ModelInfo,
+		origin: Option<&'static str>,
+		id: Option<std::any::TypeId>,
+	) {
 		let key = format!("{}.{}", model_info.app_label, model_info.model_name);
 		if let Ok(mut models) = self.models.write() {
-			models.insert(key, model_info);
+			let bucket = models.entry(key).or_default();
+			if origin.is_none()
+				&& bucket.values().any(|m| {
+					m.type_path == model_info.type_path && m.table_name == model_info.table_name
+				}) {
+				return;
+			}
+			bucket.insert(
+				model_info.type_path.clone(),
+				origin.unwrap_or(&model_info.table_name).to_owned(),
+				id,
+				model_info,
+			);
 		}
 	}
 
@@ -491,7 +515,7 @@ impl GlobalModelRegistry {
 	pub fn get(&self, app_label: &str, model_name: &str) -> Option<ModelInfo> {
 		let key = format!("{}.{}", app_label, model_name);
 		if let Ok(models) = self.models.read() {
-			models.get(&key).cloned()
+			models.get(&key).and_then(Definitions::unique).cloned()
 		} else {
 			None
 		}
@@ -502,6 +526,7 @@ impl GlobalModelRegistry {
 		if let Ok(models) = self.models.read() {
 			models
 				.values()
+				.flat_map(Definitions::values)
 				.filter(|m| m.model_name == type_name)
 				.cloned()
 				.collect()
@@ -513,7 +538,11 @@ impl GlobalModelRegistry {
 	/// Get all registered models
 	pub fn all(&self) -> Vec<ModelInfo> {
 		if let Ok(models) = self.models.read() {
-			models.values().cloned().collect()
+			models
+				.values()
+				.flat_map(Definitions::values)
+				.cloned()
+				.collect()
 		} else {
 			Vec::new()
 		}
@@ -533,7 +562,7 @@ impl GlobalModelRegistry {
 	/// Get the count of registered models
 	pub fn count(&self) -> usize {
 		if let Ok(models) = self.models.read() {
-			models.len()
+			models.values().map(|b| b.values().len()).sum()
 		} else {
 			0
 		}

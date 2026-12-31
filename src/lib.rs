@@ -282,6 +282,10 @@ pub mod reinhardt_params {
 	pub use reinhardt_di::params::*;
 }
 
+// Generated Serde derives also need the versioned private exports.
+#[doc(hidden)]
+pub use {::serde, ::serde_json};
+
 #[cfg(native)]
 #[doc(hidden)]
 pub mod async_trait {

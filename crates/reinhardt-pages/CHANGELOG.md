@@ -246,6 +246,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - *(pages)* support optional typed query extraction across route components, layouts, loaders, page props, and manual request props; optional loader cache identity distinguishes missing and present values
 
+## [0.3.27](https://github.com/kent8192/reinhardt-web/compare/reinhardt-pages@v0.3.26...reinhardt-pages@v0.3.27) - 2026-12-30
+
+### Maintenance
+
+- update Cargo.toml dependencies
+
 ## [0.3.25](https://github.com/kent8192/reinhardt-web/compare/reinhardt-pages@v0.3.24...reinhardt-pages@v0.3.25) - 2026-10-20
 
 ### Testing

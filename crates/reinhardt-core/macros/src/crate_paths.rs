@@ -21,14 +21,32 @@ pub(crate) fn get_dependency_crate(package_name: &str) -> TokenStream {
 	}
 }
 
+// Resolve the consumer's own dependency first, including Cargo renames.
+// Otherwise emit a path through a crate the consumer can actually name.
+fn support_crate(name: &str, providers: &[&str]) -> TokenStream {
+	if proc_macro_crate::crate_name(name).is_err() {
+		for provider in providers {
+			if proc_macro_crate::crate_name(provider).is_ok() {
+				let root = get_dependency_crate(provider);
+				let module = syn::Ident::new(name, proc_macro2::Span::call_site());
+				return quote!(#root::#module);
+			}
+		}
+	}
+	get_dependency_crate(name)
+}
+
 /// Resolves the path to the `serde` crate dynamically.
 pub(crate) fn get_serde_crate() -> TokenStream {
-	get_dependency_crate("serde")
+	support_crate("serde", &["reinhardt", "reinhardt-web", "reinhardt-core"])
 }
 
 /// Resolves the path to the `serde_json` crate dynamically.
 pub(crate) fn get_serde_json_crate() -> TokenStream {
-	get_dependency_crate("serde_json")
+	support_crate(
+		"serde_json",
+		&["reinhardt", "reinhardt-web", "reinhardt-core"],
+	)
 }
 
 /// Resolves the path to the Reinhardt crate dynamically.
@@ -774,40 +792,19 @@ pub(crate) fn get_reinhardt_admin_adapters_crate() -> TokenStream {
 ///
 /// Fixes #793: Use dynamic resolution instead of hardcoded `::linkme` path.
 pub(crate) fn get_linkme_crate() -> TokenStream {
-	use proc_macro_crate::{FoundCrate, crate_name};
+	support_crate(
+		"linkme",
+		&[
+			"reinhardt",
+			"reinhardt-web",
+			"reinhardt-db",
+			"reinhardt-core",
+		],
+	)
+}
 
-	// Try direct crate first
-	match crate_name("linkme") {
-		Ok(FoundCrate::Itself) => return quote!(crate),
-		Ok(FoundCrate::Name(name)) => {
-			let ident = syn::Ident::new(&name, proc_macro2::Span::call_site());
-			return quote!(::#ident);
-		}
-		Err(_) => {}
-	}
-
-	// Try via reinhardt crate (when used with `package = "reinhardt-web"`)
-	match crate_name("reinhardt") {
-		Ok(FoundCrate::Itself) => return quote!(crate::linkme),
-		Ok(FoundCrate::Name(name)) => {
-			let ident = syn::Ident::new(&name, proc_macro2::Span::call_site());
-			return quote!(::#ident::linkme);
-		}
-		Err(_) => {}
-	}
-
-	// Try via reinhardt-web (published package name)
-	match crate_name("reinhardt-web") {
-		Ok(FoundCrate::Itself) => return quote!(crate::linkme),
-		Ok(FoundCrate::Name(name)) => {
-			let ident = syn::Ident::new(&name, proc_macro2::Span::call_site());
-			return quote!(::#ident::linkme);
-		}
-		Err(_) => {}
-	}
-
-	// Final fallback
-	quote!(::linkme)
+pub(crate) fn get_ctor_crate() -> TokenStream {
+	support_crate("ctor", &["reinhardt", "reinhardt-web", "reinhardt-db"])
 }
 
 /// Resolves the path to the inventory crate dynamically.
@@ -1012,18 +1009,4 @@ pub(crate) fn get_hyper_crate() -> TokenStream {
 
 	// Final fallback
 	quote!(::hyper)
-}
-
-pub(crate) fn get_ctor_crate() -> TokenStream {
-	for package in ["ctor", "reinhardt", "reinhardt-web"] {
-		if proc_macro_crate::crate_name(package).is_ok() {
-			let path = get_dependency_crate(package);
-			return if package == "ctor" {
-				path
-			} else {
-				quote!(#path::ctor)
-			};
-		}
-	}
-	quote!(::ctor)
 }

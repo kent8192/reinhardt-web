@@ -1782,12 +1782,14 @@ impl ProjectState {
 	/// Load ProjectState from the global model registry, reporting a poisoned lock.
 	pub fn try_from_global_registry() -> super::Result<Self> {
 		let models = super::model_registry::global_registry().try_get_models()?;
-		let mut state = Self::from_model_metadata(models);
+		let mut state = Self::from_model_metadata(models)?;
 		state.sequences = super::model_registry::global_registry().try_get_sequences()?;
 		Ok(state)
 	}
 
-	fn from_model_metadata(models_metadata: Vec<super::model_registry::ModelMetadata>) -> Self {
+	fn from_model_metadata(
+		models_metadata: Vec<super::model_registry::ModelMetadata>,
+	) -> super::Result<Self> {
 		let mut state = ProjectState::new();
 		let mut intermediate_tables = Vec::new();
 
@@ -1806,7 +1808,7 @@ impl ProjectState {
 					&metadata.model_name,
 					&metadata.table_name,
 					m2m,
-				);
+				)?;
 				intermediate_tables.push(intermediate_table);
 			}
 		}
@@ -1816,7 +1818,7 @@ impl ProjectState {
 			state.add_model(table);
 		}
 
-		state
+		Ok(state)
 	}
 
 	/// Create an intermediate table ModelState for a ManyToMany relationship
@@ -1847,7 +1849,7 @@ impl ProjectState {
 		source_model_name: &str,
 		source_table_name: &str,
 		m2m: &super::model_registry::ManyToManyMetadata,
-	) -> ModelState {
+	) -> super::Result<ModelState> {
 		// Default through-table and column names come from the canonical
 		// convention in `crate::m2m_naming` (also re-exported as
 		// `crate::migrations::naming`) so this site cannot drift from
@@ -1877,8 +1879,7 @@ impl ProjectState {
 		// Determine the primary key type for the source and target from the registry
 		let source_pk_type = self.get_primary_key_type(source_app_label, source_model_name);
 		// Extract target app_label from to_model (may be in "app.Model" format)
-		let (target_app, target_model) =
-			self.resolve_model_reference(&m2m.to_model, source_app_label);
+		let (target_app, target_model) = self.resolve_model_reference(&m2m.to_model)?;
 
 		let target_pk_type = self.get_primary_key_type(&target_app, &target_model);
 
@@ -1949,22 +1950,36 @@ impl ProjectState {
 		};
 		model_state.constraints.push(unique_constraint);
 
-		model_state
+		Ok(model_state)
 	}
 
-	fn resolve_model_reference(&self, reference: &str, current_app: &str) -> (String, String) {
-		if let Some((app, model)) = reference.split_once('.') {
-			return (app.into(), model.into());
-		}
-		let mut matches = self.models.keys().filter(|(_, model)| model == reference);
-		let app = match (matches.next(), matches.next()) {
-			(Some((app, _)), None) => app.clone(),
-			(None, _) => super::model_registry::global_registry()
-				.find_model_by_name(reference)
-				.map_or_else(|| current_app.into(), |model| model.app_label),
-			_ => current_app.into(),
+	// Explicit labels are preserved even for external tables missing from
+	// an app-filtered state. Never prefer the source app for a bare name.
+	fn resolve_model_reference(&self, reference: &str) -> super::Result<(String, String)> {
+		let invalid = || {
+			super::MigrationError::InvalidMigration(format!(
+				"Unknown or ambiguous model reference '{reference}'. Use an exact app.Model identity."
+			))
 		};
-		(app, reference.into())
+		if let Some((app, name)) = reference.split_once('.') {
+			if app.is_empty() || name.is_empty() || name.contains('.') {
+				return Err(invalid());
+			}
+			return Ok((app.to_owned(), name.to_owned()));
+		}
+		let registry = super::model_registry::global_registry();
+		let mut candidates = self.models.keys().filter(|(_, name)| name == reference);
+		let first = candidates.next();
+		if candidates.next().is_some() || registry.count_models_by_name(reference) > 1 {
+			return Err(invalid());
+		}
+		if let Some(target) = registry.find_model_by_name(reference) {
+			if first.is_some_and(|(app, _)| *app != target.app_label) {
+				return Err(invalid());
+			}
+			return Ok((target.app_label, target.model_name));
+		}
+		first.cloned().ok_or_else(invalid)
 	}
 
 	/// Load ProjectState from a list of migrations
@@ -2846,7 +2861,9 @@ impl ProjectState {
 		}
 	}
 
-	fn constraint_definition_from_sql(constraint_sql: &str) -> Option<ConstraintDefinition> {
+	pub(super) fn constraint_definition_from_sql(
+		constraint_sql: &str,
+	) -> Option<ConstraintDefinition> {
 		let rest = constraint_sql.trim().strip_prefix("CONSTRAINT ")?;
 		let (name, body) = rest.split_once(' ')?;
 		let body = body.trim();
@@ -5494,7 +5511,7 @@ impl MigrationAutodetector {
 		self.detect_auto_increment_resets(&mut changes);
 
 		// Detect ManyToMany intermediate tables
-		self.detect_created_many_to_many(&mut changes);
+		self.detect_created_many_to_many(&mut changes)?;
 
 		// Detect model dependencies for operation ordering
 		self.detect_model_dependencies(&mut changes);
@@ -9243,7 +9260,7 @@ impl MigrationAutodetector {
 	/// Generate migrations and warnings, failing on ambiguous rename-like changes.
 	pub fn try_generate_migrations_with_warnings(&self) -> super::Result<GeneratedMigrations> {
 		let changes = self.try_detect_changes()?;
-		let migrations = self.generate_migrations_from_changes(&changes);
+		let migrations = self.generate_migrations_from_changes(&changes)?;
 		if migrations
 			.iter()
 			.flat_map(|migration| &migration.operations)
@@ -9272,7 +9289,10 @@ impl MigrationAutodetector {
 		})
 	}
 
-	fn generate_migrations_from_changes(&self, changes: &DetectedChanges) -> Vec<super::Migration> {
+	fn generate_migrations_from_changes(
+		&self,
+		changes: &DetectedChanges,
+	) -> super::Result<Vec<super::Migration>> {
 		let mut migrations_by_app: BTreeMap<String, Vec<super::Operation>> = BTreeMap::new();
 
 		// Shared per-app emissions (CreateTable, column ops, constraint ops,
@@ -9302,7 +9322,7 @@ impl MigrationAutodetector {
 			// to_state/registry entry, and produce defaults like
 			// "app.model_id".
 			let (parsed_target_app, parsed_target_model) =
-				self.resolve_model_reference(&m2m.to_model, app_label);
+				self.to_state.resolve_model_reference(&m2m.to_model)?;
 
 			// Resolve target table name: prefer to_state, then global registry,
 			// finally fall back to the canonical `{app}_{model_snake_case}` form
@@ -9652,7 +9672,10 @@ impl MigrationAutodetector {
 			super::sequences::order_operations(operations);
 		}
 
-		super::sequences::staged_migrations(&self.to_state, migrations_by_app)
+		Ok(super::sequences::staged_migrations(
+			&self.to_state,
+			migrations_by_app,
+		))
 	}
 
 	fn remove_many_to_many_column_replacement_operations(
@@ -9751,7 +9774,8 @@ impl MigrationAutodetector {
 			.or_else(|| self.from_state.get_model(app_label, model_name))
 			.map(|model| model.table_name.as_str())
 			.unwrap_or(new_source_table);
-		let (target_app, target_model) = self.resolve_model_reference(&m2m.to_model, app_label);
+		let (target_app, target_model) =
+			self.to_state.resolve_model_reference(&m2m.to_model).ok()?;
 
 		let new_target_model = self.to_state.get_model(&target_app, &target_model);
 		let new_target_table = new_target_model
@@ -9942,7 +9966,7 @@ impl MigrationAutodetector {
 	/// assert_eq!(changes.created_many_to_many.len(), 1);
 	/// assert_eq!(changes.created_many_to_many[0].2, "auth_user_groups");
 	/// ```
-	fn detect_created_many_to_many(&self, changes: &mut DetectedChanges) {
+	fn detect_created_many_to_many(&self, changes: &mut DetectedChanges) -> super::Result<()> {
 		for ((app_label, model_name), model_state) in &self.to_state.models {
 			for m2m in &model_state.many_to_many_fields {
 				// Generate the canonical through-table name from the source
@@ -10024,16 +10048,16 @@ impl MigrationAutodetector {
 
 					// Add model dependencies
 					// The intermediate table depends on both source and target models
-					let target = self.resolve_model_reference(&m2m.to_model, app_label);
-
+					let target = self.to_state.resolve_model_reference(&m2m.to_model)?;
 					changes
 						.model_dependencies
 						.entry((app_label.clone(), through_table))
 						.or_default()
-						.extend(vec![(app_label.clone(), model_name.clone()), target]);
+						.extend([(app_label.clone(), model_name.clone()), target]);
 				}
 			}
 		}
+		Ok(())
 	}
 
 	/// Detect model dependencies for proper migration ordering
@@ -10249,41 +10273,13 @@ impl MigrationAutodetector {
 		None
 	}
 
-	/// Parse model reference string into (app_label, model_name)
-	///
-	/// Supports formats:
-	/// - "app.Model" -> ("app", "Model")
-	/// - "Model" -> (current_app, "Model") - Uses current app for unqualified references
-	///
-	/// # Arguments
-	/// * `reference` - Model reference string (e.g., "accounts.User" or "User")
-	/// * `current_app` - Current app label for resolving unqualified references
-	///
-	/// # Returns
-	/// * `Some((app_label, model_name))` if parseable
-	/// * `None` if format is invalid
+	/// Resolve a dependency only when its identity is unambiguous.
 	fn parse_model_reference(
 		&self,
 		reference: &str,
-		current_app: &str,
+		_current_app: &str,
 	) -> Option<(String, String)> {
-		let parts: Vec<&str> = reference.split('.').collect();
-		match parts.as_slice() {
-			// Fully qualified reference: "app.Model"
-			[app, model] => Some((app.to_string(), model.to_string())),
-			// Unqualified reference: "Model" - assume same app
-			[model] => {
-				// Use current app for same-app references
-				Some((current_app.to_string(), model.to_string()))
-			}
-			// Invalid format
-			_ => None,
-		}
-	}
-
-	fn resolve_model_reference(&self, reference: &str, current_app: &str) -> (String, String) {
-		self.to_state
-			.resolve_model_reference(reference, current_app)
+		self.to_state.resolve_model_reference(reference).ok()
 	}
 
 	/// Apps whose tables are referenced by foreign keys in `operations`.
@@ -13773,6 +13769,33 @@ mod tests {
 			"M2M through table already exists in from_state; expected no \
 			 created_many_to_many, got {:?}",
 			changes.created_many_to_many
+		);
+	}
+
+	#[rstest::rstest]
+	fn ambiguous_many_to_many_target_cannot_prefer_its_source_app() {
+		// Arrange
+		let mut state = ProjectState::new();
+		for app in ["first", "second"] {
+			state.add_model(ModelState::new(app, "AmbiguousMember"));
+		}
+		let mut source = ModelState::new("first", "Membership");
+		source
+			.many_to_many_fields
+			.push(super::super::model_registry::ManyToManyMetadata::new(
+				"members",
+				"AmbiguousMember",
+			));
+		state.add_model(source);
+		// Act
+		let result =
+			MigrationAutodetector::new(ProjectState::new(), state).try_generate_migrations();
+		// Assert
+		assert!(
+			result
+				.unwrap_err()
+				.to_string()
+				.contains("ambiguous model reference 'AmbiguousMember'")
 		);
 	}
 

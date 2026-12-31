@@ -1,0 +1,18 @@
+[package]
+name = "database-only-probe"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+reinhardt = { package = "reinhardt-web", path = "../../..", default-features = false }
+
+[features]
+database = ["reinhardt/database"]
+db-postgres = ["reinhardt/db-postgres"]
+db-mysql = ["reinhardt/db-mysql"]
+db-sqlite = ["reinhardt/db-sqlite"]
+db-cockroachdb = ["reinhardt/db-cockroachdb"]
+db-pgvector = ["reinhardt/db-pgvector"]
