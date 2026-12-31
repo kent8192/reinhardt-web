@@ -735,7 +735,10 @@ fn find_field_metadata(model: &ModelMetadata, field_name: &str) -> Option<FieldM
 			.and_then(|column| find_field_entry(&target, column))
 			.map(|(_, field)| field)
 		{
-			meta.field_type = target_field.field_type.clone();
+			meta.field_type = global_registry()
+				.stored_field(target_field)
+				.field_type
+				.clone();
 		}
 		return Some(meta);
 	}
@@ -896,6 +899,63 @@ pub(crate) fn resolve_list_select_related(
 mod tests {
 	use super::*;
 	use rstest::rstest;
+
+	struct RegisteredModel(&'static str, &'static str);
+
+	impl RegisteredModel {
+		fn new(app_label: &'static str, model_name: &'static str, field: FieldMetadata) -> Self {
+			let mut model = ModelMetadata::new(app_label, model_name, app_label);
+			model.add_field("code".to_string(), field);
+			global_registry().register_model(model);
+			Self(app_label, model_name)
+		}
+	}
+
+	impl Drop for RegisteredModel {
+		fn drop(&mut self) {
+			global_registry().remove_model(self.0, self.1);
+		}
+	}
+
+	#[rstest]
+	#[case::direct("Asset")]
+	#[case::chained("Detail")]
+	#[serial_test::serial(admin_chained_inference)]
+	fn foreign_keys_infer_the_input_of_the_declared_storage(#[case] target: &str) {
+		// Arrange
+		const APP: &str = "admin_chained_inference";
+		let reference = |target: &str| {
+			FieldMetadata::new(DbFieldType::Text)
+				.with_param("fk_target", target)
+				.with_param("fk_target_app", APP)
+				.with_param("fk_target_field", "code")
+				.with_param("fk_target_column", "code")
+				.with_foreign_key(reinhardt_db::migrations::ForeignKeyInfo {
+					deferrable: None,
+					referenced_table: APP.to_string(),
+					referenced_column: "code".to_string(),
+					on_delete: reinhardt_db::migrations::ForeignKeyAction::Cascade,
+					on_update: reinhardt_db::migrations::ForeignKeyAction::Cascade,
+					shared_columns: Vec::new(),
+					constraint_name: None,
+				})
+		};
+		let _asset =
+			RegisteredModel::new(APP, "Asset", FieldMetadata::new(DbFieldType::VarChar(32)));
+		let _detail = RegisteredModel::new(APP, "Detail", reference("Asset"));
+		let mut note = ModelMetadata::new(APP, "Note", "notes");
+		note.add_field("target_id".to_string(), reference(target));
+
+		// Act
+		let metadata = find_field_metadata(&note, "target_id").expect("field should resolve");
+
+		// Assert
+		assert_eq!(metadata.field_type, DbFieldType::VarChar(32));
+		assert_eq!(
+			infer_admin_field_type_from_metadata(&metadata),
+			AdminFieldType::Text
+		);
+	}
 
 	#[rstest]
 	fn test_find_field_metadata_resolves_logical_name_to_custom_column() {

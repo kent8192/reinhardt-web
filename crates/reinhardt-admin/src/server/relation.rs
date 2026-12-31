@@ -2128,7 +2128,7 @@ fn relation_option_from_record(
 fn relation_id_limit(relation: &ResolvedRelationField) -> usize {
 	let configured_limit =
 		target_field_metadata(&relation.foreign_key.target_model, &relation.target_field).and_then(
-			|field| match field.field_type {
+			|field| match global_registry().stored_field(field).field_type {
 				reinhardt_db::migrations::FieldType::Char(length)
 				| reinhardt_db::migrations::FieldType::VarChar(length) => usize::try_from(length).ok(),
 				_ => None,
@@ -2697,6 +2697,67 @@ mod tests {
 		assert_eq!(primary_key, Some("object_id".to_string()));
 		assert_eq!(search_field, Some("display_name".to_string()));
 		assert_eq!(ordering, Some("-display_name".to_string()));
+	}
+
+	struct RegisteredAsset;
+
+	impl RegisteredAsset {
+		const APP: &'static str = "admin_chained_relation_id";
+
+		fn new() -> Self {
+			let mut asset = ModelMetadata::new(Self::APP, "Asset", "assets");
+			asset.add_field(
+				"code".to_string(),
+				FieldMetadata::new(FieldType::VarChar(4)),
+			);
+			global_registry().register_model(asset);
+			Self
+		}
+	}
+
+	impl Drop for RegisteredAsset {
+		fn drop(&mut self) {
+			global_registry().remove_model(Self::APP, "Asset");
+		}
+	}
+
+	#[rstest]
+	#[serial_test::serial(admin_chained_relation_id)]
+	fn relation_id_limit_follows_a_target_field_which_is_a_reference() {
+		// Arrange
+		let _asset = RegisteredAsset::new();
+		let mut target_model = ModelMetadata::new(RegisteredAsset::APP, "Detail", "details");
+		target_model.add_field(
+			"asset_id".to_string(),
+			FieldMetadata::new(FieldType::Text)
+				.with_param("fk_target", "Asset")
+				.with_param("fk_target_app", RegisteredAsset::APP)
+				.with_param("fk_target_field", "code"),
+		);
+		let relation = ResolvedRelationField {
+			foreign_key: ForeignKeyFieldMetadata {
+				logical_name: "detail".to_string(),
+				column_name: "detail_id".to_string(),
+				target_field: Some("asset_id".to_string()),
+				field_metadata: FieldMetadata::new(FieldType::Text),
+				target_model,
+			},
+			widget: RelationWidget::RawId,
+			target_admin: Arc::new(
+				ModelAdminConfig::builder()
+					.model_name("Detail")
+					.table_name("details")
+					.build()
+					.expect("target admin should build"),
+			),
+			target_field: "asset_id".to_string(),
+		};
+
+		// Act
+		let limit = relation_id_limit(&relation);
+
+		// Assert
+		assert_eq!(limit, 4);
 	}
 
 	#[rstest]
