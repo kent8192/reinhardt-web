@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.0-alpha.24](https://github.com/kent8192/reinhardt-web/compare/reinhardt-macros@v0.4.0-alpha.23...reinhardt-macros@v0.4.0-alpha.24) - 2026-12-31
+
+### Fixed
+
+- *(ci)* retry DTO schema fixture after offline dependency resolution
+
+### Maintenance
+
+- *(sync)* merge main into develop/0.4.0
+
 ## [0.4.0-alpha.22](https://github.com/kent8192/reinhardt-web/compare/reinhardt-macros@v0.4.0-alpha.21...reinhardt-macros@v0.4.0-alpha.22) - 2026-10-22
 
 ### Added

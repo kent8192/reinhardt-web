@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.0-alpha.24](https://github.com/kent8192/reinhardt-web/compare/reinhardt-di-macros@v0.4.0-alpha.23...reinhardt-di-macros@v0.4.0-alpha.24) - 2026-12-31
+
+### Fixed
+
+- *(di-macros)* honor #[inject(cache = false)] and validate #[inject] options
+- *(macros,di)* reject singleton cache=false contradiction, wire uncached registry fallback, and add runtime tests
+
 ## [0.4.0-alpha.21](https://github.com/kent8192/reinhardt-web/compare/reinhardt-di-macros@v0.4.0-alpha.20...reinhardt-di-macros@v0.4.0-alpha.21) - 2026-10-18
 
 ### Maintenance

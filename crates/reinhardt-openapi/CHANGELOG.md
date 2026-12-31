@@ -7,6 +7,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.0-alpha.24](https://github.com/kent8192/reinhardt-web/compare/reinhardt-openapi@v0.4.0-alpha.23...reinhardt-openapi@v0.4.0-alpha.24) - 2026-12-31
+
+### Added
+
+- feat!(openapi): generate documents from the mounted route topology
+- *(openapi)* document mounted ViewSet actions
+- *(urls)* serve and document ViewSet PATCH and custom actions
+
+### Documentation
+
+- *(openapi)* document generation from mounted routes
+
+### Fixed
+
+- *(openapi,macros)* preserve lazy OpenApiRouter delegation and add dyn Handler regressions
+
+### Maintenance
+
+- merge feat/issue-6990-openapi-document-metadata to pick up ViewSet actions
+
+### Performance
+
+- *(openapi)* avoid double-boxing passthrough requests in OpenApiRouter::handle
+
+### Testing
+
+- *(openapi,macros)* document unsafe and lint exceptions in handler tests
+
 ## [0.4.0-alpha.1](https://github.com/kent8192/reinhardt-web/compare/reinhardt-openapi@v0.3.2...reinhardt-openapi@v0.4.0-alpha.1) - 2026-07-21
 
 ### Fixed

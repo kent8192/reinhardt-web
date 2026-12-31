@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.0-alpha.24](https://github.com/kent8192/reinhardt-web/compare/reinhardt-testkit@v0.4.0-alpha.23...reinhardt-testkit@v0.4.0-alpha.24) - 2026-12-31
+
+### Added
+
+- *(testkit)* check test responses against the OpenAPI document
+
+### Documentation
+
+- *(testkit)* drop a redundant intra-doc link target
+
+### Fixed
+
+- *(testkit,rest)* align OpenApiContract matching with matchit, harden schema/media-type checks, and track network redirects
+- *(testkit)* preserve router precedence, slash fallback, and per-request redirect tracking
+- *(testkit)* validate empty JSON bodies on body-bearing responses while exempting HEAD/1xx/204/304
+- *(testkit)* preserve matched route identity over network APIClient via request-id correlation
+- *(ci)* format shared develop sources and reconcile affected SQL fingerprints
+
 ## [0.4.0-alpha.22](https://github.com/kent8192/reinhardt-web/compare/reinhardt-testkit@v0.4.0-alpha.21...reinhardt-testkit@v0.4.0-alpha.22) - 2026-10-22
 
 ### Added

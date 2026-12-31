@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.0-alpha.24](https://github.com/kent8192/reinhardt-web/compare/reinhardt-commands@v0.4.0-alpha.23...reinhardt-commands@v0.4.0-alpha.24) - 2026-12-31
+
+### Deprecated
+
+- *(db)* deprecate RunRust and RunCode
+
+### Documentation
+
+- update version references to v0.3.26
+- update version references to v0.3.27
+
+### Fixed
+
+- *(commands)* reject RunRust migrations in migrate --plan
+- *(commands)* warn about applied migrations whose RunRust never ran
+
+### Maintenance
+
+- *(sync)* merge main into develop/0.4.0
+
 ### Performance
 
 - *(commands)* [**breaking**] move `dep:reinhardt-admin` out of the `server` feature into a dedicated `admin` feature so API servers using `commands` + `server` do not transitively pull in `reinhardt-admin` and `reinhardt-pages`.
