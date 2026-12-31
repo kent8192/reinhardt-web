@@ -15,6 +15,30 @@ error[E0308]: mismatched types
    = note: closure has signature: `fn(std::string::String)`
    = note: this error originates in the attribute macro `model` (in Nightly builds, run with -Z macro-backtrace for more info)
 
+error[E0277]: the trait bound `MaxLengthValidator: Validator<ShadowString>` is not satisfied
+  --> tests/ui/model/fail/named_form_shadowed_string.rs:27:1
+   |
+27 | / #[model(
+28 | |     app_label = "documents",
+29 | |     form(name = DocumentCreateForm, fields(name))
+30 | | )]
+   | |__^ unsatisfied trait bound
+   |
+help: the trait `Validator<ShadowString>` is not implemented for `MaxLengthValidator`
+  --> tests/ui/model/fail/../../dto/support.rs
+   |
+   |     pub struct MaxLengthValidator {
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+help: `MaxLengthValidator` implements trait `Validator<T>`
+  --> tests/ui/model/fail/../../dto/support.rs
+   |
+   |     impl Validator<str> for MaxLengthValidator {
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `Validator<str>`
+...
+   |     impl Validator<String> for MaxLengthValidator {
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `Validator<std::string::String>`
+   = note: this error originates in the derive macro `::reinhardt_core::Validate` (in Nightly builds, run with -Z macro-backtrace for more info)
+
 error[E0308]: mismatched types
   --> tests/ui/model/fail/named_form_shadowed_string.rs:27:1
    |

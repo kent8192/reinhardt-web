@@ -6072,22 +6072,8 @@ impl<'de> Deserialize<'de> for GeneratedColumnDefinition {
 ///    `use`-imported ident, absolute path, or crate-relative path).
 ///    The qualified lookup is therefore trusted as the primary
 ///    resolution path.
-/// 2. **By-name lookup.** Used as a defensive fallback for cases
-///    where `fk_target_app` is absent (e.g. manually-constructed
-///    `FieldState` outside the macro path) or the qualified lookup
-///    misses (e.g. the target model isn't registered yet during
-///    partial registry population at startup). The by-name lookup
-///    returns `Some` only when *exactly one* model is registered
-///    under the name; on ambiguity it returns `None`.
-///
-/// When both paths return `None` and the name is ambiguous across two
-/// or more apps (`ModelRegistry::count_models_by_name > 1`), the
-/// resolver emits a `tracing::warn!` so operators see a targeted
-/// diagnostic. A genuinely missing name returns `None` silently —
-/// that case is normal during partial registry population at startup.
-///
-/// See issue #4436 and PR #4440 review threads on `model_derive.rs`
-/// line 2863 and `operations.rs` line 2836.
+/// 2. **By-name lookup.** Legacy metadata without an app label must
+///    identify exactly one registered model. A qualified miss stays unresolved.
 fn resolve_foreign_key_column_type(field_state: &FieldState) -> Option<FieldType> {
 	resolve_foreign_key_column_type_with(field_state, super::model_registry::global_registry())
 }
@@ -6104,44 +6090,23 @@ fn resolve_foreign_key_column_type_with(
 	registry: &super::model_registry::ModelRegistry,
 ) -> Option<FieldType> {
 	let target_model = field_state.params.get("fk_target")?;
-	// `fk_target_app` is sourced from the target type's own
-	// `Model::app_label()` (see `model_derive.rs`), so the qualified
-	// lookup is authoritative. The by-name fallback is defensive: it
-	// covers manually-constructed `FieldState`s and partial-registry
-	// init races where the target isn't registered yet.
-	let target = match field_state.params.get("fk_target_app") {
-		Some(app) => registry
-			.find_model_qualified(app, target_model)
-			.or_else(|| registry.find_model_by_name(target_model)),
-		None => registry.find_model_by_name(target_model),
+	let target = registry.resolve_target(
+		field_state.params.get("fk_target_app").map(String::as_str),
+		target_model,
+	)?;
+	let field = if let Some(column) = field_state.params.get("fk_target_column") {
+		target
+			.fields
+			.iter()
+			.find(|(name, f)| f.params.get("db_column").unwrap_or(name) == column)?
+			.1
+	} else {
+		target
+			.fields
+			.values()
+			.find(|f| f.params.get("primary_key").is_some_and(|v| v == "true"))?
 	};
-	let target = match target {
-		Some(t) => t,
-		None => {
-			// `find_model_by_name` returns `None` for both "missing"
-			// and "ambiguous". Warn only on ambiguity so operators see
-			// a targeted message; silent on genuinely missing targets
-			// (normal during partial registry population at startup).
-			if registry.count_models_by_name(target_model) > 1 {
-				tracing::warn!(
-					model_name = %target_model,
-					fk_target_app = ?field_state.params.get("fk_target_app"),
-					"FK target name is ambiguous across apps and the qualified \
-					 lookup did not resolve a unique target. Refusing to resolve \
-					 to avoid silent wrong-target resolution. Ensure the FK \
-					 target type is registered and that its `Model::app_label()` \
-					 matches one of the registered apps.",
-				);
-			}
-			return None;
-		}
-	};
-	// Find the primary key field of the target model.
-	let pk_field = target
-		.fields
-		.values()
-		.find(|f| f.params.get("primary_key").map(String::as_str) == Some("true"))?;
-	Some(pk_field.field_type.clone())
+	Some(field.field_type.clone())
 }
 
 /// Convert a field type string (e.g., "reinhardt.orm.models.CharField") to FieldType.
@@ -10497,6 +10462,7 @@ mod tests {
 			FieldType::Integer,
 			false,
 			ForeignKeyInfo {
+				deferrable: None,
 				referenced_table: "users".to_string(),
 				referenced_column: "id".to_string(),
 				on_delete: ForeignKeyAction::Cascade,
@@ -10547,6 +10513,7 @@ mod tests {
 			FieldType::Integer,
 			false,
 			ForeignKeyInfo {
+				deferrable: None,
 				referenced_table: "users".to_string(),
 				referenced_column: "id".to_string(),
 				on_delete: ForeignKeyAction::Cascade,
@@ -14933,7 +14900,7 @@ mod tests {
 		}
 
 		#[test]
-		fn qualified_miss_falls_back_to_by_name_when_unambiguous() {
+		fn qualified_miss_never_uses_another_app() {
 			// Arrange: target registered under a different app than the
 			// macro emitted (simulates the `use`-import edge case).
 			let registry = ModelRegistry::new();
@@ -14949,9 +14916,8 @@ mod tests {
 			// Act
 			let resolved = resolve_foreign_key_column_type_with(&fs, &registry);
 
-			// Assert: by-name fallback resolves to the only registered
-			// `User` model, preserving the pre-#4436 resolution path.
-			assert_eq!(resolved, Some(FieldType::Uuid));
+			// Assert
+			assert_eq!(resolved, None);
 		}
 
 		#[test]

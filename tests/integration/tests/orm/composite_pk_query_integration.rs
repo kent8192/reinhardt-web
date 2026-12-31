@@ -18,8 +18,8 @@ use std::{collections::HashMap, sync::Arc};
 use testcontainers::{ContainerAsync, GenericImage};
 
 /// Test model with composite primary key
-#[derive(Serialize, Deserialize)]
 #[model(app_label = "test_app", table_name = "post_tags")]
+#[derive(Serialize, Deserialize)]
 struct PostTag {
 	#[field(primary_key = true)]
 	post_id: i64,
@@ -38,8 +38,8 @@ impl std::fmt::Display for PostTag {
 }
 
 /// Another test model with composite primary key
-#[derive(Serialize, Deserialize)]
 #[model(app_label = "test_app", table_name = "user_roles")]
+#[derive(Serialize, Deserialize)]
 struct UserRole {
 	#[field(primary_key = true)]
 	user_id: i64,
@@ -359,8 +359,8 @@ async fn test_get_composite_string_pk(
 	.expect("Failed to insert test data");
 
 	// Define temporary model
-	#[derive(Serialize, Deserialize)]
 	#[model(app_label = "test_app", table_name = "string_composite")]
+	#[derive(Serialize, Deserialize)]
 	struct StringComposite {
 		#[field(primary_key = true, max_length = 50)]
 		category: String,

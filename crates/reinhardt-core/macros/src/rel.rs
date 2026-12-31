@@ -101,6 +101,8 @@ pub(crate) struct RelAttribute {
 	pub to: Option<Path>,
 	/// Target field for foreign key (default: "id")
 	pub to_field: Option<String>,
+	/// Initial foreign key check timing when explicitly selected.
+	pub deferrable: Option<Ident>,
 	/// Related name for reverse accessor
 	pub related_name: Option<String>,
 	/// Cascade action for DELETE
@@ -147,6 +149,7 @@ impl Default for RelAttribute {
 			rel_type: RelationType::ForeignKey,
 			to: None,
 			to_field: None,
+			deferrable: None,
 			related_name: None,
 			on_delete: CascadeAction::default(),
 			on_update: CascadeAction::default(),
@@ -202,6 +205,17 @@ impl RelAttribute {
 			} else if path.is_ident("related_name") {
 				let value = parse_string_value(&meta)?;
 				result.related_name = Some(value);
+			} else if path.is_ident("deferrable") {
+				let timing: Ident = meta.value()?.parse()?;
+				if timing != "Immediate" && timing != "Deferred" {
+					return Err(syn::Error::new_spanned(
+						timing,
+						"expected Immediate or Deferred",
+					));
+				}
+				if result.deferrable.replace(timing).is_some() {
+					return Err(meta.error("duplicate deferrable option"));
+				}
 			} else if path.is_ident("on_delete") {
 				let ident: Ident = meta.value()?.parse()?;
 				result.on_delete = CascadeAction::from_ident(&ident)
@@ -308,6 +322,16 @@ impl RelAttribute {
 
 	/// Validate the parsed attribute based on relationship type.
 	fn validate(&self) -> syn::Result<()> {
+		if let Some(timing) = &self.deferrable
+			&& !matches!(
+				self.rel_type,
+				RelationType::ForeignKey | RelationType::OneToOne
+			) {
+			return Err(syn::Error::new_spanned(
+				timing,
+				"deferrable requires a foreign key or one-to-one relationship",
+			));
+		}
 		self.validate_shared_fields()?;
 		match self.rel_type {
 			RelationType::ForeignKey | RelationType::OneToOne => {

@@ -2,33 +2,97 @@ extern crate self as reinhardt;
 extern crate self as reinhardt_core;
 extern crate self as reinhardt_db;
 
+pub use reinhardt_macros::Validate;
+
 pub mod macros {
 	pub use reinhardt_macros::Model;
 }
 
-pub mod apps {
-	pub mod registry {
-		#[derive(Debug, Clone, PartialEq, Eq)]
-		pub struct RelationshipMetadata {
-			pub from_model: &'static str,
-			pub to_model: &'static str,
-			pub relationship_type: RelationshipType,
-			pub field_name: &'static str,
-			pub related_name: Option<&'static str>,
-			pub db_column: Option<&'static str>,
-			pub through_table: Option<&'static str>,
-		}
+pub mod relationship_registry {
+	use std::any::TypeId;
 
-		#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-		pub enum RelationshipType {
-			ForeignKey,
-			ManyToMany,
-			OneToOne,
-		}
-
-		#[linkme::distributed_slice]
-		pub static RELATIONSHIPS: [RelationshipMetadata];
+	#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+	pub struct RelationshipMetadata {
+		pub from_model: &'static str,
+		pub to_model: &'static str,
+		pub relationship_type: RelationshipType,
+		pub field_name: &'static str,
+		pub related_name: Option<&'static str>,
+		pub db_column: Option<&'static str>,
+		pub through_table: Option<&'static str>,
 	}
+
+	#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+	pub enum RelationshipType {
+		ForeignKey,
+		ManyToMany,
+		OneToOne,
+	}
+
+	#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+	pub enum Deferrable {
+		Immediate,
+		Deferred,
+	}
+
+	pub type KeyType = fn() -> &'static str;
+
+	#[derive(Debug, Clone, Copy)]
+	pub struct DeclaredField {
+		pub name: &'static str,
+		pub db_column: &'static str,
+		pub is_primary_key: bool,
+		pub nullable: bool,
+		pub key_type: Option<KeyType>,
+	}
+
+	#[derive(Debug, Clone, Copy)]
+	pub struct DeclaredRelationshipEdge {
+		pub field_name: &'static str,
+		pub to_model: &'static str,
+		pub relationship_type: RelationshipType,
+		pub related_name: Option<&'static str>,
+		pub db_column: Option<&'static str>,
+		pub through_table: Option<&'static str>,
+		pub to_field: Option<&'static str>,
+		pub shared_fields: &'static [&'static str],
+		pub required: bool,
+		pub deferrable: Option<Deferrable>,
+		pub reference_key_type: Option<KeyType>,
+	}
+
+	impl DeclaredRelationshipEdge {
+		pub const fn metadata(&self, from_model: &'static str) -> RelationshipMetadata {
+			RelationshipMetadata {
+				from_model,
+				to_model: self.to_model,
+				relationship_type: self.relationship_type,
+				field_name: self.field_name,
+				related_name: self.related_name,
+				db_column: self.db_column,
+				through_table: self.through_table,
+			}
+		}
+	}
+
+	#[derive(Debug, Clone, Copy)]
+	pub struct ModelDeclaration {
+		pub app_label: &'static str,
+		pub model_name: &'static str,
+		pub qualified_name: &'static str,
+		pub table_name: &'static str,
+		pub type_id_fn: Option<fn() -> TypeId>,
+		pub type_path: &'static str,
+		pub origin: &'static str,
+		pub fields: &'static [DeclaredField],
+		pub relationships: &'static [DeclaredRelationshipEdge],
+	}
+
+	#[linkme::distributed_slice]
+	pub static RELATIONSHIPS: [RelationshipMetadata];
+
+	#[linkme::distributed_slice]
+	pub static MODEL_DECLARATIONS: [ModelDeclaration];
 }
 
 pub mod exception {
@@ -41,18 +105,26 @@ pub mod exception {
 	pub type Result<T> = core::result::Result<T, Error>;
 }
 
-pub mod validators {
-	#[derive(Debug, Clone)]
-	pub enum ValidationError {
-		Custom(String),
-	}
-
-	#[derive(Debug, Clone, Default)]
-	pub struct ValidationErrors;
-}
+// Provides the `validators` module required by the generated `Validate` impls.
+include!("../dto/support.rs");
 
 pub mod model_info {
+	pub const fn resolve_qualified_target(
+		qualified: &'static str,
+		fallback: &'static str,
+	) -> &'static str {
+		if qualified.is_empty() {
+			fallback
+		} else {
+			qualified
+		}
+	}
+
 	pub trait InfoModel {
+		const APP_LABEL: &'static str = "default";
+		const MODEL_NAME: &'static str = "";
+		const QUALIFIED_NAME: &'static str = "";
+
 		type PrimaryKey;
 
 		fn table_name() -> &'static str {
@@ -549,6 +621,12 @@ pub mod db {
 
 			fn table_name() -> &'static str;
 			fn new_fields() -> Self::Fields;
+			fn model_name() -> &'static str {
+				std::any::type_name::<Self>()
+					.rsplit("::")
+					.next()
+					.unwrap_or_default()
+			}
 			fn app_label() -> &'static str;
 			fn primary_key_field() -> &'static str;
 			fn primary_key_column() -> &'static str {
@@ -1481,7 +1559,13 @@ pub mod db {
 			pub struct Registry;
 
 			impl Registry {
-				pub fn register(&self, _info: ModelInfo) {}
+				pub fn register_declared(
+					&self,
+					_info: ModelInfo,
+					_origin: Option<&'static str>,
+					_id: Option<std::any::TypeId>,
+				) {
+				}
 			}
 
 			pub fn global_model_registry() -> Registry {
@@ -1587,7 +1671,13 @@ pub mod db {
 		}
 
 		#[derive(Debug, Clone, PartialEq)]
+		pub enum DeferrableOption {
+			Immediate,
+			Deferred,
+		}
+		#[derive(Debug, Clone, PartialEq)]
 		pub struct ForeignKeyInfo {
+			pub deferrable: Option<DeferrableOption>,
 			pub referenced_table: String,
 			pub referenced_column: String,
 			pub on_delete: ForeignKeyAction,
@@ -1676,7 +1766,14 @@ pub mod db {
 			pub struct Registry;
 
 			impl Registry {
-				pub fn register_model(&self, _metadata: ModelMetadata) {}
+				pub fn register_declared(
+					&self,
+					_metadata: ModelMetadata,
+					_path: &'static str,
+					_origin: &'static str,
+					_id: Option<std::any::TypeId>,
+				) {
+				}
 			}
 
 			pub fn global_registry() -> Registry {

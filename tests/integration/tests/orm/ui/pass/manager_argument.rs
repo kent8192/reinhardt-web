@@ -18,8 +18,8 @@ impl CustomManager for ActiveUserManager {
 	}
 }
 
-#[derive(Serialize, Deserialize)]
 #[model(app_label = "test", table_name = "users", manager = ActiveUserManager)]
+#[derive(Serialize, Deserialize)]
 pub(crate) struct User {
 	#[field(primary_key = true)]
 	pub id: i64,

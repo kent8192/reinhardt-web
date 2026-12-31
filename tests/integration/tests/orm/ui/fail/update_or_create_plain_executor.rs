@@ -7,8 +7,8 @@ use reinhardt::db::orm::{CustomManager, OrmExecutor};
 use reinhardt::{Model, model};
 use serde::{Deserialize, Serialize};
 
-#[derive(Serialize, Deserialize)]
 #[model(app_label = "typed_upsert", table_name = "tags")]
+#[derive(Serialize, Deserialize)]
 struct Tag {
 	#[field(primary_key = true)]
 	id: Option<i64>,

@@ -970,18 +970,10 @@ impl MigrationCatalog {
 						"historical state cannot preserve column order for table `{name}`"
 					)));
 				}
-				if constraints.iter().any(|constraint| {
-					matches!(
-						constraint,
-						super::Constraint::ForeignKey {
-							deferrable: Some(_),
-							..
-						} | super::Constraint::OneToOne {
-							deferrable: Some(_),
-							..
-						} | super::Constraint::Exclude { .. }
-					)
-				}) {
+				if constraints
+					.iter()
+					.any(|constraint| matches!(constraint, super::Constraint::Exclude { .. }))
+				{
 					return Err(MigrationError::InvalidMigration(format!(
 						"historical state cannot preserve specialized constraints for table `{name}`"
 					)));
@@ -1129,6 +1121,67 @@ mod tests {
 			MigrationError::InvalidMigration(message)
 				if message == "Migration app.0001_initial cannot replace itself"
 		));
+	}
+
+	#[rstest::rstest]
+	fn rollback_states_preserve_foreign_key_timing() {
+		// Arrange
+		use super::super::{
+			ColumnDefinition, Constraint, DeferrableOption, FieldType, ForeignKeyAction, Operation,
+		};
+		let constraints = vec![
+			Constraint::ForeignKey {
+				name: "posts_editor_fk".to_string(),
+				columns: vec!["editor_id".to_string()],
+				referenced_table: "users".to_string(),
+				referenced_columns: vec!["id".to_string()],
+				on_delete: ForeignKeyAction::Cascade,
+				on_update: ForeignKeyAction::NoAction,
+				deferrable: Some(DeferrableOption::Deferred),
+			},
+			Constraint::OneToOne {
+				name: "posts_owner_fk".to_string(),
+				column: "owner_id".to_string(),
+				referenced_table: "users".to_string(),
+				referenced_column: "id".to_string(),
+				on_delete: ForeignKeyAction::Cascade,
+				on_update: ForeignKeyAction::NoAction,
+				deferrable: Some(DeferrableOption::Immediate),
+			},
+		];
+		let mut create = Migration::new("0001_initial", "blog");
+		create.operations = vec![Operation::CreateTable {
+			name: "posts".to_string(),
+			columns: ["editor_id", "id", "owner_id"]
+				.map(|name| ColumnDefinition::new(name, FieldType::Integer))
+				.to_vec(),
+			constraints: constraints.clone(),
+			without_rowid: None,
+			interleave_in_parent: None,
+			partition: None,
+		}];
+		let mut drop = Migration::new("0002_drop", "blog").add_dependency("blog", "0001_initial");
+		drop.operations = vec![Operation::DropTable {
+			name: "posts".to_string(),
+		}];
+		let context = DependencyResolutionContext::new().with_apps(["blog".to_string()]);
+		let catalog = MigrationCatalog::from_loaded_with_context(vec![create, drop], &context)
+			.expect("migrations must load");
+
+		// Act
+		let (before, _) = catalog
+			.states_for_rollback(&MigrationKey::new("blog", "0002_drop"))
+			.expect("foreign key timing is represented in ProjectState");
+
+		// Assert
+		let restored: Vec<_> = before
+			.find_model_by_table("posts")
+			.expect("the dropped table must be reconstructed")
+			.constraints
+			.iter()
+			.map(|constraint| constraint.to_constraint())
+			.collect();
+		assert_eq!(restored, constraints);
 	}
 
 	#[rstest::rstest]

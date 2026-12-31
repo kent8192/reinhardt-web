@@ -10,10 +10,29 @@
 
 use reinhardt_core::signals::{SignalError, auto_connect_receivers, get_signal_with_string};
 use reinhardt_macros::receiver;
+use rstest::rstest;
 use serial_test::serial;
 use std::any::Any;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+
+// Serial execution protects the counters. Disconnect the receiver inventory
+// after each case too, since signal registrations outlive a Tokio runtime.
+struct ConnectedReceivers;
+
+impl Drop for ConnectedReceivers {
+	fn drop(&mut self) {
+		for signal in ["order_placed", "order_cancelled", "custom_signal"] {
+			get_signal_with_string::<Arc<dyn Any + Send + Sync>>(signal).disconnect_all();
+		}
+	}
+}
+
+fn connected_receivers() -> ConnectedReceivers {
+	let guard = ConnectedReceivers;
+	auto_connect_receivers();
+	guard
+}
 
 // Global counters for testing receiver invocation
 static PLACED_HANDLER_CALLS: AtomicUsize = AtomicUsize::new(0);
@@ -46,26 +65,27 @@ fn test_receiver_macro_compiles() {
 	// The actual registration happens via inventory
 }
 
-#[tokio::test]
+#[rstest]
 #[serial(receiver_registry)]
+#[tokio::test]
 async fn test_auto_connect_receivers() {
-	// Call auto-connect to register all receivers
-	auto_connect_receivers();
+	let _guard = connected_receivers();
 
-	// If this doesn't panic, the basic registration worked
-	// Note: Full integration testing would require actual signal dispatch
+	assert_eq!(
+		get_signal_with_string::<Arc<dyn Any + Send + Sync>>("order_placed").receiver_count(),
+		1
+	);
 }
 
-#[tokio::test]
+#[rstest]
 #[serial(receiver_registry)]
+#[tokio::test]
 async fn test_receiver_invocation_via_signal() {
+	let _guard = connected_receivers();
 	// Reset counters
 	PLACED_HANDLER_CALLS.store(0, Ordering::SeqCst);
 	CANCELLED_HANDLER_CALLS.store(0, Ordering::SeqCst);
 	CUSTOM_HANDLER_CALLS.store(0, Ordering::SeqCst);
-
-	// Auto-connect all receivers
-	auto_connect_receivers();
 
 	// Get signals and send data
 	type AnyData = Arc<dyn Any + Send + Sync>;
@@ -95,16 +115,15 @@ async fn test_receiver_invocation_via_signal() {
 	assert_eq!(CUSTOM_HANDLER_CALLS.load(Ordering::SeqCst), 1);
 }
 
-#[tokio::test]
+#[rstest]
 #[serial(receiver_registry)]
+#[tokio::test]
 async fn test_receiver_priority_ordering() {
+	let _guard = connected_receivers();
 	use std::sync::Mutex;
 
 	// Track call order
 	let call_order: Arc<Mutex<Vec<&'static str>>> = Arc::new(Mutex::new(Vec::new()));
-
-	// Auto-connect receivers
-	auto_connect_receivers();
 
 	// Get order_cancelled signal (has priority 10 receiver)
 	type AnyData = Arc<dyn Any + Send + Sync>;

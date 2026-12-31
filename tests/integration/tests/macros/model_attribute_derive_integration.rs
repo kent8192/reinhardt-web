@@ -14,7 +14,6 @@ use serde::{Deserialize, Serialize};
 
 #[test]
 fn test_auto_derive_all_traits() {
-	#[derive(Serialize, Deserialize)]
 	#[model(app_label = "test", table_name = "users")]
 	pub(crate) struct User {
 		#[field(primary_key = true)]
@@ -48,20 +47,6 @@ fn test_auto_derive_all_traits() {
 	assert_eq!(deserialized.id, 1);
 	assert_eq!(deserialized.name, "Alice");
 }
-
-// Note: Attribute macro limitation
-//
-// When #[derive(...)] is placed ABOVE #[model(...)], the derive attribute
-// is NOT visible to the model attribute macro (input.attrs is empty).
-// This is a fundamental limitation of Rust's attribute macro system.
-//
-// Correct usage pattern:
-//   #[model(app_label = "test", table_name = "users")]  // FIRST
-//   #[derive(Serialize, Deserialize)]                   // SECOND (optional)
-//   pub struct User { ... }
-//
-// The #[model] macro will automatically add Debug, Clone, PartialEq.
-// Users only need to add Serialize, Deserialize (and optionally Hash, Eq).
 
 #[test]
 fn test_model_first_derive_second() {
@@ -121,8 +106,8 @@ fn test_model_with_hash_eq() {
 fn test_manual_hash_trait() {
 	// Note: Hash and Eq are NOT auto-derived by #[model] because not all types
 	// implement these traits (e.g., f64, f32). Users can manually add them when needed.
-	#[derive(Serialize, Deserialize, Hash, Eq)]
 	#[model(app_label = "test", table_name = "products")]
+	#[derive(Serialize, Deserialize, Hash, Eq)]
 	pub(crate) struct Product {
 		#[field(primary_key = true)]
 		pub id: i64,
@@ -156,8 +141,8 @@ fn test_manual_hash_trait() {
 
 #[test]
 fn test_partialeq() {
-	#[derive(Serialize, Deserialize)]
 	#[model(app_label = "test", table_name = "items")]
+	#[derive(Serialize, Deserialize)]
 	pub(crate) struct Item {
 		#[field(primary_key = true)]
 		pub id: i64,

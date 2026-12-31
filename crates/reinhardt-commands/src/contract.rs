@@ -688,26 +688,17 @@ fn split_model_identity(identity: &str) -> (Option<String>, String) {
 	)
 }
 
-fn model_by_identity<'a>(
-	state: &'a ProjectState,
-	source_app: &str,
-	identity: &str,
-) -> Option<&'a ModelState> {
+fn model_by_identity<'a>(state: &'a ProjectState, identity: &str) -> Option<&'a ModelState> {
 	let (app_label, model_name) = split_model_identity(identity);
 	if let Some(app_label) = app_label {
 		return state.models.get(&(app_label, model_name));
 	}
-	state
+	let mut matches = state
 		.models
-		.get(&(source_app.to_string(), model_name.clone()))
-		.or_else(|| {
-			let mut matches = state
-				.models
-				.values()
-				.filter(|model| model.name == model_name);
-			let model = matches.next()?;
-			matches.next().is_none().then_some(model)
-		})
+		.values()
+		.filter(|model| model.name == model_name);
+	let model = matches.next()?;
+	matches.next().is_none().then_some(model)
 }
 
 fn inventory_relationship<'a>(
@@ -726,27 +717,24 @@ fn inventory_relationship<'a>(
 
 fn logical_target(
 	state: &ProjectState,
-	source_app: &str,
 	identity: &str,
 	physical_table: &str,
 ) -> (Option<String>, Option<String>) {
 	let (declared_app, declared_model) = split_model_identity(identity);
-	let resolved = match declared_app.as_ref() {
-		Some(app) => state
-			.models
-			.get(&(app.clone(), declared_model.clone()))
-			.or_else(|| {
-				state
-					.models
-					.values()
-					.find(|model| model.table_name == physical_table)
-			}),
-		None => state
+	let resolved = model_by_identity(state, identity).or_else(|| {
+		if declared_app.is_some()
+			|| identity != physical_table
+			|| state.models.values().any(|m| m.name == identity)
+		{
+			return None;
+		}
+		let mut tables = state
 			.models
 			.values()
-			.find(|model| model.table_name == physical_table)
-			.or_else(|| model_by_identity(state, source_app, identity)),
-	};
+			.filter(|m| m.table_name == physical_table);
+		let model = tables.next()?;
+		tables.next().is_none().then_some(model)
+	});
 	match resolved {
 		Some(model) => (Some(model.app_label.clone()), Some(model.name.clone())),
 		None => (declared_app, Some(declared_model)),
@@ -787,14 +775,11 @@ fn relationship_contracts(
 		let target_identity = field
 			.params
 			.get("fk_target_app")
+			.filter(|_| !target_identity.contains('.'))
 			.map(|app| format!("{app}.{target_identity}"))
 			.unwrap_or(target_identity);
-		let (app_label, model_name) = logical_target(
-			state,
-			&model.app_label,
-			&target_identity,
-			&foreign_key.referenced_table,
-		);
+		let (app_label, model_name) =
+			logical_target(state, &target_identity, &foreign_key.referenced_table);
 		result.push(RelationshipContract {
 			field: field.name.clone(),
 			kind: if one_to_one {
@@ -816,13 +801,12 @@ fn relationship_contracts(
 	}
 
 	for many_to_many in &model.many_to_many_fields {
-		let target_model = model_by_identity(state, &model.app_label, &many_to_many.to_model)
-			.ok_or_else(|| {
-				resolution_error(format!(
-					"many-to-many field `{}.{}` has an unresolved target `{}`",
-					qualified_source, many_to_many.field_name, many_to_many.to_model
-				))
-			})?;
+		let target_model = model_by_identity(state, &many_to_many.to_model).ok_or_else(|| {
+			resolution_error(format!(
+				"many-to-many field `{}.{}` has an unresolved target `{}`",
+				qualified_source, many_to_many.field_name, many_to_many.to_model
+			))
+		})?;
 		let inventory = inventory_relationship(
 			relationships,
 			&qualified_source,
@@ -834,12 +818,8 @@ fn relationship_contracts(
 			Some(target_model.name.clone()),
 		);
 		if let Some(relationship) = inventory {
-			let (resolved_app_label, resolved_model_name) = logical_target(
-				state,
-				&model.app_label,
-				relationship.to_model,
-				&target_model.table_name,
-			);
+			let (resolved_app_label, resolved_model_name) =
+				logical_target(state, relationship.to_model, &target_model.table_name);
 			app_label = resolved_app_label.or(app_label);
 			model_name = resolved_model_name.or(model_name);
 		}
@@ -1586,7 +1566,7 @@ mod tests {
 	}
 
 	#[test]
-	fn logical_target_prefers_physical_table_for_unqualified_identity() {
+	fn logical_target_never_retargets_ambiguous_or_qualified_names() {
 		let mut state = ProjectState::new();
 		let mut source = ModelState::new("source", "User");
 		source.table_name = "source_users".to_string();
@@ -1596,7 +1576,15 @@ mod tests {
 		state.add_model(target);
 
 		assert_eq!(
-			logical_target(&state, "source", "User", "legacy_users"),
+			logical_target(&state, "User", "legacy_users"),
+			(None, Some("User".to_string()))
+		);
+		assert_eq!(
+			logical_target(&state, "other.User", "legacy_users"),
+			(Some("other".to_string()), Some("User".to_string()))
+		);
+		assert_eq!(
+			logical_target(&state, "legacy_users", "legacy_users"),
 			(Some("target".to_string()), Some("User".to_string()))
 		);
 	}
@@ -1612,6 +1600,7 @@ mod tests {
 			FieldType::Integer,
 			false,
 			ForeignKeyInfo {
+				deferrable: None,
 				referenced_table: "accounts_user".to_string(),
 				referenced_column: "id".to_string(),
 				on_delete: ForeignKeyAction::Cascade,
@@ -1851,6 +1840,7 @@ mod tests {
 			fields: vec!["user_id".to_string()],
 			expression: None,
 			foreign_key_info: Some(ForeignKeyConstraintInfo {
+				deferrable: None,
 				referenced_table: "users".to_string(),
 				referenced_columns: vec!["id".to_string()],
 				on_delete: ForeignKeyAction::Cascade,

@@ -7,8 +7,8 @@ use reinhardt::db::orm::OrderingField;
 use reinhardt::model;
 use serde::{Deserialize, Serialize};
 
-#[derive(Serialize, Deserialize)]
 #[model(app_label = "projects", table_name = "projects")]
+#[derive(Serialize, Deserialize)]
 struct Project {
 	#[field(primary_key = true)]
 	id: i64,

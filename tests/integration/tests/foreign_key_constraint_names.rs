@@ -35,6 +35,7 @@ fn resource_state() -> ProjectState {
 		refs.add_field(
 			column.to_owned(),
 			FieldMetadata::new(FieldType::Integer).with_foreign_key(ForeignKeyInfo {
+				deferrable: None,
 				referenced_table: "registry_agent_resources".to_owned(),
 				referenced_column: "id".to_owned(),
 				on_delete: ForeignKeyAction::Cascade,

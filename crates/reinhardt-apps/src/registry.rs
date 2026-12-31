@@ -8,7 +8,7 @@
 //! ```rust
 //! use reinhardt_apps::registry::{ModelMetadata, get_registered_models};
 //!
-//! // Register a model (typically done via derive macro)
+//! // Register an app model manually.
 //! #[linkme::distributed_slice(reinhardt_apps::registry::MODELS)]
 //! static MY_MODEL: ModelMetadata = ModelMetadata {
 //!     app_label: "myapp",
@@ -18,7 +18,7 @@
 //!
 //! // Access registered models
 //! let models = get_registered_models();
-//! // Note: In doc tests, the model may not be visible due to linkme limitations
+//! assert!(models.contains(&MY_MODEL));
 //! ```
 
 use linkme::distributed_slice;
@@ -106,11 +106,12 @@ impl ModelMetadata {
 /// use reinhardt_apps::registry::{MODELS, ModelMetadata};
 ///
 /// #[linkme::distributed_slice(MODELS)]
-/// static MY_MODEL: ModelMetadata = ModelMetadata {
+/// static POST: ModelMetadata = ModelMetadata {
 ///     app_label: "myapp",
-///     model_name: "User",
-///     table_name: "users",
+///     model_name: "Post",
+///     table_name: "posts",
 /// };
+/// assert!(MODELS.contains(&POST));
 /// ```
 #[distributed_slice]
 pub static MODELS: [ModelMetadata];
@@ -180,233 +181,33 @@ pub fn get_models_for_app(app_label: &str) -> Vec<&'static ModelMetadata> {
 /// }
 /// ```
 pub fn find_model(qualified_name: &str) -> Option<&'static ModelMetadata> {
-	let parts: Vec<&str> = qualified_name.split('.').collect();
-	if parts.len() != 2 {
-		return None;
-	}
-
-	let (app_label, model_name) = (parts[0], parts[1]);
-	MODELS
+	let mut matches = MODELS
 		.iter()
-		.find(|m| m.app_label == app_label && m.model_name == model_name)
+		.filter(|m| match qualified_name.split_once('.') {
+			Some((app, name)) => (m.app_label, m.model_name) == (app, name),
+			None => m.model_name == qualified_name,
+		});
+	let first = matches.next()?;
+	matches.next().is_none().then_some(first)
 }
 
-/// Metadata for a forward relationship
-///
-/// This structure contains information about a relationship field defined in a model.
-/// It is populated at compile time via derive macros and stored in the global RELATIONSHIPS slice.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RelationshipMetadata {
-	/// The model that owns this relationship (e.g., "blog.Post")
-	pub from_model: &'static str,
-
-	/// The target model of this relationship (e.g., "auth.User")
-	pub to_model: &'static str,
-
-	/// The type of relationship
-	pub relationship_type: RelationshipType,
-
-	/// The field name in the source model (e.g., "author", "tags")
-	pub field_name: &'static str,
-
-	/// The related name for reverse access (e.g., "posts", "authored_posts")
-	/// If None, will be auto-generated as "{model_name}_set"
-	pub related_name: Option<&'static str>,
-
-	/// The database column name (for ForeignKey fields)
-	/// None for ManyToMany relationships
-	pub db_column: Option<&'static str>,
-
-	/// The through table name (for ManyToMany relationships)
-	/// None for ForeignKey and OneToOne relationships
-	pub through_table: Option<&'static str>,
-}
-
-/// Type of relationship between models
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum RelationshipType {
-	/// Foreign key relationship (Many-to-One from the perspective of the field)
-	ForeignKey,
-	/// Many-to-Many relationship
-	ManyToMany,
-	/// One-to-One relationship
-	OneToOne,
-}
-
-impl RelationshipMetadata {
-	/// Create a new relationship metadata instance
-	///
-	/// # Examples
-	///
-	/// ```rust
-	/// use reinhardt_apps::registry::{RelationshipMetadata, RelationshipType};
-	///
-	/// let relationship = RelationshipMetadata::new(
-	///     "blog.Post",
-	///     "auth.User",
-	///     RelationshipType::ForeignKey,
-	///     "author",
-	///     Some("posts"),
-	///     Some("author_id"),
-	///     None,
-	/// );
-	/// assert_eq!(relationship.field_name, "author");
-	/// ```
-	pub const fn new(
-		from_model: &'static str,
-		to_model: &'static str,
-		relationship_type: RelationshipType,
-		field_name: &'static str,
-		related_name: Option<&'static str>,
-		db_column: Option<&'static str>,
-		through_table: Option<&'static str>,
-	) -> Self {
-		Self {
-			from_model,
-			to_model,
-			relationship_type,
-			field_name,
-			related_name,
-			db_column,
-			through_table,
-		}
-	}
-
-	/// Get the source model name without app label
-	///
-	/// # Examples
-	///
-	/// ```rust
-	/// use reinhardt_apps::registry::{RelationshipMetadata, RelationshipType};
-	///
-	/// let relationship = RelationshipMetadata::new(
-	///     "blog.Post",
-	///     "auth.User",
-	///     RelationshipType::ForeignKey,
-	///     "author",
-	///     None,
-	///     None,
-	///     None,
-	/// );
-	/// assert_eq!(relationship.from_model_name(), "Post");
-	/// ```
-	pub fn from_model_name(&self) -> &str {
-		self.from_model
-			.split('.')
-			.next_back()
-			.unwrap_or(self.from_model)
-	}
-
-	/// Get the target model name without app label
-	///
-	/// # Examples
-	///
-	/// ```rust
-	/// use reinhardt_apps::registry::{RelationshipMetadata, RelationshipType};
-	///
-	/// let relationship = RelationshipMetadata::new(
-	///     "blog.Post",
-	///     "auth.User",
-	///     RelationshipType::ForeignKey,
-	///     "author",
-	///     None,
-	///     None,
-	///     None,
-	/// );
-	/// assert_eq!(relationship.to_model_name(), "User");
-	/// ```
-	pub fn to_model_name(&self) -> &str {
-		self.to_model
-			.split('.')
-			.next_back()
-			.unwrap_or(self.to_model)
-	}
-}
-
-/// Global distributed slice for relationship registration
-///
-/// This is the global registry where all relationships are collected at compile time.
-/// Relationships can be registered by adding items to this slice using the `#[distributed_slice]`
-/// attribute from the `linkme` crate.
-///
-/// # Examples
-///
-/// ```rust
-/// use reinhardt_apps::registry::{RELATIONSHIPS, RelationshipMetadata, RelationshipType};
-///
-/// #[linkme::distributed_slice(RELATIONSHIPS)]
-/// static POST_AUTHOR: RelationshipMetadata = RelationshipMetadata {
-///     from_model: "blog.Post",
-///     to_model: "auth.User",
-///     relationship_type: RelationshipType::ForeignKey,
-///     field_name: "author",
-///     related_name: Some("posts"),
-///     db_column: Some("author_id"),
-///     through_table: None,
-/// };
-/// ```
-#[distributed_slice]
-pub static RELATIONSHIPS: [RelationshipMetadata];
-
-/// Cache for relationship lookups by model.
-/// Lazily initialized on first access and immutable thereafter.
-static RELATIONSHIP_CACHE: OnceLock<HashMap<&'static str, Vec<&'static RelationshipMetadata>>> =
-	OnceLock::new();
-
-/// Returns the cached relationship metadata indexed by source model.
-fn relationship_cache() -> &'static HashMap<&'static str, Vec<&'static RelationshipMetadata>> {
-	RELATIONSHIP_CACHE.get_or_init(|| {
-		let mut cache: HashMap<&'static str, Vec<&'static RelationshipMetadata>> = HashMap::new();
-		for rel in RELATIONSHIPS.iter() {
-			cache.entry(rel.from_model).or_default().push(rel);
-		}
-		cache
+pub(crate) fn relationship_snapshot()
+-> &'static reinhardt_core::relationship_registry::RegistrySnapshot {
+	use reinhardt_core::relationship_registry::RegistrySnapshot;
+	static SNAPSHOT: OnceLock<RegistrySnapshot> = OnceLock::new();
+	SNAPSHOT.get_or_init(|| {
+		RegistrySnapshot::linked().with_app_models(
+			MODELS
+				.iter()
+				.map(|m| (m.app_label, m.model_name, m.table_name)),
+		)
 	})
 }
 
-/// Get all registered relationships
-///
-/// This function returns a slice of all relationships that have been registered
-/// in the global relationship registry.
-///
-/// # Examples
-///
-/// ```rust
-/// use reinhardt_apps::registry::get_registered_relationships;
-///
-/// let relationships = get_registered_relationships();
-/// println!("Found {} registered relationships", relationships.len());
-/// ```
-pub fn get_registered_relationships() -> &'static [RelationshipMetadata] {
-	&RELATIONSHIPS
-}
-
-/// Get all relationships originating from a specific model.
-pub fn get_relationships_for_model(model: &str) -> Vec<&'static RelationshipMetadata> {
-	relationship_cache().get(model).cloned().unwrap_or_default()
-}
-
-/// Find relationships by target model
-///
-/// This function returns all relationships that point to the specified target model.
-/// Useful for discovering reverse relationships.
-///
-/// # Examples
-///
-/// ```rust
-/// use reinhardt_apps::registry::get_relationships_to_model;
-///
-/// let user_reverse_rels = get_relationships_to_model("auth.User");
-/// for rel in user_reverse_rels {
-///     println!("Reverse relationship from {}.{}", rel.from_model, rel.field_name);
-/// }
-/// ```
-pub fn get_relationships_to_model(target_model: &str) -> Vec<&'static RelationshipMetadata> {
-	RELATIONSHIPS
-		.iter()
-		.filter(|r| r.to_model == target_model)
-		.collect()
-}
+pub use reinhardt_core::relationship_registry::{
+	RELATIONSHIPS, RelationshipMetadata, RelationshipType, get_registered_relationships,
+	get_relationships_for_model, get_relationships_to_model,
+};
 
 /// Metadata for a reverse relation
 ///
@@ -492,24 +293,37 @@ static REVERSE_RELATIONS: OnceLock<HashMap<String, Vec<ReverseRelationMetadata>>
 ///
 /// Returns [`crate::AppError::RegistryState`] if called after `finalize_reverse_relations()`.
 pub fn register_reverse_relation(relation: ReverseRelationMetadata) -> Result<(), crate::AppError> {
+	let mut builder = REVERSE_RELATIONS_BUILDER
+		.write()
+		.unwrap_or_else(PoisonError::into_inner);
 	if REVERSE_RELATIONS.get().is_some() {
 		return Err(crate::AppError::RegistryState(
 			"Cannot register reverse relations after finalization".to_string(),
 		));
 	}
-	// Recover from poisoned lock to prevent cascading panics
+	builder.push(relation);
+	Ok(())
+}
+
+// Multiple application instances may discover the same immutable graph.
+pub(crate) fn register_discovered(relations: Vec<ReverseRelationMetadata>) {
 	let mut builder = REVERSE_RELATIONS_BUILDER
 		.write()
 		.unwrap_or_else(PoisonError::into_inner);
-	builder.push(relation);
-	Ok(())
+	if REVERSE_RELATIONS.get().is_none() {
+		for relation in relations {
+			if !builder.contains(&relation) {
+				builder.push(relation);
+			}
+		}
+	}
 }
 
 /// Finalizes the reverse relations, making them immutable.
 ///
 /// This function should be called at the end of `Apps::populate()` after all
 /// reverse relations have been registered. After this call, `register_reverse_relation()`
-/// will panic if called again.
+/// will return an error if called again.
 pub fn finalize_reverse_relations() {
 	if REVERSE_RELATIONS.get().is_some() {
 		return;
@@ -543,14 +357,24 @@ pub fn finalize_reverse_relations() {
 pub fn get_reverse_relations_for_model(model_name: &str) -> Vec<ReverseRelationMetadata> {
 	REVERSE_RELATIONS
 		.get()
-		.and_then(|m| m.get(model_name))
+		.and_then(
+			|m| match relationship_snapshot().resolve_model(model_name) {
+				Ok(model) => m.get(model.qualified_name).or_else(|| m.get(model_name)),
+				Err(
+					reinhardt_core::relationship_registry::RelationshipLookupError::ModelNotFound {
+						..
+					},
+				) => m.get(model_name),
+				Err(_) => None,
+			},
+		)
 		.cloned()
 		.unwrap_or_default()
 }
 
 /// Resets all global registry caches for test isolation.
 ///
-/// This clears the `MODEL_CACHE`, `RELATIONSHIP_CACHE`, and `REVERSE_RELATIONS`
+/// This clears the `MODEL_CACHE` and `REVERSE_RELATIONS`
 /// `OnceLock` instances so that each test can start with a clean slate.
 /// Also clears the `REVERSE_RELATIONS_BUILDER` `RwLock` vec.
 ///
@@ -578,10 +402,6 @@ pub fn reset_global_registry() {
 			as *mut OnceLock<HashMap<&'static str, Vec<&'static ModelMetadata>>>;
 		std::ptr::write(model_cache_ptr, OnceLock::new());
 
-		let rel_cache_ptr = std::ptr::addr_of!(RELATIONSHIP_CACHE)
-			as *mut OnceLock<HashMap<&'static str, Vec<&'static RelationshipMetadata>>>;
-		std::ptr::write(rel_cache_ptr, OnceLock::new());
-
 		let rev_rel_ptr = std::ptr::addr_of!(REVERSE_RELATIONS)
 			as *mut OnceLock<HashMap<String, Vec<ReverseRelationMetadata>>>;
 		std::ptr::write(rev_rel_ptr, OnceLock::new());
@@ -607,6 +427,9 @@ mod tests {
 		model_name: "Post",
 		table_name: "blog_posts",
 	};
+
+	#[distributed_slice(MODELS)]
+	static TEST_TAG_MODEL: ModelMetadata = ModelMetadata::new("blog", "Tag", "blog_tags");
 
 	#[distributed_slice(MODELS)]
 	static TEST_COMMENT_MODEL: ModelMetadata = ModelMetadata {

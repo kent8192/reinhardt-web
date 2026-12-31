@@ -6,8 +6,8 @@ use reinhardt_macros::{ModelEnum, model};
 use rstest::rstest;
 use serde::{Deserialize, Serialize};
 
+#[model(app_label = "validator_test", table_name = "users")]
 #[derive(Serialize, Deserialize)]
-#[model(app_label = "test_app", table_name = "users")]
 struct User {
 	#[field(primary_key = true)]
 	id: i64,
@@ -97,8 +97,8 @@ fn test_min_max_value_validators() {
 
 #[test]
 fn test_multiple_validators_on_single_field() {
+	#[model(app_label = "validator_test", table_name = "products")]
 	#[derive(Serialize, Deserialize)]
-	#[model(app_label = "test_app", table_name = "products")]
 	struct Product {
 		#[field(primary_key = true)]
 		id: i64,
@@ -134,8 +134,8 @@ fn test_multiple_validators_on_single_field() {
 
 #[test]
 fn test_no_validators() {
+	#[model(app_label = "validator_test", table_name = "simple_model")]
 	#[derive(Serialize, Deserialize)]
-	#[model(app_label = "test_app", table_name = "simple_model")]
 	struct SimpleModel {
 		#[field(primary_key = true)]
 		id: i64,
@@ -261,8 +261,11 @@ fn generated_length_validation_preserves_model_enum_fields(
 		Running,
 	}
 
+	#[model(
+		app_label = "validator_test",
+		table_name = "validator_model_enum_items"
+	)]
 	#[derive(Serialize, Deserialize)]
-	#[model(app_label = "test_app", table_name = "validator_model_enum_items")]
 	struct EnumItem {
 		#[field(primary_key = true)]
 		id: i64,
@@ -306,8 +309,11 @@ fn generated_range_validator_supports_32_bit_fields(
 	#[case] expected_ok: bool,
 ) {
 	// Arrange
+	#[model(
+		app_label = "validator_test",
+		table_name = "validator_range_bound_items"
+	)]
 	#[derive(Serialize, Deserialize)]
-	#[model(app_label = "test_app", table_name = "validator_range_bound_items")]
 	struct RangeBoundItem {
 		#[field(primary_key = true)]
 		id: i64,

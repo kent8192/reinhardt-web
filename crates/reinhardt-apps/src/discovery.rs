@@ -193,74 +193,41 @@ impl RelationMetadata {
 ///
 /// # Errors
 ///
-/// Returns [`crate::AppError::RegistryState`] if reverse relations have already been finalized.
+/// Returns [`crate::AppError::RegistryState`] if a target or accessor cannot be resolved.
 pub fn build_reverse_relations() -> Result<(), crate::AppError> {
-	// Step 1: Get all registered models
-	let models = get_registered_models();
-
-	// Step 2: Collect all relationships
+	use crate::registry::{
+		RelationshipType, get_registered_relationships, register_discovered, relationship_snapshot,
+	};
+	let snapshot = relationship_snapshot();
+	let targets: std::collections::BTreeSet<_> = get_registered_relationships()
+		.iter()
+		.map(|r| r.to_model)
+		.collect();
 	let mut relations = Vec::new();
-
-	for model in models {
-		let model_relations = extract_model_relations(model);
-		relations.extend(model_relations);
-	}
-
-	// Step 3: Build reverse relation descriptors
-	for relation in &relations {
-		create_reverse_relation(relation)?;
-	}
-
-	Ok(())
-}
-
-/// Extract relationship metadata from a model
-///
-/// This function retrieves all relationships originating from the specified model
-/// by looking up the model in the global RELATIONSHIPS registry.
-///
-/// # Implementation
-///
-/// This implementation uses Approach 1 from the architecture design:
-/// A separate distributed slice (`RELATIONSHIPS`) for relationship metadata that is
-/// populated at compile time via derive macros.
-///
-/// # Returns
-///
-/// A vector of `RelationMetadata` instances representing the relationships from this model.
-fn extract_model_relations(model: &ModelMetadata) -> Vec<RelationMetadata> {
-	use crate::registry::get_relationships_for_model;
-
-	// Get the qualified model name
-	let qualified_name = model.qualified_name();
-
-	// Look up relationships from the global registry
-	let relationships = get_relationships_for_model(&qualified_name);
-
-	// Convert RelationshipMetadata to RelationMetadata
-	relationships
-		.into_iter()
-		.map(|rel| {
-			// Map RelationshipType to RelationType
-			let relation_type = match rel.relationship_type {
-				crate::registry::RelationshipType::ForeignKey => RelationType::OneToMany,
-				crate::registry::RelationshipType::ManyToMany => RelationType::ManyToMany,
-				crate::registry::RelationshipType::OneToOne => RelationType::OneToOne,
+	for target in targets {
+		let accessors = snapshot
+			.reverse_accessors_for_model(target)
+			.map_err(|error| crate::AppError::RegistryState(error.to_string()))?;
+		for accessor in accessors {
+			let edge = accessor.relationship;
+			let kind = match edge.relationship_type {
+				RelationshipType::ForeignKey => ReverseRelationType::ReverseOneToMany,
+				RelationshipType::OneToOne => ReverseRelationType::ReverseOneToOne,
+				RelationshipType::ManyToMany => ReverseRelationType::ReverseManyToMany,
 			};
-
-			// Extract model name from qualified name (e.g., "auth.User" -> "User")
-			let from_model = rel.from_model_name();
-			let to_model = rel.to_model_name();
-
-			RelationMetadata::new(
-				from_model,
-				to_model,
-				rel.field_name,
-				rel.related_name,
-				relation_type,
-			)
-		})
-		.collect()
+			for name in std::iter::once(accessor.canonical_name).chain(accessor.legacy_alias) {
+				relations.push(ReverseRelationMetadata::new(
+					edge.to_model,
+					name,
+					edge.from_model,
+					kind,
+					edge.field_name,
+				));
+			}
+		}
+	}
+	register_discovered(relations);
+	Ok(())
 }
 
 /// Create a reverse relation descriptor and register it

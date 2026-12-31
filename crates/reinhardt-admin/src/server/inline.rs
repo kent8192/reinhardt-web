@@ -615,7 +615,7 @@ mod tests {
 	use std::sync::Arc;
 
 	#[model(
-		app_label = "admin",
+		app_label = "admin_server_inline",
 		table_name = "parser_parents",
 		form = true,
 		info = false
@@ -627,7 +627,7 @@ mod tests {
 	}
 
 	#[model(
-		app_label = "admin",
+		app_label = "admin_server_inline",
 		table_name = "parser_children",
 		form = true,
 		info = false
@@ -643,7 +643,7 @@ mod tests {
 	}
 
 	#[model(
-		app_label = "admin",
+		app_label = "admin_server_inline",
 		table_name = "parser_other_children",
 		form = true,
 		info = false

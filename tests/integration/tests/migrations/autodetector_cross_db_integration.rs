@@ -415,6 +415,7 @@ fn test_composite_pk_with_other_constraints() {
 		fields: vec!["order_id".to_string()],
 		expression: None,
 		foreign_key_info: Some(reinhardt_db::migrations::ForeignKeyConstraintInfo {
+			deferrable: None,
 			referenced_table: "testapp_order".to_string(),
 			referenced_columns: vec!["id".to_string()],
 			on_delete: reinhardt_db::migrations::ForeignKeyAction::Cascade,

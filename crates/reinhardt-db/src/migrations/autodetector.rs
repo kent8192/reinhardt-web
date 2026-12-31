@@ -119,6 +119,8 @@ pub fn to_pascal_case(name: &str) -> String {
 /// ForeignKey reference information
 #[derive(Debug, Clone, PartialEq)]
 pub struct ForeignKeyInfo {
+	/// Initial constraint timing when deferral is enabled.
+	pub deferrable: Option<super::operations::DeferrableOption>,
 	/// Referenced table name
 	pub referenced_table: String,
 	/// Referenced column name (usually "id")
@@ -654,6 +656,8 @@ pub struct ConstraintDefinition {
 /// ForeignKey constraint information
 #[derive(Debug, Clone, PartialEq)]
 pub struct ForeignKeyConstraintInfo {
+	/// Initial constraint timing when deferral is enabled.
+	pub deferrable: Option<super::operations::DeferrableOption>,
 	/// Referenced table name
 	pub referenced_table: String,
 	/// Referenced columns (usually ["id"])
@@ -754,7 +758,7 @@ impl ConstraintDefinition {
 						referenced_columns: fk_info.referenced_columns.clone(),
 						on_delete: fk_info.on_delete,
 						on_update: fk_info.on_update,
-						deferrable: None,
+						deferrable: fk_info.deferrable,
 					}
 				} else {
 					// Fallback if foreign_key_info is missing
@@ -782,7 +786,7 @@ impl ConstraintDefinition {
 							.unwrap_or_else(|| "id".to_string()),
 						on_delete: fk_info.on_delete,
 						on_update: fk_info.on_update,
-						deferrable: None,
+						deferrable: fk_info.deferrable,
 					}
 				} else {
 					// Fallback
@@ -1044,6 +1048,7 @@ impl ModelState {
 				fields,
 				expression: None,
 				foreign_key_info: Some(ForeignKeyConstraintInfo {
+					deferrable: fk_info.deferrable,
 					referenced_table: fk_info.referenced_table.clone(),
 					referenced_columns,
 					on_delete: fk_info.on_delete,
@@ -1741,12 +1746,14 @@ impl ProjectState {
 	/// Load ProjectState from the global model registry, reporting a poisoned lock.
 	pub fn try_from_global_registry() -> super::Result<Self> {
 		let models = super::model_registry::global_registry().try_get_models()?;
-		let mut state = Self::from_model_metadata(models);
+		let mut state = Self::from_model_metadata(models)?;
 		state.sequences = super::model_registry::global_registry().try_get_sequences()?;
 		Ok(state)
 	}
 
-	fn from_model_metadata(models_metadata: Vec<super::model_registry::ModelMetadata>) -> Self {
+	fn from_model_metadata(
+		models_metadata: Vec<super::model_registry::ModelMetadata>,
+	) -> super::Result<Self> {
 		let mut state = ProjectState::new();
 		let mut intermediate_tables = Vec::new();
 
@@ -1765,7 +1772,7 @@ impl ProjectState {
 					&metadata.model_name,
 					&metadata.table_name,
 					m2m,
-				);
+				)?;
 				intermediate_tables.push(intermediate_table);
 			}
 		}
@@ -1775,7 +1782,7 @@ impl ProjectState {
 			state.add_model(table);
 		}
 
-		state
+		Ok(state)
 	}
 
 	/// Create an intermediate table ModelState for a ManyToMany relationship
@@ -1806,7 +1813,7 @@ impl ProjectState {
 		source_model_name: &str,
 		source_table_name: &str,
 		m2m: &super::model_registry::ManyToManyMetadata,
-	) -> ModelState {
+	) -> super::Result<ModelState> {
 		// Default through-table and column names come from the canonical
 		// convention in `crate::m2m_naming` (also re-exported as
 		// `crate::migrations::naming`) so this site cannot drift from
@@ -1836,8 +1843,7 @@ impl ProjectState {
 		// Determine the primary key type for the source and target from the registry
 		let source_pk_type = self.get_primary_key_type(source_app_label, source_model_name);
 		// Extract target app_label from to_model (may be in "app.Model" format)
-		let (target_app, target_model) =
-			self.resolve_model_reference(&m2m.to_model, source_app_label);
+		let (target_app, target_model) = self.resolve_model_reference(&m2m.to_model)?;
 
 		let target_pk_type = self.get_primary_key_type(&target_app, &target_model);
 
@@ -1868,6 +1874,7 @@ impl ProjectState {
 			.params
 			.insert("not_null".to_string(), "true".to_string());
 		from_field.foreign_key = Some(ForeignKeyInfo {
+			deferrable: None,
 			referenced_table: source_table_name.to_string(),
 			referenced_column: "id".to_string(),
 			on_delete: ForeignKeyAction::Cascade,
@@ -1883,6 +1890,7 @@ impl ProjectState {
 			.params
 			.insert("not_null".to_string(), "true".to_string());
 		to_field.foreign_key = Some(ForeignKeyInfo {
+			deferrable: None,
 			referenced_table: target_table_name,
 			referenced_column: "id".to_string(),
 			on_delete: ForeignKeyAction::Cascade,
@@ -1906,37 +1914,36 @@ impl ProjectState {
 		};
 		model_state.constraints.push(unique_constraint);
 
-		model_state
+		Ok(model_state)
 	}
 
-	fn resolve_model_reference(&self, reference: &str, current_app: &str) -> (String, String) {
-		let parts: Vec<&str> = reference.split('.').collect();
-		match parts.as_slice() {
-			[app, model] => (app.to_string(), model.to_string()),
-			[model] => {
-				let model = model.to_string();
-				if self.get_model(current_app, &model).is_some() {
-					(current_app.to_string(), model)
-				} else {
-					let app = self
-						.models
-						.keys()
-						.find_map(|(app_label, model_name)| {
-							(model_name == &model).then(|| app_label.clone())
-						})
-						.or_else(|| {
-							super::model_registry::global_registry()
-								.get_models()
-								.iter()
-								.find(|metadata| metadata.model_name == model)
-								.map(|metadata| metadata.app_label.clone())
-						})
-						.unwrap_or_else(|| current_app.to_string());
-					(app, model)
-				}
+	// Explicit labels are preserved even for external tables missing from
+	// an app-filtered state. Never prefer the source app for a bare name.
+	fn resolve_model_reference(&self, reference: &str) -> super::Result<(String, String)> {
+		let invalid = || {
+			super::MigrationError::InvalidMigration(format!(
+				"Unknown or ambiguous model reference '{reference}'. Use an exact app.Model identity."
+			))
+		};
+		if let Some((app, name)) = reference.split_once('.') {
+			if app.is_empty() || name.is_empty() || name.contains('.') {
+				return Err(invalid());
 			}
-			_ => (current_app.to_string(), reference.to_string()),
+			return Ok((app.to_owned(), name.to_owned()));
 		}
+		let registry = super::model_registry::global_registry();
+		let mut candidates = self.models.keys().filter(|(_, name)| name == reference);
+		let first = candidates.next();
+		if candidates.next().is_some() || registry.count_models_by_name(reference) > 1 {
+			return Err(invalid());
+		}
+		if let Some(target) = registry.find_model_by_name(reference) {
+			if first.is_some_and(|(app, _)| *app != target.app_label) {
+				return Err(invalid());
+			}
+			return Ok((target.app_label, target.model_name));
+		}
+		first.cloned().ok_or_else(invalid)
 	}
 
 	/// Load ProjectState from a list of migrations
@@ -2568,13 +2575,14 @@ impl ProjectState {
 				referenced_columns,
 				on_delete,
 				on_update,
-				..
+				deferrable,
 			} => ConstraintDefinition {
 				name: name.clone(),
 				constraint_type: "foreign_key".to_string(),
 				fields: columns.clone(),
 				expression: None,
 				foreign_key_info: Some(ForeignKeyConstraintInfo {
+					deferrable: *deferrable,
 					referenced_table: referenced_table.clone(),
 					referenced_columns: referenced_columns.clone(),
 					on_delete: *on_delete,
@@ -2607,13 +2615,14 @@ impl ProjectState {
 				referenced_column,
 				on_delete,
 				on_update,
-				..
+				deferrable,
 			} => ConstraintDefinition {
 				name: name.clone(),
 				constraint_type: "one_to_one".to_string(),
 				fields: vec![column.clone()],
 				expression: None,
 				foreign_key_info: Some(ForeignKeyConstraintInfo {
+					deferrable: *deferrable,
 					referenced_table: referenced_table.clone(),
 					referenced_columns: vec![referenced_column.clone()],
 					on_delete: *on_delete,
@@ -2772,7 +2781,32 @@ impl ProjectState {
 		}
 	}
 
-	fn constraint_definition_from_sql(constraint_sql: &str) -> Option<ConstraintDefinition> {
+	/// Reads the timing of a foreign key. Another constraint may follow it, so
+	/// only whole words count and names which contain them are ignored.
+	fn foreign_key_timing_from_clause(
+		clauses: &str,
+	) -> Option<super::operations::DeferrableOption> {
+		let words: Vec<_> = clauses
+			.split(|c: char| c.is_whitespace() || c == ',')
+			.filter(|word| !word.is_empty())
+			.map(str::to_ascii_uppercase)
+			.collect();
+		let position = words.iter().position(|word| word == "DEFERRABLE")?;
+		if position > 0 && words[position - 1] == "NOT" {
+			None
+		} else if words
+			.windows(2)
+			.any(|pair| pair == ["INITIALLY", "DEFERRED"])
+		{
+			Some(super::operations::DeferrableOption::Deferred)
+		} else {
+			Some(super::operations::DeferrableOption::Immediate)
+		}
+	}
+
+	pub(super) fn constraint_definition_from_sql(
+		constraint_sql: &str,
+	) -> Option<ConstraintDefinition> {
 		let rest = constraint_sql.trim().strip_prefix("CONSTRAINT ")?;
 		let (name, body) = rest.split_once(' ')?;
 		let body = body.trim();
@@ -2837,6 +2871,7 @@ impl ProjectState {
 				fields,
 				expression: None,
 				foreign_key_info: Some(ForeignKeyConstraintInfo {
+					deferrable: Self::foreign_key_timing_from_clause(clauses),
 					referenced_table,
 					referenced_columns,
 					on_delete: Self::foreign_key_action_from_clause(clauses, "ON DELETE")
@@ -5444,7 +5479,7 @@ impl MigrationAutodetector {
 		self.detect_auto_increment_resets(&mut changes);
 
 		// Detect ManyToMany intermediate tables
-		self.detect_created_many_to_many(&mut changes);
+		self.detect_created_many_to_many(&mut changes)?;
 
 		// Detect model dependencies for operation ordering
 		self.detect_model_dependencies(&mut changes);
@@ -9192,7 +9227,7 @@ impl MigrationAutodetector {
 	/// Generate migrations and warnings, failing on ambiguous rename-like changes.
 	pub fn try_generate_migrations_with_warnings(&self) -> super::Result<GeneratedMigrations> {
 		let changes = self.try_detect_changes()?;
-		let migrations = self.generate_migrations_from_changes(&changes);
+		let migrations = self.generate_migrations_from_changes(&changes)?;
 		if migrations
 			.iter()
 			.flat_map(|migration| &migration.operations)
@@ -9221,7 +9256,10 @@ impl MigrationAutodetector {
 		})
 	}
 
-	fn generate_migrations_from_changes(&self, changes: &DetectedChanges) -> Vec<super::Migration> {
+	fn generate_migrations_from_changes(
+		&self,
+		changes: &DetectedChanges,
+	) -> super::Result<Vec<super::Migration>> {
 		let mut migrations_by_app: BTreeMap<String, Vec<super::Operation>> = BTreeMap::new();
 
 		// Shared per-app emissions (CreateTable, column ops, constraint ops,
@@ -9251,7 +9289,7 @@ impl MigrationAutodetector {
 			// to_state/registry entry, and produce defaults like
 			// "app.model_id".
 			let (parsed_target_app, parsed_target_model) =
-				self.resolve_model_reference(&m2m.to_model, app_label);
+				self.to_state.resolve_model_reference(&m2m.to_model)?;
 
 			// Resolve target table name: prefer to_state, then global registry,
 			// finally fall back to the canonical `{app}_{model_snake_case}` form
@@ -9601,7 +9639,10 @@ impl MigrationAutodetector {
 			super::sequences::order_operations(operations);
 		}
 
-		super::sequences::staged_migrations(&self.to_state, migrations_by_app)
+		Ok(super::sequences::staged_migrations(
+			&self.to_state,
+			migrations_by_app,
+		))
 	}
 
 	fn remove_many_to_many_column_replacement_operations(
@@ -9700,7 +9741,8 @@ impl MigrationAutodetector {
 			.or_else(|| self.from_state.get_model(app_label, model_name))
 			.map(|model| model.table_name.as_str())
 			.unwrap_or(new_source_table);
-		let (target_app, target_model) = self.resolve_model_reference(&m2m.to_model, app_label);
+		let (target_app, target_model) =
+			self.to_state.resolve_model_reference(&m2m.to_model).ok()?;
 
 		let new_target_model = self.to_state.get_model(&target_app, &target_model);
 		let new_target_table = new_target_model
@@ -9891,7 +9933,7 @@ impl MigrationAutodetector {
 	/// assert_eq!(changes.created_many_to_many.len(), 1);
 	/// assert_eq!(changes.created_many_to_many[0].2, "auth_user_groups");
 	/// ```
-	fn detect_created_many_to_many(&self, changes: &mut DetectedChanges) {
+	fn detect_created_many_to_many(&self, changes: &mut DetectedChanges) -> super::Result<()> {
 		for ((app_label, model_name), model_state) in &self.to_state.models {
 			for m2m in &model_state.many_to_many_fields {
 				// Generate the canonical through-table name from the source
@@ -9973,44 +10015,16 @@ impl MigrationAutodetector {
 
 					// Add model dependencies
 					// The intermediate table depends on both source and target models
-					let target_app = self
-						.find_model_app(&m2m.to_model)
-						.unwrap_or_else(|| app_label.clone());
-
+					let target = self.to_state.resolve_model_reference(&m2m.to_model)?;
 					changes
 						.model_dependencies
 						.entry((app_label.clone(), through_table))
 						.or_default()
-						.extend(vec![
-							(app_label.clone(), model_name.clone()),
-							(target_app, m2m.to_model.clone()),
-						]);
+						.extend([(app_label.clone(), model_name.clone()), target]);
 				}
 			}
 		}
-	}
-
-	/// Find the app_label for a given model name
-	///
-	/// Searches through to_state models to find the app that contains the model.
-	/// If not found in to_state, falls back to the global registry for cross-app references.
-	fn find_model_app(&self, model_name: &str) -> Option<String> {
-		// First, search in to_state
-		for (app_label, name) in self.to_state.models.keys() {
-			if name == model_name {
-				return Some(app_label.clone());
-			}
-		}
-
-		// If not found, search in global registry for cross-app references
-		// This is needed when generating migrations for one app that references models in another app
-		for model_meta in super::model_registry::global_registry().get_models() {
-			if model_meta.model_name == model_name {
-				return Some(model_meta.app_label.clone());
-			}
-		}
-
-		None
+		Ok(())
 	}
 
 	/// Detect model dependencies for proper migration ordering
@@ -10226,56 +10240,13 @@ impl MigrationAutodetector {
 		None
 	}
 
-	/// Parse model reference string into (app_label, model_name)
-	///
-	/// Supports formats:
-	/// - "app.Model" -> ("app", "Model")
-	/// - "Model" -> (current_app, "Model") - Uses current app for unqualified references
-	///
-	/// # Arguments
-	/// * `reference` - Model reference string (e.g., "accounts.User" or "User")
-	/// * `current_app` - Current app label for resolving unqualified references
-	///
-	/// # Returns
-	/// * `Some((app_label, model_name))` if parseable
-	/// * `None` if format is invalid
+	/// Resolve a dependency only when its identity is unambiguous.
 	fn parse_model_reference(
 		&self,
 		reference: &str,
-		current_app: &str,
+		_current_app: &str,
 	) -> Option<(String, String)> {
-		let parts: Vec<&str> = reference.split('.').collect();
-		match parts.as_slice() {
-			// Fully qualified reference: "app.Model"
-			[app, model] => Some((app.to_string(), model.to_string())),
-			// Unqualified reference: "Model" - assume same app
-			[model] => {
-				// Use current app for same-app references
-				Some((current_app.to_string(), model.to_string()))
-			}
-			// Invalid format
-			_ => None,
-		}
-	}
-
-	fn resolve_model_reference(&self, reference: &str, current_app: &str) -> (String, String) {
-		let parts: Vec<&str> = reference.split('.').collect();
-		match parts.as_slice() {
-			[app, model] => (app.to_string(), model.to_string()),
-			[model] => {
-				let model = model.to_string();
-				if self.to_state.get_model(current_app, &model).is_some() {
-					(current_app.to_string(), model)
-				} else {
-					(
-						self.find_model_app(&model)
-							.unwrap_or_else(|| current_app.to_string()),
-						model,
-					)
-				}
-			}
-			_ => (current_app.to_string(), reference.to_string()),
-		}
+		self.to_state.resolve_model_reference(reference).ok()
 	}
 
 	/// Apps whose tables are referenced by foreign keys in `operations`.
@@ -13135,6 +13106,7 @@ mod tests {
 				fields: vec!["account_id".to_string()],
 				expression: None,
 				foreign_key_info: Some(ForeignKeyConstraintInfo {
+					deferrable: None,
 					referenced_table: "crm_account".to_string(),
 					referenced_columns: vec!["id".to_string()],
 					on_delete: ForeignKeyAction::Cascade,
@@ -13674,6 +13646,7 @@ mod tests {
 	fn many_to_many_foreign_key_field(name: &str, referenced_table: &str) -> FieldState {
 		let mut field = FieldState::new(name, super::super::FieldType::Integer, false);
 		field.foreign_key = Some(ForeignKeyInfo {
+			deferrable: None,
 			referenced_table: referenced_table.to_string(),
 			referenced_column: "id".to_string(),
 			on_delete: ForeignKeyAction::Cascade,
@@ -13751,6 +13724,33 @@ mod tests {
 			"M2M through table already exists in from_state; expected no \
 			 created_many_to_many, got {:?}",
 			changes.created_many_to_many
+		);
+	}
+
+	#[rstest::rstest]
+	fn ambiguous_many_to_many_target_cannot_prefer_its_source_app() {
+		// Arrange
+		let mut state = ProjectState::new();
+		for app in ["first", "second"] {
+			state.add_model(ModelState::new(app, "AmbiguousMember"));
+		}
+		let mut source = ModelState::new("first", "Membership");
+		source
+			.many_to_many_fields
+			.push(super::super::model_registry::ManyToManyMetadata::new(
+				"members",
+				"AmbiguousMember",
+			));
+		state.add_model(source);
+		// Act
+		let result =
+			MigrationAutodetector::new(ProjectState::new(), state).try_generate_migrations();
+		// Assert
+		assert!(
+			result
+				.unwrap_err()
+				.to_string()
+				.contains("ambiguous model reference 'AmbiguousMember'")
 		);
 	}
 
@@ -14555,6 +14555,7 @@ mod tests {
 			fields: vec!["user_id".to_string()],
 			expression: None,
 			foreign_key_info: Some(ForeignKeyConstraintInfo {
+				deferrable: None,
 				referenced_table: "user".to_string(),
 				referenced_columns: vec!["id".to_string()],
 				on_delete: ForeignKeyAction::Cascade,
@@ -18677,6 +18678,34 @@ mod tests {
 		}));
 	}
 
+	#[rstest]
+	#[case("", None)]
+	#[case(" NOT DEFERRABLE", None)]
+	#[case(" DEFERRABLE", Some(crate::migrations::DeferrableOption::Immediate))]
+	#[case(
+		" deferrable  initially immediate",
+		Some(crate::migrations::DeferrableOption::Immediate)
+	)]
+	#[case(
+		" DEFERRABLE INITIALLY DEFERRED",
+		Some(crate::migrations::DeferrableOption::Deferred)
+	)]
+	#[case(
+		" DEFERRABLE INITIALLY DEFERRED, CONSTRAINT fk_unique UNIQUE (\"owner_id\")",
+		Some(crate::migrations::DeferrableOption::Deferred)
+	)]
+	#[case(", CONSTRAINT a_deferrable_fk_unique UNIQUE (\"owner_id\")", None)]
+	fn constraint_definition_parser_preserves_foreign_key_timing(
+		#[case] timing: &str,
+		#[case] expected: Option<crate::migrations::DeferrableOption>,
+	) {
+		let sql = format!(
+			"CONSTRAINT fk FOREIGN KEY (owner_id) REFERENCES owners(id) ON DELETE CASCADE{timing}"
+		);
+		let definition = ProjectState::constraint_definition_from_sql(&sql).unwrap();
+		assert_eq!(definition.foreign_key_info.unwrap().deferrable, expected);
+	}
+
 	#[test]
 	fn constraint_definition_parser_handles_quoted_unique_identifiers() {
 		// Arrange
@@ -18956,6 +18985,7 @@ mod tests {
 			fields: vec!["user_id".to_string()],
 			expression: None,
 			foreign_key_info: Some(ForeignKeyConstraintInfo {
+				deferrable: None,
 				referenced_table: "users".to_string(),
 				referenced_columns: vec!["id".to_string()],
 				on_delete: ForeignKeyAction::Cascade,
@@ -19130,6 +19160,7 @@ mod tests {
 			super::super::FieldType::Integer,
 			false,
 			ForeignKeyInfo {
+				deferrable: None,
 				referenced_table: referenced_table.to_string(),
 				referenced_column: "id".to_string(),
 				on_delete: ForeignKeyAction::Cascade,
@@ -19432,6 +19463,7 @@ mod state_builder_tests {
 
 	fn foreign_key() -> ForeignKeyInfo {
 		ForeignKeyInfo {
+			deferrable: None,
 			referenced_table: "owners".to_string(),
 			referenced_column: "id".to_string(),
 			on_delete: ForeignKeyAction::Cascade,
@@ -19451,6 +19483,7 @@ mod state_builder_tests {
 			FieldType::Uuid,
 			false,
 			ForeignKeyInfo {
+				deferrable: Some(crate::migrations::DeferrableOption::Deferred),
 				referenced_table: "tasks".to_string(),
 				referenced_column: "id".to_string(),
 				on_delete: ForeignKeyAction::Cascade,
@@ -19472,6 +19505,7 @@ mod state_builder_tests {
 				fields: vec!["tenant".to_string(), "task_id".to_string()],
 				expression: None,
 				foreign_key_info: Some(ForeignKeyConstraintInfo {
+					deferrable: Some(crate::migrations::DeferrableOption::Deferred),
 					referenced_table: "tasks".to_string(),
 					referenced_columns: vec!["tenant".to_string(), "id".to_string()],
 					on_delete: ForeignKeyAction::Cascade,

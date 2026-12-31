@@ -4,10 +4,8 @@
 //! in the model registry, such as duplicate model names, table name collisions,
 //! and circular relationships.
 
-use crate::registry::{
-	ModelMetadata, RelationshipType, get_registered_models, get_registered_relationships,
-};
-use std::collections::{HashMap, HashSet};
+use crate::registry::{ModelMetadata, get_registered_models, relationship_snapshot};
+use std::collections::HashMap;
 
 /// Validation error type
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -28,7 +26,12 @@ pub enum ValidationError {
 		/// List of models that share this table name.
 		models: Vec<String>,
 	},
-	/// Circular relationship detected.
+	/// Invalid linked declaration or relationship.
+	InvalidRelationship {
+		/// Diagnostic including the model and field when applicable.
+		reason: String,
+	},
+	/// Circular relationship detected (diagnostic only).
 	CircularRelationship {
 		/// The cycle path as a sequence of model names.
 		path: Vec<String>,
@@ -55,6 +58,7 @@ impl std::fmt::Display for ValidationError {
 					models.join(", ")
 				)
 			}
+			ValidationError::InvalidRelationship { reason } => f.write_str(reason),
 			ValidationError::CircularRelationship { path } => {
 				write!(f, "Circular relationship detected: {}", path.join(" → "))
 			}
@@ -159,67 +163,36 @@ pub fn check_duplicate_table_names() -> Vec<ValidationError> {
 /// assert_eq!(errors.len(), 0);
 /// ```
 pub fn check_circular_relationships() -> Vec<ValidationError> {
-	let relationships = get_registered_relationships();
-	let mut errors = Vec::new();
-
-	// Build adjacency list for ForeignKey relationships only
-	let mut graph: HashMap<&str, Vec<&str>> = HashMap::new();
-	for rel in relationships {
-		if matches!(rel.relationship_type, RelationshipType::ForeignKey) {
-			graph.entry(rel.from_model).or_default().push(rel.to_model);
-		}
+	match relationship_snapshot().detect_relationship_cycles() {
+		Ok(cycles) => cycles
+			.into_iter()
+			.map(|cycle| {
+				let path = cycle
+					.edges
+					.iter()
+					.map(|r| r.from_model.to_owned())
+					.chain(cycle.edges.last().map(|r| r.to_model.to_owned()))
+					.collect();
+				ValidationError::CircularRelationship { path }
+			})
+			.collect(),
+		Err(error) => vec![ValidationError::InvalidRelationship {
+			reason: error.to_string(),
+		}],
 	}
-
-	// Detect cycles using DFS
-	let mut visited = HashSet::new();
-	let mut rec_stack = HashSet::new();
-
-	for &start in graph.keys() {
-		if let Some(cycle) =
-			detect_cycle(&graph, start, &mut visited, &mut rec_stack, &mut Vec::new())
-		{
-			errors.push(ValidationError::CircularRelationship { path: cycle });
-		}
-	}
-
-	errors
 }
 
-/// Helper function to detect cycles in a directed graph using DFS
-fn detect_cycle<'a>(
-	graph: &HashMap<&'a str, Vec<&'a str>>,
-	node: &'a str,
-	visited: &mut HashSet<&'a str>,
-	rec_stack: &mut HashSet<&'a str>,
-	path: &mut Vec<String>,
-) -> Option<Vec<String>> {
-	if rec_stack.contains(node) {
-		// Found a cycle
-		path.push(node.to_string());
-		// Find where the cycle starts
-		let cycle_start = path.iter().position(|n| n == node).unwrap_or(0);
-		return Some(path[cycle_start..].to_vec());
+/// Validate linked declarations before applying an installed-app filter.
+/// Includes legacy endpoints contributed by the app registry.
+pub fn validate_linked_models()
+-> Result<reinhardt_core::relationship_registry::RegistryValidationReport, crate::AppError> {
+	let report = relationship_snapshot()
+		.validate_registry()
+		.map_err(|error| crate::AppError::RegistryState(error.to_string()))?;
+	if let Some(error) = check_duplicate_model_names().into_iter().next() {
+		return Err(crate::AppError::RegistryState(error.to_string()));
 	}
-
-	if visited.contains(node) {
-		return None;
-	}
-
-	visited.insert(node);
-	rec_stack.insert(node);
-	path.push(node.to_string());
-
-	if let Some(neighbors) = graph.get(node) {
-		for &neighbor in neighbors {
-			if let Some(cycle) = detect_cycle(graph, neighbor, visited, rec_stack, path) {
-				return Some(cycle);
-			}
-		}
-	}
-
-	path.pop();
-	rec_stack.remove(node);
-	None
+	Ok(report)
 }
 
 /// Run all validation checks and return errors
@@ -242,7 +215,11 @@ pub fn validate_registry() -> Vec<ValidationError> {
 
 	errors.extend(check_duplicate_model_names());
 	errors.extend(check_duplicate_table_names());
-	errors.extend(check_circular_relationships());
+	if let Err(error) = relationship_snapshot().validate_registry() {
+		errors.push(ValidationError::InvalidRelationship {
+			reason: error.to_string(),
+		});
+	}
 
 	errors
 }

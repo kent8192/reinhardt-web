@@ -22,8 +22,8 @@ use std::sync::Arc;
 use testcontainers::{ContainerAsync, GenericImage};
 
 /// Test model using Model derive macro (via `#[model]` attribute)
-#[derive(Serialize, Deserialize)]
 #[model(app_label = "test_app", table_name = "test_users")]
+#[derive(Serialize, Deserialize)]
 struct TestUser {
 	#[field(primary_key = true)]
 	id: Option<i32>,

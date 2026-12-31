@@ -73,6 +73,7 @@ fn add_fk_constraint(
 		fields: vec![field_name.to_string()],
 		expression: None,
 		foreign_key_info: Some(ForeignKeyConstraintInfo {
+			deferrable: None,
 			referenced_table: referenced_table.to_string(),
 			referenced_columns: vec![referenced_column.to_string()],
 			on_delete,

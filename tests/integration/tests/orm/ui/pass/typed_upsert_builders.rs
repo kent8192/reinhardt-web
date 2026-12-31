@@ -18,12 +18,12 @@ impl CustomManager for TagManager {
 	}
 }
 
-#[derive(Serialize, Deserialize)]
 #[model(
 	app_label = "typed_upsert",
 	table_name = "tags",
 	manager = TagManager
 )]
+#[derive(Serialize, Deserialize)]
 struct Tag {
 	#[field(primary_key = true)]
 	id: Option<i64>,
@@ -36,8 +36,8 @@ struct Tag {
 	note: Option<String>,
 }
 
-#[derive(Serialize, Deserialize)]
 #[model(app_label = "typed_upsert", table_name = "users")]
+#[derive(Serialize, Deserialize)]
 struct User {
 	#[field(primary_key = true)]
 	id: Option<i64>,

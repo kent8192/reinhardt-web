@@ -8,8 +8,8 @@ use serde::{Deserialize, Serialize};
 mod test_models {
 	use super::*;
 
-	#[derive(Serialize, Deserialize)]
 	#[model(app_label = "test_app", table_name = "post_tags")]
+	#[derive(Serialize, Deserialize)]
 	pub(crate) struct PostTag {
 		#[field(primary_key = true)]
 		pub post_id: i64,
@@ -21,8 +21,8 @@ mod test_models {
 		pub description: String,
 	}
 
-	#[derive(Serialize, Deserialize)]
 	#[model(app_label = "test_app", table_name = "user_roles")]
+	#[derive(Serialize, Deserialize)]
 	pub(crate) struct UserRole {
 		#[field(primary_key = true)]
 		pub user_id: i64,
@@ -34,8 +34,8 @@ mod test_models {
 		pub granted_by: Option<String>,
 	}
 
-	#[derive(Serialize, Deserialize)]
 	#[model(app_label = "test_app", table_name = "users")]
+	#[derive(Serialize, Deserialize)]
 	pub(crate) struct User {
 		#[field(primary_key = true)]
 		pub id: i64,
@@ -50,8 +50,8 @@ mod test_models {
 		pub full_name: String,
 	}
 
-	#[derive(Serialize, Deserialize)]
 	#[model(app_label = "test_app", table_name = "simple_models")]
+	#[derive(Serialize, Deserialize)]
 	pub(crate) struct SimpleModel {
 		#[field(primary_key = true)]
 		pub id: i64,

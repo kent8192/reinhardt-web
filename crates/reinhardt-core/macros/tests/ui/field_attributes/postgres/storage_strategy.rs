@@ -3,8 +3,8 @@ use reinhardt_macros::model;
 use serde::{Deserialize, Serialize};
 
 #[cfg(feature = "db-postgres")]
-#[derive(Serialize, Deserialize)]
 #[model(app_label = "test", table_name = "documents")]
+#[derive(Serialize, Deserialize)]
 struct Document {
 	#[field(primary_key = true)]
 	id: Option<i32>,

@@ -17,6 +17,7 @@ const TARGET: &str = "related_registry_agent_resource_target_id";
 #[fixture]
 fn foreign_key() -> ForeignKeyInfo {
 	ForeignKeyInfo {
+		deferrable: None,
 		referenced_table: "registry_agent_resources".to_owned(),
 		referenced_column: "id".to_owned(),
 		on_delete: ForeignKeyAction::Cascade,

@@ -348,19 +348,8 @@ fn field_type_for_value(table_name: &str, field_name: &str) -> Option<DbFieldTyp
 	let Some(target) = field.params.get("fk_target") else {
 		return Some(field.field_type);
 	};
-	let (qualified_app, target_model_name) = target
-		.split_once('.')
-		.map_or((None, target.as_str()), |(app, model)| (Some(app), model));
-	let target_app = field
-		.params
-		.get("fk_target_app")
-		.map(String::as_str)
-		.or(qualified_app);
-	let registry = global_registry();
-	let Some(target_model) = target_app
-		.and_then(|app| registry.find_model_qualified(app, target_model_name))
-		.or_else(|| registry.find_model_by_name(target_model_name))
-	else {
+	let target_app = field.params.get("fk_target_app").map(String::as_str);
+	let Some(target_model) = global_registry().resolve_target(target_app, target) else {
 		return Some(field.field_type);
 	};
 	let target_field = field
