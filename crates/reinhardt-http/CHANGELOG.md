@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.0-alpha.24](https://github.com/kent8192/reinhardt-web/compare/reinhardt-http@v0.4.0-alpha.23...reinhardt-http@v0.4.0-alpha.24) - 2027-01-01
+
+### Fixed
+
+- *(testkit)* preserve router precedence, slash fallback, and per-request redirect tracking
+- *(testkit)* preserve matched route identity over network APIClient via request-id correlation
+- *(http)* preserve body in clone_for_di and add bodyless clone_for_exception
+- *(http,macros)* share body_consumed across DI clones, use route_impl in macro tests, and test exception snapshots
+- *(http,pages,di)* inline Request consumption state and share server_fn body cache
+
+### Maintenance
+
+- merge develop/0.4.0 into fix/di-request-body-and-exception-snapshot
+
+### Testing
+
+- *(http)* measure path value allocations at both inline limits
+
 ## [0.4.0-alpha.22](https://github.com/kent8192/reinhardt-web/compare/reinhardt-http@v0.4.0-alpha.21...reinhardt-http@v0.4.0-alpha.22) - 2026-10-22
 
 ### Documentation

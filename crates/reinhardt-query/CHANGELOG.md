@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.0-alpha.24](https://github.com/kent8192/reinhardt-web/compare/reinhardt-query@v0.4.0-alpha.23...reinhardt-query@v0.4.0-alpha.24) - 2027-01-01
+
+### Documentation
+
+- update version references to v0.3.26
+- update version references to v0.3.27
+
+### Fixed
+
+- *(query)* render empty condition chains as operator identities
+- *(query)* resolve condition chains in a single pass and use 1/0 on SQLite
+- *(query)* check effective conditions for SQLite ON CONFLICT guard and PostgreSQL row locking
+
+### Maintenance
+
+- auto-fix fmt and clippy
+- *(sync)* merge main into develop/0.4.0
+
 ## [0.4.0-alpha.23](https://github.com/kent8192/reinhardt-web/compare/reinhardt-query@v0.4.0-alpha.22...reinhardt-query@v0.4.0-alpha.23) - 2026-11-28
 
 ### Fixed

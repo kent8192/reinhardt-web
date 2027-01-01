@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.0-alpha.24](https://github.com/kent8192/reinhardt-web/compare/reinhardt-views@v0.4.0-alpha.23...reinhardt-views@v0.4.0-alpha.24) - 2027-01-01
+
+### Added
+
+- *(urls)* serve and document ViewSet PATCH and custom actions
+
+### Fixed
+
+- *(urls)* keep marker actions on the mount that declares them
+- *(viewsets)* omit trailing slash on catch-all action paths and disable CRUD contracts on GenericViewSet
+
 ## [0.4.0-alpha.21](https://github.com/kent8192/reinhardt-web/compare/reinhardt-views@v0.4.0-alpha.20...reinhardt-views@v0.4.0-alpha.21) - 2026-10-18
 
 ### Maintenance

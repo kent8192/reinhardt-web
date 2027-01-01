@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.0-alpha.24](https://github.com/kent8192/reinhardt-web/compare/reinhardt-deeplink@v0.4.0-alpha.23...reinhardt-deeplink@v0.4.0-alpha.24) - 2027-01-01
+
+### Performance
+
+- *(deeplink)* forward well-known endpoint Handler wrappers without double-boxing
+
 ## [0.4.0-alpha.1](https://github.com/kent8192/reinhardt-web/compare/reinhardt-deeplink@v0.3.2...reinhardt-deeplink@v0.4.0-alpha.1) - 2026-07-21
 
 ### Fixed

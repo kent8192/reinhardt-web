@@ -7,6 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.0-alpha.24](https://github.com/kent8192/reinhardt-web/compare/reinhardt-apps@v0.4.0-alpha.23...reinhardt-apps@v0.4.0-alpha.24) - 2027-01-01
+
+### Added
+
+- *(orm,macros)* [**breaking**] resolve string relationships across crates
+- *(apps)* validate and publish qualified reverse accessors
+
+### Fixed
+
+- *(apps)* validate linked database relationships at startup
+- *(db)* resolve explicit collections and published reverse names
+- *(db)* reserve the names of explicit collections
+
+### Maintenance
+
+- *(db)* classify string relationship SQL sites and tighten marker Serde
+
+### Testing
+
+- follow the relationship validation and loading contracts
+
 ## [0.4.0-alpha.21](https://github.com/kent8192/reinhardt-web/compare/reinhardt-apps@v0.4.0-alpha.20...reinhardt-apps@v0.4.0-alpha.21) - 2026-10-18
 
 ### Maintenance

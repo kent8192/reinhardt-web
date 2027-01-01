@@ -7,6 +7,37 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.0-alpha.24](https://github.com/kent8192/reinhardt-web/compare/reinhardt-urls@v0.4.0-alpha.23...reinhardt-urls@v0.4.0-alpha.24) - 2027-01-01
+
+### Added
+
+- feat!(openapi): generate documents from the mounted route topology
+- *(openapi)* document mounted ViewSet actions
+- *(urls)* serve and document ViewSet PATCH and custom actions
+
+### Documentation
+
+- *(urls)* describe how ViewSet routes are documented
+
+### Fixed
+
+- *(openapi)* order documented ViewSet operations by prefix
+- *(urls)* keep marker actions on the mount that declares them
+- *(testkit)* preserve router precedence, slash fallback, and per-request redirect tracking
+- *(openapi)* reject empty default security lists and let router defaults supply inferred 200 descriptions
+- *(viewsets)* omit trailing slash on catch-all action paths and disable CRUD contracts on GenericViewSet
+- *(ci)* format shared develop sources and reconcile affected SQL fingerprints
+- *(urls)* restrict mounted viewset methods to crate visibility
+
+### Maintenance
+
+- merge feat/issue-6990-openapi-document-metadata to pick up a rustdoc fix
+
+### Testing
+
+- *(urls)* expect router defaults on every ViewSet action
+- *(urls)* read documented operations through their endpoint
+
 ## [0.4.0-alpha.21](https://github.com/kent8192/reinhardt-web/compare/reinhardt-urls@v0.4.0-alpha.20...reinhardt-urls@v0.4.0-alpha.21) - 2026-10-18
 
 ### Documentation
