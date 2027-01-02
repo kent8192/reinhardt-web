@@ -203,7 +203,7 @@ mod tests {
 	fn test_drop_user_basic() {
 		let stmt = DropUserStatement::new().user("app_user");
 		assert_eq!(stmt.user_names.len(), 1);
-		assert_eq!(stmt.user_names[0], "app_user");
+		assert_eq!(stmt.user_names[0], UserTarget::user("app_user"));
 		assert!(stmt.validate().is_ok());
 	}
 

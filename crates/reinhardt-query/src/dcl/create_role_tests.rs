@@ -12,8 +12,9 @@
 //! - Code coverage target: 97%
 //! - Total tests: ~40
 
+use crate::QueryBuildError;
 use crate::backend::{MySqlQueryBuilder, PostgresQueryBuilder, QueryBuilder};
-use crate::dcl::{CreateRoleStatement, RoleAttribute, UserOption};
+use crate::dcl::{CreateRoleStatement, RoleAttribute};
 use rstest::rstest;
 
 // ============================================================================
@@ -32,7 +33,6 @@ fn test_basic_creation(#[case] role_name: &str) {
 	assert_eq!(stmt.role_name, role_name);
 	assert!(!stmt.if_not_exists);
 	assert!(stmt.attributes.is_empty());
-	assert!(stmt.options.is_empty());
 }
 
 #[rstest]
@@ -84,52 +84,6 @@ fn test_if_not_exists() {
 		.if_not_exists(true);
 
 	assert!(stmt.if_not_exists);
-}
-
-#[rstest]
-fn test_single_option() {
-	let opt = UserOption::Comment("Test role".to_string());
-	let stmt = CreateRoleStatement::new()
-		.role("test_role")
-		.option(opt.clone());
-
-	assert_eq!(stmt.options.len(), 1);
-	assert_eq!(stmt.options[0], opt);
-}
-
-#[rstest]
-fn test_multiple_options() {
-	let stmt = CreateRoleStatement::new()
-		.role("test_role")
-		.option(UserOption::AccountLock)
-		.option(UserOption::PasswordExpireNever);
-
-	assert_eq!(stmt.options.len(), 2);
-}
-
-#[rstest]
-fn test_options_method() {
-	let opts = vec![
-		UserOption::Comment("Test".to_string()),
-		UserOption::AccountUnlock,
-	];
-
-	let stmt = CreateRoleStatement::new()
-		.role("test_role")
-		.options(opts.clone());
-
-	assert_eq!(stmt.options, opts);
-}
-
-#[rstest]
-fn test_attributes_and_options() {
-	let stmt = CreateRoleStatement::new()
-		.role("test_role")
-		.attribute(RoleAttribute::Login)
-		.option(UserOption::Comment("Test".to_string()));
-
-	assert_eq!(stmt.attributes.len(), 1);
-	assert_eq!(stmt.options.len(), 1);
 }
 
 #[rstest]
@@ -208,27 +162,6 @@ fn test_validate_with_valid_role_and_attributes() {
 		.role("valid_role")
 		.attribute(RoleAttribute::Login)
 		.attribute(RoleAttribute::CreateDb);
-
-	let result = stmt.validate();
-	assert!(result.is_ok());
-}
-
-#[rstest]
-fn test_validate_with_valid_role_and_options() {
-	let stmt = CreateRoleStatement::new()
-		.role("valid_role")
-		.option(UserOption::Comment("Test".to_string()));
-
-	let result = stmt.validate();
-	assert!(result.is_ok());
-}
-
-#[rstest]
-fn test_validate_with_complete_statement() {
-	let stmt = CreateRoleStatement::new()
-		.role("valid_role")
-		.attribute(RoleAttribute::Login)
-		.option(UserOption::AccountUnlock);
 
 	let result = stmt.validate();
 	assert!(result.is_ok());
@@ -393,18 +326,6 @@ fn test_mixed_attributes() {
 }
 
 #[rstest]
-fn test_all_user_option_types() {
-	let stmt = CreateRoleStatement::new()
-		.role("test_role")
-		.option(UserOption::Password("secret".to_string()))
-		.option(UserOption::AccountLock)
-		.option(UserOption::PasswordExpireNever)
-		.option(UserOption::Comment("Test".to_string()));
-
-	assert_eq!(stmt.options.len(), 4);
-}
-
-#[rstest]
 fn test_comprehensive_role_statement() {
 	let stmt = CreateRoleStatement::new()
 		.role("app_user")
@@ -414,16 +335,11 @@ fn test_comprehensive_role_statement() {
 			RoleAttribute::CreateDb,
 			RoleAttribute::ConnectionLimit(10),
 			RoleAttribute::Password("secret123".to_string()),
-		])
-		.options(vec![
-			UserOption::Comment("Application user".to_string()),
-			UserOption::AccountUnlock,
 		]);
 
 	assert_eq!(stmt.role_name, "app_user");
 	assert!(stmt.if_not_exists);
 	assert_eq!(stmt.attributes.len(), 4);
-	assert_eq!(stmt.options.len(), 2);
 }
 
 #[rstest]
@@ -444,7 +360,6 @@ fn test_default_statement() {
 	assert_eq!(stmt.role_name, "");
 	assert!(!stmt.if_not_exists);
 	assert!(stmt.attributes.is_empty());
-	assert!(stmt.options.is_empty());
 }
 
 #[rstest]
@@ -453,14 +368,11 @@ fn test_builder_pattern_chaining() {
 		.role("test_role")
 		.if_not_exists(true)
 		.attribute(RoleAttribute::Login)
-		.attribute(RoleAttribute::CreateDb)
-		.option(UserOption::Comment("Test".to_string()))
-		.option(UserOption::AccountUnlock);
+		.attribute(RoleAttribute::CreateDb);
 
 	assert_eq!(stmt.role_name, "test_role");
 	assert!(stmt.if_not_exists);
 	assert_eq!(stmt.attributes.len(), 2);
-	assert_eq!(stmt.options.len(), 2);
 }
 
 // ============================================================================
@@ -533,20 +445,27 @@ fn test_mysql_create_role_if_not_exists() {
 
 	let (sql, values) = builder.build_create_role(&stmt);
 
-	assert!(sql.contains(r#"CREATE ROLE IF NOT EXISTS `test_role`"#));
+	assert_eq!(sql, "CREATE ROLE IF NOT EXISTS `test_role`");
 	assert!(values.is_empty());
 }
 
 #[rstest]
-fn test_mysql_create_role_with_comment() {
+fn test_mysql_create_role_rejects_postgres_attributes() {
+	// Arrange
 	let builder = MySqlQueryBuilder::new();
 	let stmt = CreateRoleStatement::new()
 		.role("test_role")
-		.option(UserOption::Comment("Test role".to_string()));
+		.attribute(RoleAttribute::Login);
 
-	let (sql, values) = builder.build_create_role(&stmt);
+	// Act
+	let result = builder.build_create_role_checked(&stmt);
 
-	assert!(sql.contains(r#"CREATE ROLE `test_role`"#));
-	assert!(sql.contains("COMMENT"));
-	assert!(values.is_empty());
+	// Assert
+	assert_eq!(
+		result,
+		Err(QueryBuildError::UnsupportedBackendFeature {
+			feature: "PostgreSQL role attributes",
+			backend: "MySQL",
+		})
+	);
 }

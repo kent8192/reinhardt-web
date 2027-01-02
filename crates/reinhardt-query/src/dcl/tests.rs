@@ -66,15 +66,27 @@ mod privilege_tests {
 
 	#[test]
 	fn test_privilege_valid_for_database() {
+		// PostgreSQL & CockroachDB database privileges
 		assert!(Privilege::Create.is_valid_for_object(ObjectType::Database));
 		assert!(Privilege::Connect.is_valid_for_object(ObjectType::Database));
 		assert!(Privilege::Temporary.is_valid_for_object(ObjectType::Database));
 		assert!(Privilege::All.is_valid_for_object(ObjectType::Database));
 
-		// Invalid for database
-		assert!(!Privilege::Select.is_valid_for_object(ObjectType::Database));
-		assert!(!Privilege::Insert.is_valid_for_object(ObjectType::Database));
+		// MySQL database-level (`ON db.*`) privileges
+		assert!(Privilege::Select.is_valid_for_object(ObjectType::Database));
+		assert!(Privilege::Insert.is_valid_for_object(ObjectType::Database));
+		assert!(Privilege::Update.is_valid_for_object(ObjectType::Database));
+		assert!(Privilege::Delete.is_valid_for_object(ObjectType::Database));
+		assert!(Privilege::References.is_valid_for_object(ObjectType::Database));
+		assert!(Privilege::Trigger.is_valid_for_object(ObjectType::Database));
+		assert!(Privilege::Execute.is_valid_for_object(ObjectType::Database));
+
+		// Invalid on all backends for database
 		assert!(!Privilege::Truncate.is_valid_for_object(ObjectType::Database));
+		assert!(!Privilege::Maintain.is_valid_for_object(ObjectType::Database));
+		assert!(!Privilege::Usage.is_valid_for_object(ObjectType::Database));
+		assert!(!Privilege::Set.is_valid_for_object(ObjectType::Database));
+		assert!(!Privilege::AlterSystem.is_valid_for_object(ObjectType::Database));
 	}
 
 	#[test]
@@ -412,9 +424,9 @@ mod grant_statement_tests {
 			.privilege(Privilege::Select)
 			.on_table("users")
 			.to("app_user")
-			.granted_by(Grantee::role("admin"));
+			.granted_by("admin");
 
-		assert!(stmt.granted_by.is_some());
+		assert_eq!(stmt.granted_by, Some(RoleSpecification::new("admin")));
 	}
 
 	#[test]
@@ -611,14 +623,8 @@ mod revoke_statement_tests {
 		]);
 
 		assert_eq!(stmt.grantees.len(), 2);
-		assert_eq!(
-			stmt.grantees[0],
-			RoleSpecification::RoleName("alice".to_string())
-		);
-		assert_eq!(
-			stmt.grantees[1],
-			RoleSpecification::RoleName("bob".to_string())
-		);
+		assert_eq!(stmt.grantees[0], RoleGrantee::role("alice"));
+		assert_eq!(stmt.grantees[1], RoleGrantee::role("bob"));
 	}
 
 	#[test]
@@ -764,7 +770,7 @@ mod revoke_statement_tests {
 			.to(RoleSpecification::new("alice"));
 
 		let (sql, values) = builder.build_grant_role(&stmt);
-		assert_eq!(sql, r#"GRANT "developer" TO alice"#);
+		assert_eq!(sql, r#"GRANT "developer" TO "alice""#);
 		assert!(values.is_empty());
 	}
 
@@ -779,8 +785,7 @@ mod revoke_statement_tests {
 			.to(RoleSpecification::new("bob"));
 
 		let (sql, values) = builder.build_grant_role(&stmt);
-		assert!(sql.contains(r#"GRANT "developer", "analyst""#));
-		assert!(sql.contains("TO alice, bob"));
+		assert_eq!(sql, r#"GRANT "developer", "analyst" TO "alice", "bob""#);
 		assert!(values.is_empty());
 	}
 
@@ -795,8 +800,7 @@ mod revoke_statement_tests {
 			.with_admin_option();
 
 		let (sql, values) = builder.build_grant_role(&stmt);
-		assert!(sql.contains(r#"GRANT "developer" TO alice"#));
-		assert!(sql.contains("WITH ADMIN OPTION"));
+		assert_eq!(sql, r#"GRANT "developer" TO "alice" WITH ADMIN OPTION"#);
 		assert!(values.is_empty());
 	}
 
@@ -811,8 +815,10 @@ mod revoke_statement_tests {
 			.granted_by(RoleSpecification::current_user());
 
 		let (sql, values) = builder.build_grant_role(&stmt);
-		assert!(sql.contains(r#"GRANT "developer" TO alice"#));
-		assert!(sql.contains("GRANTED BY CURRENT_USER"));
+		assert_eq!(
+			sql,
+			r#"GRANT "developer" TO "alice" GRANTED BY CURRENT_USER"#
+		);
 		assert!(values.is_empty());
 	}
 
@@ -826,7 +832,7 @@ mod revoke_statement_tests {
 			.to(RoleSpecification::current_role());
 
 		let (sql, values) = builder.build_grant_role(&stmt);
-		assert!(sql.contains(r#"GRANT "developer" TO CURRENT_ROLE"#));
+		assert_eq!(sql, r#"GRANT "developer" TO CURRENT_ROLE"#);
 		assert!(values.is_empty());
 	}
 
@@ -840,7 +846,7 @@ mod revoke_statement_tests {
 			.from(RoleSpecification::new("alice"));
 
 		let (sql, values) = builder.build_revoke_role(&stmt);
-		assert_eq!(sql, r#"REVOKE "developer" FROM alice"#);
+		assert_eq!(sql, r#"REVOKE "developer" FROM "alice""#);
 		assert!(values.is_empty());
 	}
 
@@ -855,7 +861,7 @@ mod revoke_statement_tests {
 			.admin_option_for();
 
 		let (sql, values) = builder.build_revoke_role(&stmt);
-		assert!(sql.contains(r#"REVOKE ADMIN OPTION FOR "developer" FROM alice"#));
+		assert_eq!(sql, r#"REVOKE ADMIN OPTION FOR "developer" FROM "alice""#);
 		assert!(values.is_empty());
 	}
 
@@ -870,8 +876,7 @@ mod revoke_statement_tests {
 			.cascade();
 
 		let (sql, values) = builder.build_revoke_role(&stmt);
-		assert!(sql.contains(r#"REVOKE "developer" FROM alice"#));
-		assert!(sql.contains("CASCADE"));
+		assert_eq!(sql, r#"REVOKE "developer" FROM "alice" CASCADE"#);
 		assert!(values.is_empty());
 	}
 
@@ -886,8 +891,7 @@ mod revoke_statement_tests {
 			.restrict();
 
 		let (sql, values) = builder.build_revoke_role(&stmt);
-		assert!(sql.contains(r#"REVOKE "developer" FROM alice"#));
-		assert!(sql.contains("RESTRICT"));
+		assert_eq!(sql, r#"REVOKE "developer" FROM "alice" RESTRICT"#);
 		assert!(values.is_empty());
 	}
 
@@ -902,8 +906,10 @@ mod revoke_statement_tests {
 			.granted_by(RoleSpecification::session_user());
 
 		let (sql, values) = builder.build_revoke_role(&stmt);
-		assert!(sql.contains(r#"REVOKE "developer" FROM alice"#));
-		assert!(sql.contains("GRANTED BY SESSION_USER"));
+		assert_eq!(
+			sql,
+			r#"REVOKE "developer" FROM "alice" GRANTED BY SESSION_USER"#
+		);
 		assert!(values.is_empty());
 	}
 
@@ -1367,10 +1373,10 @@ mod revoke_statement_tests {
 		let builder = MySqlQueryBuilder::new();
 		let stmt = GrantRoleStatement::new()
 			.role("developer")
-			.to(RoleSpecification::new("'alice'@'localhost'"));
+			.to(("alice", "localhost"));
 
 		let (sql, values) = builder.build_grant_role(&stmt);
-		assert!(sql.contains(r#"GRANT `developer` TO 'alice'@'localhost'"#));
+		assert_eq!(sql, "GRANT `developer` TO 'alice'@'localhost'");
 		assert!(values.is_empty());
 	}
 
@@ -1381,10 +1387,10 @@ mod revoke_statement_tests {
 		let builder = MySqlQueryBuilder::new();
 		let stmt = RevokeRoleStatement::new()
 			.role("developer")
-			.from(RoleSpecification::new("'alice'@'localhost'"));
+			.from(("alice", "localhost"));
 
 		let (sql, values) = builder.build_revoke_role(&stmt);
-		assert!(sql.contains(r#"REVOKE `developer` FROM 'alice'@'localhost'"#));
+		assert_eq!(sql, "REVOKE `developer` FROM 'alice'@'localhost'");
 		assert!(values.is_empty());
 	}
 
@@ -1393,7 +1399,7 @@ mod revoke_statement_tests {
 	// ========================================
 
 	#[test]
-	#[should_panic(expected = "SQLite does not support DCL (GRANT role)")]
+	#[should_panic(expected = "GRANT role is not supported by the SQLite backend")]
 	fn test_sqlite_grant_role_panics() {
 		use crate::backend::{QueryBuilder, SqliteQueryBuilder};
 
@@ -1406,7 +1412,7 @@ mod revoke_statement_tests {
 	}
 
 	#[test]
-	#[should_panic(expected = "SQLite does not support DCL (REVOKE role)")]
+	#[should_panic(expected = "REVOKE role is not supported by the SQLite backend")]
 	fn test_sqlite_revoke_role_panics() {
 		use crate::backend::{QueryBuilder, SqliteQueryBuilder};
 
@@ -1557,7 +1563,6 @@ mod create_role_statement_tests {
 		assert!(stmt.role_name.is_empty());
 		assert!(!stmt.if_not_exists);
 		assert!(stmt.attributes.is_empty());
-		assert!(stmt.options.is_empty());
 	}
 
 	#[test]
@@ -1605,15 +1610,5 @@ mod create_role_statement_tests {
 		]);
 
 		assert_eq!(stmt.attributes.len(), 3);
-	}
-
-	#[test]
-	fn test_create_role_with_options() {
-		let stmt = CreateRoleStatement::new().role("app_role").options(vec![
-			UserOption::Comment("App role".to_string()),
-			UserOption::AccountLock,
-		]);
-
-		assert_eq!(stmt.options.len(), 2);
 	}
 }

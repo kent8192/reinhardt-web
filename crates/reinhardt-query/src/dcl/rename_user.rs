@@ -177,8 +177,8 @@ mod tests {
 	fn test_rename_user_basic() {
 		let stmt = RenameUserStatement::new().rename("old_user", "new_user");
 		assert_eq!(stmt.renames.len(), 1);
-		assert_eq!(stmt.renames[0].0, "old_user");
-		assert_eq!(stmt.renames[0].1, "new_user");
+		assert_eq!(stmt.renames[0].0, UserTarget::user("old_user"));
+		assert_eq!(stmt.renames[0].1, UserTarget::user("new_user"));
 		assert!(stmt.validate().is_ok());
 	}
 

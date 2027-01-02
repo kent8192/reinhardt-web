@@ -190,7 +190,7 @@ impl SetDefaultRoleStatement {
 	///
 	/// let stmt = SetDefaultRoleStatement::new()
 	///     .roles(DefaultRoleSpec::All)
-	///     .user("app_user@localhost");
+	///     .user(("app_user", "localhost"));
 	///
 	/// assert!(stmt.validate().is_ok());
 	/// ```
@@ -239,9 +239,12 @@ mod tests {
 	fn test_set_default_role_basic() {
 		let stmt = SetDefaultRoleStatement::new()
 			.roles(DefaultRoleSpec::All)
-			.user("app_user@localhost");
+			.user(("app_user", "localhost"));
 		assert!(matches!(stmt.role_spec, Some(DefaultRoleSpec::All)));
-		assert_eq!(stmt.user_names.len(), 1);
+		assert_eq!(
+			stmt.user_names,
+			vec![UserTarget::account("app_user", "localhost")]
+		);
 		assert!(stmt.validate().is_ok());
 	}
 

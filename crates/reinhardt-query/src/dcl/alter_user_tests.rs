@@ -13,7 +13,7 @@
 //! - Total tests: ~30
 
 use crate::backend::{MySqlQueryBuilder, PostgresQueryBuilder, QueryBuilder};
-use crate::dcl::{AlterUserStatement, DropUserStatement, RoleAttribute, UserOption};
+use crate::dcl::{AlterUserStatement, DropUserStatement, RoleAttribute, UserOption, UserTarget};
 use rstest::rstest;
 
 // ============================================================================
@@ -24,7 +24,7 @@ use rstest::rstest;
 fn test_alter_user_new() {
 	let stmt = AlterUserStatement::new();
 
-	assert_eq!(stmt.user_name, "");
+	assert_eq!(stmt.user_name, UserTarget::user(""));
 	assert!(!stmt.if_exists);
 	assert!(stmt.attributes.is_empty());
 	assert!(stmt.default_roles.is_empty());
@@ -38,7 +38,7 @@ fn test_alter_user_new() {
 fn test_alter_user_basic(#[case] user_name: &str) {
 	let stmt = AlterUserStatement::new().user(user_name);
 
-	assert_eq!(stmt.user_name, user_name);
+	assert_eq!(stmt.user_name, UserTarget::user(user_name));
 }
 
 #[rstest]
@@ -92,7 +92,7 @@ fn test_alter_user_comprehensive() {
 		.attribute(RoleAttribute::Login)
 		.option(UserOption::Comment("Updated".to_string()));
 
-	assert_eq!(stmt.user_name, "test_user");
+	assert_eq!(stmt.user_name, UserTarget::user("test_user"));
 	assert_eq!(stmt.attributes.len(), 1);
 	assert_eq!(stmt.options.len(), 1);
 }
@@ -246,14 +246,14 @@ fn test_alter_user_name_length(#[case] length: usize, #[case] _desc: &str) {
 	let user_name = "a".repeat(length);
 	let stmt = AlterUserStatement::new().user(user_name.clone());
 
-	assert_eq!(stmt.user_name, user_name);
+	assert_eq!(stmt.user_name, UserTarget::user(user_name));
 }
 
 #[rstest]
 fn test_alter_user_at_host_syntax() {
-	let stmt = AlterUserStatement::new().user("app_user@localhost");
+	let stmt = AlterUserStatement::new().user(("app_user", "localhost"));
 
-	assert_eq!(stmt.user_name, "app_user@localhost");
+	assert_eq!(stmt.user_name, UserTarget::account("app_user", "localhost"));
 }
 
 #[rstest]
@@ -288,18 +288,18 @@ fn test_lifecycle_create_alter_drop() {
 	let create_stmt = crate::dcl::CreateUserStatement::new()
 		.user("test_user")
 		.attribute(RoleAttribute::Login);
-	assert_eq!(create_stmt.user_name, "test_user");
+	assert_eq!(create_stmt.user_name, UserTarget::user("test_user"));
 
 	// ALTER
 	let alter_stmt = AlterUserStatement::new()
 		.user("test_user")
 		.attribute(RoleAttribute::CreateDb);
-	assert_eq!(alter_stmt.user_name, "test_user");
+	assert_eq!(alter_stmt.user_name, UserTarget::user("test_user"));
 	assert_eq!(alter_stmt.attributes.len(), 1);
 
 	// DROP
 	let drop_stmt = DropUserStatement::new().user("test_user");
-	assert_eq!(drop_stmt.user_names[0], "test_user");
+	assert_eq!(drop_stmt.user_names[0], UserTarget::user("test_user"));
 }
 
 #[rstest]
@@ -332,8 +332,8 @@ fn test_alter_sequence() {
 		.user(&user)
 		.attribute(RoleAttribute::CreateDb);
 
-	assert_eq!(stmt1.user_name, "test_user");
-	assert_eq!(stmt2.user_name, "new_user");
+	assert_eq!(stmt1.user_name, UserTarget::user("test_user"));
+	assert_eq!(stmt2.user_name, UserTarget::user("new_user"));
 }
 
 #[rstest]
@@ -428,12 +428,11 @@ fn test_mysql_alter_user_with_default_role() {
 fn test_mysql_alter_user_at_host() {
 	let builder = MySqlQueryBuilder::new();
 	let stmt = AlterUserStatement::new()
-		.user("app_user@localhost")
+		.user(("app_user", "localhost"))
 		.option(UserOption::AccountUnlock);
 
 	let (sql, values) = builder.build_alter_user(&stmt);
 
-	assert!(sql.contains(r#"ALTER USER 'app_user'@'localhost'"#));
-	assert!(sql.contains("ACCOUNT UNLOCK"));
+	assert_eq!(sql, "ALTER USER 'app_user'@'localhost' ACCOUNT UNLOCK");
 	assert!(values.is_empty());
 }

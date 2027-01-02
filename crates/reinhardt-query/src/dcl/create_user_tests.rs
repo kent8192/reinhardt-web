@@ -13,7 +13,7 @@
 //! - Total tests: ~40
 
 use crate::backend::{MySqlQueryBuilder, PostgresQueryBuilder, QueryBuilder};
-use crate::dcl::{CreateUserStatement, RoleAttribute, UserOption};
+use crate::dcl::{CreateUserStatement, RoleAttribute, UserOption, UserTarget};
 use rstest::rstest;
 
 // ============================================================================
@@ -27,7 +27,7 @@ use rstest::rstest;
 fn test_basic_user_creation(#[case] user_name: &str) {
 	let stmt = CreateUserStatement::new().user(user_name);
 
-	assert_eq!(stmt.user_name, user_name);
+	assert_eq!(stmt.user_name, UserTarget::user(user_name));
 	assert!(!stmt.if_not_exists);
 	assert!(stmt.attributes.is_empty());
 	assert!(stmt.default_roles.is_empty());
@@ -129,7 +129,7 @@ fn test_user_comprehensive() {
 		.default_role(vec!["app_role".to_string()])
 		.option(UserOption::Comment("Test".to_string()));
 
-	assert_eq!(stmt.user_name, "test_user");
+	assert_eq!(stmt.user_name, UserTarget::user("test_user"));
 	assert_eq!(stmt.attributes.len(), 1);
 	assert_eq!(stmt.default_roles.len(), 1);
 	assert_eq!(stmt.options.len(), 1);
@@ -137,9 +137,9 @@ fn test_user_comprehensive() {
 
 #[rstest]
 fn test_user_at_host_syntax() {
-	let stmt = CreateUserStatement::new().user("app_user@localhost");
+	let stmt = CreateUserStatement::new().user(("app_user", "localhost"));
 
-	assert_eq!(stmt.user_name, "app_user@localhost");
+	assert_eq!(stmt.user_name, UserTarget::account("app_user", "localhost"));
 }
 
 #[rstest]
@@ -224,16 +224,16 @@ fn test_user_name_length(#[case] length: usize, #[case] _desc: &str) {
 	let user_name = "a".repeat(length);
 	let stmt = CreateUserStatement::new().user(user_name.clone());
 
-	assert_eq!(stmt.user_name, user_name);
-	assert_eq!(stmt.user_name.len(), length);
+	assert_eq!(stmt.user_name, UserTarget::user(user_name.clone()));
+	assert_eq!(user_name.len(), length);
 }
 
 #[rstest]
 fn test_very_long_user_name() {
 	let user_name = "a".repeat(256);
-	let stmt = CreateUserStatement::new().user(user_name);
+	let stmt = CreateUserStatement::new().user(user_name.clone());
 
-	assert_eq!(stmt.user_name.len(), 256);
+	assert_eq!(stmt.user_name, UserTarget::user(user_name));
 }
 
 #[rstest]
@@ -280,15 +280,15 @@ fn test_multiple_default_roles() {
 #[rstest]
 fn test_user_at_host_variations() {
 	let cases = vec![
-		"user@localhost",
-		"user@%",
-		"user@'192.168.1.1'",
-		"user@'example.com'",
+		("user", "localhost"),
+		("user", "%"),
+		("user", "192.168.1.1"),
+		("user", "example.com"),
 	];
 
-	for user_host in cases {
-		let stmt = CreateUserStatement::new().user(user_host);
-		assert_eq!(stmt.user_name, user_host);
+	for (user, host) in cases {
+		let stmt = CreateUserStatement::new().user((user, host));
+		assert_eq!(stmt.user_name, UserTarget::account(user, host));
 	}
 }
 
@@ -441,11 +441,25 @@ fn test_mysql_create_user_basic() {
 #[rstest]
 fn test_mysql_create_user_at_host() {
 	let builder = MySqlQueryBuilder::new();
-	let stmt = CreateUserStatement::new().user("app_user@localhost");
+	let stmt = CreateUserStatement::new().user(("app_user", "localhost"));
 
 	let (sql, values) = builder.build_create_user(&stmt);
 
-	assert!(sql.contains(r#"CREATE USER 'app_user'@'localhost'"#));
+	assert_eq!(sql, "CREATE USER 'app_user'@'localhost'");
+	assert!(values.is_empty());
+}
+
+#[rstest]
+fn test_mysql_create_user_preserves_at_sign_in_hostless_name() {
+	// Arrange
+	let builder = MySqlQueryBuilder::new();
+	let stmt = CreateUserStatement::new().user("app_user@localhost");
+
+	// Act
+	let (sql, values) = builder.build_create_user(&stmt);
+
+	// Assert
+	assert_eq!(sql, "CREATE USER 'app_user@localhost'@'%'");
 	assert!(values.is_empty());
 }
 

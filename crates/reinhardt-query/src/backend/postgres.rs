@@ -10932,14 +10932,14 @@ mod tests {
 
 	#[test]
 	fn test_grant_with_granted_by() {
-		use crate::dcl::{GrantStatement, Grantee, Privilege};
+		use crate::dcl::{GrantStatement, Privilege, RoleSpecification};
 
 		let builder = PostgresQueryBuilder::new();
 		let stmt = GrantStatement::new()
 			.privilege(Privilege::Select)
 			.on_table("users")
 			.to("app_user")
-			.granted_by(Grantee::role("admin"));
+			.granted_by(RoleSpecification::new("admin"));
 
 		let (sql, values) = builder.build_grant(&stmt);
 		assert_eq!(
@@ -11044,7 +11044,7 @@ mod tests {
 
 	#[test]
 	fn test_grant_complex() {
-		use crate::dcl::{GrantStatement, Grantee, Privilege};
+		use crate::dcl::{GrantStatement, Grantee, Privilege, RoleSpecification};
 
 		let builder = PostgresQueryBuilder::new();
 		let stmt = GrantStatement::new()
@@ -11058,14 +11058,13 @@ mod tests {
 			.grantee(Grantee::role("app_user"))
 			.grantee(Grantee::role("readonly_user"))
 			.with_grant_option(true)
-			.granted_by(Grantee::role("admin"));
+			.granted_by(RoleSpecification::new("admin"));
 
 		let (sql, values) = builder.build_grant(&stmt);
-		assert!(sql.starts_with("GRANT SELECT, INSERT, UPDATE ON TABLE"));
-		assert!(sql.contains(r#""users", "posts""#));
-		assert!(sql.contains(r#"TO "app_user", "readonly_user""#));
-		assert!(sql.contains("WITH GRANT OPTION"));
-		assert!(sql.contains(r#"GRANTED BY "admin""#));
+		assert_eq!(
+			sql,
+			r#"GRANT SELECT, INSERT, UPDATE ON TABLE "users", "posts" TO "app_user", "readonly_user" WITH GRANT OPTION GRANTED BY "admin""#
+		);
 		assert!(values.is_empty());
 	}
 
@@ -11447,7 +11446,7 @@ mod tests {
 
 	// RENAME USER panic test
 	#[test]
-	#[should_panic(expected = "RENAME USER is not supported by PostgreSQL")]
+	#[should_panic(expected = "RENAME USER is not supported by the PostgreSQL backend")]
 	fn test_rename_user_panics() {
 		use crate::dcl::RenameUserStatement;
 
@@ -11483,7 +11482,7 @@ mod tests {
 	}
 
 	#[test]
-	#[should_panic(expected = "SET ROLE ALL is not supported by PostgreSQL")]
+	#[should_panic(expected = "SET ROLE ALL/DEFAULT is not supported by the PostgreSQL backend")]
 	fn test_set_role_all_panics() {
 		use crate::dcl::{RoleTarget, SetRoleStatement};
 
@@ -11508,7 +11507,7 @@ mod tests {
 
 	// SET DEFAULT ROLE panic test
 	#[test]
-	#[should_panic(expected = "SET DEFAULT ROLE is not supported by PostgreSQL")]
+	#[should_panic(expected = "SET DEFAULT ROLE is not supported by the PostgreSQL backend")]
 	fn test_set_default_role_panics() {
 		use crate::dcl::{DefaultRoleSpec, SetDefaultRoleStatement};
 

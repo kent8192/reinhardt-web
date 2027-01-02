@@ -6354,7 +6354,7 @@ mod tests {
 	// SQLite does not support DCL - these tests verify panic behavior
 
 	#[test]
-	#[should_panic(expected = "SQLite does not support DCL")]
+	#[should_panic(expected = "GRANT and REVOKE is not supported by the SQLite backend")]
 	fn test_grant_panics() {
 		use crate::dcl::{GrantStatement, Privilege};
 
@@ -6364,12 +6364,11 @@ mod tests {
 			.on_table("users")
 			.to("app_user");
 
-		// Should panic with "SQLite does not support DCL" message
 		let _ = builder.build_grant(&stmt);
 	}
 
 	#[test]
-	#[should_panic(expected = "SQLite does not support DCL")]
+	#[should_panic(expected = "GRANT and REVOKE is not supported by the SQLite backend")]
 	fn test_revoke_panics() {
 		use crate::dcl::{Privilege, RevokeStatement};
 
@@ -6379,48 +6378,44 @@ mod tests {
 			.from_table("users")
 			.from("app_user");
 
-		// Should panic with "SQLite does not support DCL" message
 		let _ = builder.build_revoke(&stmt);
 	}
 
 	#[test]
-	#[should_panic(expected = "SQLite does not support CREATE ROLE statement")]
+	#[should_panic(expected = "CREATE ROLE is not supported by the SQLite backend")]
 	fn test_create_role_panics() {
 		use crate::dcl::CreateRoleStatement;
 
 		let builder = SqliteQueryBuilder::new();
 		let stmt = CreateRoleStatement::new().role("developer");
 
-		// Should panic with "SQLite does not support CREATE ROLE statement" message
 		let _ = builder.build_create_role(&stmt);
 	}
 
 	#[test]
-	#[should_panic(expected = "SQLite does not support DROP ROLE statement")]
+	#[should_panic(expected = "DROP ROLE is not supported by the SQLite backend")]
 	fn test_drop_role_panics() {
 		use crate::dcl::DropRoleStatement;
 
 		let builder = SqliteQueryBuilder::new();
 		let stmt = DropRoleStatement::new().role("old_role");
 
-		// Should panic with "SQLite does not support DROP ROLE statement" message
 		let _ = builder.build_drop_role(&stmt);
 	}
 
 	#[test]
-	#[should_panic(expected = "SQLite does not support ALTER ROLE statement")]
+	#[should_panic(expected = "ALTER ROLE is not supported by the SQLite backend")]
 	fn test_alter_role_panics() {
 		use crate::dcl::AlterRoleStatement;
 
 		let builder = SqliteQueryBuilder::new();
 		let stmt = AlterRoleStatement::new().role("developer");
 
-		// Should panic with "SQLite does not support ALTER ROLE statement" message
 		let _ = builder.build_alter_role(&stmt);
 	}
 
 	#[test]
-	#[should_panic(expected = "SQLite does not support CREATE USER statement")]
+	#[should_panic(expected = "CREATE USER is not supported by the SQLite backend")]
 	fn test_create_user_panics() {
 		use crate::dcl::CreateUserStatement;
 
@@ -6431,7 +6426,7 @@ mod tests {
 	}
 
 	#[test]
-	#[should_panic(expected = "SQLite does not support DROP USER statement")]
+	#[should_panic(expected = "DROP USER is not supported by the SQLite backend")]
 	fn test_drop_user_panics() {
 		use crate::dcl::DropUserStatement;
 
@@ -6442,7 +6437,7 @@ mod tests {
 	}
 
 	#[test]
-	#[should_panic(expected = "SQLite does not support ALTER USER statement")]
+	#[should_panic(expected = "ALTER USER is not supported by the SQLite backend")]
 	fn test_alter_user_panics() {
 		use crate::dcl::AlterUserStatement;
 
@@ -6453,7 +6448,7 @@ mod tests {
 	}
 
 	#[test]
-	#[should_panic(expected = "SQLite does not support RENAME USER statement")]
+	#[should_panic(expected = "RENAME USER is not supported by the SQLite backend")]
 	fn test_rename_user_panics() {
 		use crate::dcl::RenameUserStatement;
 
@@ -6464,7 +6459,7 @@ mod tests {
 	}
 
 	#[test]
-	#[should_panic(expected = "SQLite does not support SET ROLE statement")]
+	#[should_panic(expected = "SET ROLE is not supported by the SQLite backend")]
 	fn test_set_role_panics() {
 		use crate::dcl::{RoleTarget, SetRoleStatement};
 
@@ -6475,7 +6470,7 @@ mod tests {
 	}
 
 	#[test]
-	#[should_panic(expected = "SQLite does not support RESET ROLE statement")]
+	#[should_panic(expected = "RESET ROLE is not supported by the SQLite backend")]
 	fn test_reset_role_panics() {
 		use crate::dcl::ResetRoleStatement;
 
@@ -6486,7 +6481,7 @@ mod tests {
 	}
 
 	#[test]
-	#[should_panic(expected = "SQLite does not support SET DEFAULT ROLE statement")]
+	#[should_panic(expected = "SET DEFAULT ROLE is not supported by the SQLite backend")]
 	fn test_set_default_role_panics() {
 		use crate::dcl::{DefaultRoleSpec, SetDefaultRoleStatement};
 

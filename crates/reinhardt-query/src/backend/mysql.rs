@@ -7806,7 +7806,7 @@ mod tests {
 		let (sql, values) = builder.build_grant(&stmt);
 		assert_eq!(
 			sql,
-			"GRANT SELECT ON TABLE `users` TO `app_user`@`localhost`"
+			"GRANT SELECT ON TABLE `users` TO 'app_user'@'localhost'"
 		);
 		assert!(values.is_empty());
 	}
@@ -7863,7 +7863,7 @@ mod tests {
 			.to("app_user");
 
 		let (sql, values) = builder.build_grant(&stmt);
-		assert_eq!(sql, "GRANT CREATE ON DATABASE `mydb` TO `app_user`");
+		assert_eq!(sql, "GRANT CREATE ON `mydb`.* TO `app_user`");
 		assert!(values.is_empty());
 	}
 
@@ -7895,13 +7895,14 @@ mod tests {
 		let (sql, values) = builder.build_revoke(&stmt);
 		assert_eq!(
 			sql,
-			"REVOKE SELECT ON TABLE `users` FROM `app_user`@`localhost`"
+			"REVOKE SELECT ON TABLE `users` FROM 'app_user'@'localhost'"
 		);
 		assert!(values.is_empty());
 	}
 
 	#[test]
-	fn test_revoke_grant_option_for() {
+	fn test_revoke_grant_option_for_rejected() {
+		use crate::QueryBuildError;
 		use crate::dcl::{Privilege, RevokeStatement};
 
 		let builder = MySqlQueryBuilder::new();
@@ -7911,12 +7912,14 @@ mod tests {
 			.from("app_user")
 			.grant_option_for(true);
 
-		let (sql, values) = builder.build_revoke(&stmt);
+		let result = builder.build_revoke_checked(&stmt);
 		assert_eq!(
-			sql,
-			"REVOKE GRANT OPTION FOR SELECT ON TABLE `users` FROM `app_user`"
+			result,
+			Err(QueryBuildError::UnsupportedBackendFeature {
+				feature: "REVOKE GRANT OPTION FOR",
+				backend: "MySQL",
+			})
 		);
-		assert!(values.is_empty());
 	}
 
 	#[test]
@@ -7968,26 +7971,22 @@ mod tests {
 	}
 
 	#[test]
-	fn test_create_role_with_options() {
-		use crate::dcl::{CreateRoleStatement, UserOption};
-		use crate::value::Value;
+	fn test_create_role_rejects_postgres_attributes() {
+		use crate::QueryBuildError;
+		use crate::dcl::{CreateRoleStatement, RoleAttribute};
 
 		let builder = MySqlQueryBuilder::new();
 		let stmt = CreateRoleStatement::new()
 			.role("app_role")
-			.option(UserOption::Password("secret".to_string()))
-			.option(UserOption::AccountLock)
-			.option(UserOption::Comment("Application role".to_string()));
+			.attribute(RoleAttribute::Login);
 
-		let (sql, values) = builder.build_create_role(&stmt);
+		let result = builder.build_create_role_checked(&stmt);
 		assert_eq!(
-			sql,
-			"CREATE ROLE `app_role` IDENTIFIED BY ? ACCOUNT LOCK COMMENT 'Application role'"
-		);
-		assert_eq!(values.len(), 1);
-		assert_eq!(
-			values[0],
-			Value::String(Some(Box::new("secret".to_string())))
+			result,
+			Err(QueryBuildError::UnsupportedBackendFeature {
+				feature: "PostgreSQL role attributes",
+				backend: "MySQL",
+			})
 		);
 	}
 
@@ -8031,21 +8030,23 @@ mod tests {
 	}
 
 	#[test]
-	fn test_alter_role_with_options() {
-		use crate::dcl::{AlterRoleStatement, UserOption};
+	fn test_alter_role_rejected_checked() {
+		use crate::QueryBuildError;
+		use crate::dcl::{AlterRoleStatement, RoleAttribute};
 
 		let builder = MySqlQueryBuilder::new();
 		let stmt = AlterRoleStatement::new()
 			.role("app_role")
-			.option(UserOption::AccountUnlock)
-			.option(UserOption::PasswordExpireNever);
+			.attribute(RoleAttribute::Login);
 
-		let (sql, values) = builder.build_alter_role(&stmt);
+		let result = builder.build_alter_role_checked(&stmt);
 		assert_eq!(
-			sql,
-			"ALTER ROLE `app_role` ACCOUNT UNLOCK PASSWORD EXPIRE NEVER"
+			result,
+			Err(QueryBuildError::UnsupportedBackendFeature {
+				feature: "ALTER ROLE",
+				backend: "MySQL",
+			})
 		);
-		assert!(values.is_empty());
 	}
 
 	// CREATE USER tests
@@ -8054,7 +8055,7 @@ mod tests {
 		use crate::dcl::CreateUserStatement;
 
 		let builder = MySqlQueryBuilder::new();
-		let stmt = CreateUserStatement::new().user("app_user@localhost");
+		let stmt = CreateUserStatement::new().user(("app_user", "localhost"));
 
 		let (sql, values) = builder.build_create_user(&stmt);
 		assert_eq!(sql, "CREATE USER 'app_user'@'localhost'");
@@ -8114,7 +8115,7 @@ mod tests {
 		use crate::dcl::DropUserStatement;
 
 		let builder = MySqlQueryBuilder::new();
-		let stmt = DropUserStatement::new().user("app_user@localhost");
+		let stmt = DropUserStatement::new().user(("app_user", "localhost"));
 
 		let (sql, values) = builder.build_drop_user(&stmt);
 		assert_eq!(sql, "DROP USER 'app_user'@'localhost'");
@@ -8168,7 +8169,8 @@ mod tests {
 		use crate::dcl::RenameUserStatement;
 
 		let builder = MySqlQueryBuilder::new();
-		let stmt = RenameUserStatement::new().rename("old_user@localhost", "new_user@localhost");
+		let stmt =
+			RenameUserStatement::new().rename(("old_user", "localhost"), ("new_user", "localhost"));
 
 		let (sql, values) = builder.build_rename_user(&stmt);
 		assert_eq!(
@@ -8247,7 +8249,7 @@ mod tests {
 
 	// RESET ROLE panic test
 	#[test]
-	#[should_panic(expected = "RESET ROLE is not supported by MySQL")]
+	#[should_panic(expected = "RESET ROLE is not supported by the MySQL backend")]
 	fn test_reset_role_panics() {
 		use crate::dcl::ResetRoleStatement;
 
@@ -8265,7 +8267,7 @@ mod tests {
 		let builder = MySqlQueryBuilder::new();
 		let stmt = SetDefaultRoleStatement::new()
 			.roles(DefaultRoleSpec::All)
-			.user("app_user@localhost");
+			.user(("app_user", "localhost"));
 
 		let (sql, values) = builder.build_set_default_role(&stmt);
 		assert_eq!(sql, "SET DEFAULT ROLE ALL TO 'app_user'@'localhost'");
@@ -8398,90 +8400,97 @@ mod tests {
 	}
 
 	#[rstest]
-	fn test_format_mysql_user_simple() {
+	fn test_format_mysql_account_simple() {
 		// Arrange & Act
-		let result = format_mysql_user("admin@localhost");
+		let result = format_mysql_account("admin", "localhost");
 
 		// Assert
 		assert_eq!(result, "'admin'@'localhost'");
 	}
 
 	#[rstest]
-	fn test_format_mysql_user_escapes_single_quotes_in_user() {
-		// Arrange - user name with single quote in user part
-		// parse_user_host splits on first '@': user="admin'", host="'localhost"
-		// Both single quotes are preserved as data and escaped by doubling
-		let result = format_mysql_user("admin'@'localhost");
+	fn test_format_mysql_account_escapes_single_quotes_in_user() {
+		// Arrange & Act
+		let result = format_mysql_account("admin'", "'localhost");
 
-		// Act & Assert - single quotes in both user and host parts must be escaped
+		// Assert - single quotes in both user and host parts must be escaped
 		assert_eq!(result, "'admin'''@'''localhost'");
 	}
 
 	#[rstest]
-	fn test_format_mysql_user_escapes_single_quotes_in_host() {
-		// Arrange - host with single quote injection
-		let result = format_mysql_user("admin@host'; DROP USER root; --");
-
-		// Act & Assert
-		assert_eq!(result, "'admin'@'host''; DROP USER root; --'");
-	}
-
-	#[rstest]
-	fn test_format_mysql_user_no_host() {
+	fn test_format_mysql_account_escapes_single_quotes_in_host() {
 		// Arrange & Act
-		let result = format_mysql_user("admin");
-
-		// Assert - default host is '%'
-		assert_eq!(result, "'admin'@'%'");
-	}
-
-	#[rstest]
-	fn test_format_role_specification_escapes_backticks() {
-		// Arrange
-		let spec = crate::dcl::RoleSpecification::RoleName("my`role".to_string());
-
-		// Act
-		let result = MySqlQueryBuilder::format_role_specification(&spec);
-
-		// Assert - backticks must be escaped by doubling
-		assert_eq!(result, "`my``role`");
-	}
-
-	#[rstest]
-	fn test_format_role_specification_current_user() {
-		// Arrange
-		let spec = crate::dcl::RoleSpecification::CurrentUser;
-
-		// Act
-		let result = MySqlQueryBuilder::format_role_specification(&spec);
+		let result = format_mysql_account("admin", "host'; DROP USER root; --");
 
 		// Assert
-		assert_eq!(result, "CURRENT_USER");
+		assert_eq!(result, "'admin'@'host''; DROP USER root; --'");
 	}
 
 	#[rstest]
-	fn test_format_role_specification_user_spec() {
-		// Arrange - user specification with @ should use format_mysql_user
-		let spec = crate::dcl::RoleSpecification::RoleName("alice@localhost".to_string());
+	fn test_format_mysql_user_target_hostless_preserves_at_sign() {
+		// Arrange
+		let plain = crate::dcl::UserTarget::user("admin");
+		let with_at = crate::dcl::UserTarget::user("admin@localhost");
 
 		// Act
-		let result = MySqlQueryBuilder::format_role_specification(&spec);
+		let plain_sql = format_mysql_user_target(&plain);
+		let with_at_sql = format_mysql_user_target(&with_at);
 
-		// Assert - should produce quoted user spec, not backtick-quoted identifier
-		assert_eq!(result, "'alice'@'localhost'");
+		// Assert - hostless targets default host to '%' and never split on '@'
+		assert_eq!(plain_sql, "'admin'@'%'");
+		assert_eq!(with_at_sql, "'admin@localhost'@'%'");
 	}
 
 	#[rstest]
-	fn test_format_role_specification_user_spec_with_injection() {
-		// Arrange - user spec with single quotes in host should be escaped
-		let spec =
-			crate::dcl::RoleSpecification::RoleName("admin@host'; DROP USER root; --".to_string());
+	fn test_grant_role_escapes_backticks_in_role_grantee() {
+		// Arrange
+		let builder = MySqlQueryBuilder::new();
+		let stmt = crate::dcl::GrantRoleStatement::new()
+			.role("dev")
+			.to("my`role");
 
 		// Act
-		let result = MySqlQueryBuilder::format_role_specification(&spec);
+		let (sql, values) = builder.build_grant_role_checked(&stmt).unwrap();
+
+		// Assert - backticks must be escaped by doubling
+		assert_eq!(sql, "GRANT `dev` TO `my``role`");
+		assert!(values.is_empty());
+	}
+
+	#[rstest]
+	fn test_grant_role_current_user() {
+		// Arrange
+		let builder = MySqlQueryBuilder::new();
+		let stmt = crate::dcl::GrantRoleStatement::new()
+			.role("dev")
+			.to(crate::dcl::RoleGrantee::current_user());
+
+		// Act
+		let (sql, values) = builder.build_grant_role_checked(&stmt).unwrap();
+
+		// Assert
+		assert_eq!(sql, "GRANT `dev` TO CURRENT_USER");
+		assert!(values.is_empty());
+	}
+
+	#[rstest]
+	fn test_grant_role_tuple_user_account_and_injection_escaping() {
+		// Arrange
+		let builder = MySqlQueryBuilder::new();
+		let stmt = crate::dcl::GrantRoleStatement::new()
+			.role("dev")
+			.to(("alice", "localhost"))
+			.to(("admin", "host'; DROP USER root; --"));
+
+		// Act
+		let (sql, values) = builder.build_grant_role_checked(&stmt).unwrap();
 
 		// Assert - single quotes in host must be escaped by doubling
-		assert_eq!(result, "'admin'@'host''; DROP USER root; --'");
+		assert_eq!(
+			sql,
+			"GRANT `dev` TO 'alice'@'localhost', 'admin'@'host''; DROP USER root; --'"
+		);
+		assert!(values.is_empty());
 	}
 
 	#[cfg(feature = "pgvector")]

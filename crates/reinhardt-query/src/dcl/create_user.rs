@@ -205,7 +205,7 @@ impl CreateUserStatement {
 	/// use reinhardt_query::dcl::CreateUserStatement;
 	///
 	/// let stmt = CreateUserStatement::new()
-	///     .user("app_user@localhost")
+	///     .user(("app_user", "localhost"))
 	///     .default_role(vec!["app_role".to_string(), "admin_role".to_string()]);
 	/// ```
 	pub fn default_role(mut self, roles: Vec<String>) -> Self {
@@ -289,7 +289,7 @@ mod tests {
 	#[test]
 	fn test_create_user_new() {
 		let stmt = CreateUserStatement::new();
-		assert!(stmt.user_name.is_empty());
+		assert_eq!(stmt.user_name, UserTarget::user(""));
 		assert!(!stmt.if_not_exists);
 		assert!(stmt.attributes.is_empty());
 		assert!(stmt.default_roles.is_empty());
@@ -299,7 +299,7 @@ mod tests {
 	#[test]
 	fn test_create_user_basic() {
 		let stmt = CreateUserStatement::new().user("app_user");
-		assert_eq!(stmt.user_name, "app_user");
+		assert_eq!(stmt.user_name, UserTarget::user("app_user"));
 		assert!(stmt.validate().is_ok());
 	}
 
@@ -323,8 +323,9 @@ mod tests {
 	#[test]
 	fn test_create_user_with_default_role() {
 		let stmt = CreateUserStatement::new()
-			.user("app_user@localhost")
+			.user(("app_user", "localhost"))
 			.default_role(vec!["app_role".to_string()]);
+		assert_eq!(stmt.user_name, UserTarget::account("app_user", "localhost"));
 		assert_eq!(stmt.default_roles.len(), 1);
 	}
 
