@@ -1451,209 +1451,248 @@ pub trait QueryBuilder {
 	/// A tuple of (SQL string, parameter values)
 	fn build_delete(&self, stmt: &DeleteStatement) -> (String, Values);
 
+	/// Build a GRANT statement after validating statement structure and backend support.
+	fn build_grant_checked(
+		&self,
+		stmt: &GrantStatement,
+	) -> Result<(String, Values), crate::QueryBuildError>;
+
 	/// Build GRANT statement
 	///
-	/// Generates SQL and parameter values for a GRANT statement.
-	///
-	/// # Arguments
-	///
-	/// * `stmt` - The GRANT statement to build
-	///
-	/// # Returns
-	///
-	/// A tuple of (SQL string, parameter values)
-	fn build_grant(&self, stmt: &GrantStatement) -> (String, Values);
+	/// Generates SQL and parameter values for a GRANT statement, panicking if
+	/// validation or backend capability checks fail. Prefer
+	/// [`QueryBuilder::build_grant_checked`] to handle errors explicitly.
+	fn build_grant(&self, stmt: &GrantStatement) -> (String, Values) {
+		self.build_grant_checked(stmt)
+			.unwrap_or_else(|err| panic!("{err}"))
+	}
+
+	/// Build a REVOKE statement after validating statement structure and backend support.
+	fn build_revoke_checked(
+		&self,
+		stmt: &RevokeStatement,
+	) -> Result<(String, Values), crate::QueryBuildError>;
 
 	/// Build REVOKE statement
 	///
-	/// Generates SQL and parameter values for a REVOKE statement.
-	///
-	/// # Arguments
-	///
-	/// * `stmt` - The REVOKE statement to build
-	///
-	/// # Returns
-	///
-	/// A tuple of (SQL string, parameter values)
-	fn build_revoke(&self, stmt: &RevokeStatement) -> (String, Values);
+	/// Generates SQL and parameter values for a REVOKE statement, panicking if
+	/// validation or backend capability checks fail. Prefer
+	/// [`QueryBuilder::build_revoke_checked`] to handle errors explicitly.
+	fn build_revoke(&self, stmt: &RevokeStatement) -> (String, Values) {
+		self.build_revoke_checked(stmt)
+			.unwrap_or_else(|err| panic!("{err}"))
+	}
+
+	/// Build an ALTER DEFAULT PRIVILEGES statement after validating statement structure and backend support.
+	fn build_alter_default_privileges_checked(
+		&self,
+		stmt: &AlterDefaultPrivilegesStatement,
+	) -> Result<(String, Values), crate::QueryBuildError>;
 
 	/// Build ALTER DEFAULT PRIVILEGES statement
 	///
-	/// Generates SQL for an ALTER DEFAULT PRIVILEGES statement. Only
-	/// PostgreSQL and CockroachDB have this statement; the other backends
-	/// panic. Use the backend's `build_alter_default_privileges_checked` to get
-	/// a [`crate::QueryBuildError`] instead.
-	///
-	/// # Arguments
-	///
-	/// * `stmt` - The ALTER DEFAULT PRIVILEGES statement to build
-	///
-	/// # Returns
-	///
-	/// A tuple of (SQL string, parameter values)
+	/// Generates SQL for an ALTER DEFAULT PRIVILEGES statement, panicking if
+	/// validation or backend capability checks fail. Prefer
+	/// [`QueryBuilder::build_alter_default_privileges_checked`] to handle errors explicitly.
 	fn build_alter_default_privileges(
 		&self,
 		stmt: &AlterDefaultPrivilegesStatement,
-	) -> (String, Values);
+	) -> (String, Values) {
+		self.build_alter_default_privileges_checked(stmt)
+			.unwrap_or_else(|err| panic!("{err}"))
+	}
+
+	/// Build a GRANT role membership statement after validating statement structure and backend support.
+	fn build_grant_role_checked(
+		&self,
+		stmt: &GrantRoleStatement,
+	) -> Result<(String, Values), crate::QueryBuildError>;
 
 	/// Build GRANT role membership statement
 	///
-	/// Generates SQL and parameter values for a GRANT role membership statement.
-	///
-	/// # Arguments
-	///
-	/// * `stmt` - The GRANT role statement to build
-	///
-	/// # Returns
-	///
-	/// A tuple of (SQL string, parameter values)
-	fn build_grant_role(&self, stmt: &GrantRoleStatement) -> (String, Values);
+	/// Generates SQL and parameter values for a GRANT role statement, panicking
+	/// if validation or backend capability checks fail. Prefer
+	/// [`QueryBuilder::build_grant_role_checked`] to handle errors explicitly.
+	fn build_grant_role(&self, stmt: &GrantRoleStatement) -> (String, Values) {
+		self.build_grant_role_checked(stmt)
+			.unwrap_or_else(|err| panic!("{err}"))
+	}
+
+	/// Build a REVOKE role membership statement after validating statement structure and backend support.
+	fn build_revoke_role_checked(
+		&self,
+		stmt: &RevokeRoleStatement,
+	) -> Result<(String, Values), crate::QueryBuildError>;
 
 	/// Build REVOKE role membership statement
 	///
-	/// Generates SQL and parameter values for a REVOKE role membership statement.
-	///
-	/// # Arguments
-	///
-	/// * `stmt` - The REVOKE role statement to build
-	///
-	/// # Returns
-	///
-	/// A tuple of (SQL string, parameter values)
-	fn build_revoke_role(&self, stmt: &RevokeRoleStatement) -> (String, Values);
+	/// Generates SQL and parameter values for a REVOKE role statement, panicking
+	/// if validation or backend capability checks fail. Prefer
+	/// [`QueryBuilder::build_revoke_role_checked`] to handle errors explicitly.
+	fn build_revoke_role(&self, stmt: &RevokeRoleStatement) -> (String, Values) {
+		self.build_revoke_role_checked(stmt)
+			.unwrap_or_else(|err| panic!("{err}"))
+	}
+
+	/// Build a CREATE ROLE statement after validating statement structure and backend support.
+	fn build_create_role_checked(
+		&self,
+		stmt: &CreateRoleStatement,
+	) -> Result<(String, Values), crate::QueryBuildError>;
 
 	/// Build CREATE ROLE statement
 	///
-	/// Generates SQL and parameter values for a CREATE ROLE statement.
-	///
-	/// # Arguments
-	///
-	/// * `stmt` - The CREATE ROLE statement to build
-	///
-	/// # Returns
-	///
-	/// A tuple of (SQL string, parameter values)
-	fn build_create_role(&self, stmt: &CreateRoleStatement) -> (String, Values);
+	/// Generates SQL and parameter values for a CREATE ROLE statement, panicking
+	/// if validation or backend capability checks fail. Prefer
+	/// [`QueryBuilder::build_create_role_checked`] to handle errors explicitly.
+	fn build_create_role(&self, stmt: &CreateRoleStatement) -> (String, Values) {
+		self.build_create_role_checked(stmt)
+			.unwrap_or_else(|err| panic!("{err}"))
+	}
+
+	/// Build a DROP ROLE statement after validating statement structure and backend support.
+	fn build_drop_role_checked(
+		&self,
+		stmt: &DropRoleStatement,
+	) -> Result<(String, Values), crate::QueryBuildError>;
 
 	/// Build DROP ROLE statement
 	///
-	/// Generates SQL and parameter values for a DROP ROLE statement.
-	///
-	/// # Arguments
-	///
-	/// * `stmt` - The DROP ROLE statement to build
-	///
-	/// # Returns
-	///
-	/// A tuple of (SQL string, parameter values)
-	fn build_drop_role(&self, stmt: &DropRoleStatement) -> (String, Values);
+	/// Generates SQL and parameter values for a DROP ROLE statement, panicking
+	/// if validation or backend capability checks fail. Prefer
+	/// [`QueryBuilder::build_drop_role_checked`] to handle errors explicitly.
+	fn build_drop_role(&self, stmt: &DropRoleStatement) -> (String, Values) {
+		self.build_drop_role_checked(stmt)
+			.unwrap_or_else(|err| panic!("{err}"))
+	}
+
+	/// Build an ALTER ROLE statement after validating statement structure and backend support.
+	fn build_alter_role_checked(
+		&self,
+		stmt: &AlterRoleStatement,
+	) -> Result<(String, Values), crate::QueryBuildError>;
 
 	/// Build ALTER ROLE statement
 	///
-	/// Generates SQL and parameter values for an ALTER ROLE statement.
-	///
-	/// # Arguments
-	///
-	/// * `stmt` - The ALTER ROLE statement to build
-	///
-	/// # Returns
-	///
-	/// A tuple of (SQL string, parameter values)
-	fn build_alter_role(&self, stmt: &AlterRoleStatement) -> (String, Values);
+	/// Generates SQL and parameter values for an ALTER ROLE statement, panicking
+	/// if validation or backend capability checks fail. Prefer
+	/// [`QueryBuilder::build_alter_role_checked`] to handle errors explicitly.
+	fn build_alter_role(&self, stmt: &AlterRoleStatement) -> (String, Values) {
+		self.build_alter_role_checked(stmt)
+			.unwrap_or_else(|err| panic!("{err}"))
+	}
+
+	/// Build a CREATE USER statement after validating statement structure and backend support.
+	fn build_create_user_checked(
+		&self,
+		stmt: &CreateUserStatement,
+	) -> Result<(String, Values), crate::QueryBuildError>;
 
 	/// Build CREATE USER statement
 	///
-	/// Generates SQL and parameter values for a CREATE USER statement.
-	///
-	/// # Arguments
-	///
-	/// * `stmt` - The CREATE USER statement to build
-	///
-	/// # Returns
-	///
-	/// A tuple of (SQL string, parameter values)
-	fn build_create_user(&self, stmt: &CreateUserStatement) -> (String, Values);
+	/// Generates SQL and parameter values for a CREATE USER statement, panicking
+	/// if validation or backend capability checks fail. Prefer
+	/// [`QueryBuilder::build_create_user_checked`] to handle errors explicitly.
+	fn build_create_user(&self, stmt: &CreateUserStatement) -> (String, Values) {
+		self.build_create_user_checked(stmt)
+			.unwrap_or_else(|err| panic!("{err}"))
+	}
+
+	/// Build a DROP USER statement after validating statement structure and backend support.
+	fn build_drop_user_checked(
+		&self,
+		stmt: &DropUserStatement,
+	) -> Result<(String, Values), crate::QueryBuildError>;
 
 	/// Build DROP USER statement
 	///
-	/// Generates SQL and parameter values for a DROP USER statement.
-	///
-	/// # Arguments
-	///
-	/// * `stmt` - The DROP USER statement to build
-	///
-	/// # Returns
-	///
-	/// A tuple of (SQL string, parameter values)
-	fn build_drop_user(&self, stmt: &DropUserStatement) -> (String, Values);
+	/// Generates SQL and parameter values for a DROP USER statement, panicking
+	/// if validation or backend capability checks fail. Prefer
+	/// [`QueryBuilder::build_drop_user_checked`] to handle errors explicitly.
+	fn build_drop_user(&self, stmt: &DropUserStatement) -> (String, Values) {
+		self.build_drop_user_checked(stmt)
+			.unwrap_or_else(|err| panic!("{err}"))
+	}
+
+	/// Build an ALTER USER statement after validating statement structure and backend support.
+	fn build_alter_user_checked(
+		&self,
+		stmt: &AlterUserStatement,
+	) -> Result<(String, Values), crate::QueryBuildError>;
 
 	/// Build ALTER USER statement
 	///
-	/// Generates SQL and parameter values for an ALTER USER statement.
-	///
-	/// # Arguments
-	///
-	/// * `stmt` - The ALTER USER statement to build
-	///
-	/// # Returns
-	///
-	/// A tuple of (SQL string, parameter values)
-	fn build_alter_user(&self, stmt: &AlterUserStatement) -> (String, Values);
+	/// Generates SQL and parameter values for an ALTER USER statement, panicking
+	/// if validation or backend capability checks fail. Prefer
+	/// [`QueryBuilder::build_alter_user_checked`] to handle errors explicitly.
+	fn build_alter_user(&self, stmt: &AlterUserStatement) -> (String, Values) {
+		self.build_alter_user_checked(stmt)
+			.unwrap_or_else(|err| panic!("{err}"))
+	}
+
+	/// Build a RENAME USER statement after validating statement structure and backend support.
+	fn build_rename_user_checked(
+		&self,
+		stmt: &RenameUserStatement,
+	) -> Result<(String, Values), crate::QueryBuildError>;
 
 	/// Build RENAME USER statement
 	///
-	/// Generates SQL and parameter values for a RENAME USER statement.
-	/// This is MySQL-only; PostgreSQL and SQLite will panic.
-	///
-	/// # Arguments
-	///
-	/// * `stmt` - The RENAME USER statement to build
-	///
-	/// # Returns
-	///
-	/// A tuple of (SQL string, parameter values)
-	fn build_rename_user(&self, stmt: &RenameUserStatement) -> (String, Values);
+	/// Generates SQL and parameter values for a RENAME USER statement, panicking
+	/// if validation or backend capability checks fail. Prefer
+	/// [`QueryBuilder::build_rename_user_checked`] to handle errors explicitly.
+	fn build_rename_user(&self, stmt: &RenameUserStatement) -> (String, Values) {
+		self.build_rename_user_checked(stmt)
+			.unwrap_or_else(|err| panic!("{err}"))
+	}
+
+	/// Build a SET ROLE statement after validating statement structure and backend support.
+	fn build_set_role_checked(
+		&self,
+		stmt: &SetRoleStatement,
+	) -> Result<(String, Values), crate::QueryBuildError>;
 
 	/// Build SET ROLE statement
 	///
-	/// Generates SQL and parameter values for a SET ROLE statement.
-	///
-	/// # Arguments
-	///
-	/// * `stmt` - The SET ROLE statement to build
-	///
-	/// # Returns
-	///
-	/// A tuple of (SQL string, parameter values)
-	fn build_set_role(&self, stmt: &SetRoleStatement) -> (String, Values);
+	/// Generates SQL and parameter values for a SET ROLE statement, panicking
+	/// if validation or backend capability checks fail. Prefer
+	/// [`QueryBuilder::build_set_role_checked`] to handle errors explicitly.
+	fn build_set_role(&self, stmt: &SetRoleStatement) -> (String, Values) {
+		self.build_set_role_checked(stmt)
+			.unwrap_or_else(|err| panic!("{err}"))
+	}
+
+	/// Build a RESET ROLE statement after validating statement structure and backend support.
+	fn build_reset_role_checked(
+		&self,
+		stmt: &ResetRoleStatement,
+	) -> Result<(String, Values), crate::QueryBuildError>;
 
 	/// Build RESET ROLE statement
 	///
-	/// Generates SQL and parameter values for a RESET ROLE statement.
-	/// This is PostgreSQL-only; MySQL and SQLite will panic.
-	///
-	/// # Arguments
-	///
-	/// * `stmt` - The RESET ROLE statement to build
-	///
-	/// # Returns
-	///
-	/// A tuple of (SQL string, parameter values)
-	fn build_reset_role(&self, stmt: &ResetRoleStatement) -> (String, Values);
+	/// Generates SQL and parameter values for a RESET ROLE statement, panicking
+	/// if validation or backend capability checks fail. Prefer
+	/// [`QueryBuilder::build_reset_role_checked`] to handle errors explicitly.
+	fn build_reset_role(&self, stmt: &ResetRoleStatement) -> (String, Values) {
+		self.build_reset_role_checked(stmt)
+			.unwrap_or_else(|err| panic!("{err}"))
+	}
+
+	/// Build a SET DEFAULT ROLE statement after validating statement structure and backend support.
+	fn build_set_default_role_checked(
+		&self,
+		stmt: &SetDefaultRoleStatement,
+	) -> Result<(String, Values), crate::QueryBuildError>;
 
 	/// Build SET DEFAULT ROLE statement
 	///
-	/// Generates SQL and parameter values for a SET DEFAULT ROLE statement.
-	/// This is MySQL-only; PostgreSQL and SQLite will panic.
-	///
-	/// # Arguments
-	///
-	/// * `stmt` - The SET DEFAULT ROLE statement to build
-	///
-	/// # Returns
-	///
-	/// A tuple of (SQL string, parameter values)
-	fn build_set_default_role(&self, stmt: &SetDefaultRoleStatement) -> (String, Values);
+	/// Generates SQL and parameter values for a SET DEFAULT ROLE statement,
+	/// panicking if validation or backend capability checks fail. Prefer
+	/// [`QueryBuilder::build_set_default_role_checked`] to handle errors explicitly.
+	fn build_set_default_role(&self, stmt: &SetDefaultRoleStatement) -> (String, Values) {
+		self.build_set_default_role_checked(stmt)
+			.unwrap_or_else(|err| panic!("{err}"))
+	}
 
 	/// Escape an identifier (table name, column name, etc.)
 	///

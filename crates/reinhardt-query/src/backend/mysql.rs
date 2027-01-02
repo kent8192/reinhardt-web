@@ -175,7 +175,7 @@ impl MySqlQueryBuilder {
 		statement: &crate::dcl::GrantStatement,
 	) -> Result<(String, Values), crate::QueryBuildError> {
 		crate::error::validate_grant_for_backend(statement, "MySQL")?;
-		Ok(self.build_grant(statement))
+		Ok(self.render_grant(statement))
 	}
 
 	/// Build a REVOKE statement after validating it for MySQL.
@@ -184,7 +184,7 @@ impl MySqlQueryBuilder {
 		statement: &crate::dcl::RevokeStatement,
 	) -> Result<(String, Values), crate::QueryBuildError> {
 		crate::error::validate_revoke_for_backend(statement, "MySQL")?;
-		Ok(self.build_revoke(statement))
+		Ok(self.render_revoke(statement))
 	}
 
 	/// Build an ALTER DEFAULT PRIVILEGES statement after validating it for MySQL.
@@ -193,7 +193,115 @@ impl MySqlQueryBuilder {
 		statement: &crate::dcl::AlterDefaultPrivilegesStatement,
 	) -> Result<(String, Values), crate::QueryBuildError> {
 		crate::error::validate_alter_default_privileges_for_backend(statement, "MySQL")?;
-		Ok(self.build_alter_default_privileges(statement))
+		unreachable!("validate_alter_default_privileges_for_backend always rejects MySQL")
+	}
+
+	/// Build a GRANT role membership statement after validating it for MySQL.
+	pub fn build_grant_role_checked(
+		&self,
+		statement: &crate::dcl::GrantRoleStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		crate::error::validate_grant_role_for_backend(statement, "MySQL")?;
+		Ok(self.render_grant_role(statement))
+	}
+
+	/// Build a REVOKE role membership statement after validating it for MySQL.
+	pub fn build_revoke_role_checked(
+		&self,
+		statement: &crate::dcl::RevokeRoleStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		crate::error::validate_revoke_role_for_backend(statement, "MySQL")?;
+		Ok(self.render_revoke_role(statement))
+	}
+
+	/// Build a CREATE ROLE statement after validating it for MySQL.
+	pub fn build_create_role_checked(
+		&self,
+		statement: &crate::dcl::CreateRoleStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		crate::error::validate_create_role_for_backend(statement, "MySQL")?;
+		Ok(self.render_create_role(statement))
+	}
+
+	/// Build a DROP ROLE statement after validating it for MySQL.
+	pub fn build_drop_role_checked(
+		&self,
+		statement: &crate::dcl::DropRoleStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		crate::error::validate_drop_role_for_backend(statement, "MySQL")?;
+		Ok(self.render_drop_role(statement))
+	}
+
+	/// Build an ALTER ROLE statement after validating it for MySQL.
+	pub fn build_alter_role_checked(
+		&self,
+		statement: &crate::dcl::AlterRoleStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		crate::error::validate_alter_role_for_backend(statement, "MySQL")?;
+		unreachable!("validate_alter_role_for_backend always rejects MySQL")
+	}
+
+	/// Build a CREATE USER statement after validating it for MySQL.
+	pub fn build_create_user_checked(
+		&self,
+		statement: &crate::dcl::CreateUserStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		crate::error::validate_create_user_for_backend(statement, "MySQL")?;
+		Ok(self.render_create_user(statement))
+	}
+
+	/// Build a DROP USER statement after validating it for MySQL.
+	pub fn build_drop_user_checked(
+		&self,
+		statement: &crate::dcl::DropUserStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		crate::error::validate_drop_user_for_backend(statement, "MySQL")?;
+		Ok(self.render_drop_user(statement))
+	}
+
+	/// Build an ALTER USER statement after validating it for MySQL.
+	pub fn build_alter_user_checked(
+		&self,
+		statement: &crate::dcl::AlterUserStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		crate::error::validate_alter_user_for_backend(statement, "MySQL")?;
+		Ok(self.render_alter_user(statement))
+	}
+
+	/// Build a RENAME USER statement after validating it for MySQL.
+	pub fn build_rename_user_checked(
+		&self,
+		statement: &crate::dcl::RenameUserStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		crate::error::validate_rename_user_for_backend(statement, "MySQL")?;
+		Ok(self.render_rename_user(statement))
+	}
+
+	/// Build a SET ROLE statement after validating it for MySQL.
+	pub fn build_set_role_checked(
+		&self,
+		statement: &crate::dcl::SetRoleStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		crate::error::validate_set_role_for_backend(statement, "MySQL")?;
+		Ok(self.render_set_role(statement))
+	}
+
+	/// Build a RESET ROLE statement after validating it for MySQL.
+	pub fn build_reset_role_checked(
+		&self,
+		statement: &crate::dcl::ResetRoleStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		crate::error::validate_reset_role_for_backend(statement, "MySQL")?;
+		unreachable!("validate_reset_role_for_backend always rejects MySQL")
+	}
+
+	/// Build a SET DEFAULT ROLE statement after validating it for MySQL.
+	pub fn build_set_default_role_checked(
+		&self,
+		statement: &crate::dcl::SetDefaultRoleStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		crate::error::validate_set_default_role_for_backend(statement, "MySQL")?;
+		Ok(self.render_set_default_role(statement))
 	}
 
 	/// Build a SELECT statement after rejecting PostgreSQL-only vector features.
@@ -2729,355 +2837,109 @@ impl QueryBuilder for MySqlQueryBuilder {
 		writer.finish()
 	}
 
-	fn build_grant(&self, stmt: &crate::dcl::GrantStatement) -> (String, Values) {
-		let mut writer = SqlWriter::new();
-
-		// GRANT keyword
-		writer.push("GRANT");
-		writer.push_space();
-
-		// Privileges, each optionally limited to columns
-		self.push_privilege_specs(&mut writer, &stmt.privileges);
-
-		// ON clause
-		self.push_on_clause(&mut writer, stmt.object_type, &stmt.objects);
-
-		// TO clause
-		writer.push_keyword("TO");
-		writer.push_space();
-
-		// Grantees
-		writer.push_list(&stmt.grantees, ", ", |w, grantee| {
-			self.push_grantee(w, grantee);
-		});
-
-		// WITH GRANT OPTION
-		if stmt.with_grant_option {
-			writer.push_keyword("WITH GRANT OPTION");
-		}
-
-		writer.finish()
-	}
-
-	fn build_revoke(&self, stmt: &crate::dcl::RevokeStatement) -> (String, Values) {
-		let mut writer = SqlWriter::new();
-
-		// REVOKE keyword
-		writer.push("REVOKE");
-		writer.push_space();
-
-		// Privileges, each optionally limited to columns
-		self.push_privilege_specs(&mut writer, &stmt.privileges);
-
-		// ON clause
-		self.push_on_clause(&mut writer, stmt.object_type, &stmt.objects);
-
-		// FROM clause
-		writer.push_keyword("FROM");
-		writer.push_space();
-
-		// Grantees
-		writer.push_list(&stmt.grantees, ", ", |w, grantee| {
-			self.push_grantee(w, grantee);
-		});
-
-		writer.finish()
-	}
-
-	fn build_alter_default_privileges(
+	fn build_grant_checked(
 		&self,
-		_stmt: &crate::dcl::AlterDefaultPrivilegesStatement,
-	) -> (String, Values) {
-		panic!(
-			"MySQL does not support ALTER DEFAULT PRIVILEGES; use build_alter_default_privileges_checked to get an error"
-		);
+		stmt: &crate::dcl::GrantStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		Self::build_grant_checked(self, stmt)
 	}
 
-	fn build_grant_role(&self, stmt: &crate::dcl::GrantRoleStatement) -> (String, Values) {
-		let mut writer = SqlWriter::new();
-
-		// GRANT keyword
-		writer.push("GRANT");
-		writer.push_space();
-
-		// Roles (comma-separated list)
-		writer.push_list(&stmt.roles, ", ", |w, role| {
-			w.push_identifier(role, |s| self.escape_iden(s));
-		});
-
-		// TO clause
-		writer.push_keyword("TO");
-		writer.push_space();
-
-		// Grantees
-		writer.push_list(&stmt.grantees, ", ", |w, grantee| {
-			self.push_role_grantee(w, grantee);
-		});
-
-		// WITH ADMIN OPTION
-		if stmt.with_admin_option {
-			writer.push_keyword("WITH ADMIN OPTION");
-		}
-
-		writer.finish()
+	fn build_revoke_checked(
+		&self,
+		stmt: &crate::dcl::RevokeStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		Self::build_revoke_checked(self, stmt)
 	}
 
-	fn build_revoke_role(&self, stmt: &crate::dcl::RevokeRoleStatement) -> (String, Values) {
-		let mut writer = SqlWriter::new();
-
-		// REVOKE keyword
-		writer.push("REVOKE");
-		writer.push_space();
-
-		// ADMIN OPTION FOR
-		if stmt.admin_option_for {
-			writer.push("ADMIN OPTION FOR");
-			writer.push_space();
-		}
-
-		// Roles (comma-separated list)
-		writer.push_list(&stmt.roles, ", ", |w, role| {
-			w.push_identifier(role, |s| self.escape_iden(s));
-		});
-
-		// FROM clause
-		writer.push_keyword("FROM");
-		writer.push_space();
-
-		// Grantees
-		writer.push_list(&stmt.grantees, ", ", |w, grantee| {
-			self.push_role_grantee(w, grantee);
-		});
-
-		writer.finish()
+	fn build_alter_default_privileges_checked(
+		&self,
+		stmt: &crate::dcl::AlterDefaultPrivilegesStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		Self::build_alter_default_privileges_checked(self, stmt)
 	}
 
-	fn build_create_role(&self, stmt: &crate::dcl::CreateRoleStatement) -> (String, Values) {
-		let mut writer = SqlWriter::new();
-
-		// CREATE ROLE keyword
-		writer.push("CREATE ROLE");
-		writer.push_space();
-
-		// IF NOT EXISTS clause (MySQL specific)
-		if stmt.if_not_exists {
-			writer.push("IF NOT EXISTS");
-			writer.push_space();
-		}
-
-		// Role name
-		writer.push_identifier(&stmt.role_name, |s| self.escape_iden(s));
-
-		writer.finish()
+	fn build_grant_role_checked(
+		&self,
+		stmt: &crate::dcl::GrantRoleStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		Self::build_grant_role_checked(self, stmt)
 	}
 
-	fn build_drop_role(&self, stmt: &crate::dcl::DropRoleStatement) -> (String, Values) {
-		let mut writer = SqlWriter::new();
-
-		// DROP ROLE keyword
-		writer.push("DROP ROLE");
-		writer.push_space();
-
-		// IF EXISTS clause
-		if stmt.if_exists {
-			writer.push("IF EXISTS");
-			writer.push_space();
-		}
-
-		// Role names (comma-separated)
-		writer.push_list(&stmt.role_names, ", ", |w, role_name| {
-			w.push_identifier(role_name, |s| self.escape_iden(s));
-		});
-
-		writer.finish()
+	fn build_revoke_role_checked(
+		&self,
+		stmt: &crate::dcl::RevokeRoleStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		Self::build_revoke_role_checked(self, stmt)
 	}
 
-	fn build_alter_role(&self, _stmt: &crate::dcl::AlterRoleStatement) -> (String, Values) {
-		panic!("ALTER ROLE is not supported by the MySQL backend");
+	fn build_create_role_checked(
+		&self,
+		stmt: &crate::dcl::CreateRoleStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		Self::build_create_role_checked(self, stmt)
 	}
 
-	fn build_create_user(&self, stmt: &crate::dcl::CreateUserStatement) -> (String, Values) {
-		let mut writer = SqlWriter::new();
-
-		// CREATE USER keyword
-		writer.push("CREATE USER");
-		writer.push_space();
-
-		// IF NOT EXISTS
-		if stmt.if_not_exists {
-			writer.push("IF NOT EXISTS");
-			writer.push_space();
-		}
-
-		// User account ('user'@'host')
-		writer.push(&format_mysql_user_target(&stmt.user_name));
-
-		// User options
-		self.push_user_options(&mut writer, &stmt.options);
-
-		// DEFAULT ROLE clause
-		if !stmt.default_roles.is_empty() {
-			writer.push_space();
-			writer.push("DEFAULT ROLE");
-			writer.push_space();
-			writer.push_list(&stmt.default_roles, ", ", |w, role| {
-				w.push_identifier(role, |s| self.escape_iden(s));
-			});
-		}
-
-		writer.finish()
+	fn build_drop_role_checked(
+		&self,
+		stmt: &crate::dcl::DropRoleStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		Self::build_drop_role_checked(self, stmt)
 	}
 
-	fn build_drop_user(&self, stmt: &crate::dcl::DropUserStatement) -> (String, Values) {
-		let mut writer = SqlWriter::new();
-
-		// DROP USER keyword
-		writer.push("DROP USER");
-		writer.push_space();
-
-		// IF EXISTS
-		if stmt.if_exists {
-			writer.push("IF EXISTS");
-			writer.push_space();
-		}
-
-		// User accounts (comma-separated)
-		writer.push_list(&stmt.user_names, ", ", |w, user| {
-			w.push(&format_mysql_user_target(user));
-		});
-
-		writer.finish()
+	fn build_alter_role_checked(
+		&self,
+		stmt: &crate::dcl::AlterRoleStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		Self::build_alter_role_checked(self, stmt)
 	}
 
-	fn build_alter_user(&self, stmt: &crate::dcl::AlterUserStatement) -> (String, Values) {
-		let mut writer = SqlWriter::new();
-
-		// ALTER USER keyword
-		writer.push("ALTER USER");
-		writer.push_space();
-
-		// IF EXISTS
-		if stmt.if_exists {
-			writer.push("IF EXISTS");
-			writer.push_space();
-		}
-
-		// User account ('user'@'host')
-		writer.push(&format_mysql_user_target(&stmt.user_name));
-
-		// User options
-		self.push_user_options(&mut writer, &stmt.options);
-
-		// DEFAULT ROLE clause
-		if !stmt.default_roles.is_empty() {
-			writer.push_space();
-			writer.push("DEFAULT ROLE");
-			writer.push_space();
-			writer.push_list(&stmt.default_roles, ", ", |w, role| {
-				w.push_identifier(role, |s| self.escape_iden(s));
-			});
-		}
-
-		writer.finish()
+	fn build_create_user_checked(
+		&self,
+		stmt: &crate::dcl::CreateUserStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		Self::build_create_user_checked(self, stmt)
 	}
 
-	fn build_rename_user(&self, stmt: &crate::dcl::RenameUserStatement) -> (String, Values) {
-		let mut writer = SqlWriter::new();
-
-		// RENAME USER keyword
-		writer.push("RENAME USER");
-		writer.push_space();
-
-		// Rename pairs (comma-separated)
-		writer.push_list(&stmt.renames, ", ", |w, (old, new)| {
-			w.push(&format_mysql_user_target(old));
-			w.push_space();
-			w.push("TO");
-			w.push_space();
-			w.push(&format_mysql_user_target(new));
-		});
-
-		writer.finish()
+	fn build_drop_user_checked(
+		&self,
+		stmt: &crate::dcl::DropUserStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		Self::build_drop_user_checked(self, stmt)
 	}
 
-	fn build_set_role(&self, stmt: &crate::dcl::SetRoleStatement) -> (String, Values) {
-		use crate::dcl::RoleTarget;
-
-		let mut writer = SqlWriter::new();
-
-		writer.push("SET ROLE");
-		writer.push_space();
-
-		match &stmt.target {
-			Some(RoleTarget::Named(name)) => {
-				writer.push_identifier(name, |s| self.escape_iden(s));
-			}
-			Some(RoleTarget::None) => {
-				writer.push("NONE");
-			}
-			Some(RoleTarget::All) => {
-				writer.push("ALL");
-			}
-			Some(RoleTarget::AllExcept(roles)) => {
-				writer.push("ALL EXCEPT");
-				writer.push_space();
-				writer.push_list(roles, ", ", |w, role| {
-					w.push_identifier(role, |s| self.escape_iden(s));
-				});
-			}
-			Some(RoleTarget::Default) => {
-				writer.push("DEFAULT");
-			}
-			None => {
-				panic!("SET ROLE requires a role target");
-			}
-		}
-
-		writer.finish()
+	fn build_alter_user_checked(
+		&self,
+		stmt: &crate::dcl::AlterUserStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		Self::build_alter_user_checked(self, stmt)
 	}
 
-	fn build_reset_role(&self, _stmt: &crate::dcl::ResetRoleStatement) -> (String, Values) {
-		panic!("RESET ROLE is not supported by MySQL (PostgreSQL only)");
+	fn build_rename_user_checked(
+		&self,
+		stmt: &crate::dcl::RenameUserStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		Self::build_rename_user_checked(self, stmt)
 	}
 
-	fn build_set_default_role(
+	fn build_set_role_checked(
+		&self,
+		stmt: &crate::dcl::SetRoleStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		Self::build_set_role_checked(self, stmt)
+	}
+
+	fn build_reset_role_checked(
+		&self,
+		stmt: &crate::dcl::ResetRoleStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		Self::build_reset_role_checked(self, stmt)
+	}
+
+	fn build_set_default_role_checked(
 		&self,
 		stmt: &crate::dcl::SetDefaultRoleStatement,
-	) -> (String, Values) {
-		use crate::dcl::DefaultRoleSpec;
-
-		let mut writer = SqlWriter::new();
-
-		writer.push("SET DEFAULT ROLE");
-		writer.push_space();
-
-		match &stmt.role_spec {
-			Some(DefaultRoleSpec::RoleList(roles)) => {
-				writer.push_list(roles, ", ", |w, role| {
-					w.push_identifier(role, |s| self.escape_iden(s));
-				});
-			}
-			Some(DefaultRoleSpec::All) => {
-				writer.push("ALL");
-			}
-			Some(DefaultRoleSpec::None) => {
-				writer.push("NONE");
-			}
-			None => {
-				panic!("SET DEFAULT ROLE requires a role specification");
-			}
-		}
-
-		writer.push_space();
-		writer.push("TO");
-		writer.push_space();
-
-		// User accounts (comma-separated)
-		writer.push_list(&stmt.user_names, ", ", |w, user| {
-			w.push(&format_mysql_user_target(user));
-		});
-
-		writer.finish()
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		Self::build_set_default_role_checked(self, stmt)
 	}
 
 	fn escape_identifier(&self, ident: &str) -> String {
@@ -3593,6 +3455,257 @@ impl MySqlQueryBuilder {
 }
 
 impl MySqlQueryBuilder {
+	fn render_grant(&self, stmt: &crate::dcl::GrantStatement) -> (String, Values) {
+		let mut writer = SqlWriter::new();
+
+		writer.push("GRANT");
+		writer.push_space();
+		self.push_privilege_specs(&mut writer, &stmt.privileges);
+		self.push_on_clause(&mut writer, stmt.object_type, &stmt.objects);
+
+		writer.push_keyword("TO");
+		writer.push_space();
+		writer.push_list(&stmt.grantees, ", ", |w, grantee| {
+			self.push_grantee(w, grantee);
+		});
+
+		if stmt.with_grant_option {
+			writer.push_keyword("WITH GRANT OPTION");
+		}
+
+		writer.finish()
+	}
+
+	fn render_revoke(&self, stmt: &crate::dcl::RevokeStatement) -> (String, Values) {
+		let mut writer = SqlWriter::new();
+
+		writer.push("REVOKE");
+		writer.push_space();
+		self.push_privilege_specs(&mut writer, &stmt.privileges);
+		self.push_on_clause(&mut writer, stmt.object_type, &stmt.objects);
+
+		writer.push_keyword("FROM");
+		writer.push_space();
+		writer.push_list(&stmt.grantees, ", ", |w, grantee| {
+			self.push_grantee(w, grantee);
+		});
+
+		writer.finish()
+	}
+
+	fn render_grant_role(&self, stmt: &crate::dcl::GrantRoleStatement) -> (String, Values) {
+		let mut writer = SqlWriter::new();
+
+		writer.push("GRANT");
+		writer.push_space();
+		writer.push_list(&stmt.roles, ", ", |w, role| {
+			w.push_identifier(role, |s| self.escape_iden(s));
+		});
+
+		writer.push_keyword("TO");
+		writer.push_space();
+		writer.push_list(&stmt.grantees, ", ", |w, grantee| {
+			self.push_role_grantee(w, grantee);
+		});
+
+		if stmt.with_admin_option {
+			writer.push_keyword("WITH ADMIN OPTION");
+		}
+
+		writer.finish()
+	}
+
+	fn render_revoke_role(&self, stmt: &crate::dcl::RevokeRoleStatement) -> (String, Values) {
+		let mut writer = SqlWriter::new();
+
+		writer.push("REVOKE");
+		writer.push_space();
+		if stmt.admin_option_for {
+			writer.push("ADMIN OPTION FOR");
+			writer.push_space();
+		}
+
+		writer.push_list(&stmt.roles, ", ", |w, role| {
+			w.push_identifier(role, |s| self.escape_iden(s));
+		});
+
+		writer.push_keyword("FROM");
+		writer.push_space();
+		writer.push_list(&stmt.grantees, ", ", |w, grantee| {
+			self.push_role_grantee(w, grantee);
+		});
+
+		writer.finish()
+	}
+
+	fn render_create_role(&self, stmt: &crate::dcl::CreateRoleStatement) -> (String, Values) {
+		let mut writer = SqlWriter::new();
+
+		writer.push("CREATE ROLE");
+		writer.push_space();
+		if stmt.if_not_exists {
+			writer.push("IF NOT EXISTS");
+			writer.push_space();
+		}
+		writer.push_identifier(&stmt.role_name, |s| self.escape_iden(s));
+
+		writer.finish()
+	}
+
+	fn render_drop_role(&self, stmt: &crate::dcl::DropRoleStatement) -> (String, Values) {
+		let mut writer = SqlWriter::new();
+
+		writer.push("DROP ROLE");
+		writer.push_space();
+		if stmt.if_exists {
+			writer.push("IF EXISTS");
+			writer.push_space();
+		}
+		writer.push_list(&stmt.role_names, ", ", |w, role_name| {
+			w.push_identifier(role_name, |s| self.escape_iden(s));
+		});
+
+		writer.finish()
+	}
+
+	fn render_create_user(&self, stmt: &crate::dcl::CreateUserStatement) -> (String, Values) {
+		let mut writer = SqlWriter::new();
+
+		writer.push("CREATE USER");
+		writer.push_space();
+		if stmt.if_not_exists {
+			writer.push("IF NOT EXISTS");
+			writer.push_space();
+		}
+		writer.push(&format_mysql_user_target(&stmt.user_name));
+		self.push_user_options(&mut writer, &stmt.options);
+
+		if !stmt.default_roles.is_empty() {
+			writer.push_space();
+			writer.push("DEFAULT ROLE");
+			writer.push_space();
+			writer.push_list(&stmt.default_roles, ", ", |w, role| {
+				w.push_identifier(role, |s| self.escape_iden(s));
+			});
+		}
+
+		writer.finish()
+	}
+
+	fn render_drop_user(&self, stmt: &crate::dcl::DropUserStatement) -> (String, Values) {
+		let mut writer = SqlWriter::new();
+
+		writer.push("DROP USER");
+		writer.push_space();
+		if stmt.if_exists {
+			writer.push("IF EXISTS");
+			writer.push_space();
+		}
+		writer.push_list(&stmt.user_names, ", ", |w, user| {
+			w.push(&format_mysql_user_target(user));
+		});
+
+		writer.finish()
+	}
+
+	fn render_alter_user(&self, stmt: &crate::dcl::AlterUserStatement) -> (String, Values) {
+		let mut writer = SqlWriter::new();
+
+		writer.push("ALTER USER");
+		writer.push_space();
+		if stmt.if_exists {
+			writer.push("IF EXISTS");
+			writer.push_space();
+		}
+		writer.push(&format_mysql_user_target(&stmt.user_name));
+		self.push_user_options(&mut writer, &stmt.options);
+
+		if !stmt.default_roles.is_empty() {
+			writer.push_space();
+			writer.push("DEFAULT ROLE");
+			writer.push_space();
+			writer.push_list(&stmt.default_roles, ", ", |w, role| {
+				w.push_identifier(role, |s| self.escape_iden(s));
+			});
+		}
+
+		writer.finish()
+	}
+
+	fn render_rename_user(&self, stmt: &crate::dcl::RenameUserStatement) -> (String, Values) {
+		let mut writer = SqlWriter::new();
+
+		writer.push("RENAME USER");
+		writer.push_space();
+		writer.push_list(&stmt.renames, ", ", |w, (old, new)| {
+			w.push(&format_mysql_user_target(old));
+			w.push_space();
+			w.push("TO");
+			w.push_space();
+			w.push(&format_mysql_user_target(new));
+		});
+
+		writer.finish()
+	}
+
+	fn render_set_role(&self, stmt: &crate::dcl::SetRoleStatement) -> (String, Values) {
+		use crate::dcl::RoleTarget;
+
+		let mut writer = SqlWriter::new();
+		writer.push("SET ROLE");
+		writer.push_space();
+
+		match &stmt.target {
+			Some(RoleTarget::Named(name)) => {
+				writer.push_identifier(name, |s| self.escape_iden(s));
+			}
+			Some(RoleTarget::None) => writer.push("NONE"),
+			Some(RoleTarget::All) => writer.push("ALL"),
+			Some(RoleTarget::AllExcept(roles)) => {
+				writer.push("ALL EXCEPT");
+				writer.push_space();
+				writer.push_list(roles, ", ", |w, role| {
+					w.push_identifier(role, |s| self.escape_iden(s));
+				});
+			}
+			Some(RoleTarget::Default) => writer.push("DEFAULT"),
+			None => unreachable!("validated SET ROLE always specifies a target"),
+		}
+
+		writer.finish()
+	}
+
+	fn render_set_default_role(
+		&self,
+		stmt: &crate::dcl::SetDefaultRoleStatement,
+	) -> (String, Values) {
+		use crate::dcl::DefaultRoleSpec;
+
+		let mut writer = SqlWriter::new();
+		writer.push("SET DEFAULT ROLE");
+		writer.push_space();
+
+		match &stmt.role_spec {
+			Some(DefaultRoleSpec::RoleList(roles)) => {
+				writer.push_list(roles, ", ", |w, role| {
+					w.push_identifier(role, |s| self.escape_iden(s));
+				});
+			}
+			Some(DefaultRoleSpec::All) => writer.push("ALL"),
+			Some(DefaultRoleSpec::None) => writer.push("NONE"),
+			None => unreachable!("validated SET DEFAULT ROLE always specifies a role spec"),
+		}
+
+		writer.push_space();
+		writer.push("TO");
+		writer.push_space();
+		writer.push_list(&stmt.user_names, ", ", |w, user| {
+			w.push(&format_mysql_user_target(user));
+		});
+
+		writer.finish()
+	}
+
 	/// Write a DCL [`crate::dcl::ObjectName`], quoting each identifier part separately.
 	fn push_object_name(&self, writer: &mut SqlWriter, obj: &crate::dcl::ObjectName) {
 		match obj {
@@ -3655,9 +3768,11 @@ impl MySqlQueryBuilder {
 			Grantee::Role(name) => writer.push_identifier(name, |s| self.escape_iden(s)),
 			Grantee::User(username, host) => writer.push(&format_mysql_account(username, host)),
 			Grantee::CurrentUser => writer.push("CURRENT_USER"),
-			Grantee::Public | Grantee::CurrentRole | Grantee::SessionUser => panic!(
-				"MySQL does not support PUBLIC, CURRENT_ROLE, or SESSION_USER grantees; use the checked builder to get an error"
-			),
+			Grantee::Public | Grantee::CurrentRole | Grantee::SessionUser => {
+				unreachable!(
+					"validated MySQL GRANT/REVOKE rejects PUBLIC, CURRENT_ROLE, and SESSION_USER"
+				)
+			}
 		}
 	}
 
@@ -3669,9 +3784,11 @@ impl MySqlQueryBuilder {
 			RoleGrantee::Role(name) => writer.push_identifier(name, |s| self.escape_iden(s)),
 			RoleGrantee::User(username, host) => writer.push(&format_mysql_account(username, host)),
 			RoleGrantee::CurrentUser => writer.push("CURRENT_USER"),
-			RoleGrantee::CurrentRole | RoleGrantee::SessionUser => panic!(
-				"MySQL does not support CURRENT_ROLE or SESSION_USER role specifications; use the checked builder to get an error"
-			),
+			RoleGrantee::CurrentRole | RoleGrantee::SessionUser => {
+				unreachable!(
+					"validated MySQL role grant/revoke rejects CURRENT_ROLE and SESSION_USER"
+				)
+			}
 		}
 	}
 
