@@ -451,6 +451,19 @@ pub(crate) fn settings_compose_impl(args: TokenStream, input: ItemStruct) -> Res
 				let method_name = format_ident!("resolved_{}_policies", key);
 				quote! { &Self::#method_name() }
 			};
+			let key_ident = format_ident!("{}", key);
+			let default_value_expr = if root_has_serde_default {
+				quote! {
+					::std::option::Option::Some(|| {
+						let defaults = #conf_crate::serde_json::from_value::<Self>(
+							#conf_crate::serde_json::Value::Object(::std::default::Default::default()),
+						).ok()?;
+						#conf_crate::serde_json::to_value(defaults.#key_ident).ok()
+					})
+				}
+			} else {
+				quote! { ::std::option::Option::None }
+			};
 			quote! {
 				{
 					let mut node = <#type_path as #conf_crate::settings::schema::SettingsNode>::node_schema();
@@ -463,6 +476,7 @@ pub(crate) fn settings_compose_impl(args: TokenStream, input: ItemStruct) -> Res
 						canonical_key: #key_expr,
 						accepted_keys: ::std::vec![(#key_expr).to_owned()],
 						has_default: #root_has_serde_default,
+						default_value: #default_value_expr,
 						node,
 					}
 				}

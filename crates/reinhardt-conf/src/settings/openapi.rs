@@ -132,6 +132,13 @@ impl OpenApiSettings {
 			});
 		}
 
+		if has_dot_segment(raw) {
+			return Err(ValidationError::InvalidValue {
+				key: field.to_string(),
+				message: "endpoint path must not contain dot segments (`.` or `..`)".to_string(),
+			});
+		}
+
 		Ok(raw.strip_suffix('/').unwrap_or(raw).to_string())
 	}
 
@@ -234,6 +241,31 @@ fn default_swagger_path() -> String {
 
 fn default_redoc_path() -> String {
 	"/api/redoc".to_string()
+}
+
+fn has_dot_segment(path: &str) -> bool {
+	let trimmed = path.strip_suffix('/').unwrap_or(path);
+	trimmed[1..].split('/').any(is_dot_segment)
+}
+
+fn is_dot_segment(segment: &str) -> bool {
+	let bytes = segment.as_bytes();
+	let mut normalized = Vec::with_capacity(bytes.len());
+	let mut idx = 0;
+	while idx < bytes.len() {
+		if idx + 2 < bytes.len()
+			&& bytes[idx] == b'%'
+			&& bytes[idx + 1] == b'2'
+			&& matches!(bytes[idx + 2], b'e' | b'E')
+		{
+			normalized.push(b'.');
+			idx += 3;
+		} else {
+			normalized.push(bytes[idx]);
+			idx += 1;
+		}
+	}
+	normalized.as_slice() == b"." || normalized.as_slice() == b".."
 }
 
 #[cfg(test)]
@@ -420,6 +452,32 @@ redoc_path = "/custom/redoc"
 	#[case("///", "endpoint path must not be the root path `/`")]
 	#[case("/api//docs", "endpoint path must not contain empty segments (`//`)")]
 	#[case("/api/docs//", "endpoint path must not contain empty segments (`//`)")]
+	#[case(
+		"/docs/../openapi.json",
+		"endpoint path must not contain dot segments (`.` or `..`)"
+	)]
+	#[case("/./docs", "endpoint path must not contain dot segments (`.` or `..`)")]
+	#[case("/docs/.", "endpoint path must not contain dot segments (`.` or `..`)")]
+	#[case(
+		"/docs/..",
+		"endpoint path must not contain dot segments (`.` or `..`)"
+	)]
+	#[case(
+		"/docs/%2e%2e/openapi.json",
+		"endpoint path must not contain dot segments (`.` or `..`)"
+	)]
+	#[case(
+		"/docs/%2E/openapi.json",
+		"endpoint path must not contain dot segments (`.` or `..`)"
+	)]
+	#[case(
+		"/docs/.%2e/openapi.json",
+		"endpoint path must not contain dot segments (`.` or `..`)"
+	)]
+	#[case(
+		"/docs/%2e./openapi.json",
+		"endpoint path must not contain dot segments (`.` or `..`)"
+	)]
 	#[case(
 		"/api/docs?x=1",
 		"endpoint path must not contain query, fragment, template, whitespace, or control characters"

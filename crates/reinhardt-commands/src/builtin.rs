@@ -4095,34 +4095,59 @@ fn resolve_runserver_openapi_settings(
 	use reinhardt_conf::settings::typed_deserializer::TypedSettingsDeserializer;
 	use serde::Deserialize;
 
-	let (section_key, raw_section, typed_coercion) = if let Some(contract) = contract_state {
-		#[cfg(feature = "contract")]
-		let section_key = crate::resolved_contract::composed_section_key::<OpenApiSettings>(
-			&contract.root_schema,
-		)
-		.unwrap_or("openapi");
-		#[cfg(not(feature = "contract"))]
-		let section_key = "openapi";
+	let (section_key, raw_section, root_default_section, has_explicit_section, typed_coercion) =
+		if let Some(contract) = contract_state {
+			#[cfg(feature = "contract")]
+			let section_key = crate::resolved_contract::composed_section_key::<OpenApiSettings>(
+				&contract.root_schema,
+			)
+			.unwrap_or("openapi");
+			#[cfg(not(feature = "contract"))]
+			let section_key = "openapi";
 
-		(
-			section_key,
-			extract_merged_openapi_section(&contract.merged, section_key),
-			contract.typed_coercion,
-		)
-	} else {
-		let base_dir = ctx
-			.settings
-			.as_ref()
-			.map(|settings| settings.core().base_dir.clone())
-			.or_else(reinhardt_utils::staticfiles::PathResolver::find_project_root)
-			.unwrap_or(std::env::current_dir().map_err(crate::CommandError::IoError)?);
-		let merged = load_openapi_merged_settings(&base_dir)?;
-		(
-			"openapi",
-			extract_merged_openapi_section(merged.as_map(), "openapi"),
-			true,
-		)
-	};
+			let section_schema = contract
+				.root_schema
+				.sections
+				.iter()
+				.find(|section| section.canonical_key == section_key);
+			let has_explicit_section = section_schema.map_or_else(
+				|| contract.merged.contains_key(section_key),
+				|section| {
+					section
+						.accepted_keys
+						.iter()
+						.any(|key| contract.merged.contains_key(key))
+				},
+			);
+			let root_default_section = section_schema
+				.filter(|section| section.has_default)
+				.and_then(|section| section.default_value)
+				.and_then(|provider| provider());
+
+			(
+				section_key,
+				extract_merged_openapi_section(&contract.merged, section_key),
+				root_default_section,
+				has_explicit_section,
+				contract.typed_coercion,
+			)
+		} else {
+			let base_dir = ctx
+				.settings
+				.as_ref()
+				.map(|settings| settings.core().base_dir.clone())
+				.or_else(reinhardt_utils::staticfiles::PathResolver::find_project_root)
+				.unwrap_or(std::env::current_dir().map_err(crate::CommandError::IoError)?);
+			let merged = load_openapi_merged_settings(&base_dir)?;
+			let has_explicit_section = merged.as_map().contains_key("openapi");
+			(
+				"openapi",
+				extract_merged_openapi_section(merged.as_map(), "openapi"),
+				None,
+				has_explicit_section,
+				true,
+			)
+		};
 
 	let settings = if let Some(raw_value) = raw_section {
 		OpenApiSettings::validate_raw_section(section_key, &raw_value).map_err(|error| {
@@ -4131,8 +4156,20 @@ fn resolve_runserver_openapi_settings(
 			))
 		})?;
 
+		let effective_value = if !has_explicit_section
+			&& let Some(serde_json::Value::Object(mut base_map)) = root_default_section
+			&& let serde_json::Value::Object(overlay_map) = &raw_value
+		{
+			for (key, value) in overlay_map {
+				base_map.insert(key.clone(), value.clone());
+			}
+			serde_json::Value::Object(base_map)
+		} else {
+			raw_value
+		};
+
 		if typed_coercion {
-			OpenApiSettings::deserialize(TypedSettingsDeserializer::new(&raw_value)).map_err(
+			OpenApiSettings::deserialize(TypedSettingsDeserializer::new(&effective_value)).map_err(
 				|error| {
 					crate::CommandError::ExecutionError(format!(
 						"Invalid [{section_key}] settings: {error}"
@@ -4140,12 +4177,18 @@ fn resolve_runserver_openapi_settings(
 				},
 			)?
 		} else {
-			serde_json::from_value::<OpenApiSettings>(raw_value).map_err(|error| {
+			serde_json::from_value::<OpenApiSettings>(effective_value).map_err(|error| {
 				crate::CommandError::ExecutionError(format!(
 					"Invalid [{section_key}] settings: {error}"
 				))
 			})?
 		}
+	} else if let Some(default_value) = root_default_section {
+		serde_json::from_value::<OpenApiSettings>(default_value).map_err(|error| {
+			crate::CommandError::ExecutionError(format!(
+				"Invalid [{section_key}] settings: {error}"
+			))
+		})?
 	} else {
 		OpenApiSettings::default()
 	};
@@ -4363,8 +4406,17 @@ fn websocket_exclusion_paths(path: &str) -> Vec<String> {
 	}
 }
 
-#[cfg(feature = "server")]
+#[cfg(all(test, feature = "server"))]
 fn spa_excluded_prefixes(generated_style_url: &str, websocket_paths: &[String]) -> Vec<String> {
+	spa_excluded_prefixes_with_openapi(generated_style_url, websocket_paths, None)
+}
+
+#[cfg(feature = "server")]
+fn spa_excluded_prefixes_with_openapi(
+	generated_style_url: &str,
+	websocket_paths: &[String],
+	openapi_endpoints: Option<&ResolvedRunserverOpenApi>,
+) -> Vec<String> {
 	let configured_admin_prefix = format!("{}/admin/", generated_style_url.trim_end_matches('/'));
 	let mut prefixes = vec![
 		"/api/".to_string(),
@@ -4380,6 +4432,17 @@ fn spa_excluded_prefixes(generated_style_url: &str, websocket_paths: &[String]) 
 			.iter()
 			.flat_map(|path| websocket_exclusion_paths(path)),
 	);
+	if let Some(openapi) = openapi_endpoints {
+		for endpoint_path in [
+			&openapi.json_path,
+			&openapi.swagger_path,
+			&openapi.redoc_path,
+		] {
+			if !prefixes.contains(endpoint_path) {
+				prefixes.push(endpoint_path.clone());
+			}
+		}
+	}
 	prefixes
 }
 
@@ -5545,6 +5608,11 @@ impl RunServerCommand {
 					server.with_middleware(StaticFilesMiddleware::new(collected_static_config));
 			}
 
+			#[cfg(feature = "openapi-router")]
+			let active_openapi_for_spa = docs_enabled.then_some(resolved_openapi);
+			#[cfg(not(feature = "openapi-router"))]
+			let active_openapi_for_spa: Option<&ResolvedRunserverOpenApi> = None;
+
 			let mut static_config = StaticFilesConfig::new(root_static_dir)
 				.url_prefix("/")
 				.spa_mode(!no_spa)
@@ -5554,10 +5622,15 @@ impl RunServerCommand {
 					std::collections::HashMap::new()
 				})
 				.template_static_config(TemplateStaticConfig::new(generated_style_url.clone()))
-				// Exclude framework-managed route prefixes from SPA fallback
-				// so that API endpoints and admin panel are handled by the
-				// application router instead of receiving index.html.
-				.excluded_prefixes(spa_excluded_prefixes(&generated_style_url, &websocket_paths))
+				// Exclude framework-managed route prefixes and enabled OpenAPI
+				// documentation endpoints from SPA fallback so that API, admin,
+				// and custom documentation paths reach the router instead of
+				// receiving index.html.
+				.excluded_prefixes(spa_excluded_prefixes_with_openapi(
+					&generated_style_url,
+					&websocket_paths,
+					active_openapi_for_spa,
+				))
 				.response_headers(static_response_headers);
 
 			// Issue #4383: In debug builds (dev runserver), disable the
@@ -12416,6 +12489,74 @@ port = 5432
 		);
 	}
 
+	#[cfg(all(feature = "server", feature = "contract"))]
+	#[rstest::rstest]
+	#[serial_test::serial(builtin_env)]
+	fn test_resolve_runserver_openapi_settings_preserves_composed_root_defaults() {
+		// Arrange
+		use reinhardt_conf::CoreSettings;
+		use reinhardt_conf::settings::builder::SettingsBuilder;
+		use reinhardt_conf::settings::openapi::OpenApiSettings;
+		use reinhardt_conf::settings::sources::{DefaultSource, TomlFileSource};
+		use reinhardt_core::macros::settings;
+
+		#[settings(core: CoreSettings | openapi: OpenApiSettings)]
+		#[serde(default)]
+		struct CustomDefaultOpenApiSettings;
+
+		impl Default for CustomDefaultOpenApiSettings {
+			fn default() -> Self {
+				let mut openapi = OpenApiSettings::default();
+				openapi.enabled = false;
+				openapi.json_path = "/root-default/openapi.json/".to_string();
+				openapi.swagger_path = "/root-default/docs/".to_string();
+				openapi.redoc_path = "/root-default/redoc/".to_string();
+				Self {
+					core: CoreSettings::default(),
+					openapi,
+				}
+			}
+		}
+
+		let _enabled = EnvVarGuard::capture("REINHARDT_OPENAPI__ENABLED");
+		let _swagger = EnvVarGuard::capture("REINHARDT_OPENAPI__SWAGGER_PATH");
+		// SAFETY: protected by #[serial(builtin_env)].
+		unsafe {
+			std::env::remove_var("REINHARDT_OPENAPI__ENABLED");
+			std::env::remove_var("REINHARDT_OPENAPI__SWAGGER_PATH");
+		}
+		let temp = tempfile::tempdir().unwrap();
+		let toml_path = temp.path().join("base.toml");
+		std::fs::write(&toml_path, "[core]\nsecret_key = \"test-secret\"\n").unwrap();
+
+		let pending = SettingsBuilder::new()
+			.add_source(
+				DefaultSource::new()
+					.with_value("core", serde_json::json!({"base_dir": temp.path()})),
+			)
+			.add_source(TomlFileSource::new(&toml_path))
+			.build_pending_composed::<CustomDefaultOpenApiSettings>()
+			.unwrap();
+		let resolved_composed = pending.resolve().unwrap();
+		assert!(!resolved_composed.settings().openapi.enabled);
+		let contract = resolved_composed.contract_state();
+		let ctx = CommandContext::new(Vec::new());
+
+		// Act
+		let resolved = resolve_runserver_openapi_settings(&ctx, Some(&contract)).unwrap();
+
+		// Assert
+		assert_eq!(
+			resolved,
+			ResolvedRunserverOpenApi {
+				enabled: false,
+				json_path: "/root-default/openapi.json".to_string(),
+				swagger_path: "/root-default/docs".to_string(),
+				redoc_path: "/root-default/redoc".to_string(),
+			}
+		);
+	}
+
 	#[cfg(feature = "server")]
 	#[rstest::rstest]
 	#[case("title")]
@@ -12697,6 +12838,113 @@ port = 5432
 		assert_eq!(
 			err.to_string(),
 			"Execution error: Failed to initialize OpenAPI router: documentation endpoint `swagger_path` at `/custom/docs` collides with a mounted application route"
+		);
+	}
+
+	#[cfg(all(feature = "server", feature = "openapi-router"))]
+	#[rstest::rstest]
+	#[tokio::test]
+	async fn test_spa_fallback_excludes_enabled_custom_openapi_endpoints() {
+		// Arrange
+		use reinhardt_http::{Handler, Middleware, MiddlewareChain, Request};
+		use reinhardt_urls::routers::ServerRouter;
+		use reinhardt_utils::staticfiles::middleware::{StaticFilesConfig, StaticFilesMiddleware};
+		use std::sync::Arc;
+
+		let project = tempfile::tempdir().unwrap();
+		let dist = project.path().join("dist");
+		std::fs::create_dir_all(&dist).unwrap();
+		let index_path = project.path().join("index.html");
+		std::fs::write(&index_path, "<html><body>spa-shell</body></html>").unwrap();
+
+		let resolved = ResolvedRunserverOpenApi {
+			enabled: true,
+			json_path: "/docs/openapi.json".to_string(),
+			swagger_path: "/docs".to_string(),
+			redoc_path: "/redoc".to_string(),
+		};
+		let base_router = Arc::new(ServerRouter::new());
+		let openapi_handler =
+			apply_runserver_openapi_router(base_router.clone(), true, &resolved).unwrap();
+		let enabled_static = StaticFilesConfig::new(&dist)
+			.url_prefix("/")
+			.spa_mode(true)
+			.auto_inject_wasm(false)
+			.index_file(index_path.clone())
+			.excluded_prefixes(spa_excluded_prefixes_with_openapi(
+				"/static/",
+				&[],
+				Some(&resolved),
+			));
+		let enabled_chain = MiddlewareChain::new(openapi_handler)
+			.with_middleware(
+				Arc::new(StaticFilesMiddleware::new(enabled_static)) as Arc<dyn Middleware>
+			);
+
+		let disabled_handler =
+			apply_runserver_openapi_router(base_router, false, &resolved).unwrap();
+		let disabled_static = StaticFilesConfig::new(&dist)
+			.url_prefix("/")
+			.spa_mode(true)
+			.auto_inject_wasm(false)
+			.index_file(index_path)
+			.excluded_prefixes(spa_excluded_prefixes_with_openapi("/static/", &[], None));
+		let disabled_chain = MiddlewareChain::new(disabled_handler)
+			.with_middleware(
+				Arc::new(StaticFilesMiddleware::new(disabled_static)) as Arc<dyn Middleware>
+			);
+
+		// Act
+		let swagger_resp = enabled_chain
+			.handle(Request::builder().uri("/docs").build().unwrap())
+			.await
+			.unwrap();
+		let json_resp = enabled_chain
+			.handle(
+				Request::builder()
+					.uri("/docs/openapi.json")
+					.build()
+					.unwrap(),
+			)
+			.await
+			.unwrap();
+		let redoc_resp = enabled_chain
+			.handle(Request::builder().uri("/redoc").build().unwrap())
+			.await
+			.unwrap();
+		let spa_resp = enabled_chain
+			.handle(Request::builder().uri("/dashboard").build().unwrap())
+			.await
+			.unwrap();
+		let disabled_docs_resp = disabled_chain
+			.handle(Request::builder().uri("/docs").build().unwrap())
+			.await
+			.unwrap();
+
+		// Assert
+		assert_eq!(swagger_resp.status, hyper::StatusCode::OK);
+		let swagger_body = String::from_utf8(swagger_resp.body.to_vec()).unwrap();
+		assert!(swagger_body.contains(r#"url: "/docs/openapi.json""#));
+		assert_ne!(swagger_body, "<html><body>spa-shell</body></html>");
+
+		assert_eq!(json_resp.status, hyper::StatusCode::OK);
+		let spec: serde_json::Value = serde_json::from_slice(&json_resp.body).unwrap();
+		assert!(spec["openapi"].as_str().unwrap().starts_with("3."));
+
+		assert_eq!(redoc_resp.status, hyper::StatusCode::OK);
+		let redoc_body = String::from_utf8(redoc_resp.body.to_vec()).unwrap();
+		assert!(redoc_body.contains(r#"<redoc spec-url="/docs/openapi.json"></redoc>"#));
+
+		assert_eq!(spa_resp.status, hyper::StatusCode::OK);
+		assert_eq!(
+			String::from_utf8(spa_resp.body.to_vec()).unwrap(),
+			"<html><body>spa-shell</body></html>"
+		);
+
+		assert_eq!(disabled_docs_resp.status, hyper::StatusCode::OK);
+		assert_eq!(
+			String::from_utf8(disabled_docs_resp.body.to_vec()).unwrap(),
+			"<html><body>spa-shell</body></html>"
 		);
 	}
 }

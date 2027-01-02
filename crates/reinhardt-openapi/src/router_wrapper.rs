@@ -224,8 +224,40 @@ fn normalize_endpoint_path(
 			reason: "path must not contain whitespace or control characters".to_string(),
 		});
 	}
+	if has_dot_segment(raw) {
+		return Err(SchemaError::InvalidEndpointPath {
+			field,
+			path: raw.to_string(),
+			reason: "path must not contain dot segments ('.' or '..')".to_string(),
+		});
+	}
 
 	Ok(raw.strip_suffix('/').unwrap_or(raw).to_string())
+}
+
+fn has_dot_segment(path: &str) -> bool {
+	let trimmed = path.strip_suffix('/').unwrap_or(path);
+	trimmed[1..].split('/').any(is_dot_segment)
+}
+
+fn is_dot_segment(segment: &str) -> bool {
+	let bytes = segment.as_bytes();
+	let mut normalized = Vec::with_capacity(bytes.len());
+	let mut idx = 0;
+	while idx < bytes.len() {
+		if idx + 2 < bytes.len()
+			&& bytes[idx] == b'%'
+			&& bytes[idx + 1] == b'2'
+			&& matches!(bytes[idx + 2], b'e' | b'E')
+		{
+			normalized.push(b'.');
+			idx += 3;
+		} else {
+			normalized.push(bytes[idx]);
+			idx += 1;
+		}
+	}
+	normalized.as_slice() == b"." || normalized.as_slice() == b".."
 }
 
 fn normalize_static_literal_path(path: &str) -> Option<String> {
@@ -1552,6 +1584,14 @@ mod tests {
 	#[case("///")]
 	#[case("/api//docs")]
 	#[case("/api/docs//")]
+	#[case("/docs/../openapi.json")]
+	#[case("/./docs")]
+	#[case("/docs/.")]
+	#[case("/docs/..")]
+	#[case("/docs/%2e%2e/openapi.json")]
+	#[case("/docs/%2E/openapi.json")]
+	#[case("/docs/.%2e/openapi.json")]
+	#[case("/docs/%2e./openapi.json")]
 	#[case("/api/docs?version=1")]
 	#[case("/api/docs#section")]
 	#[case("/api/{docs}")]
