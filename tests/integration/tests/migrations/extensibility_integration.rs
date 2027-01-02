@@ -9,7 +9,6 @@
 //!
 //! **Test Coverage:**
 //! - RunSQL custom operations
-//! - RunCode execution
 //! - Batched data transformation between schema migrations
 //! - Reversible custom operations
 //!

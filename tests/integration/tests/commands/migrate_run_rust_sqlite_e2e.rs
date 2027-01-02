@@ -1,10 +1,10 @@
 //! SQLite-backed `migrate` and `sqlmigrate` tests for migration files that
-//! contain `RunRust`.
+//! contain leftover `Operation::RunRust` operations.
 //!
-//! Migration files are parsed, not compiled, so `RunRust` never executes. The
-//! commands must refuse to apply, plan, or render it forward, still allow
-//! `--fake`, and still roll back a migration that an earlier release recorded as
-//! applied.
+//! `Operation::RunRust` was removed because migration files are parsed rather
+//! than compiled. Loading any migration directory containing a leftover
+//! `Operation::RunRust` source must fail at parse time with actionable fix
+//! guidance before any DDL executes or the recorder table is created.
 
 #![cfg(feature = "sqlite")]
 
@@ -12,45 +12,66 @@ use reinhardt_commands::{
 	BaseCommand, CommandContext, MigrateCommand, MigrationVisibilityWriter, SqlMigrateCommand,
 };
 use reinhardt_db::backends::DatabaseConnection;
-use reinhardt_db::migrations::DatabaseMigrationRecorder;
+use reinhardt_db::migrations::{
+	DatabaseMigrationRecorder, FilesystemSource, MigrationError, MigrationSource,
+};
+use rstest::rstest;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use tempfile::TempDir;
 
-const REJECTION: &str = "migration 'myapp.0001_seed' contains RunRust, which never executes \
-	because migration files are parsed, not compiled; replace it with RunSQL or remove it, or \
-	mark the migration as applied with `migrate --fake` if its change was applied by other means";
+const EXPECTED_REMEDY: &str = "contains Operation::RunRust, which was removed because migration \
+	files are parsed rather than compiled; replace it with Operation::RunSQL or delete it (for an \
+	already-applied migration, record any still-needed data change in a new migration and delete \
+	the RunRust operation from the applied file)";
 
-/// Write `myapp/0001_seed.rs`, whose only operation is `RunRust`.
-fn arrange_run_rust_migration() -> (TempDir, PathBuf, String) {
+const LEGACY_RUN_RUST_SOURCE: &str = "use reinhardt::db::migrations::prelude::*;\n\
+	pub(super) fn migration() -> Migration {\n\
+	\tMigration {\n\
+	\t\tapp_label: \"myapp\".to_string(),\n\
+	\t\tname: \"0001_seed\".to_string(),\n\
+	\t\toperations: vec![Operation::RunRust {\n\
+	\t\t\tcode: \"seed_items(&conn).await?;\".to_string(),\n\
+	\t\t\treverse_code: None,\n\
+	\t\t}],\n\
+	\t\tdependencies: vec![],\n\
+	\t\tatomic: true,\n\
+	\t\treplaces: vec![],\n\
+	\t\tinitial: None,\n\
+	\t\tstate_only: false,\n\
+	\t\tdatabase_only: false,\n\
+	\t\tswappable_dependencies: vec![],\n\
+	\t\toptional_dependencies: vec![],\n\
+	\t}\n\
+	}\n";
+
+const FORMAT_1_RUN_RUST_SOURCE: &str = "// reinhardt-migration-source: 1\n\
+	use reinhardt::db::migrations::prelude::*;\n\
+	pub(super) fn migration() -> Migration {\n\
+	\tMigration::new(\"0001_seed\", \"myapp\").add_operation(Operation::RunRust {\n\
+	\t\tcode: \"seed_items(&conn).await?;\".to_string(),\n\
+	\t\treverse_code: None,\n\
+	\t})\n\
+	}\n";
+
+const QUALIFIED_RUN_RUST_SOURCE: &str = "use reinhardt::db::migrations::prelude::*;\n\
+	pub(super) fn migration() -> Migration {\n\
+	\tMigration::new(\"0001_seed\", \"myapp\").add_operation(\n\
+	\t\treinhardt_db::migrations::Operation::RunRust {\n\
+	\t\t\tcode: \"seed_items(&conn).await?;\".into(),\n\
+	\t\t\treverse_code: Some(\"clear_items(&conn).await?;\".into()),\n\
+	\t\t}\n\
+	\t)\n\
+	}\n";
+
+/// Write `myapp/0001_seed.rs` with the given source content.
+fn arrange_run_rust_migration(source: &str) -> (TempDir, PathBuf, String) {
 	let tempdir = tempfile::tempdir().expect("create temporary migration project");
 	let migrations_dir = tempdir.path().join("migrations");
 	let app_dir = migrations_dir.join("myapp");
 	std::fs::create_dir_all(&app_dir).expect("create migration app directory");
-	std::fs::write(
-		app_dir.join("0001_seed.rs"),
-		"use reinhardt::db::migrations::prelude::*;\n\
-		 pub(super) fn migration() -> Migration {\n\
-		 \tMigration {\n\
-		 \t\tapp_label: \"myapp\".to_string(),\n\
-		 \t\tname: \"0001_seed\".to_string(),\n\
-		 \t\toperations: vec![Operation::RunRust {\n\
-		 \t\t\tcode: \"seed_items(&conn).await?;\".to_string(),\n\
-		 \t\t\treverse_code: None,\n\
-		 \t\t}],\n\
-		 \t\tdependencies: vec![],\n\
-		 \t\tatomic: true,\n\
-		 \t\treplaces: vec![],\n\
-		 \t\tinitial: None,\n\
-		 \t\tstate_only: false,\n\
-		 \t\tdatabase_only: false,\n\
-		 \t\tswappable_dependencies: vec![],\n\
-		 \t\toptional_dependencies: vec![],\n\
-		 \t}\n\
-		 }\n",
-	)
-	.expect("write migration file");
+	std::fs::write(app_dir.join("0001_seed.rs"), source).expect("write migration file");
 	let database_url = format!(
 		"sqlite:{}",
 		tempdir.path().join("migrations.sqlite3").display()
@@ -91,150 +112,6 @@ async fn recorder(database_url: &str) -> DatabaseMigrationRecorder {
 	DatabaseMigrationRecorder::new(connection)
 }
 
-async fn applied_names(database_url: &str) -> Vec<String> {
-	recorder(database_url)
-		.await
-		.get_applied_migrations()
-		.await
-		.expect("query applied migrations")
-		.into_iter()
-		.filter(|record| record.app == "myapp")
-		.map(|record| record.name)
-		.collect()
-}
-
-#[tokio::test]
-async fn apply_rejects_run_rust_without_recording_it() {
-	// Arrange
-	let (_tempdir, migrations_dir, database_url) = arrange_run_rust_migration();
-
-	// Act
-	let error = MigrateCommand
-		.execute(&migration_context(
-			&migrations_dir,
-			&database_url,
-			None,
-			false,
-			false,
-		))
-		.await
-		.expect_err("RunRust must not be applied");
-
-	// Assert
-	assert_eq!(
-		error.to_string(),
-		format!("Execution error: Failed to apply migrations: InvalidMigration({REJECTION:?})")
-	);
-	assert!(applied_names(&database_url).await.is_empty());
-}
-
-#[tokio::test]
-async fn plan_rejects_run_rust_without_creating_the_recorder_table() {
-	// Arrange
-	let (_tempdir, migrations_dir, database_url) = arrange_run_rust_migration();
-
-	// Act
-	let error = MigrateCommand
-		.execute(&migration_context(
-			&migrations_dir,
-			&database_url,
-			None,
-			true,
-			false,
-		))
-		.await
-		.expect_err("planning RunRust must fail");
-
-	// Assert
-	assert_eq!(
-		error.to_string(),
-		format!("Execution error: Invalid migration: {REJECTION}")
-	);
-	assert!(
-		recorder(&database_url)
-			.await
-			.get_applied_migrations()
-			.await
-			.is_err(),
-		"planning must not create the recorder table"
-	);
-}
-
-#[tokio::test]
-async fn forward_target_plan_rejects_run_rust() {
-	// Arrange
-	let (_tempdir, migrations_dir, database_url) = arrange_run_rust_migration();
-
-	// Act
-	let error = MigrateCommand
-		.execute(&migration_context(
-			&migrations_dir,
-			&database_url,
-			Some("0001_seed"),
-			true,
-			false,
-		))
-		.await
-		.expect_err("planning RunRust must fail");
-
-	// Assert
-	assert_eq!(
-		error.to_string(),
-		format!("Execution error: Invalid migration: {REJECTION}")
-	);
-}
-
-#[tokio::test]
-async fn fake_records_run_rust_migration() {
-	// Arrange
-	let (_tempdir, migrations_dir, database_url) = arrange_run_rust_migration();
-
-	// Act
-	MigrateCommand
-		.execute(&migration_context(
-			&migrations_dir,
-			&database_url,
-			None,
-			false,
-			true,
-		))
-		.await
-		.expect("--fake records without executing");
-
-	// Assert
-	assert_eq!(applied_names(&database_url).await, vec!["0001_seed"]);
-}
-
-#[tokio::test]
-async fn target_zero_unapplies_recorded_run_rust_migration() {
-	// Arrange: an earlier release recorded the migration although RunRust never ran.
-	let (_tempdir, migrations_dir, database_url) = arrange_run_rust_migration();
-	let recorder = recorder(&database_url).await;
-	recorder
-		.ensure_schema_table()
-		.await
-		.expect("create migration recorder table");
-	recorder
-		.record_applied("myapp", "0001_seed")
-		.await
-		.expect("record applied migration");
-
-	// Act
-	MigrateCommand
-		.execute(&migration_context(
-			&migrations_dir,
-			&database_url,
-			Some("zero"),
-			false,
-			false,
-		))
-		.await
-		.expect("rolling back an unexecuted operation succeeds");
-
-	// Assert
-	assert!(applied_names(&database_url).await.is_empty());
-}
-
 #[derive(Default)]
 struct RecordingWriter {
 	outputs: Mutex<Vec<String>>,
@@ -273,144 +150,102 @@ fn sqlmigrate_context(
 	ctx
 }
 
+#[rstest]
+#[case::legacy_struct(LEGACY_RUN_RUST_SOURCE)]
+#[case::format_1_builder(FORMAT_1_RUN_RUST_SOURCE)]
+#[case::qualified_path(QUALIFIED_RUN_RUST_SOURCE)]
 #[tokio::test]
-async fn sqlmigrate_rejects_run_rust_before_writing_sql() {
+async fn filesystem_source_rejects_leftover_run_rust_at_parse_time(#[case] source_code: &str) {
 	// Arrange
-	let (tempdir, migrations_dir, database_url) = arrange_run_rust_migration();
+	let (_tempdir, migrations_dir, _database_url) = arrange_run_rust_migration(source_code);
+	let source = FilesystemSource::new(&migrations_dir);
+
+	// Act
+	let error = source
+		.all_migrations()
+		.await
+		.expect_err("leftover RunRust file must fail at parse time");
+
+	// Assert
+	assert!(matches!(error, MigrationError::InvalidMigration(_)));
+	let message = error.to_string();
+	assert!(message.contains("myapp.0001_seed"), "{message}");
+	assert!(message.contains(EXPECTED_REMEDY), "{message}");
+}
+
+#[rstest]
+#[case::apply(None, false, false)]
+#[case::plan(None, true, false)]
+#[case::fake(None, false, true)]
+#[case::forward_target_plan(Some("0001_seed"), true, false)]
+#[case::target_zero(Some("zero"), false, false)]
+#[tokio::test]
+async fn migrate_modes_reject_leftover_run_rust_without_creating_recorder_table(
+	#[case] target: Option<&str>,
+	#[case] plan: bool,
+	#[case] fake: bool,
+) {
+	// Arrange
+	let (_tempdir, migrations_dir, database_url) =
+		arrange_run_rust_migration(LEGACY_RUN_RUST_SOURCE);
+
+	// Act
+	let error = MigrateCommand
+		.execute(&migration_context(
+			&migrations_dir,
+			&database_url,
+			target,
+			plan,
+			fake,
+		))
+		.await
+		.expect_err("leftover RunRust file must fail before running migrate");
+
+	// Assert
+	let message = error.to_string();
+	assert!(message.contains("myapp.0001_seed"), "{message}");
+	assert!(message.contains(EXPECTED_REMEDY), "{message}");
+	assert!(
+		recorder(&database_url)
+			.await
+			.get_applied_migrations()
+			.await
+			.is_err(),
+		"parse-time rejection must not create the recorder table"
+	);
+}
+
+#[rstest]
+#[case::forward(false)]
+#[case::backwards(true)]
+#[tokio::test]
+async fn sqlmigrate_rejects_leftover_run_rust_before_writing_sql(#[case] backwards: bool) {
+	// Arrange
+	let (tempdir, migrations_dir, database_url) =
+		arrange_run_rust_migration(FORMAT_1_RUN_RUST_SOURCE);
 	create_database(&tempdir);
 	let writer = Arc::new(RecordingWriter::default());
 
 	// Act
 	let error = SqlMigrateCommand::with_writer(writer.clone())
-		.execute(&sqlmigrate_context(&migrations_dir, &database_url, false))
+		.execute(&sqlmigrate_context(
+			&migrations_dir,
+			&database_url,
+			backwards,
+		))
 		.await
-		.expect_err("RunRust has no SQL to render");
+		.expect_err("leftover RunRust file must fail at parse time");
 
 	// Assert
-	assert_eq!(
-		error.to_string(),
-		format!(
-			"Invalid arguments: sqlmigrate for myapp.0001_seed on database alias `default`: \
-			 Invalid migration: {REJECTION}"
-		)
-	);
+	let message = error.to_string();
+	assert!(message.contains("myapp.0001_seed"), "{message}");
+	assert!(message.contains(EXPECTED_REMEDY), "{message}");
 	assert!(writer.outputs.lock().unwrap().is_empty());
 }
 
 #[tokio::test]
-async fn sqlmigrate_backwards_renders_run_rust_as_unexecuted_operation() {
-	// Arrange
-	let (tempdir, migrations_dir, database_url) = arrange_run_rust_migration();
-	create_database(&tempdir);
-	let writer = Arc::new(RecordingWriter::default());
-
-	// Act
-	SqlMigrateCommand::with_writer(writer.clone())
-		.execute(&sqlmigrate_context(&migrations_dir, &database_url, true))
-		.await
-		.expect("rolling back an unexecuted operation renders a comment");
-
-	// Assert
-	assert_eq!(
-		*writer.outputs.lock().unwrap(),
-		vec![
-			"BEGIN;\n-- RunRust (unexecuted operation): its code never ran, so there is nothing \
-			 to reverse\nCOMMIT;\n"
-				.to_string()
-		]
-	);
-}
-
-/// Write `myapp/0002_plain.rs`, an ordinary migration that follows `0001_seed`.
-fn write_follow_up_migration(migrations_dir: &Path) {
-	std::fs::write(
-		migrations_dir.join("myapp").join("0002_plain.rs"),
-		"use reinhardt::db::migrations::prelude::*;\n\
-		 pub(super) fn migration() -> Migration {\n\
-		 \tMigration {\n\
-		 \t\tapp_label: \"myapp\".to_string(),\n\
-		 \t\tname: \"0002_plain\".to_string(),\n\
-		 \t\toperations: vec![],\n\
-		 \t\tdependencies: vec![(\"myapp\".to_string(), \"0001_seed\".to_string())],\n\
-		 \t\tatomic: true,\n\
-		 \t\treplaces: vec![],\n\
-		 \t\tinitial: None,\n\
-		 \t\tstate_only: false,\n\
-		 \t\tdatabase_only: false,\n\
-		 \t\tswappable_dependencies: vec![],\n\
-		 \t\toptional_dependencies: vec![],\n\
-		 \t}\n\
-		 }\n",
-	)
-	.expect("write follow-up migration file");
-}
-
-/// A database where an earlier release recorded `0001_seed` although its
-/// RunRust never ran, with the ordinary `0002_plain` still pending.
-async fn arrange_recorded_run_rust_with_pending_follow_up() -> (TempDir, PathBuf, String) {
-	let (tempdir, migrations_dir, database_url) = arrange_run_rust_migration();
-	write_follow_up_migration(&migrations_dir);
-	let recorder = recorder(&database_url).await;
-	recorder
-		.ensure_schema_table()
-		.await
-		.expect("create migration recorder table");
-	recorder
-		.record_applied("myapp", "0001_seed")
-		.await
-		.expect("record applied migration");
-	(tempdir, migrations_dir, database_url)
-}
-
-#[tokio::test]
-async fn migrate_applies_follow_up_after_recorded_run_rust_migration() {
-	// Arrange
-	let (_tempdir, migrations_dir, database_url) =
-		arrange_recorded_run_rust_with_pending_follow_up().await;
-
-	// Act
-	MigrateCommand
-		.execute(&migration_context(
-			&migrations_dir,
-			&database_url,
-			None,
-			false,
-			false,
-		))
-		.await
-		.expect("an applied RunRust migration must not block later migrations");
-
-	// Assert
-	let mut applied = applied_names(&database_url).await;
-	applied.sort();
-	assert_eq!(applied, vec!["0001_seed", "0002_plain"]);
-}
-
-#[tokio::test]
-async fn plan_succeeds_after_recorded_run_rust_migration() {
-	// Arrange
-	let (_tempdir, migrations_dir, database_url) =
-		arrange_recorded_run_rust_with_pending_follow_up().await;
-
-	// Act
-	MigrateCommand
-		.execute(&migration_context(
-			&migrations_dir,
-			&database_url,
-			None,
-			true,
-			false,
-		))
-		.await
-		.expect("an applied RunRust migration must not fail the plan");
-
-	// Assert
-	assert_eq!(applied_names(&database_url).await, vec!["0001_seed"]);
-}
-
-#[tokio::test]
-async fn apply_rejects_later_run_rust_with_into_before_earlier_migration_runs() {
-	// Arrange: 0001_initial creates a table, 0002_seed uses RunRust with `.into()`.
+async fn migrate_rejects_later_leftover_run_rust_before_earlier_migration_runs() {
+	// Arrange: 0001_initial creates a table, 0002_seed contains leftover RunRust with `.into()`.
 	let tempdir = tempfile::tempdir().expect("create temporary migration project");
 	let migrations_dir = tempdir.path().join("migrations");
 	let app_dir = migrations_dir.join("myapp");
@@ -476,14 +311,12 @@ async fn apply_rejects_later_run_rust_with_into_before_earlier_migration_runs() 
 			false,
 		))
 		.await
-		.expect_err("pending RunRust migration must reject entire batch");
+		.expect_err("leftover RunRust migration must reject loading the entire batch");
 
 	// Assert: 0001_initial was neither recorded nor executed.
-	assert!(
-		error.to_string().contains("myapp.0002_seed"),
-		"unexpected error: {error}"
-	);
-	assert!(applied_names(&database_url).await.is_empty());
+	let message = error.to_string();
+	assert!(message.contains("myapp.0002_seed"), "{message}");
+	assert!(message.contains(EXPECTED_REMEDY), "{message}");
 	let conn = DatabaseConnection::connect_sqlite(&database_url)
 		.await
 		.expect("connect SQLite database");

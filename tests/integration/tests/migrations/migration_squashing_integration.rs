@@ -9,7 +9,7 @@
 //! - Preserving dependencies after squashing
 //! - replaces attribute verification
 //! - Skipping already-applied migrations (--fake-initial equivalent)
-//! - Detecting non-squashable operations (RunSQL, RunCode)
+//! - Detecting non-squashable operations (RunSQL)
 //!
 //! **Fixtures Used:**
 //! - postgres_container: PostgreSQL database container
@@ -363,7 +363,6 @@ async fn test_fake_initial_skip_existing_tables(
 ///
 /// **Rationale**: Some operations can't be safely squashed:
 /// - RunSQL with data modifications (can't optimize)
-/// - RunCode (Rust closures can't be merged)
 /// - Operations with state-dependent logic
 ///
 /// **Behavior**: MigrationSquasher preserves RunSQL operations in the squashed migration
