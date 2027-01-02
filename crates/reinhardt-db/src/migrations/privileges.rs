@@ -12,16 +12,15 @@
 //!     ObjectPrivileges, PrivilegeEntry, PrivilegeGrantee, PrivilegeKind, PrivilegeOperation,
 //!     PrivilegeTarget,
 //! };
-//! let grant = PrivilegeOperation::Grant {
-//!     definition: ObjectPrivileges::new(
-//!         PrivilegeTarget::table("agents"),
-//!         vec![
-//!             PrivilegeEntry::new(PrivilegeKind::Select),
-//!             PrivilegeEntry::new(PrivilegeKind::Update).with_columns(vec!["label"]),
-//!         ],
-//!         vec![PrivilegeGrantee::role("app_server")],
-//!     ),
-//! };
+//! let grant: PrivilegeOperation = PrivilegeOperation::grant(ObjectPrivileges::new(
+//!     PrivilegeTarget::table("agents"),
+//!     vec![
+//!         PrivilegeEntry::new(PrivilegeKind::Select),
+//!         PrivilegeEntry::new(PrivilegeKind::Update).with_columns(vec!["label"]),
+//!     ],
+//!     vec![PrivilegeGrantee::role("app_server")],
+//! ))
+//! .into();
 //! grant.validate()?;
 //! assert!(grant.to_sql().contains(r#"GRANT SELECT, UPDATE ("label") ON TABLE "agents" TO "app_server";"#));
 //! assert!(matches!(grant.reverse()?, PrivilegeOperation::Revoke { cascade: false, .. }));
@@ -153,16 +152,19 @@ impl PrivilegeKind {
 #[serde(tag = "kind")]
 pub enum PrivilegeTarget {
 	/// A table, view, materialized view, or foreign table.
+	#[non_exhaustive]
 	Table {
 		/// Unqualified table name.
 		name: String,
 	},
 	/// A sequence.
+	#[non_exhaustive]
 	Sequence {
 		/// Unqualified sequence name.
 		name: String,
 	},
 	/// A schema.
+	#[non_exhaustive]
 	Schema {
 		/// Schema name.
 		name: String,
@@ -223,6 +225,7 @@ impl PrivilegeTarget {
 #[serde(tag = "kind")]
 pub enum PrivilegeGrantee {
 	/// A named role.
+	#[non_exhaustive]
 	Role {
 		/// Role name.
 		name: String,
@@ -579,11 +582,13 @@ impl DefaultPrivileges {
 #[serde(tag = "kind")]
 pub enum PrivilegeOperation {
 	/// Grants privileges on an existing object.
+	#[non_exhaustive]
 	Grant {
 		/// The privileges that grantees gain.
 		definition: ObjectPrivileges,
 	},
 	/// Revokes privileges on an existing object.
+	#[non_exhaustive]
 	Revoke {
 		/// The privileges that grantees lose.
 		definition: ObjectPrivileges,
@@ -592,11 +597,13 @@ pub enum PrivilegeOperation {
 		cascade: bool,
 	},
 	/// Grants default privileges.
+	#[non_exhaustive]
 	GrantDefault {
 		/// The default privileges that grantees gain.
 		definition: DefaultPrivileges,
 	},
 	/// Revokes default privileges.
+	#[non_exhaustive]
 	RevokeDefault {
 		/// The default privileges that grantees lose.
 		definition: DefaultPrivileges,

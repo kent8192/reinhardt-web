@@ -1937,20 +1937,9 @@ impl DatabaseMigrationExecutor {
 /// use reinhardt_db::migrations::executor::OperationOptimizer;
 /// use reinhardt_db::migrations::{Operation, ColumnDefinition, FieldType};
 ///
-/// let ops = vec![
-///     Operation::AddColumn {
-///         table: "users".to_string(),
-///         column: ColumnDefinition::new("name", FieldType::VarChar(100)),
-///         mysql_options: None,
-///     },
-///     Operation::CreateTable {
-///         name: "users".to_string(),
-///         columns: vec![],
-///         constraints: vec![],
-///         without_rowid: None,
-///         interleave_in_parent: None,
-///         partition: None,
-///     },
+/// let ops: Vec<Operation> = vec![
+///     Operation::add_column("users", ColumnDefinition::new("name", FieldType::varchar(100))).into(),
+///     Operation::create_table("users").into(),
 /// ];
 ///
 /// let optimizer = OperationOptimizer::new();
@@ -1983,16 +1972,7 @@ impl OperationOptimizer {
 	/// use reinhardt_db::migrations::executor::OperationOptimizer;
 	/// use reinhardt_db::migrations::{Operation, ColumnDefinition};
 	///
-	/// let ops = vec![
-	///     Operation::CreateTable {
-	///         name: "users".to_string(),
-	///         columns: vec![],
-	///         constraints: vec![],
-	///         without_rowid: None,
-	///         interleave_in_parent: None,
-	///         partition: None,
-	///     },
-	/// ];
+	/// let ops: Vec<Operation> = vec![Operation::create_table("users").into()];
 	///
 	/// let optimizer = OperationOptimizer::new();
 	/// let optimized = optimizer.optimize(ops);

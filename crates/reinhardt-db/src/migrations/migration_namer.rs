@@ -38,37 +38,24 @@ impl MigrationNamer {
 	/// );
 	///
 	/// // Single operation
-	/// let ops = vec![Operation::CreateTable {
-	///     name: "users".to_string(),
-	///     columns: vec![],
-	///     constraints: vec![],
-	///     without_rowid: None,
-	///     interleave_in_parent: None,
-	///     partition: None,
-	/// }];
+	/// let ops: Vec<Operation> = vec![Operation::create_table("users").into()];
 	/// assert_eq!(
 	///     MigrationNamer::generate_name(&ops, false),
 	///     "users"
 	/// );
 	///
 	/// // Multiple operations
-	/// let ops = vec![
-	///     Operation::AddColumn {
-	///         table: "users".to_string(),
-	///         column: ColumnDefinition::new(
-	///             "email",
-	///             FieldType::Custom("VARCHAR(255)".to_string()),
-	///         ),
-	///         mysql_options: None,
-	///     },
-	///     Operation::AddColumn {
-	///         table: "users".to_string(),
-	///         column: ColumnDefinition::new(
-	///             "phone",
-	///             FieldType::Custom("VARCHAR(20)".to_string()),
-	///         ),
-	///         mysql_options: None,
-	///     },
+	/// let ops: Vec<Operation> = vec![
+	///     Operation::add_column(
+	///         "users",
+	///         ColumnDefinition::new("email", FieldType::custom("VARCHAR(255)")),
+	///     )
+	///     .into(),
+	///     Operation::add_column(
+	///         "users",
+	///         ColumnDefinition::new("phone", FieldType::custom("VARCHAR(20)")),
+	///     )
+	///     .into(),
 	/// ];
 	/// assert_eq!(
 	///     MigrationNamer::generate_name(&ops, false),
@@ -76,10 +63,7 @@ impl MigrationNamer {
 	/// );
 	///
 	/// // No fragments (RunSQL)
-	/// let ops = vec![Operation::RunSQL {
-	///     sql: "SELECT 1".to_string(),
-	///     reverse_sql: None,
-	/// }];
+	/// let ops: Vec<Operation> = vec![Operation::run_sql("SELECT 1").into()];
 	/// assert!(
 	///     MigrationNamer::generate_name(&ops, false).starts_with("auto_")
 	/// );

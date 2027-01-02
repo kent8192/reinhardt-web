@@ -173,7 +173,7 @@ impl ModelMetadata {
 	/// let mut metadata = ModelMetadata::new("myapp", "User", "myapp_user");
 	/// metadata.add_field(
 	///     "email".to_string(),
-	///     FieldMetadata::new(FieldType::VarChar(255)).with_param("max_length", "255"),
+	///     FieldMetadata::new(FieldType::varchar(255).into()).with_param("max_length", "255"),
 	/// );
 	///
 	/// let model_state = metadata.to_model_state();

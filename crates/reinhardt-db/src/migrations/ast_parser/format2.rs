@@ -1823,7 +1823,7 @@ fn parse_schema_expr_format2(expr: &Expr, context: &str) -> Result<SchemaExpr> {
 			SchemaExpr::col(parse_string_literal_only(&base_call.args[0], context)?)
 		}
 		"val" if base_call.args.len() == 1 => {
-			SchemaExpr::Value(parse_schema_value_format2(&base_call.args[0], context)?)
+			SchemaExpr::val(parse_schema_value_format2(&base_call.args[0], context)?)
 		}
 		"concat" if base_call.args.len() == 1 => {
 			let items = parse_schema_expr_list_format2(&base_call.args[0], context)?;

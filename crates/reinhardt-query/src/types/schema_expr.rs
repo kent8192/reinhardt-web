@@ -4,14 +4,26 @@ use crate::types::{ColumnType, DynIden, IntoIden};
 use crate::value::{IntoValue, Value};
 
 /// DDL-safe expression subset for generated columns.
+///
+/// # Extensibility
+///
+/// Both `SchemaExpr` and each of its fielded variants are `#[non_exhaustive]`:
+/// construct expressions through [`SchemaExpr::col`], [`SchemaExpr::val`],
+/// [`SchemaExpr::binary`], [`SchemaExpr::function`], [`SchemaExpr::concat`],
+/// [`SchemaExpr::coalesce`], [`SchemaExpr::cast`], or the `SchemaExpr::null_*`
+/// helpers, and include `..` when destructuring variants plus a wildcard arm
+/// when matching outside `reinhardt-query`.
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub enum SchemaExpr {
 	/// Column reference by identifier.
+	#[non_exhaustive]
 	Column(DynIden),
 	/// Inline literal value.
+	#[non_exhaustive]
 	Value(Value),
 	/// Binary arithmetic expression.
+	#[non_exhaustive]
 	Binary {
 		/// Left operand.
 		left: Box<SchemaExpr>,
@@ -21,6 +33,7 @@ pub enum SchemaExpr {
 		right: Box<SchemaExpr>,
 	},
 	/// Backend-rendered function call.
+	#[non_exhaustive]
 	Function {
 		/// Function kind.
 		func: SchemaFunc,
@@ -28,6 +41,7 @@ pub enum SchemaExpr {
 		args: Vec<SchemaExpr>,
 	},
 	/// SQL cast expression.
+	#[non_exhaustive]
 	Cast {
 		/// Expression to cast.
 		expr: Box<SchemaExpr>,

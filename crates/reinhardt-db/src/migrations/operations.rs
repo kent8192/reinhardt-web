@@ -243,11 +243,15 @@ pub(super) fn named_index_has_target(columns: &[String], expressions: Option<&[S
 ///
 /// # Extensibility
 ///
-/// This enum is `#[non_exhaustive]`: new index methods may be added in a minor
-/// release. Existing variants remain directly constructible, but code outside
-/// `reinhardt-db` that matches on `IndexType` must include a wildcard arm.
-/// Interpreters should return an explicit unsupported-index-method error from that
-/// arm instead of silently ignoring the value.
+/// Both `IndexType` and its fielded variants (`Hnsw`, `Ivfflat`) are
+/// `#[non_exhaustive]`: new index methods and per-method options may be added
+/// in a minor release. Unit variants remain directly constructible and
+/// exhaustively matchable, while fielded variants must be constructed through
+/// [`IndexType::hnsw`] / [`IndexType::ivfflat`] builders and destructured with
+/// `..` outside `reinhardt-db`. Code outside `reinhardt-db` that matches on
+/// `IndexType` must include a wildcard arm. Interpreters should return an
+/// explicit unsupported-index-method error from that arm instead of silently
+/// ignoring the value.
 ///
 /// The variant set already depends on Cargo features (`Hnsw` and `Ivfflat`
 /// exist only with `pgvector`), so feature unification alone can add variants
@@ -303,6 +307,7 @@ pub enum IndexType {
 	///
 	/// Supported by: PostgreSQL with pgvector
 	#[cfg(feature = "pgvector")]
+	#[non_exhaustive]
 	Hnsw {
 		/// Maximum number of connections per layer.
 		#[serde(default)]
@@ -316,6 +321,7 @@ pub enum IndexType {
 	///
 	/// Supported by: PostgreSQL with pgvector
 	#[cfg(feature = "pgvector")]
+	#[non_exhaustive]
 	Ivfflat {
 		/// Number of inverted lists.
 		#[serde(default)]
@@ -555,14 +561,18 @@ impl std::fmt::Display for PartitionType {
 }
 
 /// Partition value definition
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(tag = "type", content = "value")]
 pub enum PartitionValues {
 	/// LessThan variant.
+	#[non_exhaustive]
 	LessThan(String),
 	/// In variant.
+	#[non_exhaustive]
 	In(Vec<String>),
 	/// ModuloCount variant.
+	#[non_exhaustive]
 	ModuloCount(u32),
 }
 
@@ -789,9 +799,12 @@ impl std::fmt::Display for DeferrableOption {
 ///
 /// # Extensibility
 ///
-/// This enum is `#[non_exhaustive]`: new constraint kinds may be added in a minor
-/// release. Existing variants remain directly constructible, but code outside
-/// `reinhardt-db` that matches on `Constraint` must include a wildcard arm.
+/// Both `Constraint` and every variant are `#[non_exhaustive]`: new constraint
+/// kinds and per-variant fields may be added in a minor release. Construct
+/// constraints through the `Constraint::*` constructors (such as
+/// [`Constraint::unique`] or [`Constraint::foreign_key`]) and convert the
+/// returned builder via `From` / `Into`. Outside `reinhardt-db`, destructure
+/// variants with `..` and include a wildcard arm when matching on `Constraint`.
 /// Interpreters should return an explicit unsupported-constraint error from that
 /// arm instead of silently ignoring the value.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
@@ -802,6 +815,7 @@ pub enum Constraint {
 	///
 	/// Used for composite primary keys defined at the table level.
 	/// Single-column primary keys are typically defined directly on the column.
+	#[non_exhaustive]
 	PrimaryKey {
 		/// The constraint name.
 		name: String,
@@ -809,6 +823,7 @@ pub enum Constraint {
 		columns: Vec<String>,
 	},
 	/// ForeignKey constraint
+	#[non_exhaustive]
 	ForeignKey {
 		/// The constraint name.
 		name: String,
@@ -827,6 +842,7 @@ pub enum Constraint {
 		deferrable: Option<DeferrableOption>,
 	},
 	/// Unique constraint
+	#[non_exhaustive]
 	Unique {
 		/// The constraint name.
 		name: String,
@@ -834,6 +850,7 @@ pub enum Constraint {
 		columns: Vec<String>,
 	},
 	/// Check constraint
+	#[non_exhaustive]
 	Check {
 		/// The constraint name.
 		name: String,
@@ -841,6 +858,7 @@ pub enum Constraint {
 		expression: String,
 	},
 	/// Typed finite-value domain for a model enum.
+	#[non_exhaustive]
 	EnumDomain {
 		/// The constraint name.
 		name: String,
@@ -850,6 +868,7 @@ pub enum Constraint {
 		domain: crate::field_domain::FieldDomain,
 	},
 	/// OneToOne constraint (ForeignKey + Unique combination)
+	#[non_exhaustive]
 	OneToOne {
 		/// The constraint name.
 		name: String,
@@ -868,6 +887,7 @@ pub enum Constraint {
 		deferrable: Option<DeferrableOption>,
 	},
 	/// ManyToMany relationship metadata (intermediate table reference)
+	#[non_exhaustive]
 	ManyToMany {
 		/// The relationship name.
 		name: String,
@@ -881,6 +901,7 @@ pub enum Constraint {
 		target_table: String,
 	},
 	/// Exclude constraint (PostgreSQL only)
+	#[non_exhaustive]
 	Exclude {
 		/// The name.
 		name: String,
@@ -1146,14 +1167,17 @@ impl std::fmt::Display for Constraint {
 /// Source for bulk data loading
 ///
 /// Specifies where the data for bulk loading comes from.
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", content = "value")]
 pub enum BulkLoadSource {
 	/// Load from a file path
+	#[non_exhaustive]
 	File(String),
 	/// Load from standard input (STDIN)
 	Stdin,
 	/// Load from a program's output (e.g., "gunzip -c file.csv.gz")
+	#[non_exhaustive]
 	Program(String),
 }
 
@@ -1332,14 +1356,13 @@ impl BulkLoadOptions {
 ///
 /// # Extensibility
 ///
-/// This enum is `#[non_exhaustive]`: new operations may be added in a minor
-/// release. Existing variants remain directly constructible, but code outside
-/// `reinhardt-db` that matches on `Operation` must include a wildcard arm.
-/// Interpreters should return an explicit unsupported-operation error from that
-/// arm instead of silently ignoring the value.
-///
-/// Only the enum is non-exhaustive; individual variants are not, so migration
-/// source files can keep constructing known variants with struct-variant syntax.
+/// Both `Operation` and every variant are `#[non_exhaustive]`: new operations
+/// and per-variant fields may be added in a minor release. Outside
+/// `reinhardt-db`, construct operations through the `Operation::*` builders
+/// (converting via `From` / `Into`), destructure variants with `..`, and
+/// include a wildcard arm when matching on `Operation`. Interpreters should
+/// return an explicit unsupported-operation error from that arm instead of
+/// silently ignoring the value.
 ///
 /// ```rust
 /// use reinhardt_db::migrations::Operation;
@@ -1347,14 +1370,14 @@ impl BulkLoadOptions {
 /// fn describe(operation: &Operation) -> Result<String, String> {
 ///     match operation {
 ///         Operation::CreateTable { name, .. } => Ok(format!("create {name}")),
-///         Operation::DropTable { name } => Ok(format!("drop {name}")),
+///         Operation::DropTable { name, .. } => Ok(format!("drop {name}")),
 ///         // Required outside `reinhardt-db`: fail explicitly on operations this
 ///         // caller does not interpret, including ones added in later releases.
 ///         other => Err(format!("unsupported migration operation: {other:?}")),
 ///     }
 /// }
 ///
-/// let drop = Operation::DropTable { name: "legacy".to_string() };
+/// let drop: Operation = Operation::drop_table("legacy").into();
 /// assert_eq!(describe(&drop).unwrap(), "drop legacy");
 /// ```
 // The legacy public variants embed ColumnDefinition by value, so boxing them would break
@@ -1365,6 +1388,7 @@ impl BulkLoadOptions {
 #[non_exhaustive]
 pub enum Operation {
 	/// CreateTable variant.
+	#[non_exhaustive]
 	CreateTable {
 		/// The name.
 		name: String,
@@ -1385,11 +1409,13 @@ pub enum Operation {
 		partition: Option<PartitionOptions>,
 	},
 	/// DropTable variant.
+	#[non_exhaustive]
 	DropTable {
 		/// The name.
 		name: String,
 	},
 	/// AddColumn variant.
+	#[non_exhaustive]
 	AddColumn {
 		/// The table.
 		table: String,
@@ -1400,6 +1426,7 @@ pub enum Operation {
 		mysql_options: Option<AlterTableOptions>,
 	},
 	/// DropColumn variant.
+	#[non_exhaustive]
 	DropColumn {
 		/// The table.
 		table: String,
@@ -1412,6 +1439,7 @@ pub enum Operation {
 		old_definition: Option<ColumnDefinition>,
 	},
 	/// AlterColumn variant.
+	#[non_exhaustive]
 	AlterColumn {
 		/// The table.
 		table: String,
@@ -1439,6 +1467,7 @@ pub enum Operation {
 		mysql_options: Option<AlterTableOptions>,
 	},
 	/// RenameTable variant.
+	#[non_exhaustive]
 	RenameTable {
 		/// The old name.
 		old_name: String,
@@ -1446,6 +1475,7 @@ pub enum Operation {
 		new_name: String,
 	},
 	/// RenameColumn variant.
+	#[non_exhaustive]
 	RenameColumn {
 		/// The table.
 		table: String,
@@ -1455,6 +1485,7 @@ pub enum Operation {
 		new_name: String,
 	},
 	/// AddConstraint variant.
+	#[non_exhaustive]
 	AddConstraint {
 		/// The table.
 		table: String,
@@ -1462,6 +1493,7 @@ pub enum Operation {
 		constraint_sql: String,
 	},
 	/// Adds a typed constraint with dialect-aware SQL rendering.
+	#[non_exhaustive]
 	AddConstraintDefinition {
 		/// The table.
 		table: String,
@@ -1469,6 +1501,7 @@ pub enum Operation {
 		constraint: Constraint,
 	},
 	/// Generated-column dependency constraint repair applied only when migrating forward.
+	#[non_exhaustive]
 	AddConstraintRepair {
 		/// The table.
 		table: String,
@@ -1476,6 +1509,7 @@ pub enum Operation {
 		constraint_sql: String,
 	},
 	/// Generated-column dependency constraint restore applied only when rolling back.
+	#[non_exhaustive]
 	RestoreConstraintOnRollback {
 		/// The table.
 		table: String,
@@ -1483,6 +1517,7 @@ pub enum Operation {
 		constraint_sql: String,
 	},
 	/// DropConstraint variant.
+	#[non_exhaustive]
 	DropConstraint {
 		/// The table.
 		table: String,
@@ -1490,6 +1525,7 @@ pub enum Operation {
 		constraint_name: String,
 	},
 	/// Drops a typed constraint while retaining its definition for rollback.
+	#[non_exhaustive]
 	DropConstraintDefinition {
 		/// The table.
 		table: String,
@@ -1503,6 +1539,7 @@ pub enum Operation {
 	/// retain their existing generated names. Applied indexes are not renamed
 	/// automatically; legacy expression and partial indexes need a compatibility
 	/// rename or explicit backward SQL before relying on automatic rollback.
+	#[non_exhaustive]
 	CreateIndex {
 		/// The table.
 		table: String,
@@ -1538,7 +1575,7 @@ pub enum Operation {
 		///
 		/// ```rust,ignore
 		/// // Index on lowercase email for case-insensitive lookups
-		/// expressions: Some(vec!["LOWER(email)"]),
+		/// Operation::create_index("users").with_expressions(["LOWER(email)"])
 		/// ```
 		///
 		/// **Note**: When `expressions` is Some, `columns` is ignored for SQL generation.
@@ -1557,13 +1594,10 @@ pub enum Operation {
 		///
 		/// ```rust,ignore
 		/// // GIN index with trigram operator class for fuzzy text search
-		/// CreateIndex {
-		///     table: "products".to_string(),
-		///     columns: vec!["name".to_string()],
-		///     index_type: Some(IndexType::Gin),
-		///     operator_class: Some("gin_trgm_ops"),
-		///     ...
-		/// }
+		/// Operation::create_index("products")
+		///     .with_columns(["name"])
+		///     .with_index_type(IndexType::Gin)
+		///     .with_operator_class("gin_trgm_ops")
 		/// ```
 		#[serde(default, skip_serializing_if = "Option::is_none")]
 		operator_class: Option<String>,
@@ -1572,9 +1606,8 @@ pub enum Operation {
 	///
 	/// Model-declared partial indexes keep their configured names regardless of
 	/// whether `pgvector` is enabled. Creation, state replay, and both rollback
-	/// APIs preserve the name. Existing [`Operation::CreateIndex`] struct literals
-	/// retain generated naming; exhaustive matches must handle this variant even
-	/// without `pgvector`.
+	/// APIs preserve the name.
+	#[non_exhaustive]
 	CreateNamedIndex {
 		/// The table.
 		table: String,
@@ -1606,6 +1639,7 @@ pub enum Operation {
 		operator_class: Option<String>,
 	},
 	/// Generated-column dependency index repair applied only when migrating forward.
+	#[non_exhaustive]
 	CreateIndexRepair {
 		/// The table.
 		table: String,
@@ -1638,6 +1672,7 @@ pub enum Operation {
 		operator_class: Option<String>,
 	},
 	/// Generated-column dependency index restore applied only when rolling back.
+	#[non_exhaustive]
 	RestoreIndexOnRollback {
 		/// The table.
 		table: String,
@@ -1670,6 +1705,7 @@ pub enum Operation {
 		operator_class: Option<String>,
 	},
 	/// DropIndex variant.
+	#[non_exhaustive]
 	DropIndex {
 		/// The table.
 		table: String,
@@ -1677,6 +1713,7 @@ pub enum Operation {
 		columns: Vec<String>,
 	},
 	/// Drops an index by its explicit physical name.
+	#[non_exhaustive]
 	DropNamedIndex {
 		/// The table containing the index.
 		table: String,
@@ -1708,6 +1745,7 @@ pub enum Operation {
 		operator_class: Option<String>,
 	},
 	/// RunSQL variant.
+	#[non_exhaustive]
 	RunSQL {
 		/// The sql.
 		sql: String,
@@ -1716,6 +1754,7 @@ pub enum Operation {
 		reverse_sql: Option<String>,
 	},
 	/// AlterTableComment variant.
+	#[non_exhaustive]
 	AlterTableComment {
 		/// The table.
 		table: String,
@@ -1724,6 +1763,7 @@ pub enum Operation {
 		comment: Option<String>,
 	},
 	/// AlterUniqueTogether variant.
+	#[non_exhaustive]
 	AlterUniqueTogether {
 		/// The table.
 		table: String,
@@ -1732,6 +1772,7 @@ pub enum Operation {
 		unique_together: Vec<Vec<String>>,
 	},
 	/// AlterModelOptions variant.
+	#[non_exhaustive]
 	AlterModelOptions {
 		/// The table.
 		table: String,
@@ -1740,6 +1781,7 @@ pub enum Operation {
 		options: std::collections::HashMap<String, String>,
 	},
 	/// CreateInheritedTable variant.
+	#[non_exhaustive]
 	CreateInheritedTable {
 		/// The name.
 		name: String,
@@ -1752,6 +1794,7 @@ pub enum Operation {
 		join_column: String,
 	},
 	/// AddDiscriminatorColumn variant.
+	#[non_exhaustive]
 	AddDiscriminatorColumn {
 		/// The table.
 		table: String,
@@ -1768,6 +1811,7 @@ pub enum Operation {
 	///
 	/// Note: This generates a RenameTable SQL if table name changes.
 	/// The state tracking (from_app -> to_app) is handled at the ProjectState level.
+	#[non_exhaustive]
 	MoveModel {
 		/// Name of the model being moved
 		model_name: String,
@@ -1789,6 +1833,7 @@ pub enum Operation {
 	/// Create a database schema (PostgreSQL, MySQL 5.0.2+)
 	///
 	/// Creates a new database schema namespace. In MySQL, this is equivalent to creating a database.
+	#[non_exhaustive]
 	CreateSchema {
 		/// Name of the schema to create
 		name: String,
@@ -1799,6 +1844,7 @@ pub enum Operation {
 	/// Drop a database schema
 	///
 	/// Drops an existing database schema. Use with caution as this will drop all objects in the schema.
+	#[non_exhaustive]
 	DropSchema {
 		/// Name of the schema to drop
 		name: String,
@@ -1816,6 +1862,7 @@ pub enum Operation {
 	/// With `if_not_exists: false`, reversal drops the extension without CASCADE.
 	/// With `if_not_exists: true`, automatic reversal fails because migration
 	/// history cannot distinguish an existing extension from one it created.
+	#[non_exhaustive]
 	CreateExtension {
 		/// Name of the extension to create
 		name: String,
@@ -1844,25 +1891,18 @@ pub enum Operation {
 	/// use reinhardt_db::migrations::{Operation, BulkLoadSource, BulkLoadFormat, BulkLoadOptions};
 	///
 	/// // PostgreSQL COPY FROM file
-	/// let op = Operation::BulkLoad {
-	///     table: "events".to_string(),
-	///     source: BulkLoadSource::File("/tmp/events.csv"),
-	///     format: BulkLoadFormat::Csv,
-	///     options: BulkLoadOptions::new()
-	///         .with_header(true)
-	///         .with_delimiter(','),
-	/// };
+	/// let op: Operation = Operation::bulk_load("events", BulkLoadSource::file("/tmp/events.csv"))
+	///     .with_format(BulkLoadFormat::Csv)
+	///     .with_options(BulkLoadOptions::new().with_header(true).with_delimiter(','))
+	///     .into();
 	///
 	/// // MySQL LOAD DATA LOCAL INFILE
-	/// let op = Operation::BulkLoad {
-	///     table: "events".to_string(),
-	///     source: BulkLoadSource::File("/tmp/events.csv"),
-	///     format: BulkLoadFormat::Csv,
-	///     options: BulkLoadOptions::new()
-	///         .with_local(true)
-	///         .with_delimiter(','),
-	/// };
+	/// let op: Operation = Operation::bulk_load("events", BulkLoadSource::file("/tmp/events.csv"))
+	///     .with_format(BulkLoadFormat::Csv)
+	///     .with_options(BulkLoadOptions::new().with_local(true).with_delimiter(','))
+	///     .into();
 	/// ```
+	#[non_exhaustive]
 	BulkLoad {
 		/// Target table name
 		table: String,
@@ -1891,6 +1931,7 @@ pub enum Operation {
 	/// - **SQLite**: `INSERT OR REPLACE INTO sqlite_sequence(name, seq) VALUES (...)`
 	///   (robust against tables that have not yet inserted any rows, where a
 	///   simple `UPDATE` would silently no-op).
+	#[non_exhaustive]
 	SetAutoIncrementValue {
 		/// The table whose auto-increment counter should be set.
 		table: String,
@@ -1910,6 +1951,7 @@ pub enum Operation {
 	/// `columns` must be non-empty; emitting an empty column list would
 	/// produce invalid SQL and is rejected as an `InvalidMigration` error at
 	/// SQL generation time.
+	#[non_exhaustive]
 	CreateCompositePrimaryKey {
 		/// The table to add the composite primary key to.
 		table: String,
@@ -1922,22 +1964,26 @@ pub enum Operation {
 	},
 	/// PostgreSQL row security policy or table row security change, recorded
 	/// in `ProjectState`.
+	#[non_exhaustive]
 	RowSecurity {
 		/// Structured operation.
 		operation: super::RowSecurityOperation,
 	},
 	/// Independent PostgreSQL sequence schema or explicit position operation.
+	#[non_exhaustive]
 	Sequence {
 		/// Structured operation.
 		operation: super::SequenceOperation,
 	},
 	/// Column-owned PostgreSQL identity transition.
+	#[non_exhaustive]
 	Identity {
 		/// Structured operation.
 		operation: super::IdentityOperation,
 	},
 	/// PostgreSQL GRANT, REVOKE, or default-privilege change guarded by an
 	/// ownership check. It has no `ProjectState` effect.
+	#[non_exhaustive]
 	Privilege {
 		/// Structured operation.
 		operation: super::PrivilegeOperation,
@@ -1947,6 +1993,7 @@ pub enum Operation {
 	/// This native-only operation has P0 target parity. It is irreversible because
 	/// the extension's schema and version are not captured. Use `cascade` only
 	/// when dependent objects are also intended to be removed.
+	#[non_exhaustive]
 	DropExtension {
 		/// Name of the extension to drop.
 		name: String,
@@ -2232,8 +2279,8 @@ impl Operation {
 
 	fn schema_expr_references_column(expr: &SchemaExpr, column: &str) -> bool {
 		match expr {
-			SchemaExpr::Column(identifier) => identifier.to_string() == column,
-			SchemaExpr::Value(_) => false,
+			SchemaExpr::Column { 0: identifier, .. } => identifier.to_string() == column,
+			SchemaExpr::Value { .. } => false,
 			SchemaExpr::Binary { left, right, .. } => {
 				Self::schema_expr_references_column(left, column)
 					|| Self::schema_expr_references_column(right, column)
@@ -2779,15 +2826,19 @@ impl Operation {
 
 	fn schema_expr_to_sql(expr: &SchemaExpr, dialect: &SqlDialect) -> String {
 		match expr {
-			SchemaExpr::Column(iden) => Self::quote_schema_identifier(&iden.to_string(), dialect),
-			SchemaExpr::Value(value) => value.to_sql_literal(),
-			SchemaExpr::Binary { left, op, right } => format!(
+			SchemaExpr::Column { 0: iden, .. } => {
+				Self::quote_schema_identifier(&iden.to_string(), dialect)
+			}
+			SchemaExpr::Value { 0: value, .. } => value.to_sql_literal(),
+			SchemaExpr::Binary {
+				left, op, right, ..
+			} => format!(
 				"({} {} {})",
 				Self::schema_expr_to_sql(left, dialect),
 				op.as_str(),
 				Self::schema_expr_to_sql(right, dialect)
 			),
-			SchemaExpr::Function { func, args } => match func {
+			SchemaExpr::Function { func, args, .. } => match func {
 				SchemaFunc::Concat if args.is_empty() => "''".to_string(),
 				SchemaFunc::Concat if matches!(dialect, SqlDialect::Mysql) => format!(
 					"CONCAT({})",
@@ -2810,7 +2861,7 @@ impl Operation {
 				),
 				_ => panic!("unsupported generated-column schema function"),
 			},
-			SchemaExpr::Cast { expr, ty } => format!(
+			SchemaExpr::Cast { expr, ty, .. } => format!(
 				"CAST({} AS {})",
 				Self::schema_expr_to_sql(expr, dialect),
 				Self::query_column_type_to_cast_sql(ty, dialect)

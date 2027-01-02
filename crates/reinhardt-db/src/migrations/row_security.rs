@@ -12,8 +12,8 @@
 //! use reinhardt_db::migrations::{
 //!     PolicyCommand, PolicyKind, PolicyRole, RowSecurityOperation, RowSecurityPolicy,
 //! };
-//! let create = RowSecurityOperation::CreatePolicy {
-//!     definition: RowSecurityPolicy::new(
+//! let create: RowSecurityOperation = RowSecurityOperation::create_policy(
+//!     RowSecurityPolicy::new(
 //!         "documents",
 //!         "tenant_isolation",
 //!         PolicyKind::Permissive,
@@ -21,7 +21,8 @@
 //!         vec![PolicyRole::role("app_server")],
 //!     )
 //!     .with_using("tenant_id = current_setting('app.tenant_id')::int"),
-//! };
+//! )
+//! .into();
 //! create.validate()?;
 //! assert_eq!(
 //!     create.to_sql(),
@@ -136,6 +137,7 @@ impl PolicyCommand {
 #[serde(tag = "kind")]
 pub enum PolicyRole {
 	/// A named role.
+	#[non_exhaustive]
 	Role {
 		/// Role name.
 		name: String,
@@ -386,11 +388,13 @@ pub struct TableRowSecurity {
 #[serde(tag = "kind")]
 pub enum RowSecurityOperation {
 	/// `CREATE POLICY`.
+	#[non_exhaustive]
 	CreatePolicy {
 		/// Policy to create.
 		definition: RowSecurityPolicy,
 	},
 	/// `ALTER POLICY` replacing the roles and expressions.
+	#[non_exhaustive]
 	AlterPolicy {
 		/// Definition before the change.
 		old: RowSecurityPolicy,
@@ -398,11 +402,13 @@ pub enum RowSecurityOperation {
 		new: RowSecurityPolicy,
 	},
 	/// `DROP POLICY`, carrying the full definition so it can be recreated.
+	#[non_exhaustive]
 	DropPolicy {
 		/// Policy to drop.
 		definition: RowSecurityPolicy,
 	},
 	/// `ALTER TABLE` changing only the row security flags it names.
+	#[non_exhaustive]
 	SetTableRowSecurity {
 		/// Unqualified table.
 		table: String,

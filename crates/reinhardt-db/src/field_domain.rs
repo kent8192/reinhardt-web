@@ -51,11 +51,21 @@ pub enum ModelEnumRepr {
 }
 
 /// Owned persistent value for a model enum variant.
+///
+/// # Extensibility
+///
+/// Both `ModelEnumValue` and its fielded variants are `#[non_exhaustive]`:
+/// construct values with [`ModelEnumValue::string`] or [`ModelEnumValue::i32`],
+/// and include `..` when destructuring variants plus a wildcard arm outside
+/// `reinhardt-db`.
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
 pub enum ModelEnumValue {
 	/// An owned string enum value.
+	#[non_exhaustive]
 	String(String),
 	/// A 32-bit signed integer enum value.
+	#[non_exhaustive]
 	I32(i32),
 }
 
@@ -74,9 +84,18 @@ impl ModelEnumValue {
 }
 
 /// Additional value constraints associated with a model field.
+///
+/// # Extensibility
+///
+/// Both `FieldDomain` and its fielded variants are `#[non_exhaustive]`:
+/// construct domains with [`FieldDomain::enum_domain`] (converting via `From` /
+/// `Into`), and include `..` when destructuring variants plus a wildcard arm
+/// outside `reinhardt-db`.
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
 pub enum FieldDomain {
 	/// A finite set of model enum values.
+	#[non_exhaustive]
 	Enum {
 		/// Persistent scalar representation.
 		repr: ModelEnumRepr,
