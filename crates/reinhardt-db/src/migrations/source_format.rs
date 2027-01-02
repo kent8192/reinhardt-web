@@ -1895,6 +1895,28 @@ fn infer_framework_root(file: &File) -> Option<&'static str> {
 			}
 		}
 
+		fn visit_expr_macro(&mut self, expression: &'ast syn::ExprMacro) {
+			if self.root.is_some() {
+				return;
+			}
+			if expression
+				.mac
+				.path
+				.segments
+				.last()
+				.is_some_and(|seg| seg.ident == "vec")
+				&& let Ok(elements) = expression.mac.parse_body_with(
+					syn::punctuated::Punctuated::<Expr, syn::Token![,]>::parse_terminated,
+				) {
+				for element in elements {
+					self.visit_expr(&element);
+					if self.root.is_some() {
+						return;
+					}
+				}
+			}
+		}
+
 		fn visit_path(&mut self, path: &'ast syn::Path) {
 			if self.root.is_none() {
 				self.root = framework_root_from_path(path);
@@ -2120,6 +2142,22 @@ fn collect_unqualified_type_roots(expr: &Expr, types: &mut std::collections::Has
 			for call in calls.into_iter().rev() {
 				for arg in &call.args {
 					self.visit_expr(arg);
+				}
+			}
+		}
+
+		fn visit_expr_macro(&mut self, expression: &'ast syn::ExprMacro) {
+			if expression
+				.mac
+				.path
+				.segments
+				.last()
+				.is_some_and(|seg| seg.ident == "vec")
+				&& let Ok(elements) = expression.mac.parse_body_with(
+					syn::punctuated::Punctuated::<Expr, syn::Token![,]>::parse_terminated,
+				) {
+				for element in elements {
+					self.visit_expr(&element);
 				}
 			}
 		}
@@ -3110,6 +3148,106 @@ pub fn migration() -> Migration {
 				upgraded.source
 			);
 		}
+		let repeated = upgrade_source(&upgraded.source).expect("repeat upgrade must succeed");
+		assert!(!repeated.changed);
+		assert_eq!(repeated.source, upgraded.source);
+	}
+
+	#[rstest]
+	#[case::explicit_migration_and_operation_imports_with_qualified_vec_elements(
+		r#"use reinhardt_db::migrations::{Migration, Operation};
+
+pub fn migration() -> Migration {
+	Migration::new("0001_initial", "app").add_operation(Operation::CreateTable {
+		name: "items".to_string(),
+		columns: vec![reinhardt_db::migrations::ColumnDefinition {
+			name: "id".to_string(),
+			type_definition: reinhardt_db::migrations::FieldType::Integer,
+			not_null: true,
+			unique: false,
+			primary_key: true,
+			auto_increment: false,
+			default: None,
+			generated: None,
+			domain: None,
+		}],
+		constraints: vec![],
+		without_rowid: None,
+		interleave_in_parent: None,
+		partition: None,
+	})
+}
+"#,
+		"use reinhardt_db::migrations::prelude::*;",
+		"ColumnDefinition::new(\"id\", FieldType::Integer)"
+	)]
+	#[case::legacy_struct_with_qualified_operation_only_inside_vec(
+		r#"pub fn migration() -> Migration {
+	Migration {
+		name: "0001_initial".to_string(),
+		app_label: "app".to_string(),
+		operations: vec![reinhardt::db::migrations::Operation::DropTable {
+			name: "items".to_string(),
+		}],
+		dependencies: vec![],
+		replaces: vec![],
+		atomic: true,
+		initial: None,
+		state_only: false,
+		database_only: false,
+		swappable_dependencies: vec![],
+		optional_dependencies: vec![],
+	}
+}
+"#,
+		"use reinhardt::db::migrations::prelude::*;",
+		"Operation::drop_table(\"items\")"
+	)]
+	#[case::format1_builder_with_qualified_type_only_inside_vec(
+		r#"pub fn migration() -> Migration {
+	Migration::new("0001_initial", "app").add_operation(Operation::CreateTable {
+		name: "items".to_string(),
+		columns: vec![reinhardt_db::migrations::ColumnDefinition {
+			name: "id".to_string(),
+			type_definition: reinhardt_db::migrations::FieldType::Integer,
+			not_null: true,
+			unique: false,
+			primary_key: true,
+			auto_increment: false,
+			default: None,
+			generated: None,
+			domain: None,
+		}],
+		constraints: vec![],
+		without_rowid: None,
+		interleave_in_parent: None,
+		partition: None,
+	})
+}
+"#,
+		"use reinhardt_db::migrations::prelude::*;",
+		"ColumnDefinition::new(\"id\", FieldType::Integer)"
+	)]
+	fn inserts_prelude_import_for_unqualified_types_inside_vec_macros(
+		#[case] source: &str,
+		#[case] expected_import: &str,
+		#[case] expected_snippet: &str,
+	) {
+		// Act
+		let upgraded = upgrade_source(source).expect("vec macro migration upgrade must succeed");
+
+		// Assert
+		assert!(upgraded.changed);
+		assert!(
+			upgraded.source.contains(expected_import),
+			"expected `{expected_import}` in:\n{}",
+			upgraded.source
+		);
+		assert!(
+			upgraded.source.contains(expected_snippet),
+			"expected `{expected_snippet}` in:\n{}",
+			upgraded.source
+		);
 		let repeated = upgrade_source(&upgraded.source).expect("repeat upgrade must succeed");
 		assert!(!repeated.changed);
 		assert_eq!(repeated.source, upgraded.source);
