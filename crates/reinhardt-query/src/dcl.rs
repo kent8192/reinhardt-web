@@ -121,10 +121,12 @@ mod reset_role;
 mod revoke;
 mod revoke_role;
 mod role_attributes;
+mod role_grantee;
 mod role_specification;
 mod set_default_role;
 mod set_role;
 mod user_options;
+mod user_target;
 
 /// Validate that a name is not empty or whitespace only.
 pub(crate) fn validate_name(name: &str, field_description: &str) -> Result<(), String> {
@@ -182,7 +184,7 @@ pub use drop_user::DropUserStatement;
 pub use grant::GrantStatement;
 pub use grant_role::GrantRoleStatement;
 pub use grantee::Grantee;
-pub use object::ObjectType;
+pub use object::{IntoObjectName, IntoObjectNamePart, ObjectName, ObjectType};
 pub use privilege::Privilege;
 pub use privilege_spec::PrivilegeSpec;
 pub use rename_user::RenameUserStatement;
@@ -190,7 +192,9 @@ pub use reset_role::ResetRoleStatement;
 pub use revoke::RevokeStatement;
 pub use revoke_role::RevokeRoleStatement;
 pub use role_attributes::RoleAttribute;
+pub use role_grantee::{IntoRoleGrantee, RoleGrantee};
 pub use role_specification::{DropBehavior, RoleSpecification};
 pub use set_default_role::{DefaultRoleSpec, SetDefaultRoleStatement};
 pub use set_role::{RoleTarget, SetRoleStatement};
 pub use user_options::UserOption;
+pub use user_target::{IntoUserTarget, UserTarget};

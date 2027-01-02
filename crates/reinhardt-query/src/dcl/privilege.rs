@@ -115,7 +115,7 @@ impl Privilege {
 	/// Checks if this privilege is valid for the given object type
 	///
 	/// Different object types support different privileges. For example,
-	/// `SELECT` is valid for tables but not for databases.
+	/// `CONNECT` is valid for databases but not for tables.
 	///
 	/// # Examples
 	///
@@ -138,10 +138,18 @@ impl Privilege {
 			(Privilege::Maintain, ObjectType::Table) => true,
 			(Privilege::All, ObjectType::Table) => true,
 
-			// DATABASE privileges
+			// DATABASE privileges (union across PostgreSQL/CockroachDB and MySQL;
+			// backend-specific restrictions are enforced in checked builders)
 			(Privilege::Create, ObjectType::Database) => true,
 			(Privilege::Connect, ObjectType::Database) => true,
 			(Privilege::Temporary, ObjectType::Database) => true,
+			(Privilege::Select, ObjectType::Database) => true,
+			(Privilege::Insert, ObjectType::Database) => true,
+			(Privilege::Update, ObjectType::Database) => true,
+			(Privilege::Delete, ObjectType::Database) => true,
+			(Privilege::References, ObjectType::Database) => true,
+			(Privilege::Trigger, ObjectType::Database) => true,
+			(Privilege::Execute, ObjectType::Database) => true,
 			(Privilege::All, ObjectType::Database) => true,
 
 			// SCHEMA privileges

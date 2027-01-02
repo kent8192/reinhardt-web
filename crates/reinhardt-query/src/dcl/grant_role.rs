@@ -2,7 +2,7 @@
 //!
 //! This module provides a type-safe builder for `GRANT role TO user` statements.
 
-use super::RoleSpecification;
+use super::{IntoRoleGrantee, RoleGrantee, RoleSpecification, validate_name};
 
 /// GRANT role membership statement builder
 ///
@@ -81,7 +81,7 @@ pub struct GrantRoleStatement {
 	pub roles: Vec<String>,
 
 	/// Grantees (users/roles to receive the role membership)
-	pub grantees: Vec<RoleSpecification>,
+	pub grantees: Vec<RoleGrantee>,
 
 	/// `WITH ADMIN OPTION` flag
 	///
@@ -167,15 +167,16 @@ impl GrantRoleStatement {
 	/// # Examples
 	///
 	/// ```
-	/// use reinhardt_query::dcl::{GrantRoleStatement, RoleSpecification};
+	/// use reinhardt_query::dcl::{GrantRoleStatement, RoleGrantee};
 	///
 	/// let stmt = GrantRoleStatement::new()
-	///     .to(RoleSpecification::new("alice"));
+	///     .to(RoleGrantee::role("alice"))
+	///     .to(("bob", "localhost"));
 	///
-	/// assert_eq!(stmt.grantees.len(), 1);
+	/// assert_eq!(stmt.grantees.len(), 2);
 	/// ```
-	pub fn to(mut self, grantee: RoleSpecification) -> Self {
-		self.grantees.push(grantee);
+	pub fn to(mut self, grantee: impl IntoRoleGrantee) -> Self {
+		self.grantees.push(grantee.into_role_grantee());
 		self
 	}
 
@@ -188,21 +189,23 @@ impl GrantRoleStatement {
 	/// # Examples
 	///
 	/// ```
-	/// use reinhardt_query::dcl::{GrantRoleStatement, RoleSpecification};
+	/// use reinhardt_query::dcl::{GrantRoleStatement, RoleGrantee};
 	///
 	/// let stmt = GrantRoleStatement::new()
 	///     .to_all(vec![
-	///         RoleSpecification::new("alice"),
-	///         RoleSpecification::new("bob"),
+	///         RoleGrantee::role("alice"),
+	///         RoleGrantee::role("bob"),
 	///     ]);
 	///
 	/// assert_eq!(stmt.grantees.len(), 2);
 	/// ```
-	pub fn to_all<I>(mut self, grantees: I) -> Self
+	pub fn to_all<I, G>(mut self, grantees: I) -> Self
 	where
-		I: IntoIterator<Item = RoleSpecification>,
+		I: IntoIterator<Item = G>,
+		G: IntoRoleGrantee,
 	{
-		self.grantees.extend(grantees);
+		self.grantees
+			.extend(grantees.into_iter().map(IntoRoleGrantee::into_role_grantee));
 		self
 	}
 
@@ -243,8 +246,8 @@ impl GrantRoleStatement {
 	///
 	/// assert!(stmt.granted_by.is_some());
 	/// ```
-	pub fn granted_by(mut self, grantor: RoleSpecification) -> Self {
-		self.granted_by = Some(grantor);
+	pub fn granted_by(mut self, grantor: impl Into<RoleSpecification>) -> Self {
+		self.granted_by = Some(grantor.into());
 		self
 	}
 
@@ -286,13 +289,19 @@ impl GrantRoleStatement {
 		}
 
 		for role in &self.roles {
-			if role.trim().is_empty() {
-				return Err("Role name cannot be empty or whitespace only".to_string());
-			}
+			validate_name(role, "Role name")?;
 		}
 
 		if self.grantees.is_empty() {
 			return Err("At least one grantee must be specified".to_string());
+		}
+
+		for grantee in &self.grantees {
+			grantee.validate()?;
+		}
+
+		if let Some(RoleSpecification::RoleName(grantor)) = &self.granted_by {
+			validate_name(grantor, "Grantor role name")?;
 		}
 
 		Ok(())

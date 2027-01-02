@@ -2049,11 +2049,6 @@ pub(crate) fn validate_grant_for_backend(
 	if backend == "MySQL" && statement.granted_by.is_some() {
 		return Err(unsupported("GRANTED BY", backend));
 	}
-	if let Some(crate::dcl::Grantee::User(_, _)) = &statement.granted_by
-		&& backend != "MySQL"
-	{
-		return Err(unsupported("user@host grantors", backend));
-	}
 	Ok(())
 }
 

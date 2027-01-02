@@ -1,7 +1,9 @@
 //! GRANT statement builder
 
-use super::{Grantee, ObjectType, Privilege, PrivilegeSpec};
-use crate::types::{DynIden, IntoIden};
+use super::{
+	Grantee, IntoObjectName, ObjectName, ObjectType, Privilege, PrivilegeSpec, RoleSpecification,
+};
+use crate::types::IntoIden;
 
 /// GRANT statement builder
 ///
@@ -26,13 +28,13 @@ pub struct GrantStatement {
 	/// Type of object (TABLE, DATABASE, etc.)
 	pub object_type: ObjectType,
 	/// List of object names
-	pub objects: Vec<DynIden>,
+	pub objects: Vec<ObjectName>,
 	/// List of grantees (users/roles)
 	pub grantees: Vec<Grantee>,
 	/// WITH GRANT OPTION flag
 	pub with_grant_option: bool,
 	/// GRANTED BY clause (PostgreSQL-specific)
-	pub granted_by: Option<Grantee>,
+	pub granted_by: Option<RoleSpecification>,
 }
 
 impl GrantStatement {
@@ -126,14 +128,21 @@ impl GrantStatement {
 	}
 
 	/// Add a single object
-	pub fn object<T: IntoIden>(mut self, object: T) -> Self {
-		self.objects.push(object.into_iden());
+	pub fn object<T: IntoObjectName>(mut self, object: T) -> Self {
+		self.objects.push(object.into_object_name());
 		self
 	}
 
 	/// Set all objects at once
-	pub fn objects(mut self, objects: Vec<DynIden>) -> Self {
-		self.objects = objects;
+	pub fn objects<I, T>(mut self, objects: I) -> Self
+	where
+		I: IntoIterator<Item = T>,
+		T: IntoObjectName,
+	{
+		self.objects = objects
+			.into_iter()
+			.map(IntoObjectName::into_object_name)
+			.collect();
 		self
 	}
 
@@ -148,9 +157,9 @@ impl GrantStatement {
 	///     .privilege(Privilege::Select)
 	///     .on_table("users");
 	/// ```
-	pub fn on_table<T: IntoIden>(mut self, table: T) -> Self {
+	pub fn on_table<T: IntoObjectName>(mut self, table: T) -> Self {
 		self.object_type = ObjectType::Table;
-		self.objects.push(table.into_iden());
+		self.objects.push(table.into_object_name());
 		self
 	}
 
@@ -165,9 +174,9 @@ impl GrantStatement {
 	///     .privilege(Privilege::Create)
 	///     .on_database("mydb");
 	/// ```
-	pub fn on_database<T: IntoIden>(mut self, database: T) -> Self {
+	pub fn on_database<T: IntoObjectName>(mut self, database: T) -> Self {
 		self.object_type = ObjectType::Database;
-		self.objects.push(database.into_iden());
+		self.objects.push(database.into_object_name());
 		self
 	}
 
@@ -182,93 +191,93 @@ impl GrantStatement {
 	///     .privilege(Privilege::Usage)
 	///     .on_schema("public");
 	/// ```
-	pub fn on_schema<T: IntoIden>(mut self, schema: T) -> Self {
+	pub fn on_schema<T: IntoObjectName>(mut self, schema: T) -> Self {
 		self.object_type = ObjectType::Schema;
-		self.objects.push(schema.into_iden());
+		self.objects.push(schema.into_object_name());
 		self
 	}
 
 	/// Convenience method: Grant on SEQUENCE objects (PostgreSQL)
-	pub fn on_sequence<T: IntoIden>(mut self, sequence: T) -> Self {
+	pub fn on_sequence<T: IntoObjectName>(mut self, sequence: T) -> Self {
 		self.object_type = ObjectType::Sequence;
-		self.objects.push(sequence.into_iden());
+		self.objects.push(sequence.into_object_name());
 		self
 	}
 
 	/// Convenience method: Grant on FUNCTION objects (PostgreSQL)
-	pub fn on_function<T: IntoIden>(mut self, function: T) -> Self {
+	pub fn on_function<T: IntoObjectName>(mut self, function: T) -> Self {
 		self.object_type = ObjectType::Function;
-		self.objects.push(function.into_iden());
+		self.objects.push(function.into_object_name());
 		self
 	}
 
 	/// Convenience method: Grant on PROCEDURE objects (PostgreSQL)
-	pub fn on_procedure<T: IntoIden>(mut self, procedure: T) -> Self {
+	pub fn on_procedure<T: IntoObjectName>(mut self, procedure: T) -> Self {
 		self.object_type = ObjectType::Procedure;
-		self.objects.push(procedure.into_iden());
+		self.objects.push(procedure.into_object_name());
 		self
 	}
 
 	/// Convenience method: Grant on ROUTINE objects (PostgreSQL)
-	pub fn on_routine<T: IntoIden>(mut self, routine: T) -> Self {
+	pub fn on_routine<T: IntoObjectName>(mut self, routine: T) -> Self {
 		self.object_type = ObjectType::Routine;
-		self.objects.push(routine.into_iden());
+		self.objects.push(routine.into_object_name());
 		self
 	}
 
 	/// Convenience method: Grant on TYPE objects (PostgreSQL)
-	pub fn on_type<T: IntoIden>(mut self, type_name: T) -> Self {
+	pub fn on_type<T: IntoObjectName>(mut self, type_name: T) -> Self {
 		self.object_type = ObjectType::Type;
-		self.objects.push(type_name.into_iden());
+		self.objects.push(type_name.into_object_name());
 		self
 	}
 
 	/// Convenience method: Grant on DOMAIN objects (PostgreSQL)
-	pub fn on_domain<T: IntoIden>(mut self, domain: T) -> Self {
+	pub fn on_domain<T: IntoObjectName>(mut self, domain: T) -> Self {
 		self.object_type = ObjectType::Domain;
-		self.objects.push(domain.into_iden());
+		self.objects.push(domain.into_object_name());
 		self
 	}
 
 	/// Convenience method: Grant on FOREIGN DATA WRAPPER objects (PostgreSQL)
-	pub fn on_foreign_data_wrapper<T: IntoIden>(mut self, fdw: T) -> Self {
+	pub fn on_foreign_data_wrapper<T: IntoObjectName>(mut self, fdw: T) -> Self {
 		self.object_type = ObjectType::ForeignDataWrapper;
-		self.objects.push(fdw.into_iden());
+		self.objects.push(fdw.into_object_name());
 		self
 	}
 
 	/// Convenience method: Grant on FOREIGN SERVER objects (PostgreSQL)
-	pub fn on_foreign_server<T: IntoIden>(mut self, server: T) -> Self {
+	pub fn on_foreign_server<T: IntoObjectName>(mut self, server: T) -> Self {
 		self.object_type = ObjectType::ForeignServer;
-		self.objects.push(server.into_iden());
+		self.objects.push(server.into_object_name());
 		self
 	}
 
 	/// Convenience method: Grant on LANGUAGE objects (PostgreSQL)
-	pub fn on_language<T: IntoIden>(mut self, language: T) -> Self {
+	pub fn on_language<T: IntoObjectName>(mut self, language: T) -> Self {
 		self.object_type = ObjectType::Language;
-		self.objects.push(language.into_iden());
+		self.objects.push(language.into_object_name());
 		self
 	}
 
 	/// Convenience method: Grant on LARGE OBJECT objects (PostgreSQL)
-	pub fn on_large_object<T: IntoIden>(mut self, lobj: T) -> Self {
+	pub fn on_large_object<T: IntoObjectName>(mut self, lobj: T) -> Self {
 		self.object_type = ObjectType::LargeObject;
-		self.objects.push(lobj.into_iden());
+		self.objects.push(lobj.into_object_name());
 		self
 	}
 
 	/// Convenience method: Grant on TABLESPACE objects (PostgreSQL)
-	pub fn on_tablespace<T: IntoIden>(mut self, tablespace: T) -> Self {
+	pub fn on_tablespace<T: IntoObjectName>(mut self, tablespace: T) -> Self {
 		self.object_type = ObjectType::Tablespace;
-		self.objects.push(tablespace.into_iden());
+		self.objects.push(tablespace.into_object_name());
 		self
 	}
 
 	/// Convenience method: Grant on PARAMETER objects (PostgreSQL)
-	pub fn on_parameter<T: IntoIden>(mut self, parameter: T) -> Self {
+	pub fn on_parameter<T: IntoObjectName>(mut self, parameter: T) -> Self {
 		self.object_type = ObjectType::Parameter;
-		self.objects.push(parameter.into_iden());
+		self.objects.push(parameter.into_object_name());
 		self
 	}
 
@@ -324,16 +333,16 @@ impl GrantStatement {
 	/// # Examples
 	///
 	/// ```
-	/// use reinhardt_query::dcl::{GrantStatement, Privilege, Grantee};
+	/// use reinhardt_query::dcl::{GrantStatement, Privilege, RoleSpecification};
 	///
 	/// let stmt = GrantStatement::new()
 	///     .privilege(Privilege::Select)
 	///     .on_table("users")
 	///     .to("app_user")
-	///     .granted_by(Grantee::role("admin"));
+	///     .granted_by(RoleSpecification::new("admin"));
 	/// ```
-	pub fn granted_by(mut self, grantee: Grantee) -> Self {
-		self.granted_by = Some(grantee);
+	pub fn granted_by(mut self, grantor: impl Into<RoleSpecification>) -> Self {
+		self.granted_by = Some(grantor.into());
 		self
 	}
 
@@ -384,6 +393,7 @@ impl GrantStatement {
 		)?;
 
 		super::privilege_spec::validate_objects_and_grantees(
+			self.object_type,
 			&self.objects,
 			&self.grantees,
 			self.granted_by.as_ref(),

@@ -52,45 +52,23 @@ use crate::{
 #[derive(Debug, Clone, Default)]
 pub struct MySqlQueryBuilder;
 
-/// Parse a MySQL user identifier into (user, host) parts.
-///
-/// If no `@` is present, defaults host to `%`.
-fn parse_user_host(user_name: &str) -> (String, String) {
-	let parts: Vec<&str> = user_name.splitn(2, '@').collect();
-	if parts.len() == 2 {
-		// Only strip quotes that form a complete pair (both leading AND trailing)
-		// to avoid stripping data characters that happen to be single quotes.
-		// For example, "admin'" should keep the trailing quote (it's part of the username),
-		// while "'admin'" should strip both (they're wrapper quotes).
-		let user = strip_matched_quotes(parts[0]);
-		let host = strip_matched_quotes(parts[1]);
-		(user.to_string(), host.to_string())
-	} else {
-		(user_name.to_string(), "%".to_string())
-	}
-}
-
-/// Strip single quotes only when they form a matched pair (both leading and trailing).
-///
-/// This prevents stripping data characters that happen to be single quotes
-/// while still handling the MySQL `'user'@'host'` quoted format correctly.
-fn strip_matched_quotes(s: &str) -> &str {
-	s.strip_prefix('\'')
-		.and_then(|inner| inner.strip_suffix('\''))
-		.unwrap_or(s)
-}
-
-/// Format a MySQL user identifier as `'user'@'host'`.
-///
-/// Single quotes in user and host parts are escaped by doubling them
-/// to prevent SQL injection.
-fn format_mysql_user(user_name: &str) -> String {
-	let (user, host) = parse_user_host(user_name);
+/// Format a MySQL `'user'@'host'` account specification, escaping embedded
+/// single quotes by doubling them.
+fn format_mysql_account(user: &str, host: &str) -> String {
 	format!(
 		"'{}'@'{}'",
 		user.replace('\'', "''"),
 		host.replace('\'', "''")
 	)
+}
+
+/// Format a [`crate::dcl::UserTarget`] as a MySQL `'user'@'host'` account
+/// specification, defaulting hostless targets to `'%'`.
+fn format_mysql_user_target(target: &crate::dcl::UserTarget) -> String {
+	match target {
+		crate::dcl::UserTarget::User(name) => format_mysql_account(name, "%"),
+		crate::dcl::UserTarget::Account { user, host } => format_mysql_account(user, host),
+	}
 }
 
 impl MySqlQueryBuilder {
@@ -2752,8 +2730,6 @@ impl QueryBuilder for MySqlQueryBuilder {
 	}
 
 	fn build_grant(&self, stmt: &crate::dcl::GrantStatement) -> (String, Values) {
-		use crate::dcl::Grantee;
-
 		let mut writer = SqlWriter::new();
 
 		// GRANT keyword
@@ -2761,27 +2737,10 @@ impl QueryBuilder for MySqlQueryBuilder {
 		writer.push_space();
 
 		// Privileges, each optionally limited to columns
-		writer.push_list(&stmt.privileges, ", ", |w, spec| {
-			w.push(spec.privilege().as_sql());
-			if let Some(columns) = spec.columns() {
-				w.push(" (");
-				w.push_list(columns, ", ", |w, column| {
-					w.push_identifier(&column.to_string(), |s| self.escape_iden(s));
-				});
-				w.push(")");
-			}
-		});
+		self.push_privilege_specs(&mut writer, &stmt.privileges);
 
 		// ON clause
-		writer.push_keyword("ON");
-		writer.push_space();
-		writer.push(stmt.object_type.as_sql());
-		writer.push_space();
-
-		// Objects
-		writer.push_list(&stmt.objects, ", ", |w, obj| {
-			w.push_identifier(&obj.to_string(), |s| self.escape_iden(s));
-		});
+		self.push_on_clause(&mut writer, stmt.object_type, &stmt.objects);
 
 		// TO clause
 		writer.push_keyword("TO");
@@ -2789,29 +2748,7 @@ impl QueryBuilder for MySqlQueryBuilder {
 
 		// Grantees
 		writer.push_list(&stmt.grantees, ", ", |w, grantee| {
-			match grantee {
-				Grantee::Role(name) => {
-					w.push_identifier(name, |s| self.escape_iden(s));
-				}
-				Grantee::User(username, host) => {
-					// MySQL-specific: 'username'@'host' format
-					w.push_identifier(username, |s| self.escape_iden(s));
-					w.push("@");
-					w.push_identifier(host, |s| self.escape_iden(s));
-				}
-				Grantee::Public => {
-					w.push("PUBLIC");
-				}
-				Grantee::CurrentRole => {
-					w.push("CURRENT_ROLE");
-				}
-				Grantee::CurrentUser => {
-					w.push("CURRENT_USER");
-				}
-				Grantee::SessionUser => {
-					w.push("SESSION_USER");
-				}
-			}
+			self.push_grantee(w, grantee);
 		});
 
 		// WITH GRANT OPTION
@@ -2819,51 +2756,21 @@ impl QueryBuilder for MySqlQueryBuilder {
 			writer.push_keyword("WITH GRANT OPTION");
 		}
 
-		// GRANTED BY clause - NOT SUPPORTED in MySQL
-		if stmt.granted_by.is_some() {
-			// Silently ignore - MySQL doesn't support GRANTED BY
-		}
-
 		writer.finish()
 	}
 
 	fn build_revoke(&self, stmt: &crate::dcl::RevokeStatement) -> (String, Values) {
-		use crate::dcl::Grantee;
-
 		let mut writer = SqlWriter::new();
 
 		// REVOKE keyword
 		writer.push("REVOKE");
 		writer.push_space();
 
-		// GRANT OPTION FOR (if specified)
-		if stmt.grant_option_for {
-			writer.push("GRANT OPTION FOR");
-			writer.push_space();
-		}
-
 		// Privileges, each optionally limited to columns
-		writer.push_list(&stmt.privileges, ", ", |w, spec| {
-			w.push(spec.privilege().as_sql());
-			if let Some(columns) = spec.columns() {
-				w.push(" (");
-				w.push_list(columns, ", ", |w, column| {
-					w.push_identifier(&column.to_string(), |s| self.escape_iden(s));
-				});
-				w.push(")");
-			}
-		});
+		self.push_privilege_specs(&mut writer, &stmt.privileges);
 
 		// ON clause
-		writer.push_keyword("ON");
-		writer.push_space();
-		writer.push(stmt.object_type.as_sql());
-		writer.push_space();
-
-		// Objects
-		writer.push_list(&stmt.objects, ", ", |w, obj| {
-			w.push_identifier(&obj.to_string(), |s| self.escape_iden(s));
-		});
+		self.push_on_clause(&mut writer, stmt.object_type, &stmt.objects);
 
 		// FROM clause
 		writer.push_keyword("FROM");
@@ -2871,33 +2778,8 @@ impl QueryBuilder for MySqlQueryBuilder {
 
 		// Grantees
 		writer.push_list(&stmt.grantees, ", ", |w, grantee| {
-			match grantee {
-				Grantee::Role(name) => {
-					w.push_identifier(name, |s| self.escape_iden(s));
-				}
-				Grantee::User(username, host) => {
-					// MySQL-specific: 'username'@'host' format
-					w.push_identifier(username, |s| self.escape_iden(s));
-					w.push("@");
-					w.push_identifier(host, |s| self.escape_iden(s));
-				}
-				Grantee::Public => {
-					w.push("PUBLIC");
-				}
-				Grantee::CurrentRole => {
-					w.push("CURRENT_ROLE");
-				}
-				Grantee::CurrentUser => {
-					w.push("CURRENT_USER");
-				}
-				Grantee::SessionUser => {
-					w.push("SESSION_USER");
-				}
-			}
+			self.push_grantee(w, grantee);
 		});
-
-		// CASCADE is NOT SUPPORTED in MySQL REVOKE
-		// Silently ignore cascade flag
 
 		writer.finish()
 	}
@@ -2929,16 +2811,13 @@ impl QueryBuilder for MySqlQueryBuilder {
 
 		// Grantees
 		writer.push_list(&stmt.grantees, ", ", |w, grantee| {
-			w.push(&Self::format_role_specification(grantee));
+			self.push_role_grantee(w, grantee);
 		});
 
 		// WITH ADMIN OPTION
 		if stmt.with_admin_option {
 			writer.push_keyword("WITH ADMIN OPTION");
 		}
-
-		// GRANTED BY is NOT SUPPORTED in MySQL
-		// Silently ignore granted_by field
 
 		writer.finish()
 	}
@@ -2967,22 +2846,13 @@ impl QueryBuilder for MySqlQueryBuilder {
 
 		// Grantees
 		writer.push_list(&stmt.grantees, ", ", |w, grantee| {
-			w.push(&Self::format_role_specification(grantee));
+			self.push_role_grantee(w, grantee);
 		});
-
-		// GRANTED BY is NOT SUPPORTED in MySQL
-		// Silently ignore granted_by field
-
-		// CASCADE / RESTRICT is NOT SUPPORTED in MySQL
-		// Silently ignore drop_behavior field
 
 		writer.finish()
 	}
 
 	fn build_create_role(&self, stmt: &crate::dcl::CreateRoleStatement) -> (String, Values) {
-		use crate::dcl::UserOption;
-		use crate::value::Value;
-
 		let mut writer = SqlWriter::new();
 
 		// CREATE ROLE keyword
@@ -2997,116 +2867,6 @@ impl QueryBuilder for MySqlQueryBuilder {
 
 		// Role name
 		writer.push_identifier(&stmt.role_name, |s| self.escape_iden(s));
-
-		// MySQL user options
-		for option in &stmt.options {
-			writer.push_space();
-			match option {
-				UserOption::Password(pwd) => {
-					writer.push("IDENTIFIED BY");
-					writer.push_space();
-					writer.push_value(Value::String(Some(Box::new(pwd.clone()))), |_i| {
-						self.placeholder(0)
-					});
-				}
-				UserOption::AuthPlugin { plugin, by, as_ } => {
-					writer.push("IDENTIFIED WITH");
-					writer.push_space();
-					writer.push(plugin);
-					if let Some(auth) = by {
-						writer.push_space();
-						writer.push("BY");
-						writer.push_space();
-						writer.push_value(Value::String(Some(Box::new(auth.clone()))), |_i| {
-							self.placeholder(0)
-						});
-					} else if let Some(auth) = as_ {
-						writer.push_space();
-						writer.push("AS");
-						writer.push_space();
-						writer.push_value(Value::String(Some(Box::new(auth.clone()))), |_i| {
-							self.placeholder(0)
-						});
-					}
-				}
-				UserOption::AccountLock => {
-					writer.push("ACCOUNT LOCK");
-				}
-				UserOption::AccountUnlock => {
-					writer.push("ACCOUNT UNLOCK");
-				}
-				UserOption::PasswordExpire => {
-					writer.push("PASSWORD EXPIRE");
-				}
-				UserOption::PasswordExpireDefault => {
-					writer.push("PASSWORD EXPIRE DEFAULT");
-				}
-				UserOption::PasswordExpireNever => {
-					writer.push("PASSWORD EXPIRE NEVER");
-				}
-				UserOption::PasswordExpireInterval(days) => {
-					writer.push("PASSWORD EXPIRE INTERVAL");
-					writer.push_space();
-					writer.push(&days.to_string());
-					writer.push_space();
-					writer.push("DAY");
-				}
-				UserOption::PasswordHistoryDefault => {
-					writer.push("PASSWORD HISTORY DEFAULT");
-				}
-				UserOption::PasswordHistory(count) => {
-					writer.push("PASSWORD HISTORY");
-					writer.push_space();
-					writer.push(&count.to_string());
-				}
-				UserOption::PasswordReuseIntervalDefault => {
-					writer.push("PASSWORD REUSE INTERVAL DEFAULT");
-				}
-				UserOption::PasswordReuseInterval(days) => {
-					writer.push("PASSWORD REUSE INTERVAL");
-					writer.push_space();
-					writer.push(&days.to_string());
-					writer.push_space();
-					writer.push("DAY");
-				}
-				UserOption::PasswordRequireCurrentDefault => {
-					writer.push("PASSWORD REQUIRE CURRENT DEFAULT");
-				}
-				UserOption::PasswordRequireCurrentOptional => {
-					writer.push("PASSWORD REQUIRE CURRENT OPTIONAL");
-				}
-				UserOption::PasswordRequireCurrent => {
-					writer.push("PASSWORD REQUIRE CURRENT");
-				}
-				UserOption::FailedLoginAttempts(count) => {
-					writer.push("FAILED_LOGIN_ATTEMPTS");
-					writer.push_space();
-					writer.push(&count.to_string());
-				}
-				UserOption::PasswordLockTime(days) => {
-					writer.push("PASSWORD_LOCK_TIME");
-					writer.push_space();
-					writer.push(&days.to_string());
-				}
-				UserOption::PasswordLockTimeUnbounded => {
-					writer.push("PASSWORD_LOCK_TIME UNBOUNDED");
-				}
-				UserOption::Comment(text) => {
-					writer.push("COMMENT");
-					writer.push_space();
-					writer.push("'");
-					writer.push(text);
-					writer.push("'");
-				}
-				UserOption::Attribute(json) => {
-					writer.push("ATTRIBUTE");
-					writer.push_space();
-					writer.push("'");
-					writer.push(json);
-					writer.push("'");
-				}
-			}
-		}
 
 		writer.finish()
 	}
@@ -3132,137 +2892,11 @@ impl QueryBuilder for MySqlQueryBuilder {
 		writer.finish()
 	}
 
-	fn build_alter_role(&self, stmt: &crate::dcl::AlterRoleStatement) -> (String, Values) {
-		use crate::dcl::UserOption;
-		use crate::value::Value;
-
-		let mut writer = SqlWriter::new();
-
-		// ALTER ROLE keyword (MySQL doesn't support ALTER ROLE, only ALTER USER)
-		// But we'll implement it for consistency
-		writer.push("ALTER ROLE");
-		writer.push_space();
-
-		// Role name
-		writer.push_identifier(&stmt.role_name, |s| self.escape_iden(s));
-
-		// MySQL user options (same as CREATE ROLE)
-		for option in &stmt.options {
-			writer.push_space();
-			match option {
-				UserOption::Password(pwd) => {
-					writer.push("IDENTIFIED BY");
-					writer.push_space();
-					writer.push_value(Value::String(Some(Box::new(pwd.clone()))), |_i| {
-						self.placeholder(0)
-					});
-				}
-				UserOption::AuthPlugin { plugin, by, as_ } => {
-					writer.push("IDENTIFIED WITH");
-					writer.push_space();
-					writer.push(plugin);
-					if let Some(auth) = by {
-						writer.push_space();
-						writer.push("BY");
-						writer.push_space();
-						writer.push_value(Value::String(Some(Box::new(auth.clone()))), |_i| {
-							self.placeholder(0)
-						});
-					} else if let Some(auth) = as_ {
-						writer.push_space();
-						writer.push("AS");
-						writer.push_space();
-						writer.push_value(Value::String(Some(Box::new(auth.clone()))), |_i| {
-							self.placeholder(0)
-						});
-					}
-				}
-				UserOption::AccountLock => {
-					writer.push("ACCOUNT LOCK");
-				}
-				UserOption::AccountUnlock => {
-					writer.push("ACCOUNT UNLOCK");
-				}
-				UserOption::PasswordExpire => {
-					writer.push("PASSWORD EXPIRE");
-				}
-				UserOption::PasswordExpireDefault => {
-					writer.push("PASSWORD EXPIRE DEFAULT");
-				}
-				UserOption::PasswordExpireNever => {
-					writer.push("PASSWORD EXPIRE NEVER");
-				}
-				UserOption::PasswordExpireInterval(days) => {
-					writer.push("PASSWORD EXPIRE INTERVAL");
-					writer.push_space();
-					writer.push(&days.to_string());
-					writer.push_space();
-					writer.push("DAY");
-				}
-				UserOption::PasswordHistoryDefault => {
-					writer.push("PASSWORD HISTORY DEFAULT");
-				}
-				UserOption::PasswordHistory(count) => {
-					writer.push("PASSWORD HISTORY");
-					writer.push_space();
-					writer.push(&count.to_string());
-				}
-				UserOption::PasswordReuseIntervalDefault => {
-					writer.push("PASSWORD REUSE INTERVAL DEFAULT");
-				}
-				UserOption::PasswordReuseInterval(days) => {
-					writer.push("PASSWORD REUSE INTERVAL");
-					writer.push_space();
-					writer.push(&days.to_string());
-					writer.push_space();
-					writer.push("DAY");
-				}
-				UserOption::PasswordRequireCurrentDefault => {
-					writer.push("PASSWORD REQUIRE CURRENT DEFAULT");
-				}
-				UserOption::PasswordRequireCurrentOptional => {
-					writer.push("PASSWORD REQUIRE CURRENT OPTIONAL");
-				}
-				UserOption::PasswordRequireCurrent => {
-					writer.push("PASSWORD REQUIRE CURRENT");
-				}
-				UserOption::FailedLoginAttempts(count) => {
-					writer.push("FAILED_LOGIN_ATTEMPTS");
-					writer.push_space();
-					writer.push(&count.to_string());
-				}
-				UserOption::PasswordLockTime(days) => {
-					writer.push("PASSWORD_LOCK_TIME");
-					writer.push_space();
-					writer.push(&days.to_string());
-				}
-				UserOption::PasswordLockTimeUnbounded => {
-					writer.push("PASSWORD_LOCK_TIME UNBOUNDED");
-				}
-				UserOption::Comment(text) => {
-					writer.push("COMMENT");
-					writer.push_space();
-					writer.push("'");
-					writer.push(text);
-					writer.push("'");
-				}
-				UserOption::Attribute(json) => {
-					writer.push("ATTRIBUTE");
-					writer.push_space();
-					writer.push("'");
-					writer.push(json);
-					writer.push("'");
-				}
-			}
-		}
-
-		writer.finish()
+	fn build_alter_role(&self, _stmt: &crate::dcl::AlterRoleStatement) -> (String, Values) {
+		panic!("ALTER ROLE is not supported by the MySQL backend");
 	}
 
 	fn build_create_user(&self, stmt: &crate::dcl::CreateUserStatement) -> (String, Values) {
-		use crate::dcl::UserOption;
-		use crate::value::Value;
-
 		let mut writer = SqlWriter::new();
 
 		// CREATE USER keyword
@@ -3275,104 +2909,11 @@ impl QueryBuilder for MySqlQueryBuilder {
 			writer.push_space();
 		}
 
-		// User name (with optional @host)
-		writer.push(&format_mysql_user(&stmt.user_name));
+		// User account ('user'@'host')
+		writer.push(&format_mysql_user_target(&stmt.user_name));
 
-		// User options (same as CREATE ROLE)
-		for option in &stmt.options {
-			writer.push_space();
-			match option {
-				UserOption::Password(pwd) => {
-					writer.push("IDENTIFIED BY");
-					writer.push_space();
-					writer.push_value(Value::String(Some(Box::new(pwd.clone()))), |_i| {
-						self.placeholder(0)
-					});
-				}
-				UserOption::AuthPlugin { plugin, by, as_ } => {
-					writer.push("IDENTIFIED WITH");
-					writer.push_space();
-					writer.push(plugin);
-					if let Some(auth) = by {
-						writer.push_space();
-						writer.push("BY");
-						writer.push_space();
-						writer.push_value(Value::String(Some(Box::new(auth.clone()))), |_i| {
-							self.placeholder(0)
-						});
-					} else if let Some(auth) = as_ {
-						writer.push_space();
-						writer.push("AS");
-						writer.push_space();
-						writer.push_value(Value::String(Some(Box::new(auth.clone()))), |_i| {
-							self.placeholder(0)
-						});
-					}
-				}
-				UserOption::AccountLock => writer.push("ACCOUNT LOCK"),
-				UserOption::AccountUnlock => writer.push("ACCOUNT UNLOCK"),
-				UserOption::PasswordExpire => writer.push("PASSWORD EXPIRE"),
-				UserOption::PasswordExpireDefault => writer.push("PASSWORD EXPIRE DEFAULT"),
-				UserOption::PasswordExpireNever => writer.push("PASSWORD EXPIRE NEVER"),
-				UserOption::PasswordExpireInterval(days) => {
-					writer.push("PASSWORD EXPIRE INTERVAL");
-					writer.push_space();
-					writer.push(&days.to_string());
-					writer.push_space();
-					writer.push("DAY");
-				}
-				UserOption::PasswordHistoryDefault => writer.push("PASSWORD HISTORY DEFAULT"),
-				UserOption::PasswordHistory(count) => {
-					writer.push("PASSWORD HISTORY");
-					writer.push_space();
-					writer.push(&count.to_string());
-				}
-				UserOption::PasswordReuseIntervalDefault => {
-					writer.push("PASSWORD REUSE INTERVAL DEFAULT")
-				}
-				UserOption::PasswordReuseInterval(days) => {
-					writer.push("PASSWORD REUSE INTERVAL");
-					writer.push_space();
-					writer.push(&days.to_string());
-					writer.push_space();
-					writer.push("DAY");
-				}
-				UserOption::PasswordRequireCurrentDefault => {
-					writer.push("PASSWORD REQUIRE CURRENT DEFAULT")
-				}
-				UserOption::PasswordRequireCurrentOptional => {
-					writer.push("PASSWORD REQUIRE CURRENT OPTIONAL")
-				}
-				UserOption::PasswordRequireCurrent => writer.push("PASSWORD REQUIRE CURRENT"),
-				UserOption::FailedLoginAttempts(count) => {
-					writer.push("FAILED_LOGIN_ATTEMPTS");
-					writer.push_space();
-					writer.push(&count.to_string());
-				}
-				UserOption::PasswordLockTime(days) => {
-					writer.push("PASSWORD_LOCK_TIME");
-					writer.push_space();
-					writer.push(&days.to_string());
-				}
-				UserOption::PasswordLockTimeUnbounded => {
-					writer.push("PASSWORD_LOCK_TIME UNBOUNDED")
-				}
-				UserOption::Comment(text) => {
-					writer.push("COMMENT");
-					writer.push_space();
-					writer.push("'");
-					writer.push(text);
-					writer.push("'");
-				}
-				UserOption::Attribute(json) => {
-					writer.push("ATTRIBUTE");
-					writer.push_space();
-					writer.push("'");
-					writer.push(json);
-					writer.push("'");
-				}
-			}
-		}
+		// User options
+		self.push_user_options(&mut writer, &stmt.options);
 
 		// DEFAULT ROLE clause
 		if !stmt.default_roles.is_empty() {
@@ -3400,18 +2941,15 @@ impl QueryBuilder for MySqlQueryBuilder {
 			writer.push_space();
 		}
 
-		// User names (comma-separated)
+		// User accounts (comma-separated)
 		writer.push_list(&stmt.user_names, ", ", |w, user| {
-			w.push(&format_mysql_user(user));
+			w.push(&format_mysql_user_target(user));
 		});
 
 		writer.finish()
 	}
 
 	fn build_alter_user(&self, stmt: &crate::dcl::AlterUserStatement) -> (String, Values) {
-		use crate::dcl::UserOption;
-		use crate::value::Value;
-
 		let mut writer = SqlWriter::new();
 
 		// ALTER USER keyword
@@ -3424,104 +2962,11 @@ impl QueryBuilder for MySqlQueryBuilder {
 			writer.push_space();
 		}
 
-		// User name (with optional @host)
-		writer.push(&format_mysql_user(&stmt.user_name));
+		// User account ('user'@'host')
+		writer.push(&format_mysql_user_target(&stmt.user_name));
 
-		// User options (same as ALTER ROLE)
-		for option in &stmt.options {
-			writer.push_space();
-			match option {
-				UserOption::Password(pwd) => {
-					writer.push("IDENTIFIED BY");
-					writer.push_space();
-					writer.push_value(Value::String(Some(Box::new(pwd.clone()))), |_i| {
-						self.placeholder(0)
-					});
-				}
-				UserOption::AuthPlugin { plugin, by, as_ } => {
-					writer.push("IDENTIFIED WITH");
-					writer.push_space();
-					writer.push(plugin);
-					if let Some(auth) = by {
-						writer.push_space();
-						writer.push("BY");
-						writer.push_space();
-						writer.push_value(Value::String(Some(Box::new(auth.clone()))), |_i| {
-							self.placeholder(0)
-						});
-					} else if let Some(auth) = as_ {
-						writer.push_space();
-						writer.push("AS");
-						writer.push_space();
-						writer.push_value(Value::String(Some(Box::new(auth.clone()))), |_i| {
-							self.placeholder(0)
-						});
-					}
-				}
-				UserOption::AccountLock => writer.push("ACCOUNT LOCK"),
-				UserOption::AccountUnlock => writer.push("ACCOUNT UNLOCK"),
-				UserOption::PasswordExpire => writer.push("PASSWORD EXPIRE"),
-				UserOption::PasswordExpireDefault => writer.push("PASSWORD EXPIRE DEFAULT"),
-				UserOption::PasswordExpireNever => writer.push("PASSWORD EXPIRE NEVER"),
-				UserOption::PasswordExpireInterval(days) => {
-					writer.push("PASSWORD EXPIRE INTERVAL");
-					writer.push_space();
-					writer.push(&days.to_string());
-					writer.push_space();
-					writer.push("DAY");
-				}
-				UserOption::PasswordHistoryDefault => writer.push("PASSWORD HISTORY DEFAULT"),
-				UserOption::PasswordHistory(count) => {
-					writer.push("PASSWORD HISTORY");
-					writer.push_space();
-					writer.push(&count.to_string());
-				}
-				UserOption::PasswordReuseIntervalDefault => {
-					writer.push("PASSWORD REUSE INTERVAL DEFAULT")
-				}
-				UserOption::PasswordReuseInterval(days) => {
-					writer.push("PASSWORD REUSE INTERVAL");
-					writer.push_space();
-					writer.push(&days.to_string());
-					writer.push_space();
-					writer.push("DAY");
-				}
-				UserOption::PasswordRequireCurrentDefault => {
-					writer.push("PASSWORD REQUIRE CURRENT DEFAULT")
-				}
-				UserOption::PasswordRequireCurrentOptional => {
-					writer.push("PASSWORD REQUIRE CURRENT OPTIONAL")
-				}
-				UserOption::PasswordRequireCurrent => writer.push("PASSWORD REQUIRE CURRENT"),
-				UserOption::FailedLoginAttempts(count) => {
-					writer.push("FAILED_LOGIN_ATTEMPTS");
-					writer.push_space();
-					writer.push(&count.to_string());
-				}
-				UserOption::PasswordLockTime(days) => {
-					writer.push("PASSWORD_LOCK_TIME");
-					writer.push_space();
-					writer.push(&days.to_string());
-				}
-				UserOption::PasswordLockTimeUnbounded => {
-					writer.push("PASSWORD_LOCK_TIME UNBOUNDED")
-				}
-				UserOption::Comment(text) => {
-					writer.push("COMMENT");
-					writer.push_space();
-					writer.push("'");
-					writer.push(text);
-					writer.push("'");
-				}
-				UserOption::Attribute(json) => {
-					writer.push("ATTRIBUTE");
-					writer.push_space();
-					writer.push("'");
-					writer.push(json);
-					writer.push("'");
-				}
-			}
-		}
+		// User options
+		self.push_user_options(&mut writer, &stmt.options);
 
 		// DEFAULT ROLE clause
 		if !stmt.default_roles.is_empty() {
@@ -3545,11 +2990,11 @@ impl QueryBuilder for MySqlQueryBuilder {
 
 		// Rename pairs (comma-separated)
 		writer.push_list(&stmt.renames, ", ", |w, (old, new)| {
-			w.push(&format_mysql_user(old));
+			w.push(&format_mysql_user_target(old));
 			w.push_space();
 			w.push("TO");
 			w.push_space();
-			w.push(&format_mysql_user(new));
+			w.push(&format_mysql_user_target(new));
 		});
 
 		writer.finish()
@@ -3627,9 +3072,9 @@ impl QueryBuilder for MySqlQueryBuilder {
 		writer.push("TO");
 		writer.push_space();
 
-		// User names (comma-separated)
+		// User accounts (comma-separated)
 		writer.push_list(&stmt.user_names, ", ", |w, user| {
-			w.push(&format_mysql_user(user));
+			w.push(&format_mysql_user_target(user));
 		});
 
 		writer.finish()
@@ -4148,41 +3593,182 @@ impl MySqlQueryBuilder {
 }
 
 impl MySqlQueryBuilder {
-	/// Format a role specification for MySQL
-	///
-	/// User specifications (containing `@`) are formatted via
-	/// [`format_mysql_user`] as `'user'@'host'`. Plain role names are
-	/// quoted with backticks. Special role keywords (`CURRENT_USER`)
-	/// are returned as borrowed `&str` to avoid allocation.
-	///
-	/// # Arguments
-	///
-	/// * `spec` - The role specification to format
-	///
-	/// # Returns
-	///
-	/// The SQL representation of the role specification as `Cow<'_, str>`
-	fn format_role_specification(
-		spec: &crate::dcl::RoleSpecification,
-	) -> std::borrow::Cow<'_, str> {
-		use crate::dcl::RoleSpecification;
-		use std::borrow::Cow;
+	/// Write a DCL [`crate::dcl::ObjectName`], quoting each identifier part separately.
+	fn push_object_name(&self, writer: &mut SqlWriter, obj: &crate::dcl::ObjectName) {
+		match obj {
+			crate::dcl::ObjectName::Unqualified(name) => {
+				writer.push_identifier(&name.to_string(), |s| self.escape_iden(s));
+			}
+			crate::dcl::ObjectName::Qualified(namespace, name) => {
+				writer.push_identifier(&namespace.to_string(), |s| self.escape_iden(s));
+				writer.push(".");
+				writer.push_identifier(&name.to_string(), |s| self.escape_iden(s));
+			}
+		}
+	}
 
-		match spec {
-			RoleSpecification::RoleName(name) => {
-				if name.contains('@') {
-					// User specification (e.g. "alice@localhost") -> 'alice'@'localhost'
-					Cow::Owned(format_mysql_user(name))
-				} else {
-					// Plain role name -> backtick-quoted identifier
-					Cow::Owned(format!("`{}`", name.replace('`', "``")))
+	/// Write GRANT/REVOKE privileges, each followed by its column list.
+	fn push_privilege_specs(&self, writer: &mut SqlWriter, specs: &[crate::dcl::PrivilegeSpec]) {
+		writer.push_list(specs, ", ", |w, spec| {
+			w.push(spec.privilege().as_sql());
+			if let Some(columns) = spec.columns() {
+				w.push(" (");
+				w.push_list(columns, ", ", |w, column| {
+					w.push_identifier(&column.to_string(), |s| self.escape_iden(s));
+				});
+				w.push(")");
+			}
+		});
+	}
+
+	/// Write the MySQL `ON` clause for GRANT / REVOKE statements.
+	///
+	/// Database-level privileges render as ``ON `db`.*`` without a `DATABASE`
+	/// keyword; table, function, and procedure targets include their object keyword.
+	fn push_on_clause(
+		&self,
+		writer: &mut SqlWriter,
+		object_type: crate::dcl::ObjectType,
+		objects: &[crate::dcl::ObjectName],
+	) {
+		writer.push_keyword("ON");
+		writer.push_space();
+		if object_type == crate::dcl::ObjectType::Database {
+			writer.push_list(objects, ", ", |w, obj| {
+				self.push_object_name(w, obj);
+				w.push(".*");
+			});
+		} else {
+			writer.push(object_type.as_sql());
+			writer.push_space();
+			writer.push_list(objects, ", ", |w, obj| {
+				self.push_object_name(w, obj);
+			});
+		}
+	}
+
+	/// Write a privilege grantee for MySQL GRANT / REVOKE.
+	fn push_grantee(&self, writer: &mut SqlWriter, grantee: &crate::dcl::Grantee) {
+		use crate::dcl::Grantee;
+
+		match grantee {
+			Grantee::Role(name) => writer.push_identifier(name, |s| self.escape_iden(s)),
+			Grantee::User(username, host) => writer.push(&format_mysql_account(username, host)),
+			Grantee::CurrentUser => writer.push("CURRENT_USER"),
+			Grantee::Public | Grantee::CurrentRole | Grantee::SessionUser => panic!(
+				"MySQL does not support PUBLIC, CURRENT_ROLE, or SESSION_USER grantees; use the checked builder to get an error"
+			),
+		}
+	}
+
+	/// Write a role membership grantee for MySQL GRANT / REVOKE role.
+	fn push_role_grantee(&self, writer: &mut SqlWriter, grantee: &crate::dcl::RoleGrantee) {
+		use crate::dcl::RoleGrantee;
+
+		match grantee {
+			RoleGrantee::Role(name) => writer.push_identifier(name, |s| self.escape_iden(s)),
+			RoleGrantee::User(username, host) => writer.push(&format_mysql_account(username, host)),
+			RoleGrantee::CurrentUser => writer.push("CURRENT_USER"),
+			RoleGrantee::CurrentRole | RoleGrantee::SessionUser => panic!(
+				"MySQL does not support CURRENT_ROLE or SESSION_USER role specifications; use the checked builder to get an error"
+			),
+		}
+	}
+
+	/// Write MySQL user options for CREATE USER / ALTER USER.
+	fn push_user_options(&self, writer: &mut SqlWriter, options: &[crate::dcl::UserOption]) {
+		use crate::dcl::UserOption;
+		use crate::value::Value;
+
+		for option in options {
+			writer.push_space();
+			match option {
+				UserOption::Password(pwd) => {
+					writer.push("IDENTIFIED BY");
+					writer.push_space();
+					writer.push_value(Value::String(Some(Box::new(pwd.clone()))), |_i| {
+						self.placeholder(0)
+					});
+				}
+				UserOption::AuthPlugin { plugin, by, as_ } => {
+					writer.push("IDENTIFIED WITH");
+					writer.push_space();
+					writer.push(&format!("'{}'", plugin.replace('\'', "''")));
+					if let Some(auth) = by {
+						writer.push_space();
+						writer.push("BY");
+						writer.push_space();
+						writer.push_value(Value::String(Some(Box::new(auth.clone()))), |_i| {
+							self.placeholder(0)
+						});
+					} else if let Some(auth) = as_ {
+						writer.push_space();
+						writer.push("AS");
+						writer.push_space();
+						writer.push_value(Value::String(Some(Box::new(auth.clone()))), |_i| {
+							self.placeholder(0)
+						});
+					}
+				}
+				UserOption::AccountLock => writer.push("ACCOUNT LOCK"),
+				UserOption::AccountUnlock => writer.push("ACCOUNT UNLOCK"),
+				UserOption::PasswordExpire => writer.push("PASSWORD EXPIRE"),
+				UserOption::PasswordExpireDefault => writer.push("PASSWORD EXPIRE DEFAULT"),
+				UserOption::PasswordExpireNever => writer.push("PASSWORD EXPIRE NEVER"),
+				UserOption::PasswordExpireInterval(days) => {
+					writer.push("PASSWORD EXPIRE INTERVAL");
+					writer.push_space();
+					writer.push(&days.to_string());
+					writer.push_space();
+					writer.push("DAY");
+				}
+				UserOption::PasswordHistoryDefault => writer.push("PASSWORD HISTORY DEFAULT"),
+				UserOption::PasswordHistory(count) => {
+					writer.push("PASSWORD HISTORY");
+					writer.push_space();
+					writer.push(&count.to_string());
+				}
+				UserOption::PasswordReuseIntervalDefault => {
+					writer.push("PASSWORD REUSE INTERVAL DEFAULT");
+				}
+				UserOption::PasswordReuseInterval(days) => {
+					writer.push("PASSWORD REUSE INTERVAL");
+					writer.push_space();
+					writer.push(&days.to_string());
+					writer.push_space();
+					writer.push("DAY");
+				}
+				UserOption::PasswordRequireCurrentDefault => {
+					writer.push("PASSWORD REQUIRE CURRENT DEFAULT");
+				}
+				UserOption::PasswordRequireCurrentOptional => {
+					writer.push("PASSWORD REQUIRE CURRENT OPTIONAL");
+				}
+				UserOption::PasswordRequireCurrent => writer.push("PASSWORD REQUIRE CURRENT"),
+				UserOption::FailedLoginAttempts(count) => {
+					writer.push("FAILED_LOGIN_ATTEMPTS");
+					writer.push_space();
+					writer.push(&count.to_string());
+				}
+				UserOption::PasswordLockTime(days) => {
+					writer.push("PASSWORD_LOCK_TIME");
+					writer.push_space();
+					writer.push(&days.to_string());
+				}
+				UserOption::PasswordLockTimeUnbounded => {
+					writer.push("PASSWORD_LOCK_TIME UNBOUNDED");
+				}
+				UserOption::Comment(text) => {
+					writer.push("COMMENT");
+					writer.push_space();
+					writer.push(&format!("'{}'", text.replace('\'', "''")));
+				}
+				UserOption::Attribute(json) => {
+					writer.push("ATTRIBUTE");
+					writer.push_space();
+					writer.push(&format!("'{}'", json.replace('\'', "''")));
 				}
 			}
-			// MySQL does not support CURRENT_ROLE or SESSION_USER
-			// Use CURRENT_USER as fallback
-			RoleSpecification::CurrentRole => Cow::Borrowed("CURRENT_USER"),
-			RoleSpecification::CurrentUser => Cow::Borrowed("CURRENT_USER"),
-			RoleSpecification::SessionUser => Cow::Borrowed("CURRENT_USER"),
 		}
 	}
 }

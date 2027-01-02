@@ -103,3 +103,23 @@ pub enum RoleAttribute {
 	/// ADMIN - grant the specified roles with ADMIN OPTION
 	Admin(Vec<String>),
 }
+
+/// Validate nested role lists carried by [`RoleAttribute`] variants.
+pub(crate) fn validate_role_attributes(attrs: &[RoleAttribute]) -> Result<(), String> {
+	for attr in attrs {
+		match attr {
+			RoleAttribute::InRole(roles)
+			| RoleAttribute::Role(roles)
+			| RoleAttribute::Admin(roles) => {
+				if roles.is_empty() {
+					return Err("Role attribute member list cannot be empty".to_string());
+				}
+				for role in roles {
+					super::validate_name(role, "Role attribute member name")?;
+				}
+			}
+			_ => {}
+		}
+	}
+	Ok(())
+}

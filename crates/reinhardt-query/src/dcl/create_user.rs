@@ -31,13 +31,16 @@
 //! use reinhardt_query::dcl::{CreateUserStatement, UserOption};
 //!
 //! let stmt = CreateUserStatement::new()
-//!     .user("app_user@localhost")
+//!     .user(("app_user", "localhost"))
 //!     .if_not_exists(true)
 //!     .default_role(vec!["app_role".to_string()])
 //!     .option(UserOption::Comment("Application user".to_string()));
 //! ```
 
-use super::{RoleAttribute, UserOption, validate_name};
+use super::{
+	IntoUserTarget, RoleAttribute, UserOption, UserTarget,
+	role_attributes::validate_role_attributes, user_options::validate_user_options, validate_name,
+};
 
 /// CREATE USER statement builder
 ///
@@ -84,15 +87,15 @@ use super::{RoleAttribute, UserOption, validate_name};
 /// use reinhardt_query::dcl::{CreateUserStatement, UserOption};
 ///
 /// let stmt = CreateUserStatement::new()
-///     .user("app_user@localhost")
+///     .user(("app_user", "localhost"))
 ///     .if_not_exists(true)
 ///     .default_role(vec!["app_role".to_string()])
 ///     .option(UserOption::Comment("My application user".to_string()));
 /// ```
 #[derive(Debug, Clone, Default)]
 pub struct CreateUserStatement {
-	/// User name (with optional @host for MySQL)
-	pub user_name: String,
+	/// Target user account (hostless or MySQL host-scoped)
+	pub user_name: UserTarget,
 	/// IF NOT EXISTS clause (MySQL only)
 	pub if_not_exists: bool,
 	/// PostgreSQL role attributes (PostgreSQL only)
@@ -134,10 +137,10 @@ impl CreateUserStatement {
 	/// use reinhardt_query::dcl::CreateUserStatement;
 	///
 	/// let stmt = CreateUserStatement::new()
-	///     .user("app_user@localhost");
+	///     .user(("app_user", "localhost"));
 	/// ```
-	pub fn user(mut self, name: impl Into<String>) -> Self {
-		self.user_name = name.into();
+	pub fn user(mut self, target: impl IntoUserTarget) -> Self {
+		self.user_name = target.into_user_target();
 		self
 	}
 
@@ -269,7 +272,12 @@ impl CreateUserStatement {
 	/// assert!(stmt.validate().is_err());
 	/// ```
 	pub fn validate(&self) -> Result<(), String> {
-		validate_name(&self.user_name, "User name")?;
+		self.user_name.validate("User name")?;
+		validate_role_attributes(&self.attributes)?;
+		validate_user_options(&self.options)?;
+		for role in &self.default_roles {
+			validate_name(role, "Default role name")?;
+		}
 		Ok(())
 	}
 }

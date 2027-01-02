@@ -20,7 +20,7 @@
 //! use reinhardt_query::dcl::RenameUserStatement;
 //!
 //! let stmt = RenameUserStatement::new()
-//!     .rename("old_user@localhost", "new_user@localhost");
+//!     .rename(("old_user", "localhost"), ("new_user", "localhost"));
 //! ```
 //!
 //! Rename multiple users:
@@ -29,11 +29,11 @@
 //! use reinhardt_query::dcl::RenameUserStatement;
 //!
 //! let stmt = RenameUserStatement::new()
-//!     .rename("user1@localhost", "renamed1@localhost")
-//!     .rename("user2@localhost", "renamed2@localhost");
+//!     .rename(("user1", "localhost"), ("renamed1", "localhost"))
+//!     .rename(("user2", "localhost"), ("renamed2", "localhost"));
 //! ```
 
-use super::validate_name;
+use super::{IntoUserTarget, UserTarget};
 
 /// RENAME USER statement builder (MySQL only)
 ///
@@ -53,7 +53,7 @@ use super::validate_name;
 /// use reinhardt_query::dcl::RenameUserStatement;
 ///
 /// let stmt = RenameUserStatement::new()
-///     .rename("old_user@localhost", "new_user@localhost");
+///     .rename(("old_user", "localhost"), ("new_user", "localhost"));
 /// ```
 ///
 /// Rename multiple users at once:
@@ -62,13 +62,13 @@ use super::validate_name;
 /// use reinhardt_query::dcl::RenameUserStatement;
 ///
 /// let stmt = RenameUserStatement::new()
-///     .rename("user1@localhost", "renamed1@localhost")
-///     .rename("user2@localhost", "renamed2@localhost");
+///     .rename(("user1", "localhost"), ("renamed1", "localhost"))
+///     .rename(("user2", "localhost"), ("renamed2", "localhost"));
 /// ```
 #[derive(Debug, Clone, Default)]
 pub struct RenameUserStatement {
-	/// List of (old_name, new_name) pairs
-	pub renames: Vec<(String, String)>,
+	/// List of (old_user, new_user) pairs
+	pub renames: Vec<(UserTarget, UserTarget)>,
 }
 
 impl RenameUserStatement {
@@ -93,10 +93,11 @@ impl RenameUserStatement {
 	/// use reinhardt_query::dcl::RenameUserStatement;
 	///
 	/// let stmt = RenameUserStatement::new()
-	///     .rename("old_user@localhost", "new_user@localhost");
+	///     .rename(("old_user", "localhost"), ("new_user", "localhost"));
 	/// ```
-	pub fn rename(mut self, old_name: impl Into<String>, new_name: impl Into<String>) -> Self {
-		self.renames.push((old_name.into(), new_name.into()));
+	pub fn rename(mut self, old_user: impl IntoUserTarget, new_user: impl IntoUserTarget) -> Self {
+		self.renames
+			.push((old_user.into_user_target(), new_user.into_user_target()));
 		self
 	}
 
@@ -108,13 +109,21 @@ impl RenameUserStatement {
 	/// use reinhardt_query::dcl::RenameUserStatement;
 	///
 	/// let stmt = RenameUserStatement::new()
-	///     .renames(vec![
-	///         ("old1@localhost".to_string(), "new1@localhost".to_string()),
-	///         ("old2@localhost".to_string(), "new2@localhost".to_string()),
+	///     .renames([
+	///         (("old1", "localhost"), ("new1", "localhost")),
+	///         (("old2", "localhost"), ("new2", "localhost")),
 	///     ]);
 	/// ```
-	pub fn renames(mut self, pairs: Vec<(String, String)>) -> Self {
-		self.renames = pairs;
+	pub fn renames<I, O, N>(mut self, pairs: I) -> Self
+	where
+		I: IntoIterator<Item = (O, N)>,
+		O: IntoUserTarget,
+		N: IntoUserTarget,
+	{
+		self.renames = pairs
+			.into_iter()
+			.map(|(old, new)| (old.into_user_target(), new.into_user_target()))
+			.collect();
 		self
 	}
 
@@ -147,8 +156,8 @@ impl RenameUserStatement {
 			return Err("At least one rename pair must be specified".to_string());
 		}
 		for (old, new) in &self.renames {
-			validate_name(old, "Old user name")?;
-			validate_name(new, "New user name")?;
+			old.validate("Old user name")?;
+			new.validate("New user name")?;
 		}
 		Ok(())
 	}

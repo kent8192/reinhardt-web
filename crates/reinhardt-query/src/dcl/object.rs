@@ -1,4 +1,7 @@
-//! Database object types for DCL statements
+//! Database object types and structured object names for DCL statements
+
+use super::validate_name;
+use crate::types::{Alias, DynIden, IntoIden};
 
 /// Database object types for DCL statements
 ///
@@ -108,6 +111,225 @@ impl ObjectType {
 				| ObjectType::LargeObject
 				| ObjectType::Tablespace
 				| ObjectType::Parameter
+		)
+	}
+
+	/// Returns `true` when objects of this type can be schema- or database-qualified.
+	///
+	/// Only the 7 schema-scoped object types (`Table`, `Sequence`, `Function`,
+	/// `Procedure`, `Routine`, `Type`, and `Domain`) accept a two-part
+	/// [`ObjectName::Qualified`] target. Non-schema-scoped types (`Database`,
+	/// `Schema`, `ForeignDataWrapper`, `ForeignServer`, `Language`, `LargeObject`,
+	/// `Tablespace`, and `Parameter`) must remain unqualified.
+	///
+	/// # Examples
+	///
+	/// ```
+	/// use reinhardt_query::dcl::ObjectType;
+	///
+	/// assert!(ObjectType::Table.allows_qualification());
+	/// assert!(ObjectType::Function.allows_qualification());
+	/// assert!(!ObjectType::Database.allows_qualification());
+	/// assert!(!ObjectType::Schema.allows_qualification());
+	/// ```
+	pub fn allows_qualification(&self) -> bool {
+		matches!(
+			self,
+			ObjectType::Table
+				| ObjectType::Sequence
+				| ObjectType::Function
+				| ObjectType::Procedure
+				| ObjectType::Routine
+				| ObjectType::Type
+				| ObjectType::Domain
+		)
+	}
+}
+
+/// Structured target object identifier for DCL `GRANT` and `REVOKE` statements.
+///
+/// Single strings always produce [`ObjectName::Unqualified`] and are never split
+/// on `.`; pass a `(namespace, name)` tuple or call [`ObjectName::qualified`] to
+/// target a schema- or database-qualified object.
+///
+/// # WASM/Native API Parity (`P2`)
+///
+/// Driver-free SQL AST construction and rendering behave identically on native
+/// targets and `wasm32-unknown-unknown`.
+///
+/// # Examples
+///
+/// ```
+/// use reinhardt_query::dcl::ObjectName;
+///
+/// let simple = ObjectName::unqualified("users");
+/// let qualified = ObjectName::qualified("public", "users");
+/// assert!(!simple.is_qualified());
+/// assert!(qualified.is_qualified());
+/// ```
+#[derive(Debug, Clone)]
+#[non_exhaustive]
+pub enum ObjectName {
+	/// Unqualified object name (e.g., `"users"`).
+	Unqualified(DynIden),
+	/// Schema- or database-qualified object name (e.g., `"public"."users"` or `` `mydb`.`users` ``).
+	Qualified(DynIden, DynIden),
+}
+
+impl PartialEq for ObjectName {
+	fn eq(&self, other: &Self) -> bool {
+		match (self, other) {
+			(Self::Unqualified(lhs), Self::Unqualified(rhs)) => lhs.to_string() == rhs.to_string(),
+			(Self::Qualified(lhs_ns, lhs_name), Self::Qualified(rhs_ns, rhs_name)) => {
+				lhs_ns.to_string() == rhs_ns.to_string()
+					&& lhs_name.to_string() == rhs_name.to_string()
+			}
+			_ => false,
+		}
+	}
+}
+
+impl Eq for ObjectName {}
+
+impl ObjectName {
+	/// Create an unqualified object name.
+	pub fn unqualified<T: IntoIden>(name: T) -> Self {
+		Self::Unqualified(name.into_iden())
+	}
+
+	/// Create a schema- or database-qualified object name.
+	pub fn qualified<S: IntoIden, N: IntoIden>(namespace: S, name: N) -> Self {
+		Self::Qualified(namespace.into_iden(), name.into_iden())
+	}
+
+	/// Returns `true` when this object name includes a namespace qualifier.
+	pub fn is_qualified(&self) -> bool {
+		matches!(self, Self::Qualified(_, _))
+	}
+
+	/// Validate non-empty identifier components and qualification rules against `object_type`.
+	pub(crate) fn validate_for(&self, object_type: ObjectType) -> Result<(), String> {
+		match self {
+			Self::Unqualified(name) => validate_name(&name.to_string(), "Object name"),
+			Self::Qualified(namespace, name) => {
+				if !object_type.allows_qualification() {
+					return Err(format!(
+						"Object type {:?} cannot be schema-qualified",
+						object_type
+					));
+				}
+				validate_name(&namespace.to_string(), "Object schema name")?;
+				validate_name(&name.to_string(), "Object name")
+			}
+		}
+	}
+}
+
+/// Helper conversion trait for one identifier component of a qualified [`ObjectName`].
+///
+/// Allows `(schema, name)` tuples to accept `&str` (of any lifetime), `String`,
+/// `&String`, [`Alias`], and [`DynIden`] without requiring `'static` borrows.
+///
+/// # WASM/Native API Parity (`P2`)
+///
+/// Driver-free SQL AST construction and rendering behave identically on native
+/// targets and `wasm32-unknown-unknown`.
+pub trait IntoObjectNamePart {
+	/// Convert this value into a [`DynIden`] component.
+	fn into_object_name_part(self) -> DynIden;
+}
+
+impl IntoObjectNamePart for DynIden {
+	fn into_object_name_part(self) -> DynIden {
+		self
+	}
+}
+
+impl IntoObjectNamePart for Alias {
+	fn into_object_name_part(self) -> DynIden {
+		self.into_iden()
+	}
+}
+
+impl IntoObjectNamePart for &str {
+	fn into_object_name_part(self) -> DynIden {
+		Alias::new(self).into_iden()
+	}
+}
+
+impl IntoObjectNamePart for String {
+	fn into_object_name_part(self) -> DynIden {
+		self.into_iden()
+	}
+}
+
+impl IntoObjectNamePart for &String {
+	fn into_object_name_part(self) -> DynIden {
+		Alias::new(self).into_iden()
+	}
+}
+
+/// Conversion trait for types accepted as a DCL target [`ObjectName`].
+///
+/// Single string inputs (`&str`, `String`, `&String`), [`Alias`], and [`DynIden`]
+/// always convert to [`ObjectName::Unqualified`] and are never split on `.`.
+/// Pass a `(namespace, name)` tuple or [`ObjectName::qualified`] to target a
+/// schema- or database-qualified object.
+///
+/// # WASM/Native API Parity (`P2`)
+///
+/// Driver-free SQL AST construction and rendering behave identically on native
+/// targets and `wasm32-unknown-unknown`.
+pub trait IntoObjectName {
+	/// Convert this value into an [`ObjectName`].
+	fn into_object_name(self) -> ObjectName;
+}
+
+impl IntoObjectName for ObjectName {
+	fn into_object_name(self) -> ObjectName {
+		self
+	}
+}
+
+impl IntoObjectName for DynIden {
+	fn into_object_name(self) -> ObjectName {
+		ObjectName::Unqualified(self)
+	}
+}
+
+impl IntoObjectName for Alias {
+	fn into_object_name(self) -> ObjectName {
+		ObjectName::Unqualified(self.into_iden())
+	}
+}
+
+impl IntoObjectName for &str {
+	fn into_object_name(self) -> ObjectName {
+		ObjectName::Unqualified(Alias::new(self).into_iden())
+	}
+}
+
+impl IntoObjectName for String {
+	fn into_object_name(self) -> ObjectName {
+		ObjectName::Unqualified(self.into_iden())
+	}
+}
+
+impl IntoObjectName for &String {
+	fn into_object_name(self) -> ObjectName {
+		ObjectName::Unqualified(Alias::new(self).into_iden())
+	}
+}
+
+impl<S, N> IntoObjectName for (S, N)
+where
+	S: IntoObjectNamePart,
+	N: IntoObjectNamePart,
+{
+	fn into_object_name(self) -> ObjectName {
+		ObjectName::Qualified(
+			self.0.into_object_name_part(),
+			self.1.into_object_name_part(),
 		)
 	}
 }

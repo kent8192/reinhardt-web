@@ -1,7 +1,7 @@
-//! MySQL user/role option specifications
+//! MySQL user option specifications
 //!
-//! This module provides type-safe representations of MySQL user and role options
-//! used in CREATE ROLE, ALTER ROLE, CREATE USER, and ALTER USER statements.
+//! This module provides type-safe representations of MySQL user options
+//! used in CREATE USER and ALTER USER statements.
 //!
 //! # Examples
 //!
@@ -123,4 +123,17 @@ pub enum UserOption {
 	Comment(String),
 	/// ATTRIBUTE - user attribute in JSON format
 	Attribute(String),
+}
+
+/// Validate MySQL [`UserOption`] entries.
+pub(crate) fn validate_user_options(opts: &[UserOption]) -> Result<(), String> {
+	for opt in opts {
+		if let UserOption::AuthPlugin { plugin, by, as_ } = opt {
+			super::validate_name(plugin, "Authentication plugin name")?;
+			if by.is_some() && as_.is_some() {
+				return Err("IDENTIFIED WITH cannot specify both BY and AS clauses".to_string());
+			}
+		}
+	}
+	Ok(())
 }
