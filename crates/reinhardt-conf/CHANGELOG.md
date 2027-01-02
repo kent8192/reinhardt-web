@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.28](https://github.com/kent8192/reinhardt-web/compare/reinhardt-conf@v0.3.27...reinhardt-conf@v0.3.28) - 2027-01-02
+
+### Documentation
+
+- *(conf)* clarify that OpenApiSettings is not wired in 0.3.x
+
 ## [0.3.26](https://github.com/kent8192/reinhardt-web/compare/reinhardt-conf@v0.3.25...reinhardt-conf@v0.3.26) - 2026-12-15
 
 ### Fixed
