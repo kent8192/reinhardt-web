@@ -1,8 +1,6 @@
 //! Validation-ready application contract resolution.
 
-use reinhardt_conf::settings::{
-	ComposedSettings, PendingSettings, SettingsContractState, SettingsRootSchema,
-};
+use reinhardt_conf::settings::{ComposedSettings, PendingSettings, SettingsContractState};
 use reinhardt_conf::{CoreSettings, MigrationSettings};
 use reinhardt_core::endpoint::ResolvedEndpoint;
 use reinhardt_db::migrations::{
@@ -72,18 +70,7 @@ impl std::fmt::Display for ContractResolutionError {
 
 impl std::error::Error for ContractResolutionError {}
 
-/// Return the composition key for a fragment type, including explicit aliases.
-pub(crate) fn composed_section_key<F>(root_schema: &SettingsRootSchema) -> Option<&'static str> {
-	let type_name = std::any::type_name::<F>()
-		.rsplit("::")
-		.next()
-		.unwrap_or_default();
-	root_schema
-		.sections
-		.iter()
-		.find(|section| section.node.type_name == type_name)
-		.map(|section| section.canonical_key)
-}
+pub(crate) use crate::composed_section_key;
 
 pub(crate) fn migration_settings_from_contract<S: ComposedSettings>(
 	contract_settings: &SettingsContractState,

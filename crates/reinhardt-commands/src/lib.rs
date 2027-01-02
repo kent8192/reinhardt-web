@@ -572,6 +572,22 @@ pub use resolved_contract::{
 	ContractResolutionError, ContractResolutionErrorKind, ResolvedContractState,
 	SafeContractTarget, resolve_contract_state,
 };
+
+/// Return the composition key for a settings fragment type, including explicit aliases.
+#[cfg(any(feature = "server", feature = "contract"))]
+pub(crate) fn composed_section_key<F>(
+	root_schema: &reinhardt_conf::settings::SettingsRootSchema,
+) -> Option<&'static str> {
+	let type_name = std::any::type_name::<F>()
+		.rsplit("::")
+		.next()
+		.unwrap_or_default();
+	root_schema
+		.sections
+		.iter()
+		.find(|section| section.node.type_name == type_name)
+		.map(|section| section.canonical_key)
+}
 #[cfg(feature = "server")]
 pub use runserver_hooks::{RunserverContext, RunserverHook, RunserverHookRegistration};
 #[cfg(feature = "shell")]

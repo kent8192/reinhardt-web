@@ -4097,13 +4097,8 @@ fn resolve_runserver_openapi_settings(
 
 	let (section_key, raw_section, root_default_section, has_explicit_section, typed_coercion) =
 		if let Some(contract) = contract_state {
-			#[cfg(feature = "contract")]
-			let section_key = crate::resolved_contract::composed_section_key::<OpenApiSettings>(
-				&contract.root_schema,
-			)
-			.unwrap_or("openapi");
-			#[cfg(not(feature = "contract"))]
-			let section_key = "openapi";
+			let section_key = crate::composed_section_key::<OpenApiSettings>(&contract.root_schema)
+				.unwrap_or("openapi");
 
 			let section_schema = contract
 				.root_schema
@@ -12429,7 +12424,7 @@ port = 5432
 		assert_eq!(resolved.redoc_path, "/api/redoc");
 	}
 
-	#[cfg(all(feature = "server", feature = "contract"))]
+	#[cfg(feature = "server")]
 	#[rstest::rstest]
 	#[serial_test::serial(builtin_env)]
 	fn test_resolve_runserver_openapi_settings_from_contract_without_fragment() {
@@ -12483,7 +12478,7 @@ port = 5432
 		);
 	}
 
-	#[cfg(all(feature = "server", feature = "contract"))]
+	#[cfg(feature = "server")]
 	#[rstest::rstest]
 	#[serial_test::serial(builtin_env)]
 	fn test_resolve_runserver_openapi_settings_from_contract_aliased_section() {
@@ -12536,7 +12531,7 @@ port = 5432
 		);
 	}
 
-	#[cfg(all(feature = "server", feature = "contract"))]
+	#[cfg(feature = "server")]
 	#[rstest::rstest]
 	#[serial_test::serial(builtin_env)]
 	fn test_resolve_runserver_openapi_settings_preserves_composed_root_defaults() {
