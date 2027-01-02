@@ -134,10 +134,14 @@ fn assert_restful_runtime_dependencies(cargo_toml: &str) {
 fn assert_generated_common_and_migration_settings(root: &Path) {
 	let settings = std::fs::read_to_string(root.join("src/config/settings.rs")).unwrap();
 	assert!(
+		settings.contains("use reinhardt::conf::settings::openapi::OpenApiSettings;"),
+		"generated settings must import OpenApiSettings:\n{settings}"
+	);
+	assert!(
 		settings.contains(
-			"#[settings(core: CoreSettings | contacts: ContactSettings | migrations: MigrationSettings)]"
+			"#[settings(core: CoreSettings | contacts: ContactSettings | migrations: MigrationSettings | openapi: OpenApiSettings)]"
 		),
-		"generated settings must satisfy common and migration settings bounds:\n{settings}"
+		"generated settings must satisfy common, migration, and openapi settings bounds:\n{settings}"
 	);
 	for required in [
 		"pub fn get_settings() -> Result<PendingSettings<ProjectSettings>, BuildError>",
@@ -175,6 +179,10 @@ fn assert_generated_settings_use_manifest_dir(root: &Path) {
 	assert!(
 		compact_settings.contains(".with_value(\"migrations\",serde_json::json!({}))"),
 		"generated settings must provide a default migrations fragment:\n{settings}"
+	);
+	assert!(
+		compact_settings.contains(".with_value(\"openapi\",serde_json::json!({}))"),
+		"generated settings must provide a default openapi fragment:\n{settings}"
 	);
 }
 

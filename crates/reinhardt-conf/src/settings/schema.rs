@@ -408,6 +408,8 @@ pub struct SettingsRootSectionSchema {
 	pub accepted_keys: Vec<String>,
 	/// Whether the generated composed field has a Serde default.
 	pub has_default: bool,
+	/// Materialize the section's root-level Serde default when `has_default` is `true`.
+	pub default_value: Option<fn() -> Option<Value>>,
 	/// Schema for fields below the section.
 	pub node: SettingsNodeSchema,
 }

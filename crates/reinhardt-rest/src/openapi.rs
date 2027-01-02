@@ -249,6 +249,41 @@ pub enum SchemaError {
 		/// What is invalid.
 		reason: String,
 	},
+
+	/// A configured OpenAPI documentation endpoint path is invalid.
+	#[error("invalid documentation endpoint path for `{field}` (`{path}`): {reason}")]
+	InvalidEndpointPath {
+		/// Name of the endpoint configuration field.
+		field: &'static str,
+		/// The invalid raw path value.
+		path: String,
+		/// Explanation of why the path is invalid.
+		reason: String,
+	},
+
+	/// Two configured OpenAPI documentation endpoints resolve to the same path.
+	#[error(
+		"documentation endpoints `{first_field}` and `{second_field}` both resolve to `{path}`"
+	)]
+	DuplicateEndpointPath {
+		/// Name of the first endpoint configuration field.
+		first_field: &'static str,
+		/// Name of the second endpoint configuration field.
+		second_field: &'static str,
+		/// The normalized duplicate path.
+		path: String,
+	},
+
+	/// A configured OpenAPI documentation endpoint collides with a mounted static route.
+	#[error(
+		"documentation endpoint `{endpoint_field}` at `{path}` collides with a mounted application route"
+	)]
+	EndpointRouteCollision {
+		/// Name of the colliding endpoint configuration field.
+		endpoint_field: &'static str,
+		/// The normalized colliding path.
+		path: String,
+	},
 }
 
 /// Result type for OpenAPI schema operations.

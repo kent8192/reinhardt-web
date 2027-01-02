@@ -97,8 +97,9 @@ pub use settings::{
 	fragment::HasCommonSettings, fragment::HasSettings, fragment::SettingsFragment,
 	i18n::HasI18nSettings, i18n::I18nSettings, logging::HasLoggingSettings,
 	logging::LoggingSettings, media::HasMediaSettings, media::MediaSettings,
-	migrations::HasMigrationSettings, migrations::MigrationSettings, security::HasSecuritySettings,
-	security::SecuritySettings, session::HasSessionSettings, session::SessionSettings,
-	static_files::HasStaticSettings, static_files::StaticSettings,
-	template_settings::HasTemplateSettings, template_settings::TemplateSettings,
+	migrations::HasMigrationSettings, migrations::MigrationSettings, openapi::HasOpenApiSettings,
+	openapi::OpenApiSettings, security::HasSecuritySettings, security::SecuritySettings,
+	session::HasSessionSettings, session::SessionSettings, static_files::HasStaticSettings,
+	static_files::StaticSettings, template_settings::HasTemplateSettings,
+	template_settings::TemplateSettings,
 };

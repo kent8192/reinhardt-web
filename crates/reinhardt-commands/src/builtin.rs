@@ -4011,6 +4011,219 @@ fn resolve_runserver_trusted_upstreams(
 	resolve_trusted_upstreams(observability_settings.as_ref())
 }
 
+/// Validated and normalized OpenAPI documentation endpoint settings for `runserver`.
+#[cfg(feature = "server")]
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct ResolvedRunserverOpenApi {
+	enabled: bool,
+	json_path: String,
+	swagger_path: String,
+	redoc_path: String,
+}
+
+/// Extract the raw `[openapi]` section table from merged settings and overlay
+/// `REINHARDT_<SECTION>__*` environment overrides onto it.
+#[cfg(feature = "server")]
+fn extract_merged_openapi_section(
+	merged: &reinhardt_conf::indexmap::IndexMap<String, serde_json::Value>,
+	section_key: &str,
+) -> Option<serde_json::Value> {
+	let existing = merged.get(section_key);
+	if let Some(value) = existing
+		&& !value.is_object()
+	{
+		return Some(value.clone());
+	}
+
+	let mut table = existing
+		.and_then(serde_json::Value::as_object)
+		.cloned()
+		.unwrap_or_default();
+	let mut found = existing.is_some();
+
+	let env_prefix = format!("{section_key}__");
+	for (key, value) in merged {
+		if let Some(field) = key.strip_prefix(&env_prefix) {
+			table.insert(field.to_string(), value.clone());
+			found = true;
+		}
+	}
+
+	found.then_some(serde_json::Value::Object(table))
+}
+
+/// Load project TOML and `REINHARDT_*` environment settings for `[openapi]`
+/// resolution when `runserver` was invoked without a `SettingsContractState`.
+#[cfg(feature = "server")]
+fn load_openapi_merged_settings(
+	base_dir: &std::path::Path,
+) -> CommandResult<reinhardt_conf::settings::builder::MergedSettings> {
+	use reinhardt_conf::settings::builder::{MergeStrategy, SettingsBuilder};
+	use reinhardt_conf::settings::profile::Profile;
+	use reinhardt_conf::settings::sources::{HighPriorityEnvSource, TomlFileSource};
+
+	let profile_name = std::env::var("REINHARDT_ENV").unwrap_or_else(|_| "local".to_string());
+	let settings_dir = base_dir.join("settings");
+	SettingsBuilder::new()
+		.profile(Profile::parse(&profile_name))
+		.with_merge_strategy(MergeStrategy::Deep)
+		.add_source(TomlFileSource::new(settings_dir.join("base.toml")))
+		.add_source(TomlFileSource::new(
+			settings_dir.join(format!("{profile_name}.toml")),
+		))
+		.add_source(HighPriorityEnvSource::new().with_prefix("REINHARDT_"))
+		.build()
+		.map_err(|error| {
+			crate::CommandError::ExecutionError(format!(
+				"Failed to load settings for [openapi]: {error}"
+			))
+		})
+}
+
+/// Resolve and fail-fast validate `[openapi]` documentation endpoint settings
+/// for `runserver`.
+///
+/// Validates raw keys (rejecting removed document metadata keys and unknown
+/// keys), field types, path syntax, and duplicate normalized paths even when
+/// documentation endpoints are disabled via `enabled = false` or `--no-docs`.
+#[cfg(feature = "server")]
+fn resolve_runserver_openapi_settings(
+	ctx: &CommandContext,
+	contract_state: Option<&reinhardt_conf::settings::SettingsContractState>,
+) -> CommandResult<ResolvedRunserverOpenApi> {
+	use reinhardt_conf::settings::openapi::OpenApiSettings;
+	use reinhardt_conf::settings::typed_deserializer::TypedSettingsDeserializer;
+	use serde::Deserialize;
+
+	let (section_key, raw_section, root_default_section, has_explicit_section, typed_coercion) =
+		if let Some(contract) = contract_state {
+			let section_key = crate::composed_section_key::<OpenApiSettings>(&contract.root_schema)
+				.unwrap_or("openapi");
+
+			let section_schema = contract
+				.root_schema
+				.sections
+				.iter()
+				.find(|section| section.canonical_key == section_key);
+			let has_explicit_section = section_schema.map_or_else(
+				|| contract.merged.contains_key(section_key),
+				|section| {
+					section
+						.accepted_keys
+						.iter()
+						.any(|key| contract.merged.contains_key(key))
+				},
+			);
+			let root_default_section = section_schema
+				.filter(|section| section.has_default)
+				.and_then(|section| section.default_value)
+				.and_then(|provider| provider());
+
+			(
+				section_key,
+				extract_merged_openapi_section(&contract.merged, section_key),
+				root_default_section,
+				has_explicit_section,
+				contract.typed_coercion,
+			)
+		} else {
+			let base_dir = ctx
+				.settings
+				.as_ref()
+				.map(|settings| settings.core().base_dir.clone())
+				.or_else(reinhardt_utils::staticfiles::PathResolver::find_project_root)
+				.unwrap_or(std::env::current_dir().map_err(crate::CommandError::IoError)?);
+			let merged = load_openapi_merged_settings(&base_dir)?;
+			let has_explicit_section = merged.as_map().contains_key("openapi");
+			(
+				"openapi",
+				extract_merged_openapi_section(merged.as_map(), "openapi"),
+				None,
+				has_explicit_section,
+				true,
+			)
+		};
+
+	let settings = if let Some(raw_value) = raw_section {
+		OpenApiSettings::validate_raw_section(section_key, &raw_value).map_err(|error| {
+			crate::CommandError::ExecutionError(format!(
+				"Invalid [{section_key}] settings: {error}"
+			))
+		})?;
+
+		let effective_value = if !has_explicit_section
+			&& let Some(serde_json::Value::Object(mut base_map)) = root_default_section
+			&& let serde_json::Value::Object(overlay_map) = &raw_value
+		{
+			for (key, value) in overlay_map {
+				base_map.insert(key.clone(), value.clone());
+			}
+			serde_json::Value::Object(base_map)
+		} else {
+			raw_value
+		};
+
+		if typed_coercion {
+			OpenApiSettings::deserialize(TypedSettingsDeserializer::new(&effective_value)).map_err(
+				|error| {
+					crate::CommandError::ExecutionError(format!(
+						"Invalid [{section_key}] settings: {error}"
+					))
+				},
+			)?
+		} else {
+			serde_json::from_value::<OpenApiSettings>(effective_value).map_err(|error| {
+				crate::CommandError::ExecutionError(format!(
+					"Invalid [{section_key}] settings: {error}"
+				))
+			})?
+		}
+	} else if let Some(default_value) = root_default_section {
+		serde_json::from_value::<OpenApiSettings>(default_value).map_err(|error| {
+			crate::CommandError::ExecutionError(format!(
+				"Invalid [{section_key}] settings: {error}"
+			))
+		})?
+	} else {
+		OpenApiSettings::default()
+	};
+
+	let (json_path, swagger_path, redoc_path) = settings.normalized_paths().map_err(|error| {
+		crate::CommandError::ExecutionError(format!("Invalid [{section_key}] settings: {error}"))
+	})?;
+
+	Ok(ResolvedRunserverOpenApi {
+		enabled: settings.enabled,
+		json_path,
+		swagger_path,
+		redoc_path,
+	})
+}
+
+/// Mount OpenAPI documentation endpoints around `base_router` when docs are enabled.
+#[cfg(all(feature = "server", feature = "openapi-router"))]
+fn apply_runserver_openapi_router(
+	base_router: std::sync::Arc<reinhardt_urls::routers::ServerRouter>,
+	docs_enabled: bool,
+	resolved_openapi: &ResolvedRunserverOpenApi,
+) -> CommandResult<std::sync::Arc<dyn reinhardt_http::Handler>> {
+	use reinhardt_http::Handler;
+	use reinhardt_openapi::{OpenApiEndpoints, OpenApiRouter};
+
+	if !docs_enabled {
+		return Ok(base_router as std::sync::Arc<dyn Handler>);
+	}
+
+	let endpoints = OpenApiEndpoints::new()
+		.json_path(&resolved_openapi.json_path)
+		.swagger_path(&resolved_openapi.swagger_path)
+		.redoc_path(&resolved_openapi.redoc_path);
+	let wrapped = OpenApiRouter::wrap_with(base_router, endpoints).map_err(|error| {
+		crate::CommandError::ExecutionError(format!("Failed to initialize OpenAPI router: {error}"))
+	})?;
+	Ok(std::sync::Arc::new(wrapped) as std::sync::Arc<dyn Handler>)
+}
+
 /// Default `tracing` filter of `runserver`: request spans and access log events
 /// at `info`, error detail events at `debug`, and everything else at `warn`.
 #[cfg(feature = "server")]
@@ -4208,6 +4421,68 @@ fn spa_excluded_prefixes(generated_style_url: &str, websocket_paths: &[String]) 
 	prefixes
 }
 
+#[cfg(feature = "server")]
+fn spa_excluded_exact_openapi_paths(
+	openapi_endpoints: Option<&ResolvedRunserverOpenApi>,
+) -> Vec<String> {
+	let mut exact_paths = Vec::new();
+	if let Some(openapi) = openapi_endpoints {
+		for endpoint_path in [
+			&openapi.json_path,
+			&openapi.swagger_path,
+			&openapi.redoc_path,
+		] {
+			if !exact_paths.contains(endpoint_path) {
+				exact_paths.push(endpoint_path.clone());
+			}
+		}
+	}
+	exact_paths
+}
+
+#[cfg(all(feature = "server", feature = "websockets"))]
+fn collect_native_http_collision_paths(
+	router: &reinhardt_urls::routers::ServerRouter,
+	#[cfg_attr(not(feature = "openapi-router"), allow(unused_variables))] active_openapi: Option<
+		&ResolvedRunserverOpenApi,
+	>,
+) -> Vec<String> {
+	let mut http_paths = router
+		.get_all_routes()
+		.into_iter()
+		.map(|(path, _, _, _)| canonical_protocol_path(&path))
+		.collect::<Vec<_>>();
+	#[cfg(feature = "openapi-router")]
+	if let Some(openapi) = active_openapi {
+		for endpoint_path in [
+			&openapi.json_path,
+			&openapi.swagger_path,
+			&openapi.redoc_path,
+		] {
+			http_paths.push(canonical_protocol_path(endpoint_path));
+		}
+	}
+	http_paths
+}
+
+#[cfg(all(feature = "server", feature = "websockets"))]
+fn validate_websocket_http_route_collision(
+	http_paths: &[String],
+	websocket_route_path: &str,
+) -> CommandResult<()> {
+	let normalized_path = canonical_protocol_path(websocket_route_path);
+	if http_paths
+		.iter()
+		.any(|http_path| protocol_paths_overlap(http_path, &normalized_path))
+	{
+		return Err(crate::CommandError::ExecutionError(format!(
+			"WebSocket route conflicts with HTTP route {}",
+			websocket_route_path
+		)));
+	}
+	Ok(())
+}
+
 #[cfg(feature = "pages")]
 fn require_pages_wasm_target(
 	package_context: &crate::StylePackageContext,
@@ -4231,7 +4506,12 @@ fn should_prepare_component_styles(with_pages: bool, has_inherited_style_root: b
 
 impl RunServerCommand {
 	#[cfg(feature = "server")]
-	async fn prepare_native_launch_plan(ctx: &CommandContext) -> CommandResult<NativeLaunchPlan> {
+	async fn prepare_native_launch_plan(
+		ctx: &CommandContext,
+		#[cfg_attr(not(feature = "websockets"), allow(unused_variables))] active_openapi: Option<
+			&ResolvedRunserverOpenApi,
+		>,
+	) -> CommandResult<NativeLaunchPlan> {
 		use reinhardt_urls::routers::{NativeHttpRoutes, NativeRoutes};
 
 		let inventory_router = !reinhardt_urls::routers::is_router_registered();
@@ -4326,11 +4606,7 @@ impl RunServerCommand {
 				.or_else(reinhardt_utils::staticfiles::PathResolver::find_project_root)
 				.unwrap_or(std::env::current_dir().map_err(crate::CommandError::IoError)?);
 			let (origin_config, connection_config) = load_websocket_configs(&base_dir)?;
-			let http_paths = router
-				.get_all_routes()
-				.into_iter()
-				.map(|(path, _, _, _)| canonical_protocol_path(&path))
-				.collect::<Vec<_>>();
+			let http_paths = collect_native_http_collision_paths(&router, active_openapi);
 			for route in routes.websocket.routes() {
 				let normalized_path = canonical_protocol_path(route.path());
 				if !paths.insert(normalized_path.clone()) {
@@ -4349,15 +4625,7 @@ impl RunServerCommand {
 					)));
 				}
 				route_patterns.push(route.path().to_string());
-				if http_paths
-					.iter()
-					.any(|http_path| protocol_paths_overlap(http_path, &normalized_path))
-				{
-					return Err(crate::CommandError::ExecutionError(format!(
-						"WebSocket route conflicts with HTTP route {}",
-						route.path()
-					)));
-				}
+				validate_websocket_http_route_collision(&http_paths, route.path())?;
 				if let Some(name) = route.name()
 					&& !names.insert(name.to_string())
 				{
@@ -4636,6 +4904,29 @@ impl BaseCommand for RunServerCommand {
 	}
 
 	async fn execute(&self, ctx: &CommandContext) -> CommandResult<()> {
+		self.execute_with_contract_state(ctx, None).await
+	}
+}
+
+/// A request admission policy and the type name of the runserver hook that
+/// supplied it.
+#[cfg(feature = "server")]
+type SuppliedRequestAdmission = (
+	&'static str,
+	std::sync::Arc<dyn reinhardt_server::RequestAdmission>,
+);
+
+impl RunServerCommand {
+	/// Execute `runserver` with optional resolved settings contract state.
+	///
+	/// Passing [`reinhardt_conf::settings::SettingsContractState`] lets `runserver`
+	/// read and validate `[openapi]` (including aliased `OpenApiSettings` sections
+	/// and `REINHARDT_*` overrides) directly from the composed settings snapshot.
+	pub async fn execute_with_contract_state(
+		&self,
+		ctx: &CommandContext,
+		contract_state: Option<&reinhardt_conf::settings::SettingsContractState>,
+	) -> CommandResult<()> {
 		if ctx.option("asset-manifest").is_some() && !ctx.has_option("with-pages") {
 			return Err(crate::CommandError::ExecutionError(
 				"--asset-manifest requires --with-pages to enable manifest serving".into(),
@@ -4783,6 +5074,11 @@ impl BaseCommand for RunServerCommand {
 		// Server implementation with conditional features
 		#[cfg(feature = "server")]
 		{
+			// Validate `[openapi]` unconditionally before branching into
+			// autoreload or server launch, even when `--no-docs` or
+			// `enabled = false` disables mounting.
+			let resolved_openapi = resolve_runserver_openapi_settings(ctx, contract_state)?;
+
 			// Autoreload PARENT path: run only stateless hook validation,
 			// then dispatch directly to the watcher. The full bring-up
 			// (DI / DB / on_server_start / HttpServer / static-files
@@ -4798,6 +5094,7 @@ impl BaseCommand for RunServerCommand {
 					grpc_address,
 					insecure,
 					no_docs,
+					&resolved_openapi,
 					with_pages,
 					&static_dir_raw,
 					no_spa,
@@ -4826,6 +5123,7 @@ impl BaseCommand for RunServerCommand {
 				no_wasm_rebuild,
 				insecure,
 				no_docs,
+				&resolved_openapi,
 				with_pages,
 				&static_dir_raw,
 				no_spa,
@@ -4841,6 +5139,7 @@ impl BaseCommand for RunServerCommand {
 
 		#[cfg(not(feature = "server"))]
 		{
+			let _ = contract_state;
 			ctx.warning("Server feature not enabled");
 			ctx.info("To use runserver, enable the 'server' feature in Cargo.toml:");
 			ctx.info("  reinhardt-commands = { version = \"*\", features = [\"server\"] }");
@@ -4860,17 +5159,6 @@ impl BaseCommand for RunServerCommand {
 			Ok(())
 		}
 	}
-}
-
-/// A request admission policy and the type name of the runserver hook that
-/// supplied it.
-#[cfg(feature = "server")]
-type SuppliedRequestAdmission = (
-	&'static str,
-	std::sync::Arc<dyn reinhardt_server::RequestAdmission>,
-);
-
-impl RunServerCommand {
 	/// Collect runserver hooks from inventory and run their `validate()` phase.
 	///
 	/// Used in two places:
@@ -4976,7 +5264,16 @@ impl RunServerCommand {
 		// Only consumed by the autoreload pipeline; allow unused when feature is off.
 		#[cfg_attr(not(feature = "autoreload"), allow(unused_variables))] no_wasm_rebuild: bool,
 		insecure: bool,
+		#[cfg_attr(
+			not(any(feature = "openapi-router", feature = "autoreload")),
+			allow(unused_variables)
+		)]
 		no_docs: bool,
+		#[cfg_attr(
+			not(any(feature = "openapi-router", feature = "autoreload")),
+			allow(unused_variables)
+		)]
+		resolved_openapi: &ResolvedRunserverOpenApi,
 		with_pages: bool,
 		static_dir: &str,
 		no_spa: bool,
@@ -4992,7 +5289,15 @@ impl RunServerCommand {
 		use std::time::Duration;
 
 		install_runserver_subscriber();
-		let launch_plan = Self::prepare_native_launch_plan(ctx).await?;
+		#[cfg(feature = "openapi-router")]
+		let docs_enabled = !no_docs && resolved_openapi.enabled;
+		#[cfg(feature = "openapi-router")]
+		let active_openapi_for_protocol = docs_enabled.then_some(resolved_openapi);
+		#[cfg(not(feature = "openapi-router"))]
+		let active_openapi_for_protocol: Option<&ResolvedRunserverOpenApi> = None;
+
+		let launch_plan =
+			Self::prepare_native_launch_plan(ctx, active_openapi_for_protocol).await?;
 		let base_router = launch_plan.router.clone();
 
 		// Forward any exception handler installed on the router to the server, so
@@ -5003,15 +5308,7 @@ impl RunServerCommand {
 
 		// Wrap with OpenAPI endpoints if enabled
 		#[cfg(feature = "openapi-router")]
-		let router = if !no_docs {
-			use reinhardt_http::Handler;
-			use reinhardt_openapi::OpenApiRouter;
-			let wrapped = OpenApiRouter::wrap(base_router)
-				.map_err(|e| format!("Failed to initialize OpenAPI router: {}", e))?;
-			std::sync::Arc::new(wrapped) as std::sync::Arc<dyn Handler>
-		} else {
-			base_router
-		};
+		let router = apply_runserver_openapi_router(base_router, docs_enabled, resolved_openapi)?;
 
 		#[cfg(not(feature = "openapi-router"))]
 		let router = base_router;
@@ -5347,6 +5644,11 @@ impl RunServerCommand {
 					server.with_middleware(StaticFilesMiddleware::new(collected_static_config));
 			}
 
+			#[cfg(feature = "openapi-router")]
+			let active_openapi_for_spa = docs_enabled.then_some(resolved_openapi);
+			#[cfg(not(feature = "openapi-router"))]
+			let active_openapi_for_spa: Option<&ResolvedRunserverOpenApi> = None;
+
 			let mut static_config = StaticFilesConfig::new(root_static_dir)
 				.url_prefix("/")
 				.spa_mode(!no_spa)
@@ -5356,10 +5658,15 @@ impl RunServerCommand {
 					std::collections::HashMap::new()
 				})
 				.template_static_config(TemplateStaticConfig::new(generated_style_url.clone()))
-				// Exclude framework-managed route prefixes from SPA fallback
-				// so that API endpoints and admin panel are handled by the
-				// application router instead of receiving index.html.
-				.excluded_prefixes(spa_excluded_prefixes(&generated_style_url, &websocket_paths))
+				// Exclude framework-managed route prefixes and enabled exact OpenAPI
+				// documentation endpoints from SPA fallback so that API, admin,
+				// and custom documentation paths reach the router without breaking
+				// descendant client-side SPA routes (for example `/docs/guide`).
+				.excluded_prefixes(spa_excluded_prefixes(
+					&generated_style_url,
+					&websocket_paths,
+				))
+				.excluded_exact_paths(spa_excluded_exact_openapi_paths(active_openapi_for_spa))
 				.response_headers(static_response_headers);
 
 			// Issue #4383: In debug builds (dev runserver), disable the
@@ -5432,6 +5739,7 @@ impl RunServerCommand {
 				grpc_address,
 				insecure,
 				no_docs,
+				resolved_openapi,
 				with_pages,
 				static_dir,
 				no_spa,
@@ -5502,8 +5810,11 @@ impl RunServerCommand {
 			}
 		}
 		#[cfg(feature = "openapi-router")]
-		if !no_docs {
-			ctx.info(&format!("📖 Docs:    http://{http_addr}/api/docs"));
+		if docs_enabled {
+			ctx.info(&format!(
+				"📖 Docs:    http://{http_addr}{}",
+				resolved_openapi.swagger_path
+			));
 		}
 		#[cfg(all(feature = "pages", feature = "routers"))]
 		if with_pages {
@@ -5706,6 +6017,8 @@ impl RunServerCommand {
 		grpc_address: &str,
 		insecure: bool,
 		no_docs: bool,
+		#[cfg_attr(not(feature = "openapi-router"), allow(unused_variables))]
+		resolved_openapi: &ResolvedRunserverOpenApi,
 		with_pages: bool,
 		static_dir: &str,
 		no_spa: bool,
@@ -5739,7 +6052,19 @@ impl RunServerCommand {
 					grpc_address, error
 				))
 			})?;
-		Self::prepare_native_launch_plan(ctx).await?;
+		#[cfg(feature = "openapi-router")]
+		let active_openapi_for_protocol =
+			(!no_docs && resolved_openapi.enabled).then_some(resolved_openapi);
+		#[cfg(not(feature = "openapi-router"))]
+		let active_openapi_for_protocol: Option<&ResolvedRunserverOpenApi> = None;
+		let launch_plan =
+			Self::prepare_native_launch_plan(ctx, active_openapi_for_protocol).await?;
+		#[cfg(feature = "openapi-router")]
+		if !no_docs && resolved_openapi.enabled {
+			apply_runserver_openapi_router(launch_plan.router.clone(), true, resolved_openapi)?;
+		}
+		#[cfg(not(feature = "openapi-router"))]
+		let _ = launch_plan;
 
 		// Resolve the cargo metadata for the current working directory.
 		let metadata = cargo_metadata::MetadataCommand::new().exec().map_err(|e| {
@@ -11909,5 +12234,819 @@ port = 5432
 		let empty =
 			resolve_runserver_trusted_upstreams(&ctx_with_empty, Some(temp.path())).unwrap();
 		assert!(!empty.has_trusted_upstreams());
+	}
+
+	#[cfg(feature = "server")]
+	fn openapi_test_context_with_base_dir(base_dir: &std::path::Path) -> CommandContext {
+		use reinhardt_conf::settings::contacts::ContactSettings;
+		use reinhardt_conf::settings::core_settings::CoreSettings;
+		use reinhardt_conf::settings::fragment::HasSettings;
+		use std::sync::Arc;
+
+		struct OpenApiTestAppSettings {
+			core: CoreSettings,
+			contacts: ContactSettings,
+		}
+		impl HasSettings<CoreSettings> for OpenApiTestAppSettings {
+			fn get_settings(&self) -> &CoreSettings {
+				&self.core
+			}
+		}
+		impl HasSettings<ContactSettings> for OpenApiTestAppSettings {
+			fn get_settings(&self) -> &ContactSettings {
+				&self.contacts
+			}
+		}
+
+		let core: CoreSettings = serde_json::from_value(serde_json::json!({
+			"base_dir": base_dir,
+			"secret_key": "test-secret",
+		}))
+		.unwrap();
+		CommandContext::new(Vec::new()).with_settings(Arc::new(OpenApiTestAppSettings {
+			core,
+			contacts: ContactSettings::default(),
+		}))
+	}
+
+	#[cfg(feature = "server")]
+	#[rstest::rstest]
+	#[serial_test::serial(builtin_env)]
+	fn test_resolve_runserver_openapi_settings_defaults_without_settings_dir() {
+		// Arrange
+		let _env = EnvVarGuard::capture("REINHARDT_ENV");
+		let _enabled = EnvVarGuard::capture("REINHARDT_OPENAPI__ENABLED");
+		let _json = EnvVarGuard::capture("REINHARDT_OPENAPI__JSON_PATH");
+		let _swagger = EnvVarGuard::capture("REINHARDT_OPENAPI__SWAGGER_PATH");
+		let _redoc = EnvVarGuard::capture("REINHARDT_OPENAPI__REDOC_PATH");
+		// SAFETY: protected by #[serial(builtin_env)].
+		unsafe {
+			std::env::set_var("REINHARDT_ENV", "local");
+			std::env::remove_var("REINHARDT_OPENAPI__ENABLED");
+			std::env::remove_var("REINHARDT_OPENAPI__JSON_PATH");
+			std::env::remove_var("REINHARDT_OPENAPI__SWAGGER_PATH");
+			std::env::remove_var("REINHARDT_OPENAPI__REDOC_PATH");
+		}
+		let temp = tempfile::tempdir().unwrap();
+		let ctx = openapi_test_context_with_base_dir(temp.path());
+
+		// Act
+		let resolved = resolve_runserver_openapi_settings(&ctx, None).unwrap();
+
+		// Assert
+		assert_eq!(
+			resolved,
+			ResolvedRunserverOpenApi {
+				enabled: true,
+				json_path: "/api/openapi.json".to_string(),
+				swagger_path: "/api/docs".to_string(),
+				redoc_path: "/api/redoc".to_string(),
+			}
+		);
+	}
+
+	#[cfg(feature = "server")]
+	#[rstest::rstest]
+	#[serial_test::serial(builtin_env)]
+	fn test_resolve_runserver_openapi_settings_rejects_malformed_toml() {
+		// Arrange
+		let _env = EnvVarGuard::capture("REINHARDT_ENV");
+		// SAFETY: protected by #[serial(builtin_env)].
+		unsafe {
+			std::env::set_var("REINHARDT_ENV", "local");
+		}
+		let temp = tempfile::tempdir().unwrap();
+		let settings_dir = temp.path().join("settings");
+		std::fs::create_dir_all(&settings_dir).unwrap();
+		std::fs::write(settings_dir.join("base.toml"), "[openapi\nenabled = true\n").unwrap();
+		let ctx = openapi_test_context_with_base_dir(temp.path());
+
+		// Act
+		let err = resolve_runserver_openapi_settings(&ctx, None).unwrap_err();
+
+		// Assert
+		assert!(
+			err.to_string()
+				.starts_with("Execution error: Failed to load settings for [openapi]:"),
+			"unexpected error: {err}"
+		);
+	}
+
+	#[cfg(feature = "server")]
+	#[rstest::rstest]
+	#[case("false", false)]
+	#[case("true", true)]
+	#[serial_test::serial(builtin_env)]
+	fn test_resolve_runserver_openapi_settings_merges_toml_profile_and_env_overrides(
+		#[case] env_enabled: &str,
+		#[case] expected_enabled: bool,
+	) {
+		// Arrange
+		let _env = EnvVarGuard::capture("REINHARDT_ENV");
+		let _enabled = EnvVarGuard::capture("REINHARDT_OPENAPI__ENABLED");
+		let _json = EnvVarGuard::capture("REINHARDT_OPENAPI__JSON_PATH");
+		let _swagger = EnvVarGuard::capture("REINHARDT_OPENAPI__SWAGGER_PATH");
+		let _redoc = EnvVarGuard::capture("REINHARDT_OPENAPI__REDOC_PATH");
+		// SAFETY: protected by #[serial(builtin_env)].
+		unsafe {
+			std::env::set_var("REINHARDT_ENV", "local");
+			std::env::set_var("REINHARDT_OPENAPI__ENABLED", env_enabled);
+			std::env::remove_var("REINHARDT_OPENAPI__JSON_PATH");
+			std::env::set_var("REINHARDT_OPENAPI__SWAGGER_PATH", "/docs/swagger/");
+			std::env::remove_var("REINHARDT_OPENAPI__REDOC_PATH");
+		}
+		let temp = tempfile::tempdir().unwrap();
+		let settings_dir = temp.path().join("settings");
+		std::fs::create_dir_all(&settings_dir).unwrap();
+		std::fs::write(
+			settings_dir.join("base.toml"),
+			"[openapi]\nenabled = true\njson_path = \"/v1/openapi.json\"\nswagger_path = \"/v1/docs\"\nredoc_path = \"/v1/redoc\"\n",
+		)
+		.unwrap();
+		std::fs::write(
+			settings_dir.join("local.toml"),
+			"[openapi]\nredoc_path = \"/local/redoc/\"\n",
+		)
+		.unwrap();
+		let ctx = openapi_test_context_with_base_dir(temp.path());
+
+		// Act
+		let resolved = resolve_runserver_openapi_settings(&ctx, None).unwrap();
+
+		// Assert
+		assert_eq!(
+			resolved,
+			ResolvedRunserverOpenApi {
+				enabled: expected_enabled,
+				json_path: "/v1/openapi.json".to_string(),
+				swagger_path: "/docs/swagger".to_string(),
+				redoc_path: "/local/redoc".to_string(),
+			}
+		);
+	}
+
+	#[cfg(feature = "server")]
+	#[rstest::rstest]
+	#[case("false", false)]
+	#[case("true", true)]
+	#[serial_test::serial(builtin_env)]
+	fn test_resolve_runserver_openapi_settings_coerces_interpolated_string_bool(
+		#[case] interpolated_value: &str,
+		#[case] expected_enabled: bool,
+	) {
+		// Arrange
+		let _env = EnvVarGuard::capture("REINHARDT_ENV");
+		let _enabled = EnvVarGuard::capture("REINHARDT_OPENAPI__ENABLED");
+		let _flag = EnvVarGuard::capture("TEST_OPENAPI_INTERP_ENABLED");
+		// SAFETY: protected by #[serial(builtin_env)].
+		unsafe {
+			std::env::set_var("REINHARDT_ENV", "local");
+			std::env::remove_var("REINHARDT_OPENAPI__ENABLED");
+			std::env::set_var("TEST_OPENAPI_INTERP_ENABLED", interpolated_value);
+		}
+		let temp = tempfile::tempdir().unwrap();
+		let settings_dir = temp.path().join("settings");
+		std::fs::create_dir_all(&settings_dir).unwrap();
+		std::fs::write(
+			settings_dir.join("base.toml"),
+			"[openapi]\nenabled = \"${TEST_OPENAPI_INTERP_ENABLED}\"\n",
+		)
+		.unwrap();
+		let ctx = openapi_test_context_with_base_dir(temp.path());
+
+		// Act
+		let resolved = resolve_runserver_openapi_settings(&ctx, None).unwrap();
+
+		// Assert
+		assert_eq!(resolved.enabled, expected_enabled);
+		assert_eq!(resolved.json_path, "/api/openapi.json");
+		assert_eq!(resolved.swagger_path, "/api/docs");
+		assert_eq!(resolved.redoc_path, "/api/redoc");
+	}
+
+	#[cfg(feature = "server")]
+	#[rstest::rstest]
+	#[serial_test::serial(builtin_env)]
+	fn test_resolve_runserver_openapi_settings_from_contract_without_fragment() {
+		// Arrange
+		use reinhardt_conf::settings::builder::SettingsBuilder;
+		use reinhardt_conf::settings::sources::{
+			DefaultSource, HighPriorityEnvSource, TomlFileSource,
+		};
+		use reinhardt_core::macros::settings;
+
+		#[settings(core: CoreSettings)]
+		struct SettingsWithoutOpenApi;
+
+		let _swagger = EnvVarGuard::capture("REINHARDT_OPENAPI__SWAGGER_PATH");
+		// SAFETY: protected by #[serial(builtin_env)].
+		unsafe {
+			std::env::set_var("REINHARDT_OPENAPI__SWAGGER_PATH", "/env/swagger/");
+		}
+		let temp = tempfile::tempdir().unwrap();
+		let toml_path = temp.path().join("base.toml");
+		std::fs::write(
+			&toml_path,
+			"[core]\nsecret_key = \"test-secret\"\n[openapi]\njson_path = \"/custom/schema.json\"\nredoc_path = \"/custom/redoc/\"\n",
+		)
+		.unwrap();
+
+		let pending = SettingsBuilder::new()
+			.add_source(
+				DefaultSource::new()
+					.with_value("core", serde_json::json!({"base_dir": temp.path()})),
+			)
+			.add_source(TomlFileSource::new(&toml_path))
+			.add_source(HighPriorityEnvSource::new().with_prefix("REINHARDT_"))
+			.build_pending_composed::<SettingsWithoutOpenApi>()
+			.unwrap();
+		let contract = pending.resolve().unwrap().contract_state();
+		let ctx = CommandContext::new(Vec::new());
+
+		// Act
+		let resolved = resolve_runserver_openapi_settings(&ctx, Some(&contract)).unwrap();
+
+		// Assert
+		assert_eq!(
+			resolved,
+			ResolvedRunserverOpenApi {
+				enabled: true,
+				json_path: "/custom/schema.json".to_string(),
+				swagger_path: "/env/swagger".to_string(),
+				redoc_path: "/custom/redoc".to_string(),
+			}
+		);
+	}
+
+	#[cfg(feature = "server")]
+	#[rstest::rstest]
+	#[serial_test::serial(builtin_env)]
+	fn test_resolve_runserver_openapi_settings_from_contract_aliased_section() {
+		// Arrange
+		use reinhardt_conf::settings::builder::SettingsBuilder;
+		use reinhardt_conf::settings::openapi::OpenApiSettings;
+		use reinhardt_conf::settings::sources::{DefaultSource, TomlFileSource};
+		use reinhardt_core::macros::settings;
+
+		#[settings(core: CoreSettings | custom_docs: OpenApiSettings)]
+		struct AliasedOpenApiSettings;
+
+		let _custom_enabled = EnvVarGuard::capture("REINHARDT_CUSTOM_DOCS__ENABLED");
+		// SAFETY: protected by #[serial(builtin_env)].
+		unsafe {
+			std::env::remove_var("REINHARDT_CUSTOM_DOCS__ENABLED");
+		}
+		let temp = tempfile::tempdir().unwrap();
+		let toml_path = temp.path().join("base.toml");
+		std::fs::write(
+			&toml_path,
+			"[core]\nsecret_key = \"test-secret\"\n[custom_docs]\nenabled = true\njson_path = \"/alias/openapi.json\"\nswagger_path = \"/alias/docs/\"\nredoc_path = \"/alias/redoc\"\n",
+		)
+		.unwrap();
+
+		let pending = SettingsBuilder::new()
+			.add_source(
+				DefaultSource::new()
+					.with_value("core", serde_json::json!({"base_dir": temp.path()}))
+					.with_value("custom_docs", serde_json::json!({})),
+			)
+			.add_source(TomlFileSource::new(&toml_path))
+			.build_pending_composed::<AliasedOpenApiSettings>()
+			.unwrap();
+		let contract = pending.resolve().unwrap().contract_state();
+		let ctx = CommandContext::new(Vec::new());
+
+		// Act
+		let resolved = resolve_runserver_openapi_settings(&ctx, Some(&contract)).unwrap();
+
+		// Assert
+		assert_eq!(
+			resolved,
+			ResolvedRunserverOpenApi {
+				enabled: true,
+				json_path: "/alias/openapi.json".to_string(),
+				swagger_path: "/alias/docs".to_string(),
+				redoc_path: "/alias/redoc".to_string(),
+			}
+		);
+	}
+
+	#[cfg(feature = "server")]
+	#[rstest::rstest]
+	#[serial_test::serial(builtin_env)]
+	fn test_resolve_runserver_openapi_settings_preserves_composed_root_defaults() {
+		// Arrange
+		use reinhardt_conf::CoreSettings;
+		use reinhardt_conf::settings::builder::SettingsBuilder;
+		use reinhardt_conf::settings::openapi::OpenApiSettings;
+		use reinhardt_conf::settings::sources::{DefaultSource, TomlFileSource};
+		use reinhardt_core::macros::settings;
+
+		#[settings(core: CoreSettings | openapi: OpenApiSettings)]
+		#[serde(default)]
+		struct CustomDefaultOpenApiSettings;
+
+		impl Default for CustomDefaultOpenApiSettings {
+			fn default() -> Self {
+				let mut openapi = OpenApiSettings::default();
+				openapi.enabled = false;
+				openapi.json_path = "/root-default/openapi.json/".to_string();
+				openapi.swagger_path = "/root-default/docs/".to_string();
+				openapi.redoc_path = "/root-default/redoc/".to_string();
+				Self {
+					core: CoreSettings::default(),
+					openapi,
+				}
+			}
+		}
+
+		let _enabled = EnvVarGuard::capture("REINHARDT_OPENAPI__ENABLED");
+		let _swagger = EnvVarGuard::capture("REINHARDT_OPENAPI__SWAGGER_PATH");
+		// SAFETY: protected by #[serial(builtin_env)].
+		unsafe {
+			std::env::remove_var("REINHARDT_OPENAPI__ENABLED");
+			std::env::remove_var("REINHARDT_OPENAPI__SWAGGER_PATH");
+		}
+		let temp = tempfile::tempdir().unwrap();
+		let toml_path = temp.path().join("base.toml");
+		std::fs::write(&toml_path, "[core]\nsecret_key = \"test-secret\"\n").unwrap();
+
+		let pending = SettingsBuilder::new()
+			.add_source(
+				DefaultSource::new()
+					.with_value("core", serde_json::json!({"base_dir": temp.path()})),
+			)
+			.add_source(TomlFileSource::new(&toml_path))
+			.build_pending_composed::<CustomDefaultOpenApiSettings>()
+			.unwrap();
+		let resolved_composed = pending.resolve().unwrap();
+		assert!(!resolved_composed.settings().openapi.enabled);
+		let contract = resolved_composed.contract_state();
+		let ctx = CommandContext::new(Vec::new());
+
+		// Act
+		let resolved = resolve_runserver_openapi_settings(&ctx, Some(&contract)).unwrap();
+
+		// Assert
+		assert_eq!(
+			resolved,
+			ResolvedRunserverOpenApi {
+				enabled: false,
+				json_path: "/root-default/openapi.json".to_string(),
+				swagger_path: "/root-default/docs".to_string(),
+				redoc_path: "/root-default/redoc".to_string(),
+			}
+		);
+	}
+
+	#[cfg(feature = "server")]
+	#[rstest::rstest]
+	#[case("title")]
+	#[case("version")]
+	#[case("description")]
+	#[tokio::test]
+	async fn test_resolve_runserver_openapi_settings_rejects_removed_metadata_keys_even_when_disabled(
+		#[case] removed_key: &str,
+	) {
+		// Arrange
+		let mut section = serde_json::Map::new();
+		section.insert("enabled".to_string(), serde_json::json!(false));
+		section.insert(removed_key.to_string(), serde_json::json!("Legacy Value"));
+		let mut merged = reinhardt_conf::indexmap::IndexMap::new();
+		merged.insert("openapi".to_string(), serde_json::Value::Object(section));
+		let contract = reinhardt_conf::settings::SettingsContractState {
+			root_schema: reinhardt_conf::settings::SettingsRootSchema {
+				sections: Vec::new(),
+			},
+			merged,
+			typed_coercion: true,
+		};
+		let mut ctx = CommandContext::new(Vec::new());
+		ctx.set_option("no_docs".to_string(), "true".to_string());
+		ctx.set_option("noreload".to_string(), "true".to_string());
+
+		// Act
+		let err = RunServerCommand
+			.execute_with_contract_state(&ctx, Some(&contract))
+			.await
+			.unwrap_err();
+
+		// Assert
+		assert_eq!(
+			err.to_string(),
+			format!(
+				"Execution error: Invalid [openapi] settings: Invalid value for 'openapi.{removed_key}': `[openapi].{removed_key}` is no longer supported in settings; declare API document metadata on the root router with `OpenApiDocument::new().{removed_key}(...)`"
+			)
+		);
+	}
+
+	#[cfg(feature = "server")]
+	#[rstest::rstest]
+	#[tokio::test]
+	async fn test_resolve_runserver_openapi_settings_rejects_unknown_key_even_when_disabled() {
+		// Arrange
+		let mut merged = reinhardt_conf::indexmap::IndexMap::new();
+		merged.insert(
+			"openapi".to_string(),
+			serde_json::json!({
+				"enabled": false,
+				"docs_url": "/docs"
+			}),
+		);
+		let contract = reinhardt_conf::settings::SettingsContractState {
+			root_schema: reinhardt_conf::settings::SettingsRootSchema {
+				sections: Vec::new(),
+			},
+			merged,
+			typed_coercion: true,
+		};
+		let mut ctx = CommandContext::new(Vec::new());
+		ctx.set_option("no_docs".to_string(), "true".to_string());
+		ctx.set_option("noreload".to_string(), "true".to_string());
+
+		// Act
+		let err = RunServerCommand
+			.execute_with_contract_state(&ctx, Some(&contract))
+			.await
+			.unwrap_err();
+
+		// Assert
+		assert_eq!(
+			err.to_string(),
+			"Execution error: Invalid [openapi] settings: Invalid value for 'openapi.docs_url': unknown setting `[openapi].docs_url`; expected one of: enabled, json_path, swagger_path, redoc_path"
+		);
+	}
+
+	#[cfg(feature = "server")]
+	#[rstest::rstest]
+	#[case(
+		serde_json::json!({"enabled": false, "swagger_path": "docs"}),
+		"Execution error: Invalid [openapi] settings: Invalid value for 'openapi.swagger_path': endpoint path must start with `/`"
+	)]
+	#[case(
+		serde_json::json!({"enabled": false, "json_path": "/"}),
+		"Execution error: Invalid [openapi] settings: Invalid value for 'openapi.json_path': endpoint path must not be the root path `/`"
+	)]
+	#[case(
+		serde_json::json!({"enabled": false, "json_path": "/docs", "swagger_path": "/docs/"}),
+		"Execution error: Invalid [openapi] settings: Constraint violation: openapi.json_path and openapi.swagger_path must not resolve to the same path `/docs`"
+	)]
+	#[tokio::test]
+	async fn test_resolve_runserver_openapi_settings_rejects_invalid_and_duplicate_paths_even_when_disabled(
+		#[case] raw_openapi: serde_json::Value,
+		#[case] expected_error: &str,
+	) {
+		// Arrange
+		let mut merged = reinhardt_conf::indexmap::IndexMap::new();
+		merged.insert("openapi".to_string(), raw_openapi);
+		let contract = reinhardt_conf::settings::SettingsContractState {
+			root_schema: reinhardt_conf::settings::SettingsRootSchema {
+				sections: Vec::new(),
+			},
+			merged,
+			typed_coercion: true,
+		};
+		let mut ctx = CommandContext::new(Vec::new());
+		ctx.set_option("no_docs".to_string(), "true".to_string());
+		ctx.set_option("noreload".to_string(), "true".to_string());
+
+		// Act
+		let err = RunServerCommand
+			.execute_with_contract_state(&ctx, Some(&contract))
+			.await
+			.unwrap_err();
+
+		// Assert
+		assert_eq!(err.to_string(), expected_error);
+	}
+
+	#[cfg(all(feature = "server", feature = "openapi-router"))]
+	#[rstest::rstest]
+	#[tokio::test]
+	async fn test_apply_runserver_openapi_router_serves_custom_paths_and_delegates_default() {
+		// Arrange
+		use reinhardt_http::{Handler, Request, Response};
+		use reinhardt_urls::routers::ServerRouter;
+		use std::sync::Arc;
+
+		struct AppDocsHandler;
+
+		#[async_trait::async_trait]
+		impl Handler for AppDocsHandler {
+			async fn handle(&self, _request: Request) -> reinhardt_http::Result<Response> {
+				Ok(Response::ok().with_body("app-owned /api/docs"))
+			}
+		}
+
+		let base_router = Arc::new(ServerRouter::new().handler_for_method(
+			"/api/docs",
+			hyper::Method::GET,
+			AppDocsHandler,
+		));
+		let resolved = ResolvedRunserverOpenApi {
+			enabled: true,
+			json_path: "/docs/openapi.json".to_string(),
+			swagger_path: "/docs/swagger".to_string(),
+			redoc_path: "/docs/redoc".to_string(),
+		};
+		let handler = apply_runserver_openapi_router(base_router, true, &resolved).unwrap();
+
+		// Act
+		let swagger_resp = handler
+			.handle(Request::builder().uri("/docs/swagger").build().unwrap())
+			.await
+			.unwrap();
+		let redoc_resp = handler
+			.handle(Request::builder().uri("/docs/redoc").build().unwrap())
+			.await
+			.unwrap();
+		let json_resp = handler
+			.handle(
+				Request::builder()
+					.uri("/docs/openapi.json")
+					.build()
+					.unwrap(),
+			)
+			.await
+			.unwrap();
+		let default_docs_resp = handler
+			.handle(Request::builder().uri("/api/docs").build().unwrap())
+			.await
+			.unwrap();
+
+		// Assert
+		assert_eq!(swagger_resp.status, hyper::StatusCode::OK);
+		let swagger_html = String::from_utf8(swagger_resp.body.to_vec()).unwrap();
+		assert!(swagger_html.contains(r#"url: "/docs/openapi.json""#));
+		assert!(!swagger_html.contains("/api/openapi.json"));
+
+		assert_eq!(redoc_resp.status, hyper::StatusCode::OK);
+		let redoc_html = String::from_utf8(redoc_resp.body.to_vec()).unwrap();
+		assert!(redoc_html.contains(r#"<redoc spec-url="/docs/openapi.json"></redoc>"#));
+		assert!(!redoc_html.contains("/api/openapi.json"));
+
+		assert_eq!(json_resp.status, hyper::StatusCode::OK);
+		let spec: serde_json::Value = serde_json::from_slice(&json_resp.body).unwrap();
+		assert!(spec["openapi"].as_str().unwrap().starts_with("3."));
+
+		assert_eq!(default_docs_resp.status, hyper::StatusCode::OK);
+		assert_eq!(
+			String::from_utf8(default_docs_resp.body.to_vec()).unwrap(),
+			"app-owned /api/docs"
+		);
+	}
+
+	#[cfg(all(feature = "server", feature = "openapi-router"))]
+	#[rstest::rstest]
+	#[tokio::test]
+	async fn test_apply_runserver_openapi_router_skips_wrapping_when_disabled() {
+		// Arrange
+		use reinhardt_http::{Handler, Request, Response};
+		use reinhardt_urls::routers::ServerRouter;
+		use std::sync::Arc;
+
+		struct AppDocsHandler;
+
+		#[async_trait::async_trait]
+		impl Handler for AppDocsHandler {
+			async fn handle(&self, _request: Request) -> reinhardt_http::Result<Response> {
+				Ok(Response::ok().with_body("custom-app-docs"))
+			}
+		}
+
+		let base_router = Arc::new(ServerRouter::new().handler_for_method(
+			"/api/docs",
+			hyper::Method::GET,
+			AppDocsHandler,
+		));
+		let resolved = ResolvedRunserverOpenApi {
+			enabled: false,
+			json_path: "/api/openapi.json".to_string(),
+			swagger_path: "/api/docs".to_string(),
+			redoc_path: "/api/redoc".to_string(),
+		};
+
+		// Act
+		let handler =
+			apply_runserver_openapi_router(base_router, resolved.enabled, &resolved).unwrap();
+		let response = handler
+			.handle(Request::builder().uri("/api/docs").build().unwrap())
+			.await
+			.unwrap();
+
+		// Assert
+		assert_eq!(response.status, hyper::StatusCode::OK);
+		assert_eq!(
+			String::from_utf8(response.body.to_vec()).unwrap(),
+			"custom-app-docs"
+		);
+	}
+
+	#[cfg(all(feature = "server", feature = "openapi-router"))]
+	#[rstest::rstest]
+	fn test_apply_runserver_openapi_router_fails_on_static_route_collision() {
+		// Arrange
+		use reinhardt_http::{Handler, Request, Response};
+		use reinhardt_urls::routers::ServerRouter;
+		use std::sync::Arc;
+
+		struct AppDocsHandler;
+
+		#[async_trait::async_trait]
+		impl Handler for AppDocsHandler {
+			async fn handle(&self, _request: Request) -> reinhardt_http::Result<Response> {
+				Ok(Response::ok())
+			}
+		}
+
+		let base_router = Arc::new(ServerRouter::new().handler_for_method(
+			"/custom/docs",
+			hyper::Method::GET,
+			AppDocsHandler,
+		));
+		let resolved = ResolvedRunserverOpenApi {
+			enabled: true,
+			json_path: "/custom/openapi.json".to_string(),
+			swagger_path: "/custom/docs".to_string(),
+			redoc_path: "/custom/redoc".to_string(),
+		};
+
+		// Act
+		let err = apply_runserver_openapi_router(base_router, true, &resolved)
+			.err()
+			.expect("static route collision should fail");
+
+		// Assert
+		assert_eq!(
+			err.to_string(),
+			"Execution error: Failed to initialize OpenAPI router: documentation endpoint `swagger_path` at `/custom/docs` collides with a mounted application route"
+		);
+	}
+
+	#[cfg(all(feature = "server", feature = "openapi-router"))]
+	#[rstest::rstest]
+	#[tokio::test]
+	async fn test_spa_fallback_excludes_enabled_custom_openapi_endpoints() {
+		// Arrange
+		use reinhardt_http::{Handler, Middleware, MiddlewareChain, Request};
+		use reinhardt_urls::routers::ServerRouter;
+		use reinhardt_utils::staticfiles::middleware::{StaticFilesConfig, StaticFilesMiddleware};
+		use std::sync::Arc;
+
+		let project = tempfile::tempdir().unwrap();
+		let dist = project.path().join("dist");
+		std::fs::create_dir_all(&dist).unwrap();
+		let index_path = project.path().join("index.html");
+		std::fs::write(&index_path, "<html><body>spa-shell</body></html>").unwrap();
+
+		let resolved = ResolvedRunserverOpenApi {
+			enabled: true,
+			json_path: "/docs/openapi.json".to_string(),
+			swagger_path: "/docs".to_string(),
+			redoc_path: "/redoc".to_string(),
+		};
+		let base_router = Arc::new(ServerRouter::new());
+		let openapi_handler =
+			apply_runserver_openapi_router(base_router.clone(), true, &resolved).unwrap();
+		let enabled_static = StaticFilesConfig::new(&dist)
+			.url_prefix("/")
+			.spa_mode(true)
+			.auto_inject_wasm(false)
+			.index_file(index_path.clone())
+			.excluded_prefixes(spa_excluded_prefixes("/static/", &[]))
+			.excluded_exact_paths(spa_excluded_exact_openapi_paths(Some(&resolved)));
+		let enabled_chain = MiddlewareChain::new(openapi_handler)
+			.with_middleware(
+				Arc::new(StaticFilesMiddleware::new(enabled_static)) as Arc<dyn Middleware>
+			);
+
+		let disabled_handler =
+			apply_runserver_openapi_router(base_router, false, &resolved).unwrap();
+		let disabled_static = StaticFilesConfig::new(&dist)
+			.url_prefix("/")
+			.spa_mode(true)
+			.auto_inject_wasm(false)
+			.index_file(index_path)
+			.excluded_prefixes(spa_excluded_prefixes("/static/", &[]))
+			.excluded_exact_paths(spa_excluded_exact_openapi_paths(None));
+		let disabled_chain = MiddlewareChain::new(disabled_handler)
+			.with_middleware(
+				Arc::new(StaticFilesMiddleware::new(disabled_static)) as Arc<dyn Middleware>
+			);
+
+		// Act
+		let swagger_resp = enabled_chain
+			.handle(Request::builder().uri("/docs").build().unwrap())
+			.await
+			.unwrap();
+		let swagger_trailing_slash_resp = enabled_chain
+			.handle(Request::builder().uri("/docs/").build().unwrap())
+			.await
+			.unwrap();
+		let descendant_spa_resp = enabled_chain
+			.handle(Request::builder().uri("/docs/guide").build().unwrap())
+			.await
+			.unwrap();
+		let json_resp = enabled_chain
+			.handle(
+				Request::builder()
+					.uri("/docs/openapi.json")
+					.build()
+					.unwrap(),
+			)
+			.await
+			.unwrap();
+		let redoc_resp = enabled_chain
+			.handle(Request::builder().uri("/redoc").build().unwrap())
+			.await
+			.unwrap();
+		let spa_resp = enabled_chain
+			.handle(Request::builder().uri("/dashboard").build().unwrap())
+			.await
+			.unwrap();
+		let disabled_docs_resp = disabled_chain
+			.handle(Request::builder().uri("/docs").build().unwrap())
+			.await
+			.unwrap();
+
+		// Assert
+		assert_eq!(swagger_resp.status, hyper::StatusCode::OK);
+		let swagger_body = String::from_utf8(swagger_resp.body.to_vec()).unwrap();
+		assert!(swagger_body.contains(r#"url: "/docs/openapi.json""#));
+		assert_ne!(swagger_body, "<html><body>spa-shell</body></html>");
+
+		assert_eq!(swagger_trailing_slash_resp.status, hyper::StatusCode::OK);
+		let swagger_trailing_body =
+			String::from_utf8(swagger_trailing_slash_resp.body.to_vec()).unwrap();
+		assert!(swagger_trailing_body.contains(r#"url: "/docs/openapi.json""#));
+
+		assert_eq!(descendant_spa_resp.status, hyper::StatusCode::OK);
+		assert_eq!(
+			String::from_utf8(descendant_spa_resp.body.to_vec()).unwrap(),
+			"<html><body>spa-shell</body></html>"
+		);
+
+		assert_eq!(json_resp.status, hyper::StatusCode::OK);
+		let spec: serde_json::Value = serde_json::from_slice(&json_resp.body).unwrap();
+		assert!(spec["openapi"].as_str().unwrap().starts_with("3."));
+
+		assert_eq!(redoc_resp.status, hyper::StatusCode::OK);
+		let redoc_body = String::from_utf8(redoc_resp.body.to_vec()).unwrap();
+		assert!(redoc_body.contains(r#"<redoc spec-url="/docs/openapi.json"></redoc>"#));
+
+		assert_eq!(spa_resp.status, hyper::StatusCode::OK);
+		assert_eq!(
+			String::from_utf8(spa_resp.body.to_vec()).unwrap(),
+			"<html><body>spa-shell</body></html>"
+		);
+
+		assert_eq!(disabled_docs_resp.status, hyper::StatusCode::OK);
+		assert_eq!(
+			String::from_utf8(disabled_docs_resp.body.to_vec()).unwrap(),
+			"<html><body>spa-shell</body></html>"
+		);
+	}
+
+	#[cfg(all(feature = "server", feature = "websockets", feature = "openapi-router"))]
+	#[rstest::rstest]
+	#[case::parameterized_ws_overlaps_swagger("/docs/{slug}", "/docs/swagger", true)]
+	#[case::exact_ws_overlaps_json("/api/openapi.json", "/docs", true)]
+	#[case::disjoint_ws_path("/ws/docs/{slug}", "/docs/swagger", false)]
+	fn test_websocket_route_collision_checks_include_enabled_openapi_endpoints(
+		#[case] ws_path: &str,
+		#[case] swagger_path: &str,
+		#[case] expects_conflict: bool,
+	) {
+		// Arrange
+		let router = reinhardt_urls::routers::ServerRouter::new();
+		let resolved = ResolvedRunserverOpenApi {
+			enabled: true,
+			json_path: "/api/openapi.json".to_string(),
+			swagger_path: swagger_path.to_string(),
+			redoc_path: "/redoc".to_string(),
+		};
+		let enabled_http_paths = collect_native_http_collision_paths(&router, Some(&resolved));
+		let disabled_http_paths = collect_native_http_collision_paths(&router, None);
+
+		// Act
+		let enabled_result = validate_websocket_http_route_collision(&enabled_http_paths, ws_path);
+		let disabled_result =
+			validate_websocket_http_route_collision(&disabled_http_paths, ws_path);
+
+		// Assert
+		assert_eq!(enabled_result.is_err(), expects_conflict);
+		if expects_conflict {
+			let err = enabled_result.unwrap_err().to_string();
+			assert!(
+				err.contains(&format!(
+					"WebSocket route conflicts with HTTP route {ws_path}"
+				)),
+				"unexpected collision error: {err}"
+			);
+		}
+		assert!(
+			disabled_result.is_ok(),
+			"disabled OpenAPI endpoints must not block WebSocket routes"
+		);
 	}
 }
