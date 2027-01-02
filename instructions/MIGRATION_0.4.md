@@ -630,6 +630,86 @@ Component `@event` props are not intrinsic DOM events. Keep the component prop's
 declared domain type, `()`, or an explicit standard payload when that is truly
 the component contract. `@custom("name")` is valid only on intrinsic elements.
 
+## Migration API builders, source format 2, and `#[non_exhaustive]` variants
+
+Migration APIs in 0.4 make adding a field, variant, or setter an additive
+change across both compiled Rust code and generated migration source files:
+
+1. **Removed `Operation::RunRust` and `RunCode`**: Migration source files are
+   parsed rather than compiled, so `RunRust` could never execute. Replace
+   existing `RunRust` operations with `Operation::run_sql(...)` or remove them
+   (for already-applied migrations, perform any needed data fix in a new
+   migration and remove `RunRust` from the applied source file). Legacy sources
+   containing `Operation::RunRust` now fail loading with an explicit remedy
+   error.
+2. **Builders and `Option`-free `with_*` setters**: Every fielded variant of
+   the Tier-1 migration enums (`Operation`, `Constraint`, `FieldType`,
+   `IndexType`, `FieldDomain`, `SequenceOperation`, `RowSecurityOperation`,
+   `PrivilegeOperation`) is constructed through a snake_case method returning a
+   dedicated `*Builder` that converts into its enum via `From` / `Into`.
+   Tier-2 enums (`PrivilegeTarget`, `PrivilegeGrantee`, `PolicyRole`,
+   `SequenceBound`, `BulkLoadSource`, `PartitionValues`, `ModelEnumValue`,
+   `DependencyCondition`, and `reinhardt_query::types::SchemaExpr`) expose
+   direct snake_case constructors returning `Self`. All setters use `with_*`
+   and take concrete values (never `Option<T>`); `*_option` setters and
+   `Migration::{atomic, initial, state_only, database_only}` are replaced by
+   `with_atomic(bool)`, `with_initial(bool)`, `with_state_only(bool)`, and
+   `with_database_only(bool)`.
+3. **Migration source format 2**: Generated migration files begin with
+   `// reinhardt-migration-source: 2` and emit constructors plus non-default
+   `with_*` setters only. Existing format-1 and unversioned files continue to
+   load with one warning per load; upgrade them offline before updating
+   application dependencies:
+
+   ```bash
+   reinhardt-admin migrations upgrade-source migrations
+   reinhardt-admin migrations upgrade-source --check migrations
+   ```
+
+4. **Variant-level `#[non_exhaustive]`**: Every fielded struct or tuple variant
+   across all 17 Tier-1 and Tier-2 migration enums is marked
+   `#[non_exhaustive]` (unit variants such as `FieldType::Integer` and
+   `BulkLoadSource::Stdin` remain exhaustive, and `reinhardt_query::{ColumnType, Value}`
+   remain literal-constructible):
+
+   ```rust,ignore
+   // Before
+   let op = Operation::CreateTable {
+       name: "users".to_string(),
+       columns: vec![ColumnDefinition::new("email", FieldType::VarChar(255))],
+       constraints: vec![],
+       without_rowid: None,
+       interleave_in_parent: None,
+       partition: None,
+   };
+   match &op {
+       Operation::DropTable { name } => handle_drop(name),
+       _ => {}
+   }
+   match &field_type {
+       FieldType::VarChar(len) => handle_varchar(*len),
+       _ => {}
+   }
+
+   // After
+   let op: Operation = Operation::create_table("users")
+       .with_columns([ColumnDefinition::new("email", FieldType::varchar(255))])
+       .into();
+   match &op {
+       Operation::DropTable { name, .. } => handle_drop(name),
+       _ => {}
+   }
+   match &field_type {
+       FieldType::VarChar { 0: len, .. } => handle_varchar(*len),
+       _ => {}
+   }
+   ```
+
+   Also add a wildcard `_` arm when matching `FieldDomain`, `BulkLoadSource`,
+   `PartitionValues`, `ModelEnumValue`, or `DependencyCondition` outside
+   `reinhardt-db`, as those five enums are now `#[non_exhaustive]` at the enum
+   level as well.
+
 ## Migration scan
 
 ```bash

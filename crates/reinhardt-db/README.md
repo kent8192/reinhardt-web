@@ -1900,21 +1900,15 @@ use reinhardt_db::migrations::{
 };
 
 // Create a new migration
-let migration = Migration::new("0001_initial", "accounts")
-    .add_operation(Operation::CreateTable {
-        name: "users".to_string(),
-        columns: vec![
-            ColumnDefinition::new("id", FieldType::BigInteger)
-                .with_primary_key(true)
-                .with_auto_increment(true),
-            ColumnDefinition::new("username", FieldType::VarChar(50)).with_not_null(true),
-            ColumnDefinition::new("email", FieldType::VarChar(254)).with_not_null(true),
-        ],
-        constraints: vec![],
-        without_rowid: None,
-        interleave_in_parent: None,
-        partition: None,
-    });
+let migration = Migration::new("0001_initial", "accounts").add_operation(
+    Operation::create_table("users").with_columns(vec![
+        ColumnDefinition::new("id", FieldType::BigInteger)
+            .with_primary_key(true)
+            .with_auto_increment(true),
+        ColumnDefinition::new("username", FieldType::varchar(50)).with_not_null(true),
+        ColumnDefinition::new("email", FieldType::varchar(254)).with_not_null(true),
+    ]),
+);
 
 // Apply migration
 let mut executor = DatabaseMigrationExecutor::new(connection);
@@ -1935,15 +1929,18 @@ rollback statements run; the extension and applied-migration record remain.
 For a shared extension, provision it separately from reversible application
 migrations.
 
-Explicit `DropExtension { name, if_exists, cascade }` is forward-only because it
-does not capture the original schema and version. The exported `DropExtension`
-struct provides `.into_operation()` with `if_exists: true` and `cascade: false`.
+Explicit `Operation::drop_extension("hstore")` is forward-only because it
+does not capture the original schema and version. Its builder defaults to
+`if_exists: true` and `cascade: false` (override with `.with_if_exists(false)`
+or `.with_cascade(true)`).
 
-When upgrading from earlier 0.4.0 alpha releases, add a `DropExtension` arm to
-exhaustive `Operation` matches. Direct `CreateExtension` struct literals must
-also supply `if_not_exists` (true preserves the previous creation behavior).
-Existing JSON without that field defaults to true. To retain automatic cleanup,
-choose false only for extensions whose creation belongs to the migration.
+When upgrading from earlier 0.4.0 alpha releases, construct extension
+operations with `Operation::create_extension(...)` and
+`Operation::drop_extension(...)` instead of variant literals, and match
+`Operation` with `..` and a wildcard arm. Existing JSON without
+`if_not_exists` or `if_exists` defaults to `true`. To retain automatic cleanup,
+pass `.with_if_not_exists(false)` only for extensions whose creation belongs to
+the migration.
 
 ### PostgreSQL Privileges
 
@@ -1954,18 +1951,16 @@ roles create later:
 ```rust,ignore
 use reinhardt_db::migrations::prelude::*;
 
-let migration = Migration::new("0002_grants", "agents").add_operation(Operation::Privilege {
-    operation: PrivilegeOperation::Grant {
-        definition: ObjectPrivileges::new(
-            PrivilegeTarget::table("agents"),
-            vec![
-                PrivilegeEntry::new(PrivilegeKind::Select),
-                PrivilegeEntry::new(PrivilegeKind::Update).with_columns(vec!["label"]),
-            ],
-            vec![PrivilegeGrantee::role("app_server")],
-        ),
-    },
-});
+let migration = Migration::new("0002_grants", "agents").add_operation(
+    PrivilegeOperation::grant(ObjectPrivileges::new(
+        PrivilegeTarget::table("agents"),
+        vec![
+            PrivilegeEntry::new(PrivilegeKind::Select),
+            PrivilegeEntry::new(PrivilegeKind::Update).with_columns(vec!["label"]),
+        ],
+        vec![PrivilegeGrantee::role("app_server")],
+    )),
+);
 ```
 
 Each operation runs in a `DO` block that first checks the grantee's direct
@@ -1997,27 +1992,23 @@ use reinhardt_db::migrations::{
     RowSecurityPolicy,
 };
 
-let operations = vec![
-    Operation::RowSecurity {
-        operation: RowSecurityOperation::CreatePolicy {
-            definition: RowSecurityPolicy::new(
-                "documents",
-                "tenant_isolation",
-                PolicyKind::Permissive,
-                PolicyCommand::All,
-                vec![PolicyRole::role("app_server")],
-            )
-            .with_using("tenant_id = current_setting('app.tenant_id')::int")
-            .with_check("tenant_id = current_setting('app.tenant_id')::int"),
-        },
-    },
-    Operation::RowSecurity {
-        operation: RowSecurityOperation::SetTableRowSecurity {
-            table: "documents".to_string(),
-            enabled: Some(true),
-            forced: Some(true),
-        },
-    },
+let operations: Vec<Operation> = vec![
+    RowSecurityOperation::create_policy(
+        RowSecurityPolicy::new(
+            "documents",
+            "tenant_isolation",
+            PolicyKind::Permissive,
+            PolicyCommand::All,
+            vec![PolicyRole::role("app_server")],
+        )
+        .with_using("tenant_id = current_setting('app.tenant_id')::int")
+        .with_check("tenant_id = current_setting('app.tenant_id')::int"),
+    )
+    .into(),
+    RowSecurityOperation::set_table_row_security("documents")
+        .with_enabled(true)
+        .with_forced(true)
+        .into(),
 ];
 ```
 
@@ -2598,10 +2589,16 @@ MySQL pools.
   - Support for indexes and constraints
   - State, introspection, and registry metadata types are `#[non_exhaustive]`:
     build them with `new()` and the `with_*` builders instead of struct
-    literals. The migration enums (`Operation`, `OperationStatement`,
-    `Constraint`, `IndexType`, `FieldType`) are also non-exhaustive, so a
-    downstream `match` needs a wildcard arm that returns an explicit
-    unsupported-value error.
+    literals. Both the migration enums (`Operation`, `OperationStatement`,
+    `Constraint`, `IndexType`, `FieldType`, `FieldDomain`, `SequenceOperation`,
+    `RowSecurityOperation`, `PrivilegeOperation`, `PrivilegeTarget`,
+    `PrivilegeGrantee`, `PolicyRole`, `SequenceBound`, `BulkLoadSource`,
+    `PartitionValues`, `ModelEnumValue`, `DependencyCondition`, and
+    `SchemaExpr`) and every fielded variant on them are `#[non_exhaustive]`:
+    construct fielded variants with their snake_case constructors/builders,
+    destructure struct variants with `{ field, .. }`, destructure tuple
+    variants with `{ 0: field, .. }` (or `{ .. }`), and include a wildcard arm
+    that returns an explicit unsupported-value error when matching downstream.
 
 - **Autodetection**: Automatically detect schema changes
   - `MigrationAutodetector`: Detects differences between states
