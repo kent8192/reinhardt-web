@@ -50,6 +50,71 @@ fn frozen_format2_corpus_compiles_with_trybuild() {
 	tests.pass("tests/ui/migration_source_format2/pgvector_corpus.rs");
 }
 
+#[test]
+fn upgraded_migrations_module_glob_with_field_domain_compiles_with_trybuild() {
+	// Arrange
+	let source = r#"use reinhardt_db::migrations::*;
+
+pub fn migration() -> Migration {
+	Migration::new("0001_domain", "app").add_operation(Operation::CreateTable {
+		name: "items".to_string(),
+		columns: vec![ColumnDefinition {
+			name: "status".to_string(),
+			type_definition: FieldType::Text,
+			not_null: false,
+			unique: false,
+			primary_key: false,
+			auto_increment: false,
+			default: None,
+			generated: None,
+			domain: Some(reinhardt_db::field_domain::FieldDomain::Enum {
+				repr: reinhardt_db::field_domain::ModelEnumRepr::String,
+				values: vec![reinhardt_db::field_domain::ModelEnumValue::String(
+					"open".to_string(),
+				)],
+			}),
+		}],
+		constraints: vec![Constraint::EnumDomain {
+			name: "items_status_dom".to_string(),
+			column: "status".to_string(),
+			domain: reinhardt_db::field_domain::FieldDomain::Enum {
+				repr: reinhardt_db::field_domain::ModelEnumRepr::String,
+				values: vec![reinhardt_db::field_domain::ModelEnumValue::String(
+					"open".to_string(),
+				)],
+			},
+		}],
+		without_rowid: None,
+		interleave_in_parent: None,
+		partition: None,
+	})
+}
+
+fn main() {
+	let built = migration();
+	assert_eq!(built.operations.len(), 1);
+}
+"#;
+
+	// Act
+	let upgraded = upgrade_source(source).expect("module glob upgrade must succeed");
+
+	// Assert
+	assert!(upgraded.changed);
+	assert!(
+		upgraded
+			.source
+			.contains("use reinhardt_db::migrations::prelude::*;"),
+		"missing prelude glob in:\n{}",
+		upgraded.source
+	);
+	let temp_dir = TempDir::new().unwrap();
+	let upgraded_file = temp_dir.path().join("upgraded_module_glob_domain.rs");
+	fs::write(&upgraded_file, &upgraded.source).unwrap();
+	let tests = trybuild::TestCases::new();
+	tests.pass(&upgraded_file);
+}
+
 #[tokio::test]
 async fn frozen_format2_base_corpus_parses_identically_to_compiled_migration() {
 	// Arrange

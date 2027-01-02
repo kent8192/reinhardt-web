@@ -1839,9 +1839,19 @@ fn framework_root_from_path(path: &syn::Path) -> Option<&'static str> {
 			"reinhardt::db::migrations"
 		})
 	} else if segs.len() >= 3
-		&& segs[0] == "reinhardt_db"
+		&& segs[0] == "reinhardt"
 		&& segs[1] == "migrations"
 		&& is_framework_migrations_member(&segs[2])
+	{
+		Some(if path.leading_colon.is_some() {
+			"::reinhardt::migrations"
+		} else {
+			"reinhardt::migrations"
+		})
+	} else if segs.len() >= 3
+		&& segs[0] == "reinhardt_db"
+		&& ((segs[1] == "migrations" && is_framework_migrations_member(&segs[2]))
+			|| segs[1] == "field_domain")
 	{
 		Some(if path.leading_colon.is_some() {
 			"::reinhardt_db::migrations"
@@ -1851,8 +1861,8 @@ fn framework_root_from_path(path: &syn::Path) -> Option<&'static str> {
 	} else if path.leading_colon.is_none()
 		&& segs.len() >= 3
 		&& segs[0] == "crate"
-		&& segs[1] == "migrations"
-		&& is_framework_migrations_member(&segs[2])
+		&& ((segs[1] == "migrations" && is_framework_migrations_member(&segs[2]))
+			|| segs[1] == "field_domain")
 	{
 		Some("crate::migrations")
 	} else {
@@ -1950,17 +1960,79 @@ fn infer_framework_root(file: &File) -> Option<&'static str> {
 	finder.root
 }
 
+#[derive(Default)]
+struct ImportScope {
+	framework_root: Option<&'static str>,
+	has_prelude_glob: bool,
+	has_migrations_glob: bool,
+	has_field_domain_glob: bool,
+	has_fields_glob: bool,
+	has_fields_module_glob: bool,
+	imported_idents: std::collections::HashSet<String>,
+}
+
+impl ImportScope {
+	fn satisfies(&self, ident: &str) -> bool {
+		if self.has_prelude_glob || self.imported_idents.contains(ident) {
+			return true;
+		}
+		if ident == "FieldType" && self.has_fields_module_glob {
+			return true;
+		}
+		if is_prelude_field_domain_type(ident) {
+			return self.has_field_domain_glob;
+		}
+		if is_prelude_fields_type(ident) {
+			return self.has_fields_glob;
+		}
+		self.has_migrations_glob
+	}
+}
+
+fn is_prelude_field_domain_type(ident: &str) -> bool {
+	matches!(ident, "FieldDomain" | "ModelEnumRepr" | "ModelEnumValue")
+}
+
+fn is_prelude_fields_type(ident: &str) -> bool {
+	matches!(
+		ident,
+		"ArrayField"
+			| "BigIntegerField"
+			| "BinaryField"
+			| "BooleanField"
+			| "CITextField"
+			| "CharField"
+			| "DateField"
+			| "DateRangeField"
+			| "DateTimeField"
+			| "DecimalField"
+			| "FieldTypeName"
+			| "HStoreField"
+			| "Int4RangeField"
+			| "Int8RangeField"
+			| "IntegerField"
+			| "JSONField"
+			| "NumRangeField"
+			| "SmallIntegerField"
+			| "TextField"
+			| "TimeField"
+			| "TsQueryField"
+			| "TsRangeField"
+			| "TsTzRangeField"
+			| "TsVectorField"
+			| "UUIDField"
+	)
+}
+
 fn ensure_format2_imports(source: &str, fallback_root: Option<&'static str>) -> Result<String> {
 	let file = syn::parse_file(source).map_err(|error| {
 		MigrationError::InvalidMigration(format!(
 			"failed to parse upgraded migration source for import check: {error}"
 		))
 	})?;
-	let mut framework_root: Option<&'static str> = None;
-	let mut has_prelude_glob = false;
+	let mut scope = ImportScope::default();
 	let mut last_framework_use_end: Option<usize> = None;
 	let mut last_any_use_end: Option<usize> = None;
-	let mut imported_idents = std::collections::HashSet::new();
 
 	for item in &file.items {
 		let Item::Use(use_item) = item else {
@@ -1968,14 +2040,7 @@ fn ensure_format2_imports(source: &str, fallback_root: Option<&'static str>) -> 
 		};
 		let leading_colon = use_item.leading_colon.is_some();
 		let mut path_prefix = Vec::new();
-		collect_use_tree_info(
-			&use_item.tree,
-			leading_colon,
-			&mut path_prefix,
-			&mut framework_root,
-			&mut has_prelude_glob,
-			&mut imported_idents,
-		);
+		collect_use_tree_info(&use_item.tree, leading_colon, &mut path_prefix, &mut scope);
 		if let Some(end) = span_offset(source, use_item.semi_token.span().end()) {
 			last_any_use_end = Some(end);
 			if use_tree_mentions_framework(&use_item.tree, leading_colon) {
@@ -1984,10 +2049,11 @@ fn ensure_format2_imports(source: &str, fallback_root: Option<&'static str>) -> 
 		}
 	}
 
-	if has_prelude_glob {
+	if scope.has_prelude_glob {
 		return Ok(source.to_string());
 	}
-	let Some(root) = framework_root
+	let Some(root) = scope
+		.framework_root
 		.or(fallback_root)
 		.or_else(|| infer_framework_root(&file))
 	else {
@@ -2001,7 +2067,7 @@ fn ensure_format2_imports(source: &str, fallback_root: Option<&'static str>) -> 
 	}
 	let missing = referenced_types
 		.iter()
-		.any(|ident| !imported_idents.contains(ident));
+		.any(|ident| !scope.satisfies(ident.as_str()));
 	if !missing {
 		return Ok(source.to_string());
 	}
@@ -2040,7 +2106,8 @@ fn use_tree_mentions_framework(tree: &syn::UseTree, leading_colon: bool) -> bool
 			"reinhardt" | "reinhardt_db" => true,
 			"crate" if !leading_colon => matches!(
 				&*path.tree,
-				syn::UseTree::Path(inner) if inner.ident == "migrations"
+				syn::UseTree::Path(inner)
+					if inner.ident == "migrations" || inner.ident == "field_domain"
 			),
 			_ => false,
 		},
@@ -2052,70 +2119,123 @@ fn collect_use_tree_info(
 	tree: &syn::UseTree,
 	leading_colon: bool,
 	prefix: &mut Vec<String>,
-	framework_root: &mut Option<&'static str>,
-	has_prelude_glob: &mut bool,
-	imported: &mut std::collections::HashSet<String>,
+	scope: &mut ImportScope,
 ) {
 	match tree {
 		syn::UseTree::Path(path) => {
 			prefix.push(path.ident.to_string());
 			if prefix.as_slice() == ["reinhardt", "db", "migrations"] {
-				*framework_root = Some(if leading_colon {
+				scope.framework_root = Some(if leading_colon {
 					"::reinhardt::db::migrations"
 				} else {
 					"reinhardt::db::migrations"
 				});
+			} else if prefix.as_slice() == ["reinhardt", "migrations"] {
+				scope.framework_root = Some(if leading_colon {
+					"::reinhardt::migrations"
+				} else {
+					"reinhardt::migrations"
+				});
 			} else if prefix.as_slice() == ["reinhardt_db", "migrations"] {
-				*framework_root = Some(if leading_colon {
+				scope.framework_root = Some(if leading_colon {
 					"::reinhardt_db::migrations"
 				} else {
 					"reinhardt_db::migrations"
 				});
 			} else if !leading_colon && prefix.as_slice() == ["crate", "migrations"] {
-				*framework_root = Some("crate::migrations");
+				scope.framework_root = Some("crate::migrations");
+			} else if scope.framework_root.is_none()
+				&& prefix.as_slice() == ["reinhardt_db", "field_domain"]
+			{
+				scope.framework_root = Some(if leading_colon {
+					"::reinhardt_db::migrations"
+				} else {
+					"reinhardt_db::migrations"
+				});
+			} else if scope.framework_root.is_none()
+				&& !leading_colon
+				&& prefix.as_slice() == ["crate", "field_domain"]
+			{
+				scope.framework_root = Some("crate::migrations");
 			}
-			collect_use_tree_info(
-				&path.tree,
-				leading_colon,
-				prefix,
-				framework_root,
-				has_prelude_glob,
-				imported,
-			);
+			collect_use_tree_info(&path.tree, leading_colon, prefix, scope);
 			prefix.pop();
 		}
 		syn::UseTree::Group(group) => {
 			for item in &group.items {
-				collect_use_tree_info(
-					item,
-					leading_colon,
-					prefix,
-					framework_root,
-					has_prelude_glob,
-					imported,
-				);
+				collect_use_tree_info(item, leading_colon, prefix, scope);
 			}
 		}
 		syn::UseTree::Name(name) => {
-			imported.insert(name.ident.to_string());
+			if name.ident == "self" {
+				if let Some(last) = prefix.last() {
+					scope.imported_idents.insert(last.clone());
+				}
+			} else {
+				scope.imported_idents.insert(name.ident.to_string());
+			}
 		}
 		syn::UseTree::Rename(rename) => {
-			imported.insert(rename.rename.to_string());
+			scope.imported_idents.insert(rename.rename.to_string());
 		}
 		syn::UseTree::Glob(_) => {
 			let parts: Vec<&str> = prefix.iter().map(String::as_str).collect();
 			if matches!(
 				parts.as_slice(),
-				["reinhardt", "db", "migrations"]
-					| ["reinhardt", "db", "migrations", "prelude"]
-					| ["reinhardt_db", "migrations"]
+				["reinhardt", "db", "migrations", "prelude"]
+					| ["reinhardt", "migrations", "prelude"]
 					| ["reinhardt_db", "migrations", "prelude"]
+			) || (!leading_colon && parts.as_slice() == ["crate", "migrations", "prelude"])
+			{
+				scope.has_prelude_glob = true;
+			} else if matches!(
+				parts.as_slice(),
+				["reinhardt", "db", "migrations"]
+					| ["reinhardt", "migrations"]
+					| ["reinhardt_db", "migrations"]
+			) || (!leading_colon && parts.as_slice() == ["crate", "migrations"])
+			{
+				scope.has_migrations_glob = true;
+			} else if parts.as_slice() == ["reinhardt", "db", "prelude"] {
+				if scope.framework_root.is_none() {
+					scope.framework_root = Some(if leading_colon {
+						"::reinhardt::db::migrations"
+					} else {
+						"reinhardt::db::migrations"
+					});
+				}
+				scope.has_migrations_glob = true;
+			} else if parts.as_slice() == ["reinhardt_db", "prelude"] {
+				if scope.framework_root.is_none() {
+					scope.framework_root = Some(if leading_colon {
+						"::reinhardt_db::migrations"
+					} else {
+						"reinhardt_db::migrations"
+					});
+				}
+				scope.has_migrations_glob = true;
+			} else if parts.as_slice() == ["reinhardt_db", "field_domain"]
+				|| (!leading_colon && parts.as_slice() == ["crate", "field_domain"])
+			{
+				scope.has_field_domain_glob = true;
+			} else if matches!(
+				parts.as_slice(),
+				["reinhardt", "db", "migrations", "fields"]
+					| ["reinhardt", "migrations", "fields"]
+					| ["reinhardt_db", "migrations", "fields"]
+			) || (!leading_colon && parts.as_slice() == ["crate", "migrations", "fields"])
+			{
+				scope.has_fields_glob = true;
+				scope.has_fields_module_glob = true;
+			} else if matches!(
+				parts.as_slice(),
+				["reinhardt", "db", "migrations", "fields", "prelude"]
+					| ["reinhardt", "migrations", "fields", "prelude"]
+					| ["reinhardt_db", "migrations", "fields", "prelude"]
 			) || (!leading_colon
-				&& matches!(
-					parts.as_slice(),
-					["crate", "migrations"] | ["crate", "migrations", "prelude"]
-				)) {
-				*has_prelude_glob = true;
+				&& parts.as_slice() == ["crate", "migrations", "fields", "prelude"])
+			{
+				scope.has_fields_glob = true;
 			}
 		}
 	}
@@ -3382,5 +3502,136 @@ pub fn migration() -> Migration {
 			matches!(error, MigrationError::InvalidMigration(_)),
 			"{error}"
 		);
+	}
+
+	#[rstest]
+	#[case::module_glob_with_field_domain_adds_prelude(
+		r#"use reinhardt_db::migrations::*;
+
+pub fn migration() -> Migration {
+	Migration::new("0001_domain", "app").add_operation(Operation::CreateTable {
+		name: "items".to_string(),
+		columns: vec![ColumnDefinition {
+			name: "status".to_string(),
+			type_definition: FieldType::Text,
+			not_null: false,
+			unique: false,
+			primary_key: false,
+			auto_increment: false,
+			default: None,
+			generated: None,
+			domain: Some(reinhardt_db::field_domain::FieldDomain::Enum {
+				repr: reinhardt_db::field_domain::ModelEnumRepr::String,
+				values: vec![reinhardt_db::field_domain::ModelEnumValue::String(
+					"open".to_string(),
+				)],
+			}),
+		}],
+		constraints: vec![],
+		without_rowid: None,
+		interleave_in_parent: None,
+		partition: None,
+	})
+}
+"#,
+		Some("use reinhardt_db::migrations::prelude::*;")
+	)]
+	#[case::facade_migrations_glob_with_field_domain_adds_prelude(
+		r#"use reinhardt::migrations::*;
+
+pub fn migration() -> Migration {
+	Migration::new("0001_domain", "app").add_operation(Operation::CreateTable {
+		name: "items".to_string(),
+		columns: vec![ColumnDefinition {
+			name: "status".to_string(),
+			type_definition: FieldType::Text,
+			not_null: false,
+			unique: false,
+			primary_key: false,
+			auto_increment: false,
+			default: None,
+			generated: None,
+			domain: Some(reinhardt_db::field_domain::FieldDomain::Enum {
+				repr: reinhardt_db::field_domain::ModelEnumRepr::String,
+				values: vec![reinhardt_db::field_domain::ModelEnumValue::String(
+					"open".to_string(),
+				)],
+			}),
+		}],
+		constraints: vec![],
+		without_rowid: None,
+		interleave_in_parent: None,
+		partition: None,
+	})
+}
+"#,
+		Some("use reinhardt::migrations::prelude::*;")
+	)]
+	#[case::module_glob_without_prelude_only_types_skips_redundant_prelude(
+		r#"use reinhardt_db::migrations::*;
+
+pub fn migration() -> Migration {
+	Migration::new("0001_drop", "app").add_operation(Operation::DropTable {
+		name: "items".to_string(),
+	})
+}
+"#,
+		None
+	)]
+	#[case::module_glob_plus_field_domain_glob_skips_redundant_prelude(
+		r#"use reinhardt_db::migrations::*;
+use reinhardt_db::field_domain::*;
+
+pub fn migration() -> Migration {
+	Migration::new("0001_domain", "app").add_operation(Operation::CreateTable {
+		name: "items".to_string(),
+		columns: vec![ColumnDefinition {
+			name: "status".to_string(),
+			type_definition: FieldType::Text,
+			not_null: false,
+			unique: false,
+			primary_key: false,
+			auto_increment: false,
+			default: None,
+			generated: None,
+			domain: Some(FieldDomain::Enum {
+				repr: ModelEnumRepr::String,
+				values: vec![ModelEnumValue::String("open".to_string())],
+			}),
+		}],
+		constraints: vec![],
+		without_rowid: None,
+		interleave_in_parent: None,
+		partition: None,
+	})
+}
+"#,
+		None
+	)]
+	fn distinguishes_migrations_module_glob_from_prelude_glob(
+		#[case] source: &str,
+		#[case] expected_prelude_import: Option<&str>,
+	) {
+		// Act
+		let upgraded = upgrade_source(source).expect("module glob migration upgrade must succeed");
+
+		// Assert
+		assert!(upgraded.changed);
+		if let Some(expected_import) = expected_prelude_import {
+			assert!(
+				upgraded.source.contains(expected_import),
+				"expected `{expected_import}` in:\n{}",
+				upgraded.source
+			);
+		} else {
+			assert!(
+				!upgraded.source.contains("::prelude::*;"),
+				"unexpected prelude import in:\n{}",
+				upgraded.source
+			);
+		}
+		let repeated = upgrade_source(&upgraded.source).expect("repeat upgrade must succeed");
+		assert!(!repeated.changed);
+		assert_eq!(repeated.source, upgraded.source);
 	}
 }
