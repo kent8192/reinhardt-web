@@ -95,12 +95,9 @@ pub(crate) fn extract_migration_metadata_with_assets(
 }
 
 pub(super) fn is_run_rust_struct_path(path: &syn::Path) -> bool {
-	let segments: Vec<_> = path.segments.iter().collect();
-	match segments.as_slice() {
-		[single] => single.ident == "RunRust",
-		[.., prev, last] => prev.ident == "Operation" && last.ident == "RunRust",
-		[] => false,
-	}
+	path.segments
+		.last()
+		.is_some_and(|segment| segment.ident == "RunRust")
 }
 
 pub(super) fn is_run_rust_expr(expr: &Expr) -> bool {
@@ -5586,6 +5583,28 @@ mod parser_tests {
 				dependencies: vec![],
 				replaces: vec![],
 			}
+		}"#
+	)]
+	#[case::aliased_struct_literal(
+		r#"use reinhardt_db::migrations::Operation as Op;
+		pub fn migration() -> Migration {
+			Migration {
+				operations: vec![Op::RunRust {
+					code: "seed_data()".to_string(),
+					reverse_code: None,
+				}],
+				dependencies: vec![],
+				replaces: vec![],
+			}
+		}"#
+	)]
+	#[case::aliased_builder_chain(
+		r#"use reinhardt_db::migrations::Operation as Op;
+		pub fn migration() -> Migration {
+			Migration::new("0001_initial", "blog").add_operation(Op::RunRust {
+				code: "seed_data()".into(),
+				reverse_code: None,
+			})
 		}"#
 	)]
 	fn strict_and_lenient_parsers_reject_leftover_run_rust_with_remedy(#[case] source: &str) {
