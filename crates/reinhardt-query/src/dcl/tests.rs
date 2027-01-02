@@ -1611,4 +1611,138 @@ mod create_role_statement_tests {
 
 		assert_eq!(stmt.attributes.len(), 3);
 	}
+
+	#[test]
+	fn test_cockroachdb_conditional_account_creation_and_postgres_rejection() {
+		use crate::QueryBuildError;
+		use crate::backend::{CockroachDBQueryBuilder, PostgresQueryBuilder, QueryBuilder};
+		use crate::query::Query;
+
+		let role_stmt = Query::create_role().role("app_role").if_not_exists(true);
+		let (role_sql, role_vals) = CockroachDBQueryBuilder::new()
+			.build_create_role_checked(&role_stmt)
+			.expect("CockroachDB supports CREATE ROLE IF NOT EXISTS");
+		assert_eq!(role_sql, r#"CREATE ROLE IF NOT EXISTS "app_role""#);
+		assert!(role_vals.is_empty());
+		assert_eq!(
+			CockroachDBQueryBuilder::new().build_create_role(&role_stmt),
+			(
+				r#"CREATE ROLE IF NOT EXISTS "app_role""#.to_string(),
+				role_vals
+			)
+		);
+		assert_eq!(
+			PostgresQueryBuilder.build_create_role_checked(&role_stmt),
+			Err(QueryBuildError::UnsupportedBackendFeature {
+				feature: "CREATE ROLE IF NOT EXISTS",
+				backend: "PostgreSQL",
+			})
+		);
+
+		let user_stmt = Query::create_user().user("app_user").if_not_exists(true);
+		let (user_sql, user_vals) = CockroachDBQueryBuilder::new()
+			.build_create_user_checked(&user_stmt)
+			.expect("CockroachDB supports CREATE USER IF NOT EXISTS");
+		assert_eq!(
+			user_sql,
+			r#"CREATE ROLE IF NOT EXISTS "app_user" WITH LOGIN"#
+		);
+		assert!(user_vals.is_empty());
+		assert_eq!(
+			CockroachDBQueryBuilder::new().build_create_user(&user_stmt),
+			(
+				r#"CREATE ROLE IF NOT EXISTS "app_user" WITH LOGIN"#.to_string(),
+				user_vals
+			)
+		);
+		assert_eq!(
+			PostgresQueryBuilder.build_create_user_checked(&user_stmt),
+			Err(QueryBuildError::UnsupportedBackendFeature {
+				feature: "CREATE USER IF NOT EXISTS",
+				backend: "PostgreSQL",
+			})
+		);
+	}
+
+	#[test]
+	fn test_mysql_table_level_create_privilege_allowed_while_postgres_rejects() {
+		use crate::QueryBuildError;
+		use crate::backend::{
+			CockroachDBQueryBuilder, MySqlQueryBuilder, PostgresQueryBuilder, QueryBuilder,
+		};
+		use crate::dcl::{DefaultPrivilegeObject, ObjectType, Privilege, PrivilegeSpec};
+		use crate::query::Query;
+
+		assert!(Privilege::Create.is_valid_for_object(ObjectType::Table));
+		assert!(
+			PrivilegeSpec::on_columns(Privilege::Create, ["id"])
+				.validate_for_object(ObjectType::Table)
+				.is_err(),
+			"column-level CREATE must remain invalid"
+		);
+
+		let grant_stmt = Query::grant()
+			.privilege(Privilege::Create)
+			.on_table("t")
+			.to("app");
+		let (grant_sql, grant_vals) = MySqlQueryBuilder
+			.build_grant_checked(&grant_stmt)
+			.expect("MySQL permits table-level CREATE privilege");
+		assert_eq!(grant_sql, "GRANT CREATE ON TABLE `t` TO `app`");
+		assert!(grant_vals.is_empty());
+		assert_eq!(
+			MySqlQueryBuilder.build_grant(&grant_stmt),
+			("GRANT CREATE ON TABLE `t` TO `app`".to_string(), grant_vals)
+		);
+
+		let revoke_stmt = Query::revoke()
+			.privilege(Privilege::Create)
+			.from_table("t")
+			.from("app");
+		let (revoke_sql, revoke_vals) = MySqlQueryBuilder
+			.build_revoke_checked(&revoke_stmt)
+			.expect("MySQL permits revoking table-level CREATE privilege");
+		assert_eq!(revoke_sql, "REVOKE CREATE ON TABLE `t` FROM `app`");
+		assert!(revoke_vals.is_empty());
+		assert_eq!(
+			MySqlQueryBuilder.build_revoke(&revoke_stmt),
+			(
+				"REVOKE CREATE ON TABLE `t` FROM `app`".to_string(),
+				revoke_vals
+			)
+		);
+
+		assert_eq!(
+			PostgresQueryBuilder.build_grant_checked(&grant_stmt),
+			Err(QueryBuildError::UnsupportedBackendFeature {
+				feature: "CREATE privilege on TABLE",
+				backend: "PostgreSQL",
+			})
+		);
+		assert_eq!(
+			CockroachDBQueryBuilder::new().build_grant_checked(&grant_stmt),
+			Err(QueryBuildError::UnsupportedBackendFeature {
+				feature: "CREATE privilege on TABLE",
+				backend: "CockroachDB",
+			})
+		);
+		assert_eq!(
+			PostgresQueryBuilder.build_revoke_checked(&revoke_stmt),
+			Err(QueryBuildError::UnsupportedBackendFeature {
+				feature: "CREATE privilege on TABLE",
+				backend: "PostgreSQL",
+			})
+		);
+
+		let default_privs = Query::alter_default_privileges()
+			.on(DefaultPrivilegeObject::Tables)
+			.grant([Privilege::Create])
+			.to("app");
+		assert!(
+			PostgresQueryBuilder
+				.build_alter_default_privileges_checked(&default_privs)
+				.is_err(),
+			"ALTER DEFAULT PRIVILEGES ON TABLES must still reject CREATE"
+		);
+	}
 }

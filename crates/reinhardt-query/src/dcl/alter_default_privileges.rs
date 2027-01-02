@@ -299,7 +299,9 @@ impl AlterDefaultPrivilegesStatement {
 			return Err("At least one grantee must be specified".to_string());
 		}
 		for privilege in &self.privileges {
-			if !privilege.is_valid_for_object(object.object_type()) {
+			if !privilege.is_valid_for_object(object.object_type())
+				|| (object == DefaultPrivilegeObject::Tables && *privilege == Privilege::Create)
+			{
 				return Err(format!(
 					"Privilege {:?} is not valid for default privileges on {}",
 					privilege,

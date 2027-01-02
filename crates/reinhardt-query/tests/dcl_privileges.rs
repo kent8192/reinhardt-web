@@ -1897,18 +1897,31 @@ fn postgres_and_cockroachdb_reject_mysql_only_user_and_role_clauses() {
 	let set_role_default = Query::set_role().role(RoleTarget::Default);
 
 	// Act & Assert
+	assert_eq!(
+		pg.build_create_role_checked(&create_role_ine),
+		Err(unsupported("CREATE ROLE IF NOT EXISTS", "PostgreSQL"))
+	);
+	assert_eq!(
+		pg.build_create_user_checked(&create_user_ine),
+		Err(unsupported("CREATE USER IF NOT EXISTS", "PostgreSQL"))
+	);
+	assert_eq!(
+		crdb.build_create_role_checked(&create_role_ine)
+			.map(|(sql, vals)| (sql, vals.is_empty())),
+		Ok((r#"CREATE ROLE IF NOT EXISTS "r""#.to_string(), true))
+	);
+	assert_eq!(
+		crdb.build_create_user_checked(&create_user_ine)
+			.map(|(sql, vals)| (sql, vals.is_empty())),
+		Ok((
+			r#"CREATE ROLE IF NOT EXISTS "u" WITH LOGIN"#.to_string(),
+			true
+		))
+	);
 	for (builder, backend) in [
 		(&pg as &dyn QueryBuilder, "PostgreSQL"),
 		(&crdb as &dyn QueryBuilder, "CockroachDB"),
 	] {
-		assert_eq!(
-			builder.build_create_role_checked(&create_role_ine),
-			Err(unsupported("CREATE ROLE IF NOT EXISTS", backend))
-		);
-		assert_eq!(
-			builder.build_create_user_checked(&create_user_ine),
-			Err(unsupported("CREATE USER IF NOT EXISTS", backend))
-		);
 		assert_eq!(
 			builder.build_create_user_checked(&create_user_opt),
 			Err(unsupported("MySQL user options", backend))

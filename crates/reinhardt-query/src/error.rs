@@ -2083,7 +2083,8 @@ fn validate_privilege_backend(
 						Privilege::Select
 							| Privilege::Insert | Privilege::Update
 							| Privilege::Delete | Privilege::References
-							| Privilege::Trigger | Privilege::All,
+							| Privilege::Create | Privilege::Trigger
+							| Privilege::All,
 					) | (
 						ObjectType::Function | ObjectType::Procedure,
 						Privilege::Execute | Privilege::All,
@@ -2104,6 +2105,13 @@ fn validate_privilege_backend(
 				.any(|grantee| matches!(grantee, Grantee::User(_, _)))
 			{
 				return Err(unsupported("user@host grantees", backend));
+			}
+			if object_type == ObjectType::Table
+				&& privileges
+					.iter()
+					.any(|spec| spec.privilege() == Privilege::Create)
+			{
+				return Err(unsupported("CREATE privilege on TABLE", backend));
 			}
 			if object_type == ObjectType::Database
 				&& privileges.iter().any(|spec| {
@@ -2336,7 +2344,7 @@ pub(crate) fn validate_create_role_for_backend(
 			}
 		}
 		"PostgreSQL" | "CockroachDB" => {
-			if statement.if_not_exists {
+			if backend == "PostgreSQL" && statement.if_not_exists {
 				return Err(unsupported("CREATE ROLE IF NOT EXISTS", backend));
 			}
 			if backend == "CockroachDB" {
@@ -2397,7 +2405,7 @@ pub(crate) fn validate_create_user_for_backend(
 			if statement.user_name.is_host_scoped() {
 				return Err(unsupported("user@host accounts", backend));
 			}
-			if statement.if_not_exists {
+			if backend == "PostgreSQL" && statement.if_not_exists {
 				return Err(unsupported("CREATE USER IF NOT EXISTS", backend));
 			}
 			if !statement.options.is_empty() {

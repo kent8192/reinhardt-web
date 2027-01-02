@@ -5758,6 +5758,10 @@ impl PostgresQueryBuilder {
 
 		writer.push("CREATE ROLE");
 		writer.push_space();
+		if stmt.if_not_exists {
+			writer.push("IF NOT EXISTS");
+			writer.push_space();
+		}
 		writer.push_identifier(&stmt.role_name, |s| self.escape_iden(s));
 
 		if !stmt.attributes.is_empty() {
@@ -5828,6 +5832,7 @@ impl PostgresQueryBuilder {
 
 		let mut create_role = CreateRoleStatement::new()
 			.role(user_name)
+			.if_not_exists(stmt.if_not_exists)
 			.attribute(RoleAttribute::Login);
 		for attr in &stmt.attributes {
 			create_role = create_role.attribute(attr.clone());
