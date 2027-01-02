@@ -43,7 +43,7 @@ use file_identity::FileIdentity;
 /// context.register_migration_source(path)?;
 /// let source = std::fs::read_to_string(path)?;
 /// let upgraded = context.upgrade_source(&source, path)?;
-/// assert_eq!(upgraded.to_version, 1);
+/// assert_eq!(upgraded.to_version, 2);
 /// # Ok(())
 /// # }
 /// ```

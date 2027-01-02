@@ -6,12 +6,10 @@ use super::{Migration, MigrationError, MigrationRepository, Result};
 #[cfg(any(unix, windows))]
 use crate::migrations::SqlAssetContext;
 use crate::migrations::ast_parser;
-use crate::migrations::dependency::DependencyCondition;
 use crate::migrations::source_assets::SqlAssetScope;
 use async_trait::async_trait;
 use cap_std::ambient_authority;
 use cap_std::fs::{Dir, File, OpenOptions};
-use quote::quote;
 use reinhardt_query::prelude::{
 	ColumnType as QueryColumnType, GeneratedStorage, SchemaBinOper, SchemaExpr, SchemaFunc, Value,
 };
@@ -283,107 +281,17 @@ impl FilesystemRepository {
 		for (index, operation) in migration.operations.iter().enumerate() {
 			Self::validate_renderable_operation(index, operation)?;
 		}
-		// Build the migration through the stable constructor and builders. This
-		// keeps generated sources independent of the public struct layout.
-		let swappable_dependencies = migration.swappable_dependencies.iter().map(|dependency| {
-			let setting_key = &dependency.setting_key;
-			let default_app = &dependency.default_app;
-			let default_model = &dependency.default_model;
-			let migration_name = &dependency.migration_name;
-			quote! {
-				SwappableDependency::new(
-					#setting_key,
-					#default_app,
-					#default_model,
-					#migration_name,
-				)
-			}
-		});
-		let optional_dependencies = migration.optional_dependencies.iter().map(|dependency| {
-			let app_label = &dependency.app_label;
-			let migration_name = &dependency.migration_name;
-			let condition = match &dependency.condition {
-				DependencyCondition::AppInstalled(value) => {
-					quote! { DependencyCondition::AppInstalled(#value.to_string()) }
-				}
-				DependencyCondition::SettingEnabled(value) => {
-					quote! { DependencyCondition::SettingEnabled(#value.to_string()) }
-				}
-				DependencyCondition::FeatureEnabled(value) => {
-					quote! { DependencyCondition::FeatureEnabled(#value.to_string()) }
-				}
-			};
-			quote! {
-				OptionalDependency::new(#app_label, #migration_name, #condition)
-			}
-		});
-		let dependency_imports = match (
-			migration.swappable_dependencies.is_empty(),
-			migration.optional_dependencies.is_empty(),
-		) {
-			(true, true) => quote! {},
-			(false, true) => quote! {
-				use reinhardt::db::migrations::dependency::SwappableDependency;
-			},
-			(true, false) => quote! {
-				use reinhardt::db::migrations::dependency::{DependencyCondition, OptionalDependency};
-			},
-			(false, false) => quote! {
-				use reinhardt::db::migrations::dependency::{
-					DependencyCondition, OptionalDependency, SwappableDependency,
-				};
-			},
-		};
-		let bulk_load_imports = if migration
-			.operations
-			.iter()
-			.any(|operation| matches!(operation, crate::migrations::Operation::BulkLoad { .. }))
-		{
-			quote! {
-				use reinhardt::db::migrations::{BulkLoadFormat, BulkLoadOptions, BulkLoadSource};
-			}
-		} else {
-			quote! {}
-		};
-
-		let app_label = &migration.app_label;
-		let name = &migration.name;
-		let atomic = migration.atomic;
-		let state_only = migration.state_only;
-		let database_only = migration.database_only;
-
-		let mut migration_builder = quote! { Migration::new(#name, #app_label) };
-		for operation in &migration.operations {
-			migration_builder.extend(quote! { .add_operation(#operation) });
-		}
-		for (dependency_app, dependency_name) in &migration.dependencies {
-			migration_builder.extend(quote! { .add_dependency(#dependency_app, #dependency_name) });
-		}
-		for (replacement_app, replacement_name) in &migration.replaces {
-			migration_builder
-				.extend(quote! { .add_replacement(#replacement_app, #replacement_name) });
-		}
-		migration_builder.extend(quote! { .with_atomic(#atomic) });
-		if let Some(initial) = migration.initial {
-			migration_builder.extend(quote! { .with_initial(#initial) });
-		}
-		migration_builder.extend(quote! {
-			.with_state_only(#state_only)
-			.with_database_only(#database_only)
-		});
-		for dependency in swappable_dependencies {
-			migration_builder.extend(quote! { .add_swappable_dependency(#dependency) });
-		}
-		for dependency in optional_dependencies {
-			migration_builder.extend(quote! { .add_optional_dependency(#dependency) });
-		}
+		// Build the migration through the stable Format-2 constructors and non-default
+		// setters so generated sources remain additive as new fields or variants land.
+		let migration_builder = crate::migrations::operations::render_migration_builder_tokens(
+			migration,
+			None,
+			&crate::migrations::operations::SqlSlotOverrides::new(),
+		);
 
 		// Generate full migration file
 		let file: syn::File = parse_quote! {
 			use reinhardt::db::migrations::prelude::*;
-			#dependency_imports
-			#bulk_load_imports
-			use reinhardt::db::migrations::FieldType;
 
 			pub(super) fn migration() -> Migration {
 				#migration_builder
@@ -404,10 +312,11 @@ impl FilesystemRepository {
 				operation: format!("{operations}: {error}"),
 			}
 		})?;
-		let reparsed = ast_parser::extract_migration_metadata_strict(
+		let reparsed = ast_parser::format2::extract_migration_metadata_format2_with_assets(
 			&parsed,
 			&migration.app_label,
 			&migration.name,
+			&mut None,
 		)
 		.map_err(|error| {
 			let context = match error {
@@ -495,7 +404,7 @@ impl FilesystemRepository {
 		index: usize,
 		operation: &crate::migrations::Operation,
 	) -> Result<()> {
-		use crate::migrations::{Constraint, Operation};
+		use crate::migrations::Operation;
 
 		let kind = Self::operation_kind(operation);
 		let context = format!("operations[{index}].{kind}");
@@ -526,23 +435,6 @@ impl FilesystemRepository {
 				Self::validate_renderable_column(&context, new_definition)?;
 			}
 			_ => {}
-		}
-		let constraints = match operation {
-			Operation::CreateTable { constraints, .. } => Some(constraints.as_slice()),
-			Operation::AddConstraintDefinition { constraint, .. }
-			| Operation::DropConstraintDefinition { constraint, .. } => {
-				Some(std::slice::from_ref(constraint))
-			}
-			_ => None,
-		};
-		if constraints.is_some_and(|constraints| {
-			constraints
-				.iter()
-				.any(|constraint| matches!(constraint, Constraint::Exclude { .. }))
-		}) {
-			return Err(MigrationError::UnsupportedMigrationRendering {
-				operation: format!("{context}.Constraint::Exclude"),
-			});
 		}
 		Ok(())
 	}
@@ -988,11 +880,22 @@ impl FilesystemRepository {
 				path.display()
 			)))
 		})?;
-		crate::migrations::source_format::validate_source_version_with_assets(&content, assets)?;
+		let marker = crate::migrations::source_format::validate_source_version(&content)?;
 		let ast: syn::File = syn::parse_file(&content).map_err(|error| {
 			MigrationError::InvalidMigration(format!("Failed to parse {}: {error}", path.display()))
 		})?;
-		ast_parser::extract_migration_metadata_with_assets(&ast, app_label, name, assets)
+		if matches!(marker, Some(1) | Some(2)) {
+			crate::migrations::source_format::reject_legacy_struct_literals_in_versioned_file(
+				&ast,
+			)?;
+		}
+		if marker == Some(crate::migrations::CURRENT_SOURCE_FORMAT_VERSION) {
+			ast_parser::format2::extract_migration_metadata_format2_with_assets(
+				&ast, app_label, name, assets,
+			)
+		} else {
+			ast_parser::extract_migration_metadata_with_assets(&ast, app_label, name, assets)
+		}
 	}
 
 	#[cfg(any(unix, windows))]
@@ -1503,11 +1406,11 @@ pub fn migration() -> Migration {
 			)
 			.expect("public operations should render and strict-round-trip");
 
-		assert!(rendered.contains("Operation::CreateInheritedTable"));
-		assert!(rendered.contains("Operation::DropSchema"));
-		assert!(rendered.contains("BulkLoadSource"));
-		assert!(rendered.contains("BulkLoadFormat"));
-		assert!(rendered.contains("BulkLoadOptions"));
+		assert!(rendered.contains("Operation::create_inherited_table"));
+		assert!(rendered.contains("Operation::drop_schema"));
+		assert!(rendered.contains("BulkLoadSource::file"));
+		assert!(rendered.contains("BulkLoadFormat::Csv"));
+		assert!(rendered.contains("BulkLoadOptions::new"));
 	}
 
 	#[rstest]
@@ -2078,7 +1981,7 @@ fn migration() -> Migration {{
 		std::fs::create_dir_all(&app_dir).unwrap();
 		std::fs::write(
 			app_dir.join("0001_initial.rs"),
-			"// reinhardt-migration-source: 2\n",
+			"// reinhardt-migration-source: 3\n",
 		)
 		.unwrap();
 		let repo = FilesystemRepository::new(temp_dir.path());
@@ -2092,17 +1995,22 @@ fn migration() -> Migration {{
 	}
 
 	#[rstest]
+	#[case::format_1(1)]
+	#[case::format_2(2)]
 	#[tokio::test]
 	#[serial(filesystem_repository)]
-	async fn test_filesystem_repository_get_rejects_current_marker_with_legacy_syntax() {
+	async fn test_filesystem_repository_get_rejects_current_marker_with_legacy_syntax(
+		#[case] format_version: u32,
+	) {
 		let temp_dir = TempDir::new().unwrap();
 		let app_dir = temp_dir.path().join("polls");
 		std::fs::create_dir_all(&app_dir).unwrap();
 		std::fs::write(
 			app_dir.join("0001_initial.rs"),
-			r#"// reinhardt-migration-source: 1
-fn migration() -> Migration {
-    Migration {
+			format!(
+				r#"// reinhardt-migration-source: {format_version}
+fn migration() -> Migration {{
+    Migration {{
         name: "0001_initial".to_string(),
         app_label: "polls".to_string(),
         operations: vec![],
@@ -2114,9 +2022,10 @@ fn migration() -> Migration {
         database_only: false,
         swappable_dependencies: vec![],
         optional_dependencies: vec![],
-    }
-}
-"#,
+    }}
+}}
+"#
+			),
 		)
 		.unwrap();
 		let repo = FilesystemRepository::new(temp_dir.path());
@@ -2205,7 +2114,7 @@ fn migration() -> Migration {
 		std::fs::create_dir_all(&app_dir).unwrap();
 		std::fs::write(
 			app_dir.join("0001_initial.rs"),
-			"// reinhardt-migration-source: 2\n",
+			"// reinhardt-migration-source: 3\n",
 		)
 		.unwrap();
 		let repo = FilesystemRepository::new(temp_dir.path());

@@ -7,12 +7,13 @@ fn migration_operation_source_compat() {
 }
 
 #[cfg(feature = "migrations")]
-#[test]
-fn migration_renderer_rejects_nested_exclude_constraints_without_losing_payload() {
+#[tokio::test]
+async fn migration_renderer_round_trips_nested_exclude_constraints() {
 	use reinhardt_db::migrations::{
-		ColumnDefinition, Constraint, FieldType, FilesystemRepository, Migration, MigrationError,
-		MigrationRenderOptions, Operation,
+		ColumnDefinition, Constraint, FieldType, FilesystemRepository, FilesystemSource, Migration,
+		MigrationRenderOptions, MigrationSource, Operation,
 	};
+	use tempfile::TempDir;
 
 	let exclude = || Constraint::Exclude {
 		name: "accounts_active_excl".to_string(),
@@ -21,49 +22,47 @@ fn migration_renderer_rejects_nested_exclude_constraints_without_losing_payload(
 		where_clause: Some("active".to_string()),
 	};
 	let cases = [
-		(
-			"operations[0].CreateTable.Constraint::Exclude",
-			Operation::CreateTable {
-				name: "accounts".to_string(),
-				columns: vec![ColumnDefinition::new("active", FieldType::Boolean)],
-				constraints: vec![exclude()],
-				without_rowid: None,
-				interleave_in_parent: None,
-				partition: None,
-			},
-		),
-		(
-			"operations[0].AddConstraintDefinition.Constraint::Exclude",
-			Operation::AddConstraintDefinition {
-				table: "accounts".to_string(),
-				constraint: exclude(),
-			},
-		),
-		(
-			"operations[0].DropConstraintDefinition.Constraint::Exclude",
-			Operation::DropConstraintDefinition {
-				table: "accounts".to_string(),
-				constraint: exclude(),
-			},
-		),
+		Operation::CreateTable {
+			name: "accounts".to_string(),
+			columns: vec![ColumnDefinition::new("active", FieldType::Boolean)],
+			constraints: vec![exclude()],
+			without_rowid: None,
+			interleave_in_parent: None,
+			partition: None,
+		},
+		Operation::AddConstraintDefinition {
+			table: "accounts".to_string(),
+			constraint: exclude(),
+		},
+		Operation::DropConstraintDefinition {
+			table: "accounts".to_string(),
+			constraint: exclude(),
+		},
 	];
 
-	for (expected, operation) in cases {
-		let mut migration = Migration::new("0001_exclude", "accounts");
-		migration.operations.push(operation);
-		let error = FilesystemRepository::new("/unused")
+	for (index, operation) in cases.into_iter().enumerate() {
+		let temp_dir = TempDir::new().unwrap();
+		let repository = FilesystemRepository::new(temp_dir.path());
+		let name = format!("000{}_exclude", index + 1);
+		let mut migration = Migration::new(&name, "accounts");
+		migration.operations.push(operation.clone());
+		let rendered = repository
 			.render(
 				&migration,
 				MigrationRenderOptions {
 					include_header: false,
 				},
 			)
-			.unwrap_err();
-		assert!(matches!(
-			error,
-			MigrationError::UnsupportedMigrationRendering { operation }
-				if operation == expected
-		));
+			.unwrap();
+		assert!(rendered.contains("Constraint::exclude"), "{rendered}");
+		repository
+			.create_new_source("accounts", &name, &rendered)
+			.unwrap();
+		let loaded = FilesystemSource::new(temp_dir.path())
+			.all_migrations()
+			.await
+			.unwrap();
+		assert_eq!(loaded[0].operations, vec![operation]);
 	}
 }
 
@@ -427,9 +426,9 @@ fn migration_renderer_round_trips_supported_operation_source() {
 	let syntax = syn::parse_file(&source).unwrap();
 
 	assert!(!syntax.items.is_empty());
-	assert!(source.contains("Operation::CreateExtension"));
-	assert!(source.contains("Operation::RenameTable"));
-	assert!(source.contains("Operation::RunSQL"));
+	assert!(source.contains("Operation::create_extension"));
+	assert!(source.contains("Operation::rename_table"));
+	assert!(source.contains("Operation::run_sql"));
 }
 
 #[cfg(feature = "migrations")]

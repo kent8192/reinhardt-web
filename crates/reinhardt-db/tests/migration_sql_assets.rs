@@ -811,9 +811,31 @@ async fn row_security_policy_expressions_load_from_sql_assets(asset_tree: TempDi
 	// Assert
 	assert_eq!(loaded.len(), 1);
 	assert_eq!(loaded[0].operations, vec![expected.clone()]);
-	assert_eq!(read.operations, vec![expected]);
-	assert_eq!(upgraded.source, text);
-	assert!(!upgraded.changed);
+	assert_eq!(read.operations, vec![expected.clone()]);
+	assert!(upgraded.changed);
+	assert_eq!(upgraded.from_version, Some(1));
+	assert_eq!(upgraded.to_version, 2);
+	assert!(
+		upgraded
+			.source
+			.starts_with("// reinhardt-migration-source: 2\n")
+	);
+	assert!(
+		upgraded
+			.source
+			.contains(r#"include_str!("sql/tenant_using.sql")"#),
+		"{}",
+		upgraded.source
+	);
+	let repeated = context.upgrade_source(&upgraded.source, &path).unwrap();
+	assert!(!repeated.changed);
+	assert_eq!(repeated.source, upgraded.source);
+	fs::write(&path, &upgraded.source).unwrap();
+	let reloaded = FilesystemSource::new(asset_tree.path())
+		.all_migrations()
+		.await
+		.expect("load upgraded format-2 policy expression");
+	assert_eq!(reloaded[0].operations, vec![expected]);
 }
 
 #[rstest]

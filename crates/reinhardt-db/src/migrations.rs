@@ -129,9 +129,10 @@
 //! ## Generated Migration Source Compatibility
 //!
 //! Generated migration files begin with a
-//! `// reinhardt-migration-source: 1` marker and construct framework-owned
-//! values through constructors and builders. Existing unversioned generated
-//! files can be upgraded without a database connection with
+//! `// reinhardt-migration-source: 2` marker and construct framework-owned
+//! values through constructors and non-default builders. Existing format-1 and
+//! unversioned generated files continue to load with a single aggregated warning
+//! per load and can be upgraded without a database connection with
 //! `reinhardt-admin migrations upgrade-source migrations`; add `--check` to
 //! fail when any file still needs conversion. The upgrader edits only known
 //! generated spans and leaves surrounding application code and comments intact.
@@ -637,10 +638,11 @@ pub mod prelude {
 		SequenceOptions, SequenceOwner,
 	};
 	pub use super::{
-		AlterTableOptions, ColumnDefinition, ColumnType, Constraint, DeferrableOption,
-		ForeignKeyAction, GeneratedColumnDefinition, GeneratedStorage, IndexType, InterleaveSpec,
-		Migration, MySqlAlgorithm, MySqlLock, Operation, PartitionDef, PartitionOptions,
-		PartitionType, PartitionValues, SchemaBinOper, SchemaExpr, SchemaFunc,
+		AlterTableOptions, BulkLoadFormat, BulkLoadOptions, BulkLoadSource, ColumnDefinition,
+		ColumnType, Constraint, DeferrableOption, DependencyCondition, FieldType, ForeignKeyAction,
+		GeneratedColumnDefinition, GeneratedStorage, IndexType, InterleaveSpec, Migration,
+		MySqlAlgorithm, MySqlLock, Operation, OptionalDependency, PartitionDef, PartitionOptions,
+		PartitionType, PartitionValues, SchemaBinOper, SchemaExpr, SchemaFunc, SwappableDependency,
 	};
 	pub use crate::field_domain::{FieldDomain, ModelEnumRepr, ModelEnumValue};
 }

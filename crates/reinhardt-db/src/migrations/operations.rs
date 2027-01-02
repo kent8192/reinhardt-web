@@ -18,6 +18,10 @@
 
 mod builders;
 mod to_tokens;
+pub(crate) use to_tokens::{
+	PolicySlot, SqlPayloadSlot, SqlSlotOverrides, render_migration_builder_tokens,
+	try_schema_expr_to_tokens,
+};
 
 #[cfg(feature = "pgvector")]
 pub use super::fields::VectorFieldTypeBuilder;
@@ -552,7 +556,7 @@ impl std::fmt::Display for PartitionType {
 
 /// Partition value definition
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(tag = "type")]
+#[serde(tag = "type", content = "value")]
 pub enum PartitionValues {
 	/// LessThan variant.
 	LessThan(String),

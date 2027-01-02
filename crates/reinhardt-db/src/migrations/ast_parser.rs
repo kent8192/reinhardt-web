@@ -191,7 +191,7 @@ fn migration_expression(function: &ItemFn) -> Result<&Expr> {
 	Ok(expression)
 }
 
-fn extract_migration_expression_strict(
+pub(super) fn extract_migration_expression_strict(
 	ast: &File,
 	migration_expr: &Expr,
 	app_label: &str,
@@ -539,13 +539,15 @@ fn parse_dependency_condition(expr: &Expr) -> Option<super::dependency::Dependen
 	}
 	let value = extract_string_expr(&call.args[0])?;
 	match path.path.segments.last()?.ident.to_string().as_str() {
-		"AppInstalled" => Some(super::dependency::DependencyCondition::AppInstalled(value)),
-		"SettingEnabled" => Some(super::dependency::DependencyCondition::SettingEnabled(
-			value,
-		)),
-		"FeatureEnabled" => Some(super::dependency::DependencyCondition::FeatureEnabled(
-			value,
-		)),
+		"AppInstalled" | "app_installed" => {
+			Some(super::dependency::DependencyCondition::AppInstalled(value))
+		}
+		"SettingEnabled" | "setting_enabled" => Some(
+			super::dependency::DependencyCondition::SettingEnabled(value),
+		),
+		"FeatureEnabled" | "feature_enabled" => Some(
+			super::dependency::DependencyCondition::FeatureEnabled(value),
+		),
 		_ => None,
 	}
 }
@@ -791,6 +793,9 @@ fn parse_single_operation_strict(
 ) -> Result<super::Operation> {
 	if is_run_rust_expr(expr) {
 		return Err(removed_run_rust_error(app_label, name));
+	}
+	if !matches!(expr, Expr::Struct(_)) {
+		return format2::parse_operation(expr, index, app_label, name, assets);
 	}
 	let operation_name = match expr {
 		Expr::Struct(operation) => operation
@@ -2447,6 +2452,10 @@ fn parse_single_operation(expr: &Expr) -> Option<super::Operation> {
 				);
 			}
 		}
+	}
+
+	if !matches!(expr, Expr::Struct(_)) {
+		return format2::parse_operation(expr, 0, "", "", &mut None).ok();
 	}
 
 	None
@@ -4701,6 +4710,38 @@ fn parse_schema_expr(expr: &Expr) -> Option<super::SchemaExpr> {
 					}
 					Some(super::SchemaExpr::coalesce(args))
 				}
+				"function" if expr_call.args.len() == 2 => {
+					let func = match &expr_call.args[0] {
+						Expr::Path(path) => {
+							match path.path.segments.last()?.ident.to_string().as_str() {
+								"Concat" => super::SchemaFunc::Concat,
+								"Coalesce" => super::SchemaFunc::Coalesce,
+								_ => return None,
+							}
+						}
+						_ => return None,
+					};
+					let args = parse_schema_expr_items(&expr_call.args[1])?;
+					if func == super::SchemaFunc::Coalesce && args.is_empty() {
+						return None;
+					}
+					Some(super::SchemaExpr::function(func, args))
+				}
+				"null_bool" if expr_call.args.is_empty() => Some(super::SchemaExpr::null_bool()),
+				"null_i8" if expr_call.args.is_empty() => Some(super::SchemaExpr::null_i8()),
+				"null_i16" if expr_call.args.is_empty() => Some(super::SchemaExpr::null_i16()),
+				"null_i32" if expr_call.args.is_empty() => Some(super::SchemaExpr::null_i32()),
+				"null_i64" if expr_call.args.is_empty() => Some(super::SchemaExpr::null_i64()),
+				"null_u8" if expr_call.args.is_empty() => Some(super::SchemaExpr::null_u8()),
+				"null_u16" if expr_call.args.is_empty() => Some(super::SchemaExpr::null_u16()),
+				"null_u32" if expr_call.args.is_empty() => Some(super::SchemaExpr::null_u32()),
+				"null_u64" if expr_call.args.is_empty() => Some(super::SchemaExpr::null_u64()),
+				"null_f32" if expr_call.args.is_empty() => Some(super::SchemaExpr::null_f32()),
+				"null_f64" if expr_call.args.is_empty() => Some(super::SchemaExpr::null_f64()),
+				"null_char" if expr_call.args.is_empty() => Some(super::SchemaExpr::null_char()),
+				"null_string" if expr_call.args.is_empty() => {
+					Some(super::SchemaExpr::null_string())
+				}
 				_ => None,
 			}
 		}
@@ -4848,12 +4889,14 @@ fn parse_float_schema_value(lit_float: &syn::LitFloat) -> Option<QueryValue> {
 	match lit_float.suffix() {
 		"f32" => lit_float
 			.base10_parse::<f32>()
-			.map(|value| QueryValue::Float(Some(value)))
-			.ok(),
+			.ok()
+			.filter(|value| value.is_finite())
+			.map(|value| QueryValue::Float(Some(value))),
 		"f64" | "" => lit_float
 			.base10_parse::<f64>()
-			.map(|value| QueryValue::Double(Some(value)))
-			.ok(),
+			.ok()
+			.filter(|value| value.is_finite())
+			.map(|value| QueryValue::Double(Some(value))),
 		_ => None,
 	}
 }
@@ -4949,9 +4992,44 @@ fn parse_query_column_type(expr: &Expr) -> Option<super::ColumnType> {
 				"Vector" if expr_call.args.len() == 1 => Some(super::ColumnType::Vector(parse_u32_literal(
 					&expr_call.args[0],
 				)?)),
-				"Custom" if expr_call.args.len() == 1 => Some(super::ColumnType::Custom(
-					extract_string_literal(&expr_call.args[0])?,
+				"Custom" | "custom" if expr_call.args.len() == 1 => Some(
+					super::ColumnType::Custom(extract_string_literal(&expr_call.args[0])?),
+				),
+				"char_len" if expr_call.args.len() == 1 => Some(super::ColumnType::char_len(
+					parse_u32_literal(&expr_call.args[0])?,
 				)),
+				"char_unbounded" if expr_call.args.is_empty() => {
+					Some(super::ColumnType::char_unbounded())
+				}
+				"string_len" if expr_call.args.len() == 1 => Some(super::ColumnType::string_len(
+					parse_u32_literal(&expr_call.args[0])?,
+				)),
+				"string_unbounded" if expr_call.args.is_empty() => {
+					Some(super::ColumnType::string_unbounded())
+				}
+				"decimal_len" if expr_call.args.len() == 2 => Some(super::ColumnType::decimal_len(
+					parse_u32_literal(&expr_call.args[0])?,
+					parse_u32_literal(&expr_call.args[1])?,
+				)),
+				"decimal_unbounded" if expr_call.args.is_empty() => {
+					Some(super::ColumnType::decimal_unbounded())
+				}
+				"binary_len" if expr_call.args.len() == 1 => Some(super::ColumnType::binary_len(
+					parse_u32_literal(&expr_call.args[0])?,
+				)),
+				"binary_unbounded" if expr_call.args.is_empty() => {
+					Some(super::ColumnType::binary_unbounded())
+				}
+				"var_binary" if expr_call.args.len() == 1 => Some(super::ColumnType::var_binary(
+					parse_u32_literal(&expr_call.args[0])?,
+				)),
+				"array" if expr_call.args.len() == 1 => Some(super::ColumnType::array(
+					parse_query_column_type(&expr_call.args[0])?,
+				)),
+				#[cfg(feature = "pgvector")]
+				"vector" if expr_call.args.len() == 1 => Some(super::ColumnType::vector(parse_u32_literal(
+					&expr_call.args[0],
+				)?)),
 				_ => None,
 			}
 		}
@@ -7913,6 +7991,7 @@ mod tests {
 	}
 }
 
+pub(crate) mod format2;
 mod privileges;
 mod row_security;
 mod sequences;

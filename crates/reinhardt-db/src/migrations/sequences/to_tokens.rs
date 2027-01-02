@@ -1,12 +1,7 @@
 use super::*;
 use proc_macro2::TokenStream;
 use quote::{ToTokens, quote};
-fn optional<T: ToTokens>(value: &Option<T>) -> TokenStream {
-	match value {
-		Some(value) => quote! { Some(#value) },
-		None => quote! { None },
-	}
-}
+
 impl ToTokens for QualifiedName {
 	fn to_tokens(&self, tokens: &mut TokenStream) {
 		let name = &self.name;
@@ -17,6 +12,7 @@ impl ToTokens for QualifiedName {
 		tokens.extend(builder);
 	}
 }
+
 impl ToTokens for SequenceKey {
 	fn to_tokens(&self, tokens: &mut TokenStream) {
 		let app = &self.app_label;
@@ -24,6 +20,7 @@ impl ToTokens for SequenceKey {
 		tokens.extend(quote! { SequenceKey::new(#app, #logical) });
 	}
 }
+
 impl ToTokens for SequenceDataType {
 	fn to_tokens(&self, tokens: &mut TokenStream) {
 		tokens.extend(match self {
@@ -33,14 +30,16 @@ impl ToTokens for SequenceDataType {
 		});
 	}
 }
+
 impl ToTokens for SequenceBound {
 	fn to_tokens(&self, tokens: &mut TokenStream) {
 		tokens.extend(match self {
 			Self::Default => quote! { SequenceBound::Default },
-			Self::Value(value) => quote! { SequenceBound::Value(#value) },
+			Self::Value(value) => quote! { SequenceBound::value(#value) },
 		});
 	}
 }
+
 impl ToTokens for SequenceOptions {
 	fn to_tokens(&self, tokens: &mut TokenStream) {
 		let mut builder = quote! { SequenceOptions::new() };
@@ -68,6 +67,7 @@ impl ToTokens for SequenceOptions {
 		tokens.extend(builder);
 	}
 }
+
 impl ToTokens for SequenceOwner {
 	fn to_tokens(&self, tokens: &mut TokenStream) {
 		let table = &self.table;
@@ -75,18 +75,23 @@ impl ToTokens for SequenceOwner {
 		tokens.extend(quote! { SequenceOwner::new(#table, #column) });
 	}
 }
+
 impl ToTokens for SequenceDefinition {
 	fn to_tokens(&self, tokens: &mut TokenStream) {
 		let key = &self.key;
 		let name = &self.name;
-		let options = &self.options;
-		let mut builder = quote! { SequenceDefinition::new(#key, #name).with_options(#options) };
+		let mut builder = quote! { SequenceDefinition::new(#key, #name) };
+		if self.options != SequenceOptions::new() {
+			let options = &self.options;
+			builder.extend(quote! { .with_options(#options) });
+		}
 		if let Some(owner) = &self.owned_by {
 			builder.extend(quote! { .with_owned_by(#owner) });
 		}
 		tokens.extend(builder);
 	}
 }
+
 impl ToTokens for SequenceDefault {
 	fn to_tokens(&self, tokens: &mut TokenStream) {
 		let key = &self.key;
@@ -94,6 +99,7 @@ impl ToTokens for SequenceDefault {
 		tokens.extend(quote! { SequenceDefault::new(#key, #name) });
 	}
 }
+
 impl ToTokens for IdentityGeneration {
 	fn to_tokens(&self, tokens: &mut TokenStream) {
 		tokens.extend(match self {
@@ -102,17 +108,22 @@ impl ToTokens for IdentityGeneration {
 		});
 	}
 }
+
 impl ToTokens for IdentityDefinition {
 	fn to_tokens(&self, tokens: &mut TokenStream) {
 		let generation = &self.generation;
-		let options = &self.options;
-		let mut builder = quote! { IdentityDefinition::new(#generation).with_options(#options) };
+		let mut builder = quote! { IdentityDefinition::new(#generation) };
 		if let Some(name) = &self.sequence_name {
 			builder.extend(quote! { .with_sequence_name(#name) });
+		}
+		if self.options != SequenceOptions::new() {
+			let options = &self.options;
+			builder.extend(quote! { .with_options(#options) });
 		}
 		tokens.extend(builder);
 	}
 }
+
 impl ToTokens for IdentityOperation {
 	fn to_tokens(&self, tokens: &mut TokenStream) {
 		let table = &self.table;
@@ -142,16 +153,45 @@ impl ToTokens for IdentityOperation {
 		tokens.extend(builder);
 	}
 }
+
 impl ToTokens for SequenceOperation {
 	fn to_tokens(&self, tokens: &mut TokenStream) {
 		tokens.extend(match self {
-        Self::Create { definition } => quote! { SequenceOperation::Create { definition: #definition } },
-        Self::Drop { definition } => quote! { SequenceOperation::Drop { definition: #definition } },
-        Self::Alter { old, new } => quote! { SequenceOperation::Alter { old: #old, new: #new } },
-        Self::Rename { key, old, new } => quote! { SequenceOperation::Rename { key: #key, old: #old, new: #new } },
-        Self::Ownership { key, name, old, new } => { let old = optional(old); let new = optional(new); quote! { SequenceOperation::Ownership { key: #key, name: #name, old: #old, new: #new } } },
-        Self::RenameDeclaration { old, new } => quote! { SequenceOperation::RenameDeclaration { old: #old, new: #new } },
-        Self::Restart { name, value, reverse_value } => { let reverse_value = optional(reverse_value); quote! { SequenceOperation::Restart { name: #name, value: #value, reverse_value: #reverse_value } } },
-    });
+			Self::Create { definition } => quote! { SequenceOperation::create(#definition) },
+			Self::Drop { definition } => quote! { SequenceOperation::drop(#definition) },
+			Self::Alter { old, new } => quote! { SequenceOperation::alter(#old, #new) },
+			Self::Rename { key, old, new } => {
+				quote! { SequenceOperation::rename(#key, #old, #new) }
+			}
+			Self::Ownership {
+				key,
+				name,
+				old,
+				new,
+			} => {
+				let mut builder = quote! { SequenceOperation::ownership(#key, #name) };
+				if let Some(old) = old {
+					builder.extend(quote! { .with_old(#old) });
+				}
+				if let Some(new) = new {
+					builder.extend(quote! { .with_new(#new) });
+				}
+				builder
+			}
+			Self::RenameDeclaration { old, new } => {
+				quote! { SequenceOperation::rename_declaration(#old, #new) }
+			}
+			Self::Restart {
+				name,
+				value,
+				reverse_value,
+			} => {
+				let mut builder = quote! { SequenceOperation::restart(#name, #value) };
+				if let Some(reverse_value) = reverse_value {
+					builder.extend(quote! { .with_reverse_value(#reverse_value) });
+				}
+				builder
+			}
+		});
 	}
 }
