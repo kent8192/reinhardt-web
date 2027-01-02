@@ -333,7 +333,7 @@ mod tests {
 			),
 			(
 				MigrationError::UnsupportedMigrationRendering {
-					operation: "RunRust".to_string(),
+					operation: "CustomOperation".to_string(),
 				},
 				ExpectedCategory::ExecutionError,
 			),
@@ -353,7 +353,7 @@ mod tests {
 					assert_eq!(error.to_string(), "migration tree denied");
 				}
 				(CommandError::ExecutionError(message), ExpectedCategory::ExecutionError) => {
-					assert_eq!(message, "Unsupported migration rendering: RunRust");
+					assert_eq!(message, "Unsupported migration rendering: CustomOperation");
 				}
 				(actual, expected) => {
 					panic!("unexpected migration error mapping: {actual:?} for {expected:?}")
