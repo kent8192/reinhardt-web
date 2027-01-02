@@ -75,10 +75,12 @@ pub(crate) fn model_enum_derive_impl(input: DeriveInput) -> Result<TokenStream> 
 			}
 
 			fn domain() -> ::core::option::Option<#orm::FieldDomain> {
-				::core::option::Option::Some(#orm::FieldDomain::Enum {
-					repr: #repr_token,
-					values: ::std::vec![#(#domain_values),*],
-				})
+				::core::option::Option::Some(#orm::FieldDomain::from(
+					#orm::FieldDomain::enum_domain(
+						#repr_token,
+						::std::vec![#(#domain_values),*],
+					),
+				))
 			}
 		}
 
@@ -316,7 +318,7 @@ fn generate_string_parts(orm: &TokenStream, variants: &[VariantValue]) -> Genera
 			let EnumValue::String(value) = &variant.value else {
 				unreachable!("representation validated during parsing")
 			};
-			quote!(#orm::ModelEnumValue::String(::std::string::String::from(#value)))
+			quote!(#orm::ModelEnumValue::string(#value))
 		})
 		.collect();
 
@@ -331,7 +333,7 @@ fn generate_string_parts(orm: &TokenStream, variants: &[VariantValue]) -> Genera
 				_ => ::core::result::Result::Err(#orm::FieldCodecError::invalid_enum(
 					::core::clone::Clone::clone(context),
 					#orm::ModelEnumRepr::String,
-					#orm::ModelEnumValue::String(value),
+					#orm::ModelEnumValue::string(value),
 				)),
 			}
 		},
@@ -377,7 +379,7 @@ fn generate_i32_parts(orm: &TokenStream, variants: &[VariantValue]) -> Generated
 				unreachable!("representation validated during parsing")
 			};
 			let value = i32_literal_tokens(value, span);
-			quote!(#orm::ModelEnumValue::I32(#value))
+			quote!(#orm::ModelEnumValue::i32(#value))
 		})
 		.collect();
 
@@ -392,7 +394,7 @@ fn generate_i32_parts(orm: &TokenStream, variants: &[VariantValue]) -> Generated
 				value => ::core::result::Result::Err(#orm::FieldCodecError::invalid_enum(
 					::core::clone::Clone::clone(context),
 					#orm::ModelEnumRepr::I32,
-					#orm::ModelEnumValue::I32(value),
+					#orm::ModelEnumValue::i32(value),
 				)),
 			}
 		},
@@ -450,9 +452,9 @@ mod tests {
 		assert!(tokens.contains(":: std :: vec ! ["));
 		assert!(tokens.contains(":: core :: result :: Result :: Err ("));
 		assert!(tokens.contains(":: core :: clone :: Clone :: clone (context)"));
-		assert!(tokens.contains(
-			"ModelEnumValue :: String (:: std :: string :: String :: from (\"queued\"))"
-		));
+		assert!(tokens.contains("ModelEnumValue :: string (\"queued\")"));
+		assert!(tokens.contains("FieldDomain :: from ("));
+		assert!(tokens.contains("FieldDomain :: enum_domain ("));
 		assert!(tokens.contains("FieldCodecError :: invalid_enum"));
 		assert!(tokens.contains("ModelEnumValueRef :: String (\"queued\")"));
 	}
