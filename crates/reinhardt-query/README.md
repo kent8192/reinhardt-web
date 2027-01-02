@@ -105,7 +105,7 @@ Add to your `Cargo.toml`:
 <!-- reinhardt-version-sync -->
 ```toml
 [dependencies]
-reinhardt-query = { version = "0.4.0-alpha.24" }
+reinhardt-query = { version = "0.4.0-alpha.25" }
 ```
 
 ## Quick Start
