@@ -4406,17 +4406,8 @@ fn websocket_exclusion_paths(path: &str) -> Vec<String> {
 	}
 }
 
-#[cfg(all(test, feature = "server"))]
-fn spa_excluded_prefixes(generated_style_url: &str, websocket_paths: &[String]) -> Vec<String> {
-	spa_excluded_prefixes_with_openapi(generated_style_url, websocket_paths, None)
-}
-
 #[cfg(feature = "server")]
-fn spa_excluded_prefixes_with_openapi(
-	generated_style_url: &str,
-	websocket_paths: &[String],
-	openapi_endpoints: Option<&ResolvedRunserverOpenApi>,
-) -> Vec<String> {
+fn spa_excluded_prefixes(generated_style_url: &str, websocket_paths: &[String]) -> Vec<String> {
 	let configured_admin_prefix = format!("{}/admin/", generated_style_url.trim_end_matches('/'));
 	let mut prefixes = vec![
 		"/api/".to_string(),
@@ -4432,18 +4423,69 @@ fn spa_excluded_prefixes_with_openapi(
 			.iter()
 			.flat_map(|path| websocket_exclusion_paths(path)),
 	);
+	prefixes
+}
+
+#[cfg(feature = "server")]
+fn spa_excluded_exact_openapi_paths(
+	openapi_endpoints: Option<&ResolvedRunserverOpenApi>,
+) -> Vec<String> {
+	let mut exact_paths = Vec::new();
 	if let Some(openapi) = openapi_endpoints {
 		for endpoint_path in [
 			&openapi.json_path,
 			&openapi.swagger_path,
 			&openapi.redoc_path,
 		] {
-			if !prefixes.contains(endpoint_path) {
-				prefixes.push(endpoint_path.clone());
+			if !exact_paths.contains(endpoint_path) {
+				exact_paths.push(endpoint_path.clone());
 			}
 		}
 	}
-	prefixes
+	exact_paths
+}
+
+#[cfg(all(feature = "server", feature = "websockets"))]
+fn collect_native_http_collision_paths(
+	router: &reinhardt_urls::routers::ServerRouter,
+	#[cfg_attr(not(feature = "openapi-router"), allow(unused_variables))] active_openapi: Option<
+		&ResolvedRunserverOpenApi,
+	>,
+) -> Vec<String> {
+	let mut http_paths = router
+		.get_all_routes()
+		.into_iter()
+		.map(|(path, _, _, _)| canonical_protocol_path(&path))
+		.collect::<Vec<_>>();
+	#[cfg(feature = "openapi-router")]
+	if let Some(openapi) = active_openapi {
+		for endpoint_path in [
+			&openapi.json_path,
+			&openapi.swagger_path,
+			&openapi.redoc_path,
+		] {
+			http_paths.push(canonical_protocol_path(endpoint_path));
+		}
+	}
+	http_paths
+}
+
+#[cfg(all(feature = "server", feature = "websockets"))]
+fn validate_websocket_http_route_collision(
+	http_paths: &[String],
+	websocket_route_path: &str,
+) -> CommandResult<()> {
+	let normalized_path = canonical_protocol_path(websocket_route_path);
+	if http_paths
+		.iter()
+		.any(|http_path| protocol_paths_overlap(http_path, &normalized_path))
+	{
+		return Err(crate::CommandError::ExecutionError(format!(
+			"WebSocket route conflicts with HTTP route {}",
+			websocket_route_path
+		)));
+	}
+	Ok(())
 }
 
 #[cfg(feature = "pages")]
@@ -4469,7 +4511,12 @@ fn should_prepare_component_styles(with_pages: bool, has_inherited_style_root: b
 
 impl RunServerCommand {
 	#[cfg(feature = "server")]
-	async fn prepare_native_launch_plan(ctx: &CommandContext) -> CommandResult<NativeLaunchPlan> {
+	async fn prepare_native_launch_plan(
+		ctx: &CommandContext,
+		#[cfg_attr(not(feature = "websockets"), allow(unused_variables))] active_openapi: Option<
+			&ResolvedRunserverOpenApi,
+		>,
+	) -> CommandResult<NativeLaunchPlan> {
 		use reinhardt_urls::routers::{NativeHttpRoutes, NativeRoutes};
 
 		let inventory_router = !reinhardt_urls::routers::is_router_registered();
@@ -4564,11 +4611,7 @@ impl RunServerCommand {
 				.or_else(reinhardt_utils::staticfiles::PathResolver::find_project_root)
 				.unwrap_or(std::env::current_dir().map_err(crate::CommandError::IoError)?);
 			let (origin_config, connection_config) = load_websocket_configs(&base_dir)?;
-			let http_paths = router
-				.get_all_routes()
-				.into_iter()
-				.map(|(path, _, _, _)| canonical_protocol_path(&path))
-				.collect::<Vec<_>>();
+			let http_paths = collect_native_http_collision_paths(&router, active_openapi);
 			for route in routes.websocket.routes() {
 				let normalized_path = canonical_protocol_path(route.path());
 				if !paths.insert(normalized_path.clone()) {
@@ -4587,15 +4630,7 @@ impl RunServerCommand {
 					)));
 				}
 				route_patterns.push(route.path().to_string());
-				if http_paths
-					.iter()
-					.any(|http_path| protocol_paths_overlap(http_path, &normalized_path))
-				{
-					return Err(crate::CommandError::ExecutionError(format!(
-						"WebSocket route conflicts with HTTP route {}",
-						route.path()
-					)));
-				}
+				validate_websocket_http_route_collision(&http_paths, route.path())?;
 				if let Some(name) = route.name()
 					&& !names.insert(name.to_string())
 				{
@@ -5259,7 +5294,15 @@ impl RunServerCommand {
 		use std::time::Duration;
 
 		install_runserver_subscriber();
-		let launch_plan = Self::prepare_native_launch_plan(ctx).await?;
+		#[cfg(feature = "openapi-router")]
+		let docs_enabled = !no_docs && resolved_openapi.enabled;
+		#[cfg(feature = "openapi-router")]
+		let active_openapi_for_protocol = docs_enabled.then_some(resolved_openapi);
+		#[cfg(not(feature = "openapi-router"))]
+		let active_openapi_for_protocol: Option<&ResolvedRunserverOpenApi> = None;
+
+		let launch_plan =
+			Self::prepare_native_launch_plan(ctx, active_openapi_for_protocol).await?;
 		let base_router = launch_plan.router.clone();
 
 		// Forward any exception handler installed on the router to the server, so
@@ -5269,8 +5312,6 @@ impl RunServerCommand {
 		let router_exception_handler = base_router.exception_handler().cloned();
 
 		// Wrap with OpenAPI endpoints if enabled
-		#[cfg(feature = "openapi-router")]
-		let docs_enabled = !no_docs && resolved_openapi.enabled;
 		#[cfg(feature = "openapi-router")]
 		let router = apply_runserver_openapi_router(base_router, docs_enabled, resolved_openapi)?;
 
@@ -5622,15 +5663,15 @@ impl RunServerCommand {
 					std::collections::HashMap::new()
 				})
 				.template_static_config(TemplateStaticConfig::new(generated_style_url.clone()))
-				// Exclude framework-managed route prefixes and enabled OpenAPI
+				// Exclude framework-managed route prefixes and enabled exact OpenAPI
 				// documentation endpoints from SPA fallback so that API, admin,
-				// and custom documentation paths reach the router instead of
-				// receiving index.html.
-				.excluded_prefixes(spa_excluded_prefixes_with_openapi(
+				// and custom documentation paths reach the router without breaking
+				// descendant client-side SPA routes (for example `/docs/guide`).
+				.excluded_prefixes(spa_excluded_prefixes(
 					&generated_style_url,
 					&websocket_paths,
-					active_openapi_for_spa,
 				))
+				.excluded_exact_paths(spa_excluded_exact_openapi_paths(active_openapi_for_spa))
 				.response_headers(static_response_headers);
 
 			// Issue #4383: In debug builds (dev runserver), disable the
@@ -6016,7 +6057,13 @@ impl RunServerCommand {
 					grpc_address, error
 				))
 			})?;
-		let launch_plan = Self::prepare_native_launch_plan(ctx).await?;
+		#[cfg(feature = "openapi-router")]
+		let active_openapi_for_protocol =
+			(!no_docs && resolved_openapi.enabled).then_some(resolved_openapi);
+		#[cfg(not(feature = "openapi-router"))]
+		let active_openapi_for_protocol: Option<&ResolvedRunserverOpenApi> = None;
+		let launch_plan =
+			Self::prepare_native_launch_plan(ctx, active_openapi_for_protocol).await?;
 		#[cfg(feature = "openapi-router")]
 		if !no_docs && resolved_openapi.enabled {
 			apply_runserver_openapi_router(launch_plan.router.clone(), true, resolved_openapi)?;
@@ -12871,11 +12918,8 @@ port = 5432
 			.spa_mode(true)
 			.auto_inject_wasm(false)
 			.index_file(index_path.clone())
-			.excluded_prefixes(spa_excluded_prefixes_with_openapi(
-				"/static/",
-				&[],
-				Some(&resolved),
-			));
+			.excluded_prefixes(spa_excluded_prefixes("/static/", &[]))
+			.excluded_exact_paths(spa_excluded_exact_openapi_paths(Some(&resolved)));
 		let enabled_chain = MiddlewareChain::new(openapi_handler)
 			.with_middleware(
 				Arc::new(StaticFilesMiddleware::new(enabled_static)) as Arc<dyn Middleware>
@@ -12888,7 +12932,8 @@ port = 5432
 			.spa_mode(true)
 			.auto_inject_wasm(false)
 			.index_file(index_path)
-			.excluded_prefixes(spa_excluded_prefixes_with_openapi("/static/", &[], None));
+			.excluded_prefixes(spa_excluded_prefixes("/static/", &[]))
+			.excluded_exact_paths(spa_excluded_exact_openapi_paths(None));
 		let disabled_chain = MiddlewareChain::new(disabled_handler)
 			.with_middleware(
 				Arc::new(StaticFilesMiddleware::new(disabled_static)) as Arc<dyn Middleware>
@@ -12897,6 +12942,14 @@ port = 5432
 		// Act
 		let swagger_resp = enabled_chain
 			.handle(Request::builder().uri("/docs").build().unwrap())
+			.await
+			.unwrap();
+		let swagger_trailing_slash_resp = enabled_chain
+			.handle(Request::builder().uri("/docs/").build().unwrap())
+			.await
+			.unwrap();
+		let descendant_spa_resp = enabled_chain
+			.handle(Request::builder().uri("/docs/guide").build().unwrap())
 			.await
 			.unwrap();
 		let json_resp = enabled_chain
@@ -12927,6 +12980,17 @@ port = 5432
 		assert!(swagger_body.contains(r#"url: "/docs/openapi.json""#));
 		assert_ne!(swagger_body, "<html><body>spa-shell</body></html>");
 
+		assert_eq!(swagger_trailing_slash_resp.status, hyper::StatusCode::OK);
+		let swagger_trailing_body =
+			String::from_utf8(swagger_trailing_slash_resp.body.to_vec()).unwrap();
+		assert!(swagger_trailing_body.contains(r#"url: "/docs/openapi.json""#));
+
+		assert_eq!(descendant_spa_resp.status, hyper::StatusCode::OK);
+		assert_eq!(
+			String::from_utf8(descendant_spa_resp.body.to_vec()).unwrap(),
+			"<html><body>spa-shell</body></html>"
+		);
+
 		assert_eq!(json_resp.status, hyper::StatusCode::OK);
 		let spec: serde_json::Value = serde_json::from_slice(&json_resp.body).unwrap();
 		assert!(spec["openapi"].as_str().unwrap().starts_with("3."));
@@ -12945,6 +13009,49 @@ port = 5432
 		assert_eq!(
 			String::from_utf8(disabled_docs_resp.body.to_vec()).unwrap(),
 			"<html><body>spa-shell</body></html>"
+		);
+	}
+
+	#[cfg(all(feature = "server", feature = "websockets", feature = "openapi-router"))]
+	#[rstest::rstest]
+	#[case::parameterized_ws_overlaps_swagger("/docs/{slug}", "/docs/swagger", true)]
+	#[case::exact_ws_overlaps_json("/api/openapi.json", "/docs", true)]
+	#[case::disjoint_ws_path("/ws/docs/{slug}", "/docs/swagger", false)]
+	fn test_websocket_route_collision_checks_include_enabled_openapi_endpoints(
+		#[case] ws_path: &str,
+		#[case] swagger_path: &str,
+		#[case] expects_conflict: bool,
+	) {
+		// Arrange
+		let router = reinhardt_urls::routers::ServerRouter::new();
+		let resolved = ResolvedRunserverOpenApi {
+			enabled: true,
+			json_path: "/api/openapi.json".to_string(),
+			swagger_path: swagger_path.to_string(),
+			redoc_path: "/redoc".to_string(),
+		};
+		let enabled_http_paths = collect_native_http_collision_paths(&router, Some(&resolved));
+		let disabled_http_paths = collect_native_http_collision_paths(&router, None);
+
+		// Act
+		let enabled_result = validate_websocket_http_route_collision(&enabled_http_paths, ws_path);
+		let disabled_result =
+			validate_websocket_http_route_collision(&disabled_http_paths, ws_path);
+
+		// Assert
+		assert_eq!(enabled_result.is_err(), expects_conflict);
+		if expects_conflict {
+			let err = enabled_result.unwrap_err().to_string();
+			assert!(
+				err.contains(&format!(
+					"WebSocket route conflicts with HTTP route {ws_path}"
+				)),
+				"unexpected collision error: {err}"
+			);
+		}
+		assert!(
+			disabled_result.is_ok(),
+			"disabled OpenAPI endpoints must not block WebSocket routes"
 		);
 	}
 }

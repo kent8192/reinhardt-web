@@ -49,6 +49,14 @@ pub struct StaticFilesConfig {
 	/// Matching is path-segment aware, so `/docs` matches `/docs` and
 	/// `/docs/guide` but not `/docs-old`.
 	pub excluded_prefixes: Vec<String>,
+	/// Exact request paths to exclude from SPA fallback without excluding
+	/// descendants (e.g., `["/docs", "/docs/openapi.json", "/redoc"]`).
+	///
+	/// Matching normalizes duplicate `/` separators, `.` segments, and an
+	/// optional trailing `/`, so `/docs` matches `/docs` and `/docs/` while
+	/// leaving client-side routes such as `/docs/guide` eligible for SPA
+	/// fallback.
+	pub excluded_exact_paths: Vec<String>,
 	/// Path prefixes that bypass this middleware entirely.
 	///
 	/// Requests whose path starts with any of these prefixes are passed
@@ -124,6 +132,7 @@ impl Default for StaticFilesConfig {
 			index_file: None,
 			allowed_extensions: vec![],
 			excluded_prefixes: vec!["/api/".to_string()],
+			excluded_exact_paths: vec![],
 			passthrough_prefixes: vec![],
 			cache_config: CacheControlConfig::new(),
 			auto_inject_wasm: true,
@@ -182,6 +191,12 @@ impl StaticFilesConfig {
 	/// Set path prefixes to exclude from SPA fallback.
 	pub fn excluded_prefixes(mut self, prefixes: Vec<String>) -> Self {
 		self.excluded_prefixes = prefixes;
+		self
+	}
+
+	/// Set exact request paths to exclude from SPA fallback without excluding descendants.
+	pub fn excluded_exact_paths(mut self, paths: Vec<String>) -> Self {
+		self.excluded_exact_paths = paths;
 		self
 	}
 
@@ -657,6 +672,23 @@ impl StaticFilesMiddleware {
 		normalized_path == boundary || normalized_path.starts_with(&format!("{boundary}/"))
 	}
 
+	/// Check if a path matches an exact SPA exclusion path (including trailing `/` normalization).
+	fn matches_excluded_exact_path(path: &str, exact_path: &str) -> bool {
+		let normalized_path = Self::normalize_prefix_match_path(path);
+		let normalized_exact = Self::normalize_prefix_match_path(exact_path);
+		let canonical_path = if normalized_path != "/" {
+			normalized_path.trim_end_matches('/')
+		} else {
+			normalized_path.as_str()
+		};
+		let canonical_exact = if normalized_exact != "/" {
+			normalized_exact.trim_end_matches('/')
+		} else {
+			normalized_exact.as_str()
+		};
+		canonical_path == canonical_exact
+	}
+
 	/// Check if the request path matches the URL prefix.
 	fn matches_prefix(&self, path: &str) -> bool {
 		if self.config.url_prefix == "/" {
@@ -932,13 +964,18 @@ impl Middleware for StaticFilesMiddleware {
 			return Ok(self.apply_response_headers(response));
 		}
 
-		// In SPA mode, try to serve index.html for routes not in excluded_prefixes
+		// In SPA mode, try to serve index.html for routes not in excluded_prefixes or excluded_exact_paths
 		if self.config.spa_mode
 			&& !self
 				.config
 				.excluded_prefixes
 				.iter()
 				.any(|prefix| Self::matches_excluded_prefix(path, prefix))
+			&& !self
+				.config
+				.excluded_exact_paths
+				.iter()
+				.any(|exact| Self::matches_excluded_exact_path(path, exact))
 			&& let Some(response) = self.serve_spa_fallback().await
 		{
 			return Ok(self.apply_response_headers(response));
@@ -2539,6 +2576,23 @@ mod tests {
 		assert_eq!(
 			body, "from-next-handler",
 			"an index symlink escaping root_dir must fall through instead of being served"
+		);
+	}
+
+	#[rstest]
+	#[case::exact("/docs", "/docs", true)]
+	#[case::trailing_slash("/docs/", "/docs", true)]
+	#[case::duplicate_slashes_and_dot("//docs/./", "/docs", true)]
+	#[case::descendant_route("/docs/guide", "/docs", false)]
+	#[case::sibling_prefix("/docs-v2", "/docs", false)]
+	fn test_matches_excluded_exact_path(
+		#[case] request_path: &str,
+		#[case] exact_path: &str,
+		#[case] expected: bool,
+	) {
+		assert_eq!(
+			StaticFilesMiddleware::matches_excluded_exact_path(request_path, exact_path),
+			expected
 		);
 	}
 }
