@@ -279,7 +279,7 @@
 //!
 //! Enable the opt-in `pgvector` feature to store validated dense vectors in
 //! PostgreSQL `vector(N)` columns. The extension is never installed
-//! automatically: place `CreateExtension::new("vector")` before vector model
+//! automatically: place `Operation::create_extension("vector")` before vector model
 //! operations in the migration sequence.
 //! When installing the extension in a custom schema, ensure that schema is in
 //! PostgreSQL's `search_path` before executing vector DDL: Reinhardt renders
@@ -300,7 +300,6 @@
 //! use reinhardt_db::{
 //!     migrations::{
 //!         MigrationAutodetector, Operation, ProjectState, model_registry::global_registry,
-//!         operations::postgres::CreateExtension,
 //!     },
 //!     orm::{Model, QuerySet, Vector},
 //! };
@@ -342,7 +341,7 @@
 //!     let mut migration = generated.pop().ok_or("Document migration was not generated")?;
 //!     migration.operations.insert(
 //!         0,
-//!         CreateExtension::new("vector").into_operation(),
+//!         Operation::create_extension("vector").into(),
 //!     );
 //!     assert!(matches!(
 //!         migration.operations.first(),
@@ -426,7 +425,7 @@
 //! If a vector type, operator, or operator class is missing, PostgreSQL errors
 //! that contain pgvector evidence retain their SQLSTATE and original SQLx
 //! source while adding a hint to install the extension explicitly with
-//! `CreateExtension::new("vector")`.
+//! `Operation::create_extension("vector")`.
 //!
 //! The `pgvector` dependency has default features disabled and does not enable
 //! pgvector's SQLx integration. Reinhardt implements the binary codec against

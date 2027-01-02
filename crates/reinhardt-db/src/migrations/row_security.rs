@@ -176,8 +176,10 @@ pub struct RowSecurityPolicy {
 	/// Roles the policy applies to; `PUBLIC` stands alone.
 	pub roles: Vec<PolicyRole>,
 	/// SQL condition selecting the existing rows the policy admits.
+	#[serde(default)]
 	pub using: Option<String>,
 	/// SQL condition that new or changed rows must satisfy.
+	#[serde(default)]
 	pub check: Option<String>,
 }
 
@@ -188,14 +190,14 @@ impl RowSecurityPolicy {
 		name: impl Into<String>,
 		kind: PolicyKind,
 		command: PolicyCommand,
-		roles: Vec<PolicyRole>,
+		roles: impl IntoIterator<Item = PolicyRole>,
 	) -> Self {
 		Self {
 			table: table.into(),
 			name: name.into(),
 			kind,
 			command,
-			roles,
+			roles: roles.into_iter().collect(),
 			using: None,
 			check: None,
 		}
@@ -405,13 +407,121 @@ pub enum RowSecurityOperation {
 		/// Unqualified table.
 		table: String,
 		/// New enabled flag, if it changes.
+		#[serde(default)]
 		enabled: Option<bool>,
 		/// New forced flag, if it changes.
+		#[serde(default)]
 		forced: Option<bool>,
 	},
 }
 
+/// Builder for [`RowSecurityOperation::CreatePolicy`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CreatePolicyBuilder {
+	definition: RowSecurityPolicy,
+}
+
+impl From<CreatePolicyBuilder> for RowSecurityOperation {
+	fn from(builder: CreatePolicyBuilder) -> Self {
+		Self::CreatePolicy {
+			definition: builder.definition,
+		}
+	}
+}
+
+/// Builder for [`RowSecurityOperation::AlterPolicy`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AlterPolicyBuilder {
+	old: RowSecurityPolicy,
+	new: RowSecurityPolicy,
+}
+
+impl From<AlterPolicyBuilder> for RowSecurityOperation {
+	fn from(builder: AlterPolicyBuilder) -> Self {
+		Self::AlterPolicy {
+			old: builder.old,
+			new: builder.new,
+		}
+	}
+}
+
+/// Builder for [`RowSecurityOperation::DropPolicy`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DropPolicyBuilder {
+	definition: RowSecurityPolicy,
+}
+
+impl From<DropPolicyBuilder> for RowSecurityOperation {
+	fn from(builder: DropPolicyBuilder) -> Self {
+		Self::DropPolicy {
+			definition: builder.definition,
+		}
+	}
+}
+
+/// Builder for [`RowSecurityOperation::SetTableRowSecurity`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SetTableRowSecurityBuilder {
+	table: String,
+	enabled: Option<bool>,
+	forced: Option<bool>,
+}
+
+impl SetTableRowSecurityBuilder {
+	/// Sets whether row security is enabled on the table.
+	#[must_use]
+	pub fn with_enabled(mut self, enabled: bool) -> Self {
+		self.enabled = Some(enabled);
+		self
+	}
+
+	/// Sets whether row security is forced for the table owner.
+	#[must_use]
+	pub fn with_forced(mut self, forced: bool) -> Self {
+		self.forced = Some(forced);
+		self
+	}
+}
+
+impl From<SetTableRowSecurityBuilder> for RowSecurityOperation {
+	fn from(builder: SetTableRowSecurityBuilder) -> Self {
+		Self::SetTableRowSecurity {
+			table: builder.table,
+			enabled: builder.enabled,
+			forced: builder.forced,
+		}
+	}
+}
+
 impl RowSecurityOperation {
+	/// Starts building a [`RowSecurityOperation::CreatePolicy`] operation.
+	#[must_use]
+	pub fn create_policy(definition: RowSecurityPolicy) -> CreatePolicyBuilder {
+		CreatePolicyBuilder { definition }
+	}
+
+	/// Starts building a [`RowSecurityOperation::AlterPolicy`] operation.
+	#[must_use]
+	pub fn alter_policy(old: RowSecurityPolicy, new: RowSecurityPolicy) -> AlterPolicyBuilder {
+		AlterPolicyBuilder { old, new }
+	}
+
+	/// Starts building a [`RowSecurityOperation::DropPolicy`] operation.
+	#[must_use]
+	pub fn drop_policy(definition: RowSecurityPolicy) -> DropPolicyBuilder {
+		DropPolicyBuilder { definition }
+	}
+
+	/// Starts building a [`RowSecurityOperation::SetTableRowSecurity`] operation.
+	#[must_use]
+	pub fn set_table_row_security(table: impl Into<String>) -> SetTableRowSecurityBuilder {
+		SetTableRowSecurityBuilder {
+			table: table.into(),
+			enabled: None,
+			forced: None,
+		}
+	}
+
 	/// The table the operation changes.
 	pub fn table(&self) -> &str {
 		match self {

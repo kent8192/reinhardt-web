@@ -1824,7 +1824,6 @@ mod tests {
 				identity_generation: None,
 				generated: Some(GeneratedColumnDefinition::typed(
 					SchemaExpr::col("name"),
-					"SchemaExpr::col(\"name\")",
 					GeneratedStorage::Virtual,
 				)),
 				identity: None,

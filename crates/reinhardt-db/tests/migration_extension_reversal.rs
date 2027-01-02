@@ -1,9 +1,7 @@
 #![cfg(feature = "migrations")]
 
 use quote::ToTokens;
-use reinhardt_db::migrations::operations::{
-	OperationStatement, SqlDialect, postgres::CreateExtension,
-};
+use reinhardt_db::migrations::operations::{OperationStatement, SqlDialect};
 use reinhardt_db::migrations::{
 	FilesystemRepository, FilesystemSource, Migration, MigrationError, MigrationRepository,
 	MigrationSource, Operation, ProjectState, ast_parser,
@@ -12,10 +10,10 @@ use rstest::*;
 
 #[fixture]
 fn owned_extension() -> Operation {
-	CreateExtension::new("hstore")
+	Operation::create_extension("hstore")
 		.with_schema("public")
 		.with_if_not_exists(false)
-		.into_operation()
+		.into()
 }
 
 #[rstest]
@@ -82,7 +80,7 @@ fn drop_extension_rejects_unsupported_backends(#[case] dialect: SqlDialect, #[ca
 
 #[rstest]
 fn conditional_creation_rejects_an_unsafe_inverse() {
-	let operation = CreateExtension::new("hstore").into_operation();
+	let operation: Operation = Operation::create_extension("hstore").into();
 	let expected = "Irreversible migration: Cannot automatically reverse CREATE EXTENSION IF NOT EXISTS hstore: ownership is unknown; use if_not_exists: false for a migration-owned extension";
 
 	assert_eq!(
@@ -103,11 +101,12 @@ fn conditional_creation_rejects_an_unsafe_inverse() {
 
 #[rstest]
 fn legacy_extension_json_preserves_conditional_creation() {
-	let extension: CreateExtension =
-		serde_json::from_str(r#"{"name":"hstore","schema":"public","version":null}"#).unwrap();
+	let operation: Operation =
+		serde_json::from_str(r#"{"type":"CreateExtension","name":"hstore","schema":"public"}"#)
+			.unwrap();
 
 	assert_eq!(
-		extension.into_operation(),
+		operation,
 		Operation::CreateExtension {
 			name: "hstore".into(),
 			if_not_exists: true,
@@ -158,8 +157,7 @@ async fn extension_operations_round_trip_through_filesystem(owned_extension: Ope
 
 #[rstest]
 fn drop_extension_is_explicitly_irreversible() {
-	let operation = reinhardt_db::migrations::operations::postgres::DropExtension::new("hstore")
-		.into_operation();
+	let operation: Operation = Operation::drop_extension("hstore").into();
 	assert!(matches!(
 		operation.to_reverse_sql(&SqlDialect::Postgres, &ProjectState::new()),
 		Err(MigrationError::IrreversibleError(message))

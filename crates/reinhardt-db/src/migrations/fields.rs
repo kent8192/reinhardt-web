@@ -167,6 +167,7 @@ pub enum FieldType {
 		/// The to.
 		to: String, // "app.Model" format
 		/// The through.
+		#[serde(default)]
 		through: Option<String>, // Intermediate table name (None for auto-generation)
 	},
 
@@ -175,7 +176,278 @@ pub enum FieldType {
 	Custom(String),
 }
 
+/// Builder for [`FieldType::Char`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct CharFieldTypeBuilder {
+	max_length: u32,
+}
+
+impl From<CharFieldTypeBuilder> for FieldType {
+	fn from(builder: CharFieldTypeBuilder) -> Self {
+		Self::Char(builder.max_length)
+	}
+}
+
+/// Builder for [`FieldType::VarChar`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct VarCharFieldTypeBuilder {
+	max_length: u32,
+}
+
+impl From<VarCharFieldTypeBuilder> for FieldType {
+	fn from(builder: VarCharFieldTypeBuilder) -> Self {
+		Self::VarChar(builder.max_length)
+	}
+}
+
+/// Builder for [`FieldType::Decimal`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct DecimalFieldTypeBuilder {
+	precision: u32,
+	scale: u32,
+}
+
+impl From<DecimalFieldTypeBuilder> for FieldType {
+	fn from(builder: DecimalFieldTypeBuilder) -> Self {
+		Self::Decimal {
+			precision: builder.precision,
+			scale: builder.scale,
+		}
+	}
+}
+
+/// Builder for [`FieldType::Array`].
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct ArrayFieldTypeBuilder {
+	element_type: Box<FieldType>,
+}
+
+impl From<ArrayFieldTypeBuilder> for FieldType {
+	fn from(builder: ArrayFieldTypeBuilder) -> Self {
+		Self::Array(builder.element_type)
+	}
+}
+
+/// Builder for [`FieldType::Vector`].
+#[cfg(feature = "pgvector")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct VectorFieldTypeBuilder {
+	dimensions: usize,
+}
+
+#[cfg(feature = "pgvector")]
+impl From<VectorFieldTypeBuilder> for FieldType {
+	fn from(builder: VectorFieldTypeBuilder) -> Self {
+		Self::Vector {
+			dimensions: builder.dimensions,
+		}
+	}
+}
+
+/// Builder for [`FieldType::Enum`].
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct EnumFieldTypeBuilder {
+	values: Vec<String>,
+}
+
+impl From<EnumFieldTypeBuilder> for FieldType {
+	fn from(builder: EnumFieldTypeBuilder) -> Self {
+		Self::Enum {
+			values: builder.values,
+		}
+	}
+}
+
+/// Builder for [`FieldType::Set`].
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct SetFieldTypeBuilder {
+	values: Vec<String>,
+}
+
+impl From<SetFieldTypeBuilder> for FieldType {
+	fn from(builder: SetFieldTypeBuilder) -> Self {
+		Self::Set {
+			values: builder.values,
+		}
+	}
+}
+
+/// Builder for [`FieldType::ForeignKey`].
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct ForeignKeyFieldTypeBuilder {
+	to_table: String,
+	to_field: String,
+	on_delete: super::ForeignKeyAction,
+}
+
+impl From<ForeignKeyFieldTypeBuilder> for FieldType {
+	fn from(builder: ForeignKeyFieldTypeBuilder) -> Self {
+		Self::ForeignKey {
+			to_table: builder.to_table,
+			to_field: builder.to_field,
+			on_delete: builder.on_delete,
+		}
+	}
+}
+
+/// Builder for [`FieldType::OneToOne`].
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct OneToOneFieldTypeBuilder {
+	to: String,
+	on_delete: super::ForeignKeyAction,
+	on_update: super::ForeignKeyAction,
+}
+
+impl From<OneToOneFieldTypeBuilder> for FieldType {
+	fn from(builder: OneToOneFieldTypeBuilder) -> Self {
+		Self::OneToOne {
+			to: builder.to,
+			on_delete: builder.on_delete,
+			on_update: builder.on_update,
+		}
+	}
+}
+
+/// Builder for [`FieldType::ManyToMany`].
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct ManyToManyFieldTypeBuilder {
+	to: String,
+	through: Option<String>,
+}
+
+impl ManyToManyFieldTypeBuilder {
+	/// Sets the explicit intermediate table name.
+	#[must_use]
+	pub fn with_through(mut self, through: impl Into<String>) -> Self {
+		self.through = Some(through.into());
+		self
+	}
+}
+
+impl From<ManyToManyFieldTypeBuilder> for FieldType {
+	fn from(builder: ManyToManyFieldTypeBuilder) -> Self {
+		Self::ManyToMany {
+			to: builder.to,
+			through: builder.through,
+		}
+	}
+}
+
+/// Builder for [`FieldType::Custom`].
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct CustomFieldTypeBuilder {
+	sql_type: String,
+}
+
+impl From<CustomFieldTypeBuilder> for FieldType {
+	fn from(builder: CustomFieldTypeBuilder) -> Self {
+		Self::Custom(builder.sql_type)
+	}
+}
+
 impl FieldType {
+	/// Starts building a [`FieldType::Char`] type.
+	#[must_use]
+	pub fn char(max_length: u32) -> CharFieldTypeBuilder {
+		CharFieldTypeBuilder { max_length }
+	}
+
+	/// Starts building a [`FieldType::VarChar`] type.
+	#[must_use]
+	pub fn varchar(max_length: u32) -> VarCharFieldTypeBuilder {
+		VarCharFieldTypeBuilder { max_length }
+	}
+
+	/// Starts building a [`FieldType::Decimal`] type.
+	#[must_use]
+	pub fn decimal(precision: u32, scale: u32) -> DecimalFieldTypeBuilder {
+		DecimalFieldTypeBuilder { precision, scale }
+	}
+
+	/// Starts building a [`FieldType::Array`] type.
+	#[must_use]
+	pub fn array(element_type: impl Into<FieldType>) -> ArrayFieldTypeBuilder {
+		ArrayFieldTypeBuilder {
+			element_type: Box::new(element_type.into()),
+		}
+	}
+
+	/// Starts building a [`FieldType::Vector`] type.
+	#[cfg(feature = "pgvector")]
+	#[must_use]
+	pub fn vector(dimensions: usize) -> VectorFieldTypeBuilder {
+		VectorFieldTypeBuilder { dimensions }
+	}
+
+	/// Starts building a [`FieldType::Enum`] type.
+	#[must_use]
+	pub fn enum_values<I, S>(values: I) -> EnumFieldTypeBuilder
+	where
+		I: IntoIterator<Item = S>,
+		S: Into<String>,
+	{
+		EnumFieldTypeBuilder {
+			values: values.into_iter().map(Into::into).collect(),
+		}
+	}
+
+	/// Starts building a [`FieldType::Set`] type.
+	#[must_use]
+	pub fn set<I, S>(values: I) -> SetFieldTypeBuilder
+	where
+		I: IntoIterator<Item = S>,
+		S: Into<String>,
+	{
+		SetFieldTypeBuilder {
+			values: values.into_iter().map(Into::into).collect(),
+		}
+	}
+
+	/// Starts building a [`FieldType::ForeignKey`] type.
+	#[must_use]
+	pub fn foreign_key(
+		to_table: impl Into<String>,
+		to_field: impl Into<String>,
+		on_delete: super::ForeignKeyAction,
+	) -> ForeignKeyFieldTypeBuilder {
+		ForeignKeyFieldTypeBuilder {
+			to_table: to_table.into(),
+			to_field: to_field.into(),
+			on_delete,
+		}
+	}
+
+	/// Starts building a [`FieldType::OneToOne`] type.
+	#[must_use]
+	pub fn one_to_one(
+		to: impl Into<String>,
+		on_delete: super::ForeignKeyAction,
+		on_update: super::ForeignKeyAction,
+	) -> OneToOneFieldTypeBuilder {
+		OneToOneFieldTypeBuilder {
+			to: to.into(),
+			on_delete,
+			on_update,
+		}
+	}
+
+	/// Starts building a [`FieldType::ManyToMany`] type.
+	#[must_use]
+	pub fn many_to_many(to: impl Into<String>) -> ManyToManyFieldTypeBuilder {
+		ManyToManyFieldTypeBuilder {
+			to: to.into(),
+			through: None,
+		}
+	}
+
+	/// Starts building a [`FieldType::Custom`] type.
+	#[must_use]
+	pub fn custom(sql_type: impl Into<String>) -> CustomFieldTypeBuilder {
+		CustomFieldTypeBuilder {
+			sql_type: sql_type.into(),
+		}
+	}
+
 	/// Convert FieldType to SQL string for a specific dialect
 	///
 	/// This method returns database-specific SQL types.

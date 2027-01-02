@@ -12,7 +12,7 @@ fn declared_state() -> ProjectState {
 	let owner = SequenceOwner::new(QualifiedName::new("run_inputs"), "seq");
 	let mut state = ProjectState::new();
 	state
-		.add_sequence(SequenceDefinition::new(key.clone(), name.clone()).with_owned_by(Some(owner)))
+		.add_sequence(SequenceDefinition::new(key.clone(), name.clone()).with_owned_by(owner))
 		.expect("valid sequence");
 	let mut model = ModelState::new("runs", "RunInput");
 	model.table_name = "run_inputs".into();
@@ -247,10 +247,11 @@ fn cross_app_ownership_uses_acyclic_stages(declared_state: ProjectState) {
 	let definition = desired.sequences.pop_first().unwrap().1;
 	let key = SequenceKey::new("sequences", "inputs");
 	let default = SequenceDefault::new(key.clone(), definition.name.clone());
-	desired.sequences.insert(
-		key.clone(),
-		SequenceDefinition::new(key, definition.name).with_owned_by(definition.owned_by),
-	);
+	let mut sequence = SequenceDefinition::new(key.clone(), definition.name);
+	if let Some(owner) = definition.owned_by {
+		sequence = sequence.with_owned_by(owner);
+	}
+	desired.sequences.insert(key, sequence);
 	let model = desired
 		.models
 		.get_mut(&("runs".into(), "RunInput".into()))
@@ -397,15 +398,15 @@ fn every_lifecycle_operation_round_trips_typed_source_and_json() {
 		),
 		(Some(identity), None),
 	] {
-		migration = migration.add_operation(Operation::Identity {
-			operation: IdentityOperation::new(
-				QualifiedName::new("events"),
-				"n",
-				FieldType::BigInteger,
-				old,
-				new,
-			),
-		});
+		let mut operation =
+			IdentityOperation::new(QualifiedName::new("events"), "n", FieldType::BigInteger);
+		if let Some(old) = old {
+			operation = operation.with_old(old);
+		}
+		if let Some(new) = new {
+			operation = operation.with_new(new);
+		}
+		migration = migration.add_operation(Operation::Identity { operation });
 	}
 	// Act
 	let json: Migration =
@@ -504,10 +505,10 @@ fn mutually_referencing_apps_create_sequences_before_either_table() {
 		desired
 			.add_sequence(
 				SequenceDefinition::new(key, QualifiedName::new(format!("{app}_seq")))
-					.with_owned_by(Some(SequenceOwner::new(
+					.with_owned_by(SequenceOwner::new(
 						QualifiedName::new(format!("{provider}_values")),
 						"n",
-					))),
+					)),
 			)
 			.unwrap();
 		let mut model = ModelState::new(app, "Values");
@@ -654,13 +655,9 @@ fn omitted_identity_name_preserves_catalog_name() {
 	let new = IdentityDefinition::new(IdentityGeneration::ByDefault)
 		.with_options(SequenceOptions::new().with_cache(4));
 	// Act
-	let operation = IdentityOperation::new(
-		QualifiedName::new("events"),
-		"n",
-		FieldType::Integer,
-		Some(old.clone()),
-		Some(new),
-	);
+	let operation = IdentityOperation::new(QualifiedName::new("events"), "n", FieldType::Integer)
+		.with_old(old.clone())
+		.with_new(new);
 	// Assert
 	operation.validate().unwrap();
 	assert_eq!(
@@ -686,9 +683,8 @@ fn qualified_identity_replay_changes_only_the_requested_schema() {
 		QualifiedName::new("events").with_schema("beta"),
 		"n",
 		FieldType::Integer,
-		None,
-		Some(IdentityDefinition::new(IdentityGeneration::Always)),
-	);
+	)
+	.with_new(IdentityDefinition::new(IdentityGeneration::Always));
 	// Act
 	operation.state_forwards(&mut state);
 	// Assert
@@ -713,10 +709,10 @@ fn embedded_creation_ownership_is_rendered() {
 		SequenceKey::new("events", "numbers"),
 		QualifiedName::new("numbers").with_schema("tenant"),
 	)
-	.with_owned_by(Some(SequenceOwner::new(
+	.with_owned_by(SequenceOwner::new(
 		QualifiedName::new("events").with_schema("tenant"),
 		"n",
-	)));
+	));
 	// Act
 	let operation = SequenceOperation::Create { definition };
 	// Assert

@@ -1239,12 +1239,12 @@ impl SchemaDiff {
 					}
 					owner
 				});
-				from.sequences.insert(
-					key.clone(),
-					SequenceDefinition::new(key.clone(), desired.name.clone())
-						.with_options(observed.options.clone())
-						.with_owned_by(owner),
-				);
+				let mut definition = SequenceDefinition::new(key.clone(), desired.name.clone())
+					.with_options(observed.options.clone());
+				if let Some(owner) = owner {
+					definition = definition.with_owned_by(owner);
+				}
+				from.sequences.insert(key.clone(), definition);
 			}
 		}
 		let mut by_app = BTreeMap::new();
@@ -2301,7 +2301,6 @@ mod tests {
 		let mut full_name = col("full_name", FieldType::VarChar(255), false);
 		full_name.generated = Some(GeneratedColumnDefinition::typed(
 			SchemaExpr::col("first_name"),
-			"SchemaExpr::col(\"first_name\")",
 			GeneratedStorage::Stored,
 		));
 		current.tables.insert(
@@ -2315,7 +2314,6 @@ mod tests {
 		let mut search_name = col("search_name", FieldType::VarChar(255), false);
 		search_name.generated = Some(GeneratedColumnDefinition::typed(
 			SchemaExpr::col("full_name"),
-			"SchemaExpr::col(\"full_name\")",
 			GeneratedStorage::Stored,
 		));
 		let mut target = DatabaseSchema::default();
@@ -2855,11 +2853,8 @@ mod tests {
 	fn test_generate_operations_repairs_generated_column_dependencies() {
 		// Arrange
 		let mut current_generated = col("full_name", FieldType::VarChar(201), false);
-		let old_generated = GeneratedColumnDefinition::typed(
-			SchemaExpr::col("name"),
-			"SchemaExpr::col(\"name\")",
-			GeneratedStorage::Stored,
-		);
+		let old_generated =
+			GeneratedColumnDefinition::typed(SchemaExpr::col("name"), GeneratedStorage::Stored);
 		current_generated.generated = Some(old_generated);
 		let mut current_table = table_with_cols(
 			"accounts_user",
@@ -2888,7 +2883,6 @@ mod tests {
 		let mut target_generated = col("full_name", FieldType::VarChar(201), false);
 		let new_generated = GeneratedColumnDefinition::typed(
 			SchemaExpr::col("display_name"),
-			"SchemaExpr::col(\"display_name\")",
 			GeneratedStorage::Stored,
 		);
 		target_generated.generated = Some(new_generated);
@@ -3058,7 +3052,6 @@ mod tests {
 		let mut current_generated = col("slug", FieldType::VarChar(201), false);
 		current_generated.generated = Some(GeneratedColumnDefinition::typed(
 			SchemaExpr::col("old_name"),
-			"SchemaExpr::col(\"old_name\")",
 			GeneratedStorage::Stored,
 		));
 		let mut current_table = table_with_cols(
@@ -3083,7 +3076,6 @@ mod tests {
 		let mut target_generated = col("slug", FieldType::VarChar(201), false);
 		target_generated.generated = Some(GeneratedColumnDefinition::typed(
 			SchemaExpr::col("display_name"),
-			"SchemaExpr::col(\"display_name\")",
 			GeneratedStorage::Stored,
 		));
 		let mut target_table = table_with_cols(
@@ -3715,7 +3707,6 @@ mod tests {
 		let mut target_full_name = col("full_name", FieldType::VarChar(255), false);
 		target_full_name.generated = Some(GeneratedColumnDefinition::typed(
 			SchemaExpr::concat([SchemaExpr::col("first_name"), SchemaExpr::col("last_name")]),
-			"SchemaExpr::concat([SchemaExpr::col(\"first_name\"), SchemaExpr::col(\"last_name\")])",
 			GeneratedStorage::Stored,
 		));
 		let mut target = DatabaseSchema::default();
@@ -3781,7 +3772,6 @@ mod tests {
 		let mut current_full_name = col("full_name", FieldType::VarChar(201), false);
 		current_full_name.generated = Some(GeneratedColumnDefinition::typed(
 			SchemaExpr::col("first_name"),
-			"SchemaExpr::col(\"first_name\")",
 			GeneratedStorage::Stored,
 		));
 		let mut current_table = table_with_cols(
@@ -3814,7 +3804,6 @@ mod tests {
 		let mut target_full_name = col("full_name", FieldType::VarChar(201), false);
 		target_full_name.generated = Some(GeneratedColumnDefinition::typed(
 			SchemaExpr::col("display_name"),
-			"SchemaExpr::col(\"display_name\")",
 			GeneratedStorage::Stored,
 		));
 		let mut target = DatabaseSchema::default();

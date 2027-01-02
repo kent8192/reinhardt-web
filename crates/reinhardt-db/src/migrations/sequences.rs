@@ -51,9 +51,20 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct QualifiedName {
 	/// Optional schema, resolved by PostgreSQL's search path when absent.
+	#[serde(default)]
 	pub schema: Option<String>,
 	/// Relation name.
 	pub name: String,
+}
+impl From<&str> for QualifiedName {
+	fn from(name: &str) -> Self {
+		Self::new(name)
+	}
+}
+impl From<String> for QualifiedName {
+	fn from(name: String) -> Self {
+		Self::new(name)
+	}
 }
 impl QualifiedName {
 	/// Constructs an unqualified identifier.
@@ -158,23 +169,38 @@ pub enum SequenceBound {
 	Value(i64),
 }
 
+impl SequenceBound {
+	/// Constructs a concrete inclusive sequence bound.
+	#[must_use]
+	pub fn value(value: i64) -> Self {
+		Self::Value(value)
+	}
+}
+
 /// Declared sequence options. Absent values retain source-level omission.
 #[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub struct SequenceOptions {
 	/// Integer width, defaulting to bigint for independent sequences.
+	#[serde(default)]
 	pub data_type: Option<SequenceDataType>,
 	/// Allocation increment.
+	#[serde(default)]
 	pub increment: Option<i64>,
 	/// Inclusive minimum or an explicit NO MINVALUE.
+	#[serde(default)]
 	pub min_value: Option<SequenceBound>,
 	/// Inclusive maximum or an explicit NO MAXVALUE.
+	#[serde(default)]
 	pub max_value: Option<SequenceBound>,
 	/// Recorded initial value, not the current allocation position.
+	#[serde(default)]
 	pub start: Option<i64>,
 	/// Number of values cached per connection.
+	#[serde(default)]
 	pub cache: Option<i64>,
 	/// Whether allocation cycles at the bound.
+	#[serde(default)]
 	pub cycle: Option<bool>,
 }
 impl SequenceOptions {
@@ -319,8 +345,10 @@ pub struct SequenceDefinition {
 	/// Physical sequence identifier.
 	pub name: QualifiedName,
 	/// Source-level options.
+	#[serde(default)]
 	pub options: SequenceOptions,
 	/// Optional lifetime dependency on a column.
+	#[serde(default)]
 	pub owned_by: Option<SequenceOwner>,
 }
 /// App-level sequence metadata, registered independently of models.
@@ -340,9 +368,9 @@ impl SequenceDefinition {
 		self.options = options;
 		self
 	}
-	/// Sets or removes column ownership.
-	pub fn with_owned_by(mut self, owner: Option<SequenceOwner>) -> Self {
-		self.owned_by = owner;
+	/// Sets column ownership.
+	pub fn with_owned_by(mut self, owner: SequenceOwner) -> Self {
+		self.owned_by = Some(owner);
 		self
 	}
 	/// Validates identifiers, options, and same-schema ownership.
@@ -468,8 +496,10 @@ pub struct IdentityDefinition {
 	/// Generation mode.
 	pub generation: IdentityGeneration,
 	/// Optional explicit name of the column-owned sequence.
+	#[serde(default)]
 	pub sequence_name: Option<QualifiedName>,
 	/// Sequence options; width is derived from the column.
+	#[serde(default)]
 	pub options: SequenceOptions,
 }
 impl IdentityDefinition {
@@ -605,8 +635,10 @@ pub enum SequenceOperation {
 		/// Sequence identifier.
 		name: QualifiedName,
 		/// Previous ownership.
+		#[serde(default)]
 		old: Option<SequenceOwner>,
 		/// Desired ownership.
+		#[serde(default)]
 		new: Option<SequenceOwner>,
 	},
 	/// Explicitly maps a declaration identity without touching its physical object.
@@ -623,6 +655,7 @@ pub enum SequenceOperation {
 		/// Next allocated value.
 		value: i64,
 		/// Explicit reverse target; absence makes rollback irreversible.
+		#[serde(default)]
 		reverse_value: Option<i64>,
 	},
 }
@@ -652,9 +685,11 @@ impl SequenceOperation {
 				Ok(())
 			}
 			Self::Ownership { key, name, new, .. } => {
-				SequenceDefinition::new(key.clone(), name.clone())
-					.with_owned_by(new.clone())
-					.validate()
+				let mut definition = SequenceDefinition::new(key.clone(), name.clone());
+				if let Some(owner) = new.clone() {
+					definition = definition.with_owned_by(owner);
+				}
+				definition.validate()
 			}
 			Self::RenameDeclaration { old, new } => {
 				if [old, new]
@@ -892,37 +927,51 @@ pub struct IdentityOperation {
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub old_field_type: Option<FieldType>,
 	/// Complete previous identity definition, absent when adding identity.
+	#[serde(default)]
 	pub old: Option<IdentityDefinition>,
 	/// Complete desired definition, absent when dropping identity.
+	#[serde(default)]
 	pub new: Option<IdentityDefinition>,
 }
 impl IdentityOperation {
 	/// Constructs a reversible identity transition.
 	pub fn new(
-		table: QualifiedName,
+		table: impl Into<QualifiedName>,
 		column: impl Into<String>,
-		field_type: FieldType,
-		old: Option<IdentityDefinition>,
-		new: Option<IdentityDefinition>,
+		field_type: impl Into<FieldType>,
 	) -> Self {
-		let mut new = new;
-		if let (Some(old), Some(new)) = (&old, &mut new)
+		Self {
+			table: table.into(),
+			column: column.into(),
+			field_type: field_type.into(),
+			old_field_type: None,
+			old: None,
+			new: None,
+		}
+	}
+	/// Sets the previous identity definition.
+	pub fn with_old(mut self, old: IdentityDefinition) -> Self {
+		if let Some(new) = &mut self.new
 			&& new.sequence_name.is_none()
 		{
 			new.sequence_name = old.sequence_name.clone();
 		}
-		Self {
-			table,
-			column: column.into(),
-			field_type,
-			old_field_type: None,
-			old,
-			new,
+		self.old = Some(old);
+		self
+	}
+	/// Sets the desired identity definition.
+	pub fn with_new(mut self, mut new: IdentityDefinition) -> Self {
+		if let Some(old) = &self.old
+			&& new.sequence_name.is_none()
+		{
+			new.sequence_name = old.sequence_name.clone();
 		}
+		self.new = Some(new);
+		self
 	}
 	/// Retains the original width for validation and schema rollback.
-	pub fn with_old_field_type(mut self, field_type: FieldType) -> Self {
-		self.old_field_type = Some(field_type);
+	pub fn with_old_field_type(mut self, field_type: impl Into<FieldType>) -> Self {
+		self.old_field_type = Some(field_type.into());
 		self
 	}
 	/// Validates the transition before generating SQL.
@@ -1166,6 +1215,12 @@ pub(crate) fn write_column_params(
 		);
 	}
 }
+
+mod builders;
+pub use builders::{
+	AlterSequenceBuilder, CreateSequenceBuilder, DropSequenceBuilder, RenameSequenceBuilder,
+	RenameSequenceDeclarationBuilder, RestartSequenceBuilder, SequenceOwnershipBuilder,
+};
 
 mod to_tokens;
 

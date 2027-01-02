@@ -152,14 +152,18 @@ pub fn field_info_to_column_definition(
 			.unwrap_or(false)
 		|| field_info.primary_key; // Auto increment for primary keys by default
 
-	Ok(ColumnDefinition::new(name, field_type)
+	let mut column = ColumnDefinition::new(name, field_type)
 		.with_not_null(!field_info.nullable)
 		.with_unique(field_info.unique)
 		.with_primary_key(field_info.primary_key)
-		.with_auto_increment(auto_increment)
-		.with_default(default)
-		.with_generated(generated_column_definition(field_info))
-		.with_domain_option(None))
+		.with_auto_increment(auto_increment);
+	if let Some(default) = default {
+		column = column.with_default(default);
+	}
+	if let Some(generated) = generated_column_definition(field_info) {
+		column = column.with_generated(generated);
+	}
+	Ok(column)
 }
 
 fn generated_column_definition(field_info: &FieldInfo) -> Option<GeneratedColumnDefinition> {
@@ -677,10 +681,7 @@ fn many_to_many_operations(model_infos: &[ModelSchemaInfo]) -> Result<Vec<Operat
 						.with_not_null(true)
 						.with_unique(false)
 						.with_primary_key(true)
-						.with_auto_increment(true)
-						.with_default(None)
-						.with_generated(None)
-						.with_domain_option(None),
+						.with_auto_increment(true),
 					source_definition,
 					target_definition,
 				],
@@ -808,7 +809,7 @@ pub fn create_migration_from_model<M: Model>(
 
 	Ok(Migration::new(migration_name, M::app_label())
 		.add_operation(operation)
-		.with_initial(Some(true)))
+		.with_initial(true))
 }
 
 /// Create table operations from multiple models with dependency resolution
@@ -961,7 +962,7 @@ pub async fn create_tables_for_models(
 			Migration::new("0001_auto_batch_create", "test"),
 			|migration, operation| migration.add_operation(operation),
 		)
-		.with_initial(Some(true));
+		.with_initial(true);
 
 	let mut executor = DatabaseMigrationExecutor::new(connection.clone());
 	executor

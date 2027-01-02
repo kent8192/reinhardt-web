@@ -4,38 +4,58 @@
 //! It updates project state, renders SQL, computes reversals, and round-trips
 //! through migration sources.
 //!
-//! The submodules describe changes in other vocabularies and carry data only:
-//!
-//! - **Model descriptions** (`models`): create, delete, rename, and move models (tables)
-//! - **Field descriptions** (`fields`): add, remove, alter, and rename fields (columns)
-//! - **PostgreSQL extensions** (`postgres`): convert into [`Operation::CreateExtension`]
-//!   and [`Operation::DropExtension`]
-//! - **Special operations** (`special`): run raw SQL or custom code
-//!
 //! # Example
 //!
 //! ```rust
 //! use reinhardt_db::migrations::{Operation, ProjectState};
 //!
 //! let mut state = ProjectState::new();
-//! let operation = Operation::RunSQL {
-//!     sql: "CREATE INDEX idx_email ON myapp_user(email)".to_string(),
-//!     reverse_sql: Some("DROP INDEX idx_email".to_string()),
-//! };
+//! let operation: Operation = Operation::run_sql("CREATE INDEX idx_email ON myapp_user(email)")
+//!     .with_reverse_sql("DROP INDEX idx_email")
+//!     .into();
 //! operation.state_forwards("myapp", &mut state);
 //! ```
 
-pub mod fields;
-pub mod models;
-pub mod postgres;
-pub mod special;
+mod builders;
 mod to_tokens;
 
-// Re-export commonly used types for convenience
-pub use fields::{AddField, AlterField, RemoveField, RenameField};
-pub use models::{CreateModel, DeleteModel, FieldDefinition, MoveModel, RenameModel};
-pub use postgres::{CreateExtension, DropExtension};
-pub use special::RunSQL;
+#[cfg(feature = "pgvector")]
+pub use super::fields::VectorFieldTypeBuilder;
+pub use super::fields::{
+	ArrayFieldTypeBuilder, CharFieldTypeBuilder, CustomFieldTypeBuilder, DecimalFieldTypeBuilder,
+	EnumFieldTypeBuilder, ForeignKeyFieldTypeBuilder, ManyToManyFieldTypeBuilder,
+	OneToOneFieldTypeBuilder, SetFieldTypeBuilder, VarCharFieldTypeBuilder,
+};
+pub use super::privileges::{
+	GrantDefaultPrivilegeBuilder, GrantPrivilegeBuilder, RevokeDefaultPrivilegeBuilder,
+	RevokePrivilegeBuilder,
+};
+pub use super::row_security::{
+	AlterPolicyBuilder, CreatePolicyBuilder, DropPolicyBuilder, SetTableRowSecurityBuilder,
+};
+pub use super::sequences::{
+	AlterSequenceBuilder, CreateSequenceBuilder, DropSequenceBuilder, RenameSequenceBuilder,
+	RenameSequenceDeclarationBuilder, RestartSequenceBuilder, SequenceOwnershipBuilder,
+};
+pub use crate::field_domain::EnumFieldDomainBuilder;
+pub use builders::{
+	AddColumnBuilder, AddConstraintBuilder, AddConstraintDefinitionBuilder,
+	AddConstraintRepairBuilder, AddDiscriminatorColumnBuilder, AlterColumnBuilder,
+	AlterModelOptionsBuilder, AlterTableCommentBuilder, AlterUniqueTogetherBuilder,
+	BulkLoadBuilder, CheckConstraintBuilder, CreateCompositePrimaryKeyBuilder,
+	CreateExtensionBuilder, CreateIndexBuilder, CreateIndexRepairBuilder,
+	CreateInheritedTableBuilder, CreateNamedIndexBuilder, CreateSchemaBuilder, CreateTableBuilder,
+	DropColumnBuilder, DropConstraintBuilder, DropConstraintDefinitionBuilder,
+	DropExtensionBuilder, DropIndexBuilder, DropNamedIndexBuilder, DropSchemaBuilder,
+	DropTableBuilder, EnumDomainConstraintBuilder, ExcludeConstraintBuilder,
+	ForeignKeyConstraintBuilder, IdentityBuilder, ManyToManyConstraintBuilder, MoveModelBuilder,
+	OneToOneConstraintBuilder, PrimaryKeyConstraintBuilder, PrivilegeBuilder, RenameColumnBuilder,
+	RenameTableBuilder, RestoreConstraintOnRollbackBuilder, RestoreIndexOnRollbackBuilder,
+	RowSecurityBuilder, RunSQLBuilder, SequenceBuilder, SetAutoIncrementValueBuilder,
+	UniqueConstraintBuilder,
+};
+#[cfg(feature = "pgvector")]
+pub use builders::{HnswIndexTypeBuilder, IvfflatIndexTypeBuilder};
 
 // Legacy types for backward compatibility
 // These are maintained from the original operations.rs
@@ -281,8 +301,10 @@ pub enum IndexType {
 	#[cfg(feature = "pgvector")]
 	Hnsw {
 		/// Maximum number of connections per layer.
+		#[serde(default)]
 		m: Option<u16>,
 		/// Candidate list size used while constructing the index.
+		#[serde(default)]
 		ef_construction: Option<u16>,
 	},
 
@@ -292,6 +314,7 @@ pub enum IndexType {
 	#[cfg(feature = "pgvector")]
 	Ivfflat {
 		/// Number of inverted lists.
+		#[serde(default)]
 		lists: Option<u32>,
 	},
 }
@@ -539,6 +562,30 @@ pub enum PartitionValues {
 	ModuloCount(u32),
 }
 
+impl PartitionValues {
+	/// Constructs a [`PartitionValues::LessThan`] bound.
+	#[must_use]
+	pub fn less_than(value: impl Into<String>) -> Self {
+		Self::LessThan(value.into())
+	}
+
+	/// Constructs a [`PartitionValues::In`] value list.
+	#[must_use]
+	pub fn list_in<I, S>(values: I) -> Self
+	where
+		I: IntoIterator<Item = S>,
+		S: Into<String>,
+	{
+		Self::In(values.into_iter().map(Into::into).collect())
+	}
+
+	/// Constructs a [`PartitionValues::ModuloCount`] partition count.
+	#[must_use]
+	pub fn modulo_count(count: u32) -> Self {
+		Self::ModuloCount(count)
+	}
+}
+
 /// Individual partition definition
 #[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -566,8 +613,15 @@ impl PartitionDef {
 		Self::new(name, PartitionValues::LessThan("MAXVALUE".to_string()))
 	}
 	/// Performs the list in operation.
-	pub fn list_in(name: impl Into<String>, values: Vec<String>) -> Self {
-		Self::new(name, PartitionValues::In(values))
+	pub fn list_in<I, S>(name: impl Into<String>, values: I) -> Self
+	where
+		I: IntoIterator<Item = S>,
+		S: Into<String>,
+	{
+		Self::new(
+			name,
+			PartitionValues::In(values.into_iter().map(Into::into).collect()),
+		)
 	}
 }
 
@@ -588,10 +642,14 @@ pub struct InterleaveSpec {
 
 impl InterleaveSpec {
 	/// Creates a new interleave specification.
-	pub fn new(parent_table: impl Into<String>, parent_columns: Vec<String>) -> Self {
+	pub fn new<I, S>(parent_table: impl Into<String>, parent_columns: I) -> Self
+	where
+		I: IntoIterator<Item = S>,
+		S: Into<String>,
+	{
 		Self {
 			parent_table: parent_table.into(),
-			parent_columns,
+			parent_columns: parent_columns.into_iter().map(Into::into).collect(),
 		}
 	}
 }
@@ -613,20 +671,26 @@ impl PartitionOptions {
 	pub fn new(
 		partition_type: PartitionType,
 		column: impl Into<String>,
-		partitions: Vec<PartitionDef>,
+		partitions: impl IntoIterator<Item = PartitionDef>,
 	) -> Self {
 		Self {
 			partition_type,
 			column: column.into(),
-			partitions,
+			partitions: partitions.into_iter().collect(),
 		}
 	}
 	/// Performs the range operation.
-	pub fn range(column: impl Into<String>, partitions: Vec<PartitionDef>) -> Self {
+	pub fn range(
+		column: impl Into<String>,
+		partitions: impl IntoIterator<Item = PartitionDef>,
+	) -> Self {
 		Self::new(PartitionType::Range, column, partitions)
 	}
 	/// Performs the list operation.
-	pub fn list(column: impl Into<String>, partitions: Vec<PartitionDef>) -> Self {
+	pub fn list(
+		column: impl Into<String>,
+		partitions: impl IntoIterator<Item = PartitionDef>,
+	) -> Self {
 		Self::new(PartitionType::List, column, partitions)
 	}
 	/// Performs the hash operation.
@@ -1089,6 +1153,20 @@ pub enum BulkLoadSource {
 	Program(String),
 }
 
+impl BulkLoadSource {
+	/// Constructs a [`BulkLoadSource::File`] source.
+	#[must_use]
+	pub fn file(path: impl Into<String>) -> Self {
+		Self::File(path.into())
+	}
+
+	/// Constructs a [`BulkLoadSource::Program`] source.
+	#[must_use]
+	pub fn program(cmd: impl Into<String>) -> Self {
+		Self::Program(cmd.into())
+	}
+}
+
 /// Format for bulk data loading
 ///
 /// Specifies the format of the data being loaded.
@@ -1189,21 +1267,9 @@ impl BulkLoadOptions {
 		self
 	}
 
-	/// Set the optional field delimiter, including an explicit `None`.
-	pub fn with_delimiter_option(mut self, delimiter: Option<char>) -> Self {
-		self.delimiter = delimiter;
-		self
-	}
-
 	/// Set the NULL string representation
 	pub fn with_null_string(mut self, null_string: impl Into<String>) -> Self {
 		self.null_string = Some(null_string.into());
-		self
-	}
-
-	/// Set the optional NULL string, including an explicit `None`.
-	pub fn with_null_string_option(mut self, null_string: Option<String>) -> Self {
-		self.null_string = null_string;
 		self
 	}
 
@@ -1214,14 +1280,12 @@ impl BulkLoadOptions {
 	}
 
 	/// Set specific columns to load
-	pub fn with_columns(mut self, columns: Vec<String>) -> Self {
-		self.columns = Some(columns);
-		self
-	}
-
-	/// Set the optional column list, including an explicit `None`.
-	pub fn with_columns_option(mut self, columns: Option<Vec<String>>) -> Self {
-		self.columns = columns;
+	pub fn with_columns<I, S>(mut self, columns: I) -> Self
+	where
+		I: IntoIterator<Item = S>,
+		S: Into<String>,
+	{
+		self.columns = Some(columns.into_iter().map(Into::into).collect());
 		self
 	}
 
@@ -1237,21 +1301,9 @@ impl BulkLoadOptions {
 		self
 	}
 
-	/// Set the optional quote character, including an explicit `None`.
-	pub fn with_quote_option(mut self, quote: Option<char>) -> Self {
-		self.quote = quote;
-		self
-	}
-
 	/// Set the escape character
 	pub fn with_escape(mut self, escape: char) -> Self {
 		self.escape = Some(escape);
-		self
-	}
-
-	/// Set the optional escape character, including an explicit `None`.
-	pub fn with_escape_option(mut self, escape: Option<char>) -> Self {
-		self.escape = escape;
 		self
 	}
 
@@ -1261,30 +1313,18 @@ impl BulkLoadOptions {
 		self
 	}
 
-	/// Set the optional line terminator, including an explicit `None`.
-	pub fn with_line_terminator_option(mut self, terminator: Option<String>) -> Self {
-		self.line_terminator = terminator;
-		self
-	}
-
 	/// Set the file encoding (MySQL-specific)
 	pub fn with_encoding(mut self, encoding: impl Into<String>) -> Self {
 		self.encoding = Some(encoding.into());
 		self
 	}
-
-	/// Set the optional file encoding, including an explicit `None`.
-	pub fn with_encoding_option(mut self, encoding: Option<String>) -> Self {
-		self.encoding = encoding;
-		self
-	}
 }
 
-/// A migration operation (legacy enum for backward compatibility)
+/// A migration operation representing a single schema or data change.
 ///
-/// This enum is maintained for backward compatibility with existing code.
-/// New code should use the specific operation types from the `models`, `fields`,
-/// and `special` modules instead.
+/// Construct operations with the dedicated `Operation::*` constructors (for
+/// example [`Operation::create_table`] or [`Operation::run_sql`]), which return
+/// per-variant `*Builder` types that convert into `Operation` via `From` / `Into`.
 ///
 /// # Extensibility
 ///
@@ -1325,6 +1365,7 @@ pub enum Operation {
 		/// The name.
 		name: String,
 		/// The columns.
+		#[serde(default)]
 		columns: Vec<ColumnDefinition>,
 		#[serde(default)]
 		/// The constraints.
@@ -1462,8 +1503,10 @@ pub enum Operation {
 		/// The table.
 		table: String,
 		/// The columns.
+		#[serde(default)]
 		columns: Vec<String>,
 		/// The unique.
+		#[serde(default)]
 		unique: bool,
 		/// Index type (B-Tree, Hash, GIN, GiST, etc.)
 		///
@@ -1534,8 +1577,10 @@ pub enum Operation {
 		/// Explicit physical index name.
 		name: String,
 		/// The columns.
+		#[serde(default)]
 		columns: Vec<String>,
 		/// Whether the index is unique.
+		#[serde(default)]
 		unique: bool,
 		/// Typed index method and options.
 		#[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1564,8 +1609,10 @@ pub enum Operation {
 		#[serde(default, skip_serializing_if = "Option::is_none")]
 		name: Option<String>,
 		/// The columns.
+		#[serde(default)]
 		columns: Vec<String>,
 		/// The unique.
+		#[serde(default)]
 		unique: bool,
 		/// Index type.
 		#[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1594,8 +1641,10 @@ pub enum Operation {
 		#[serde(default, skip_serializing_if = "Option::is_none")]
 		name: Option<String>,
 		/// The columns.
+		#[serde(default)]
 		columns: Vec<String>,
 		/// The unique.
+		#[serde(default)]
 		unique: bool,
 		/// Index type.
 		#[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1659,6 +1708,7 @@ pub enum Operation {
 		/// The sql.
 		sql: String,
 		/// The reverse sql.
+		#[serde(default)]
 		reverse_sql: Option<String>,
 	},
 	/// AlterTableComment variant.
@@ -1666,6 +1716,7 @@ pub enum Operation {
 		/// The table.
 		table: String,
 		/// The comment.
+		#[serde(default)]
 		comment: Option<String>,
 	},
 	/// AlterUniqueTogether variant.
@@ -1673,6 +1724,7 @@ pub enum Operation {
 		/// The table.
 		table: String,
 		/// The unique together.
+		#[serde(default)]
 		unique_together: Vec<Vec<String>>,
 	},
 	/// AlterModelOptions variant.
@@ -1680,6 +1732,7 @@ pub enum Operation {
 		/// The table.
 		table: String,
 		/// The options.
+		#[serde(default)]
 		options: std::collections::HashMap<String, String>,
 	},
 	/// CreateInheritedTable variant.
@@ -1687,6 +1740,7 @@ pub enum Operation {
 		/// The name.
 		name: String,
 		/// The columns.
+		#[serde(default)]
 		columns: Vec<ColumnDefinition>,
 		/// The base table.
 		base_table: String,
@@ -1718,11 +1772,14 @@ pub enum Operation {
 		/// Target app label
 		to_app: String,
 		/// Whether to rename the underlying table
+		#[serde(default)]
 		rename_table: bool,
 		/// Source table identity for state replay, including moves without a rename.
 		/// Older migrations may omit this when `rename_table` is false.
+		#[serde(default)]
 		old_table_name: Option<String>,
 		/// New table name (if rename_table is true)
+		#[serde(default)]
 		new_table_name: Option<String>,
 	},
 	/// Create a database schema (PostgreSQL, MySQL 5.0.2+)
@@ -5466,10 +5523,10 @@ pub struct ColumnDefinition {
 
 impl ColumnDefinition {
 	/// Create a new column definition
-	pub fn new(name: impl Into<String>, type_def: FieldType) -> Self {
+	pub fn new(name: impl Into<String>, type_def: impl Into<FieldType>) -> Self {
 		Self {
 			name: name.into(),
-			type_definition: type_def,
+			type_definition: type_def.into(),
 			not_null: false,
 			unique: false,
 			primary_key: false,
@@ -5512,14 +5569,14 @@ impl ColumnDefinition {
 		}
 	}
 
-	/// Sets or removes a structured identity definition.
-	pub fn with_identity(mut self, identity: Option<super::IdentityDefinition>) -> Self {
-		self.identity = identity;
+	/// Sets a structured identity definition.
+	pub fn with_identity(mut self, identity: super::IdentityDefinition) -> Self {
+		self.identity = Some(identity);
 		self
 	}
-	/// Sets or removes a typed sequence default.
-	pub fn with_sequence_default(mut self, value: Option<super::SequenceDefault>) -> Self {
-		self.sequence_default = value;
+	/// Sets a typed sequence default.
+	pub fn with_sequence_default(mut self, value: super::SequenceDefault) -> Self {
+		self.sequence_default = Some(value);
 		self
 	}
 	/// Validates the structured identity/default contract.
@@ -5570,27 +5627,21 @@ impl ColumnDefinition {
 		self
 	}
 
-	/// Set the optional default value, including an explicit `None`.
-	pub fn with_default(mut self, value: Option<String>) -> Self {
-		self.default = value;
+	/// Set the default value expression.
+	pub fn with_default(mut self, value: impl Into<String>) -> Self {
+		self.default = Some(value.into());
 		self
 	}
 
-	/// Set generated-column metadata, including an explicit `None`.
-	pub fn with_generated(mut self, value: Option<GeneratedColumnDefinition>) -> Self {
-		self.generated = value;
+	/// Set generated-column metadata.
+	pub fn with_generated(mut self, value: GeneratedColumnDefinition) -> Self {
+		self.generated = Some(value);
 		self
 	}
 
 	/// Sets structured column-domain metadata and returns self for chaining.
-	pub fn with_domain(mut self, domain: crate::field_domain::FieldDomain) -> Self {
-		self.domain = Some(domain.canonicalized());
-		self
-	}
-
-	/// Set structured column-domain metadata, including an explicit `None`.
-	pub fn with_domain_option(mut self, domain: Option<crate::field_domain::FieldDomain>) -> Self {
-		self.domain = domain.map(crate::field_domain::FieldDomain::canonicalized);
+	pub fn with_domain(mut self, domain: impl Into<crate::field_domain::FieldDomain>) -> Self {
+		self.domain = Some(domain.into().canonicalized());
 		self
 	}
 
@@ -5766,14 +5817,12 @@ impl GeneratedColumnDefinition {
 	}
 
 	/// Create a typed generated-column definition.
-	pub fn typed(
-		expr: SchemaExpr,
-		expr_tokens: impl Into<String>,
-		storage: GeneratedStorage,
-	) -> Self {
+	pub fn typed(expr: SchemaExpr, storage: GeneratedStorage) -> Self {
+		let expr_tokens =
+			to_tokens::try_schema_expr_to_tokens(&expr).map(|tokens| tokens.to_string());
 		Self {
 			expr: Some(Box::new(expr)),
-			expr_tokens: Some(expr_tokens.into()),
+			expr_tokens,
 			raw_sql: None,
 			storage,
 		}
@@ -5947,7 +5996,18 @@ impl Serialize for GeneratedColumnDefinition {
 		S: serde::Serializer,
 	{
 		let mut state = serializer.serialize_struct("GeneratedColumnDefinition", 3)?;
-		state.serialize_field("expr_tokens", &self.expr_tokens)?;
+		let derived_tokens = self
+			.expr_tokens
+			.is_none()
+			.then(|| {
+				self.expr
+					.as_deref()
+					.and_then(to_tokens::try_schema_expr_to_tokens)
+					.map(|tokens| tokens.to_string())
+			})
+			.flatten();
+		let expr_tokens = self.expr_tokens.as_deref().or(derived_tokens.as_deref());
+		state.serialize_field("expr_tokens", &expr_tokens)?;
 		state.serialize_field("raw_sql", &self.raw_sql)?;
 		let storage = match self.storage {
 			GeneratedStorage::Stored => "stored",
@@ -11581,11 +11641,8 @@ mod tests {
 	#[test]
 	fn test_to_reverse_operation_drop_column_uses_old_definition() {
 		// Arrange
-		let generated = GeneratedColumnDefinition::typed(
-			SchemaExpr::col("name"),
-			"SchemaExpr::col(\"name\")",
-			GeneratedStorage::Stored,
-		);
+		let generated =
+			GeneratedColumnDefinition::typed(SchemaExpr::col("name"), GeneratedStorage::Stored);
 		let op = Operation::DropColumn {
 			table: "users".to_string(),
 			column: "full_name".to_string(),
@@ -11629,13 +11686,11 @@ mod tests {
 		let mut z = FieldState::new("z", FieldType::Integer, false);
 		z.generated = Some(GeneratedColumnDefinition::typed(
 			SchemaExpr::col("source"),
-			"SchemaExpr::col(\"source\")",
 			GeneratedStorage::Stored,
 		));
 		let mut a = FieldState::new("a", FieldType::Integer, false);
 		a.generated = Some(GeneratedColumnDefinition::typed(
 			SchemaExpr::col("z"),
-			"SchemaExpr::col(\"z\")",
 			GeneratedStorage::Stored,
 		));
 		let mut model = ModelState::new("metrics", "Metric");
@@ -11668,13 +11723,11 @@ mod tests {
 		let mut a = FieldState::new("a", FieldType::Integer, false);
 		a.generated = Some(GeneratedColumnDefinition::typed(
 			SchemaExpr::col("b"),
-			"SchemaExpr::col(\"b\")",
 			GeneratedStorage::Stored,
 		));
 		let mut b = FieldState::new("b", FieldType::Integer, false);
 		b.generated = Some(GeneratedColumnDefinition::typed(
 			SchemaExpr::col("a"),
-			"SchemaExpr::col(\"a\")",
 			GeneratedStorage::Stored,
 		));
 		let mut model = ModelState::new("metrics", "Metric");
@@ -11759,11 +11812,8 @@ mod tests {
 
 	#[test]
 	fn stored_generated_drop_column_reverse_uses_sqlite_recreation() {
-		let generated = GeneratedColumnDefinition::typed(
-			SchemaExpr::col("name"),
-			"SchemaExpr::col(\"name\")",
-			GeneratedStorage::Stored,
-		);
+		let generated =
+			GeneratedColumnDefinition::typed(SchemaExpr::col("name"), GeneratedStorage::Stored);
 		let op = Operation::DropColumn {
 			table: "users".to_string(),
 			column: "full_name".to_string(),
@@ -14193,7 +14243,6 @@ mod tests {
 				SchemaExpr::val(" "),
 				SchemaExpr::col("last_name"),
 			]),
-			"SchemaExpr::concat([SchemaExpr::col(\"first_name\"), SchemaExpr::val(\" \"), SchemaExpr::col(\"last_name\")])",
 			GeneratedStorage::Stored,
 		));
 
@@ -14214,7 +14263,6 @@ mod tests {
 				SchemaExpr::val(" "),
 				SchemaExpr::col("last_name"),
 			]),
-			"SchemaExpr::concat([SchemaExpr::col(\"first_name\"), SchemaExpr::val(\" \"), SchemaExpr::col(\"last_name\")])",
 			GeneratedStorage::Stored,
 		));
 
@@ -14231,7 +14279,6 @@ mod tests {
 		let mut col = ColumnDefinition::new("empty_name", FieldType::VarChar(201));
 		col.generated = Some(GeneratedColumnDefinition::typed(
 			SchemaExpr::concat([]),
-			"SchemaExpr::concat([])",
 			GeneratedStorage::Stored,
 		));
 
@@ -14252,7 +14299,6 @@ mod tests {
 				SchemaExpr::val(" "),
 				SchemaExpr::col("last_name"),
 			]),
-			"SchemaExpr::concat([SchemaExpr::col(\"first_name\"), SchemaExpr::val(\" \"), SchemaExpr::col(\"last_name\")])",
 			GeneratedStorage::Virtual,
 		));
 
@@ -14269,7 +14315,6 @@ mod tests {
 		let mut col = ColumnDefinition::new("amount_text", FieldType::VarChar(64));
 		col.generated = Some(GeneratedColumnDefinition::typed(
 			SchemaExpr::col("amount").cast(QueryColumnType::Decimal(Some((10, 2)))),
-			"SchemaExpr::col(\"amount\").cast(ColumnType::Decimal(Some((10, 2))))",
 			GeneratedStorage::Stored,
 		));
 
@@ -14289,13 +14334,11 @@ mod tests {
 		let mut full_name = ColumnDefinition::new("full_name", FieldType::VarChar(201));
 		full_name.generated = Some(GeneratedColumnDefinition::typed(
 			SchemaExpr::col("first_name"),
-			"SchemaExpr::col(\"first_name\")",
 			GeneratedStorage::Stored,
 		));
 		let mut search_name = ColumnDefinition::new("search_name", FieldType::VarChar(201));
 		search_name.generated = Some(GeneratedColumnDefinition::typed(
 			SchemaExpr::col("full_name"),
-			"SchemaExpr::col(\"full_name\")",
 			GeneratedStorage::Stored,
 		));
 		let op = Operation::CreateTable {
@@ -14315,7 +14358,6 @@ mod tests {
 		let mut col = ColumnDefinition::new("amount_text", FieldType::VarChar(64));
 		col.generated = Some(GeneratedColumnDefinition::typed(
 			SchemaExpr::col("amount").cast(QueryColumnType::String(Some(64))),
-			"SchemaExpr::col(\"amount\").cast(ColumnType::String(Some(64)))",
 			GeneratedStorage::Stored,
 		));
 
@@ -14332,7 +14374,6 @@ mod tests {
 		let mut col = ColumnDefinition::new("age_int", FieldType::Integer);
 		col.generated = Some(GeneratedColumnDefinition::typed(
 			SchemaExpr::col("age").cast(QueryColumnType::Integer),
-			"SchemaExpr::col(\"age\").cast(ColumnType::Integer)",
 			GeneratedStorage::Stored,
 		));
 
@@ -14368,9 +14409,10 @@ mod tests {
 
 	#[test]
 	fn generated_column_tokens_canonicalize_schema_expr_aliases() {
-		let generated = GeneratedColumnDefinition::typed(
-			SchemaExpr::col("full_name"),
-			"S::col(\"full_name\")",
+		let generated = GeneratedColumnDefinition::from_parts(
+			Some(Box::new(SchemaExpr::col("full_name"))),
+			Some("S::col(\"full_name\")".to_string()),
+			None,
 			GeneratedStorage::Stored,
 		);
 
@@ -14382,14 +14424,14 @@ mod tests {
 
 	#[test]
 	fn generated_column_equality_prefers_typed_expr_over_token_spelling() {
-		let alias_spelled = GeneratedColumnDefinition::typed(
-			SchemaExpr::col("full_name"),
-			"S::col(\"full_name\")",
+		let alias_spelled = GeneratedColumnDefinition::from_parts(
+			Some(Box::new(SchemaExpr::col("full_name"))),
+			Some("S::col(\"full_name\")".to_string()),
+			None,
 			GeneratedStorage::Stored,
 		);
 		let canonical_spelled = GeneratedColumnDefinition::typed(
 			SchemaExpr::col("full_name"),
-			"SchemaExpr::col(\"full_name\")",
 			GeneratedStorage::Stored,
 		);
 
@@ -14404,7 +14446,6 @@ mod tests {
 				SchemaExpr::val(" "),
 				SchemaExpr::col("last_name"),
 			]),
-			"SchemaExpr::concat([SchemaExpr::col(\"first_name\"), SchemaExpr::val(\" \"), SchemaExpr::col(\"last_name\")])",
 			GeneratedStorage::Virtual,
 		);
 		let introspected = GeneratedColumnDefinition::raw_sql(
@@ -14419,7 +14460,6 @@ mod tests {
 	fn generated_column_equality_matches_typed_binary_expr_to_parenthesized_raw_sql() {
 		let typed = GeneratedColumnDefinition::typed(
 			SchemaExpr::col("subtotal").binary(SchemaBinOper::Add, SchemaExpr::col("tax")),
-			"SchemaExpr::col(\"subtotal\").binary(SchemaBinOper::Add, SchemaExpr::col(\"tax\"))",
 			GeneratedStorage::Stored,
 		);
 		let introspected =
@@ -14440,7 +14480,6 @@ mod tests {
 	fn generated_column_dependency_uses_rehydrated_expr_before_tokens() {
 		let generated = GeneratedColumnDefinition::typed(
 			SchemaExpr::val("full_name"),
-			"SchemaExpr::val(\"full_name\")",
 			GeneratedStorage::Stored,
 		);
 
@@ -14460,7 +14499,6 @@ mod tests {
 				SchemaExpr::val(" "),
 				SchemaExpr::col("last_name"),
 			]),
-			"SchemaExpr::concat([SchemaExpr::col(\"first_name\"), SchemaExpr::val(\" \"), SchemaExpr::col(\"last_name\")])",
 			GeneratedStorage::Stored,
 		));
 		let op = Operation::AddColumn {
@@ -14480,7 +14518,6 @@ mod tests {
 				SchemaExpr::val(" "),
 				SchemaExpr::col("last_name"),
 			]),
-			"SchemaExpr::concat([SchemaExpr::col(\"first_name\"), SchemaExpr::val(\" \"), SchemaExpr::col(\"last_name\")])",
 			GeneratedStorage::Stored,
 		));
 		full_name
@@ -14789,7 +14826,6 @@ mod tests {
 	fn test_from_field_state_preserves_generated_metadata() {
 		let generated = GeneratedColumnDefinition::typed(
 			SchemaExpr::col("source_name"),
-			"SchemaExpr::col(\"source_name\")",
 			GeneratedStorage::Stored,
 		);
 		let mut field_state = FieldState::new("display_name", FieldType::VarChar(255), false);

@@ -286,7 +286,7 @@ fn extract_migration_expression_strict(
 
 fn builder_declares_atomic(mut expr: &Expr) -> bool {
 	while let Expr::MethodCall(call) = expr {
-		if call.method == "atomic" {
+		if call.method == "atomic" || call.method == "with_atomic" {
 			return true;
 		}
 		expr = &call.receiver;
@@ -371,7 +371,7 @@ fn parse_migration_builder_strict(
 					.optional_dependencies
 					.push(parse_optional_dependency_expr(&call.args[0], "builder")?);
 			}
-			"atomic" if call.args.len() == 1 => {
+			"atomic" | "with_atomic" if call.args.len() == 1 => {
 				migration.atomic = parse_bool_expression(&call.args[0]).ok_or_else(|| {
 					MigrationError::InvalidMigration(
 						"Migration builder atomic flag must be a boolean literal".to_string(),
@@ -387,21 +387,24 @@ fn parse_migration_builder_strict(
 					})?);
 			}
 			"with_initial" if call.args.len() == 1 => {
-				migration.initial =
-					parse_optional_bool_expression(&call.args[0]).ok_or_else(|| {
+				migration.initial = parse_bool_expression(&call.args[0])
+					.map(Some)
+					.or_else(|| parse_optional_bool_expression(&call.args[0]))
+					.ok_or_else(|| {
 						MigrationError::InvalidMigration(
-							"Migration builder initial flag must be Some(bool) or None".to_string(),
+							"Migration builder initial flag must be bool, Some(bool), or None"
+								.to_string(),
 						)
 					})?;
 			}
-			"state_only" if call.args.len() == 1 => {
+			"state_only" | "with_state_only" if call.args.len() == 1 => {
 				migration.state_only = parse_bool_expression(&call.args[0]).ok_or_else(|| {
 					MigrationError::InvalidMigration(
 						"Migration builder state_only flag must be a boolean literal".to_string(),
 					)
 				})?;
 			}
-			"database_only" if call.args.len() == 1 => {
+			"database_only" | "with_database_only" if call.args.len() == 1 => {
 				migration.database_only =
 					parse_bool_expression(&call.args[0]).ok_or_else(|| {
 						MigrationError::InvalidMigration(
@@ -3346,14 +3349,28 @@ fn parse_column_definition_builder_strict(
 						.ok_or_else(|| strict_payload_error(context, "auto_increment"))?
 				}
 				"with_default" => {
-					column.default = parse_optional_string_strict(argument)
+					column.default = extract_string_expr(argument)
+						.map(Some)
+						.or_else(|| parse_optional_string_strict(argument))
 						.ok_or_else(|| strict_payload_error(context, "default"))?;
 				}
 				"with_generated" => {
-					column.generated = parse_optional_generated_expression_strict(
-						argument,
-						&format!("{context}.generated"),
-					)?;
+					column.generated = if is_none_expression(argument)
+						|| matches!(
+							argument,
+							Expr::Call(call)
+								if matches!(&*call.func, Expr::Path(some) if some.path.is_ident("Some"))
+						) {
+						parse_optional_generated_expression_strict(
+							argument,
+							&format!("{context}.generated"),
+						)?
+					} else {
+						Some(parse_generated_column_definition_strict(
+							argument,
+							&format!("{context}.generated"),
+						)?)
+					};
 				}
 				"with_domain_option" => {
 					column.domain = parse_optional_domain_expression_strict(
@@ -4475,6 +4492,11 @@ fn parse_generated_column_definition(expr: &Expr) -> Option<super::GeneratedColu
 		};
 		let constructor = func_path.path.segments.last()?.ident.to_string();
 		return match constructor.as_str() {
+			"typed" if expr_call.args.len() == 2 => {
+				let expr = parse_schema_expr(&expr_call.args[0])?;
+				let storage = parse_generated_storage_expr(&expr_call.args[1])?;
+				Some(super::GeneratedColumnDefinition::typed(expr, storage))
+			}
 			"typed" if expr_call.args.len() == 3 => {
 				let expr = parse_schema_expr(&expr_call.args[0])?;
 				let expr_tokens = extract_string_literal(&expr_call.args[1])?;

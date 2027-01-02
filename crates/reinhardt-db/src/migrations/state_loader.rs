@@ -1003,7 +1003,7 @@ mod build_state_from_files_tests {
 					vec![create_table_operation("physical_only", vec!["id"])],
 					vec![],
 				)
-				.database_only(true),
+				.with_database_only(true),
 			],
 		};
 
@@ -1024,14 +1024,14 @@ mod build_state_from_files_tests {
 			vec![create_table_operation("sample_item", vec!["id"])],
 			vec![],
 		)
-		.state_only(true);
+		.with_state_only(true);
 		let physical = create_migration(
 			"sample",
 			"0002_physical",
 			vec![create_table_operation("physical_only", vec!["id"])],
 			vec![("sample", "0001_snapshot")],
 		)
-		.database_only(true);
+		.with_database_only(true);
 		let follow_up = create_migration(
 			"sample",
 			"0003_follow_up",
@@ -1066,14 +1066,14 @@ mod build_state_from_files_tests {
 					vec![],
 					vec![("sample", "0002_snapshot")],
 				)
-				.database_only(true),
+				.with_database_only(true),
 				create_migration(
 					"sample",
 					"0002_snapshot",
 					vec![],
 					vec![("sample", "0001_physical")],
 				)
-				.state_only(true),
+				.with_state_only(true),
 			],
 		};
 

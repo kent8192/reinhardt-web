@@ -255,9 +255,30 @@ pub use auto_migration::{
 };
 pub use catalog::{AppliedMigration, MigrationCatalog, MigrationSnapshot, SquashRange};
 pub use operations::{
-	AddField, AlterField, CreateExtension, CreateModel, DeleteModel, DropExtension,
-	FieldDefinition, MoveModel, RemoveField, RenameField, RenameModel, RunSQL,
+	AddColumnBuilder, AddConstraintBuilder, AddConstraintDefinitionBuilder,
+	AddConstraintRepairBuilder, AddDiscriminatorColumnBuilder, AlterColumnBuilder,
+	AlterModelOptionsBuilder, AlterPolicyBuilder, AlterSequenceBuilder, AlterTableCommentBuilder,
+	AlterUniqueTogetherBuilder, ArrayFieldTypeBuilder, BulkLoadBuilder, CharFieldTypeBuilder,
+	CheckConstraintBuilder, CreateCompositePrimaryKeyBuilder, CreateExtensionBuilder,
+	CreateIndexBuilder, CreateIndexRepairBuilder, CreateInheritedTableBuilder,
+	CreateNamedIndexBuilder, CreatePolicyBuilder, CreateSchemaBuilder, CreateSequenceBuilder,
+	CreateTableBuilder, CustomFieldTypeBuilder, DecimalFieldTypeBuilder, DropColumnBuilder,
+	DropConstraintBuilder, DropConstraintDefinitionBuilder, DropExtensionBuilder, DropIndexBuilder,
+	DropNamedIndexBuilder, DropPolicyBuilder, DropSchemaBuilder, DropSequenceBuilder,
+	DropTableBuilder, EnumDomainConstraintBuilder, EnumFieldDomainBuilder, EnumFieldTypeBuilder,
+	ExcludeConstraintBuilder, ForeignKeyConstraintBuilder, ForeignKeyFieldTypeBuilder,
+	GrantDefaultPrivilegeBuilder, GrantPrivilegeBuilder, IdentityBuilder,
+	ManyToManyConstraintBuilder, ManyToManyFieldTypeBuilder, MoveModelBuilder,
+	OneToOneConstraintBuilder, OneToOneFieldTypeBuilder, PrimaryKeyConstraintBuilder,
+	PrivilegeBuilder, RenameColumnBuilder, RenameSequenceBuilder, RenameSequenceDeclarationBuilder,
+	RenameTableBuilder, RestartSequenceBuilder, RestoreConstraintOnRollbackBuilder,
+	RestoreIndexOnRollbackBuilder, RevokeDefaultPrivilegeBuilder, RevokePrivilegeBuilder,
+	RowSecurityBuilder, RunSQLBuilder, SequenceBuilder, SequenceOwnershipBuilder,
+	SetAutoIncrementValueBuilder, SetFieldTypeBuilder, SetTableRowSecurityBuilder,
+	UniqueConstraintBuilder, VarCharFieldTypeBuilder,
 };
+#[cfg(feature = "pgvector")]
+pub use operations::{HnswIndexTypeBuilder, IvfflatIndexTypeBuilder, VectorFieldTypeBuilder};
 pub use recorder::{DatabaseMigrationRecorder, MigrationRecorder};
 pub use repository::{
 	MigrationRepository,
