@@ -1,8 +1,20 @@
-//! OpenAPI documentation endpoint configuration
+//! OpenAPI configuration fragment.
 //!
-//! Provides composable OpenAPI configuration as a `SettingsFragment`.
+//! Provides `OpenApiSettings`, a typed `SettingsFragment` mapped to the `[openapi]`
+//! TOML section for application-owned configuration.
 //!
-//! # TOML Configuration
+//! # Behavior in 0.3.x
+//!
+//! In the `0.3.x` release line, neither `runserver` nor `OpenApiRouter` reads this
+//! fragment. Applications that load `OpenApiSettings` must wire its values into
+//! their own router or schema builder.
+//!
+//! Built-in documentation endpoints in `0.3.x` always use the fixed paths
+//! `/api/openapi.json`, `/api/docs`, and `/api/redoc`. To disable automatic
+//! mounting in `runserver`, pass the `--no-docs` CLI flag. To disable mounting
+//! programmatically, call `OpenApiRouter::enabled(false)`.
+//!
+//! # TOML configuration
 //!
 //! ```toml
 //! [openapi]
@@ -17,18 +29,34 @@
 
 use reinhardt_macros::settings;
 
-/// OpenAPI documentation endpoint configuration fragment.
+/// Typed `[openapi]` `SettingsFragment` for application-owned OpenAPI configuration.
 ///
-/// Controls how OpenAPI documentation endpoints are mounted by the
-/// `runserver` command. Maps to the `[openapi]` TOML section.
+/// Maps to the `[openapi]` TOML section and provides default values for endpoint
+/// paths and schema metadata.
 ///
-/// # Default Paths
+/// # Behavior in 0.3.x
 ///
-/// - Swagger UI: `/api/docs`
-/// - Redoc UI: `/api/redoc`
-/// - OpenAPI JSON: `/api/openapi.json`
+/// In the `0.3.x` release line, neither `runserver` nor `OpenApiRouter` reads
+/// `OpenApiSettings`. Built-in documentation endpoints always use the fixed paths
+/// `/api/openapi.json`, `/api/docs`, and `/api/redoc`.
 ///
-/// # Example
+/// To disable automatic documentation mounting in `runserver`, pass the
+/// `--no-docs` CLI flag. To disable mounting programmatically, call
+/// `OpenApiRouter::enabled(false)`.
+///
+/// # Default field values
+///
+/// Calling `OpenApiSettings::default()` initializes each field as follows:
+///
+/// - `enabled` defaults to `true`
+/// - `json_path` defaults to `"/api/openapi.json"`
+/// - `swagger_path` defaults to `"/api/docs"`
+/// - `redoc_path` defaults to `"/api/redoc"`
+/// - `title` defaults to `"API Documentation"`
+/// - `version` defaults to `"1.0.0"`
+/// - `description` defaults to `None`
+///
+/// # Examples
 ///
 /// ```rust
 /// use reinhardt_conf::settings::openapi::OpenApiSettings;
@@ -41,46 +69,54 @@ use reinhardt_macros::settings;
 #[settings(fragment = true, section = "openapi")]
 #[non_exhaustive]
 pub struct OpenApiSettings {
-	/// Enable OpenAPI endpoints (default: true)
+	/// Whether OpenAPI endpoints are enabled in application configuration.
 	///
-	/// Set to `false` to disable automatic endpoint mounting.
-	/// This is equivalent to using the `--no-docs` command-line flag.
+	/// Defaults to `true`. In `0.3.x`, neither `runserver` nor `OpenApiRouter`
+	/// reads this field. Pass `--no-docs` to `runserver` or call
+	/// `OpenApiRouter::enabled(false)` to disable built-in documentation mounting.
 	#[serde(default = "default_true")]
 	pub enabled: bool,
 
-	/// OpenAPI JSON endpoint path (default: "/api/openapi.json")
+	/// Configured path for the OpenAPI JSON schema.
 	///
-	/// The path where the OpenAPI 3.0 JSON schema will be served.
+	/// Defaults to `"/api/openapi.json"`. In `0.3.x`, built-in documentation
+	/// endpoints ignore this field and always serve the schema at
+	/// `/api/openapi.json`.
 	#[serde(default = "default_json_path")]
 	pub json_path: String,
 
-	/// Swagger UI endpoint path (default: "/api/docs")
+	/// Configured path for Swagger UI.
 	///
-	/// The path where the interactive Swagger UI will be served.
+	/// Defaults to `"/api/docs"`. In `0.3.x`, built-in documentation endpoints
+	/// ignore this field and always serve Swagger UI at `/api/docs`.
 	#[serde(default = "default_swagger_path")]
 	pub swagger_path: String,
 
-	/// Redoc UI endpoint path (default: "/api/redoc")
+	/// Configured path for Redoc UI.
 	///
-	/// The path where the alternative Redoc UI will be served.
+	/// Defaults to `"/api/redoc"`. In `0.3.x`, built-in documentation endpoints
+	/// ignore this field and always serve Redoc UI at `/api/redoc`.
 	#[serde(default = "default_redoc_path")]
 	pub redoc_path: String,
 
-	/// API title (default: "API Documentation")
+	/// Configured API title for application-owned OpenAPI schema metadata.
 	///
-	/// The title displayed in the OpenAPI schema and documentation UIs.
+	/// Defaults to `"API Documentation"`. In `0.3.x`, neither `runserver` nor
+	/// `OpenApiRouter` reads this field.
 	#[serde(default = "default_title")]
 	pub title: String,
 
-	/// API version (default: "1.0.0")
+	/// Configured API version for application-owned OpenAPI schema metadata.
 	///
-	/// The version displayed in the OpenAPI schema.
+	/// Defaults to `"1.0.0"`. In `0.3.x`, neither `runserver` nor `OpenApiRouter`
+	/// reads this field.
 	#[serde(default = "default_version")]
 	pub version: String,
 
-	/// API description (optional)
+	/// Optional API description for application-owned OpenAPI schema metadata.
 	///
-	/// An optional description displayed in the OpenAPI schema and documentation UIs.
+	/// Defaults to `None`. In `0.3.x`, neither `runserver` nor `OpenApiRouter`
+	/// reads this field.
 	#[serde(default)]
 	pub description: Option<String>,
 }
