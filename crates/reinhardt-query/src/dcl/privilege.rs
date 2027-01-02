@@ -159,10 +159,14 @@ impl Privilege {
 			(Privilege::Usage, ObjectType::Schema) => true,
 			(Privilege::All, ObjectType::Schema) => true,
 
-			// SEQUENCE privileges
+			// SEQUENCE privileges (union across PostgreSQL and CockroachDB;
+			// CREATE, INSERT, and DELETE on sequences are CockroachDB-only and rejected by PostgreSQL checked builders)
 			(Privilege::Usage, ObjectType::Sequence) => true,
 			(Privilege::Select, ObjectType::Sequence) => true,
 			(Privilege::Update, ObjectType::Sequence) => true,
+			(Privilege::Create, ObjectType::Sequence) => true,
+			(Privilege::Insert, ObjectType::Sequence) => true,
+			(Privilege::Delete, ObjectType::Sequence) => true,
 			(Privilege::All, ObjectType::Sequence) => true,
 
 			// FUNCTION privileges

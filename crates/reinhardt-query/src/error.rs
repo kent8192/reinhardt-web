@@ -2114,6 +2114,19 @@ fn validate_privilege_backend(
 			{
 				return Err(unsupported("CREATE privilege on TABLE", backend));
 			}
+			if backend == "PostgreSQL"
+				&& object_type == ObjectType::Sequence
+				&& privileges.iter().any(|spec| {
+					matches!(
+						spec.privilege(),
+						Privilege::Create | Privilege::Insert | Privilege::Delete
+					)
+				}) {
+				return Err(unsupported(
+					"CREATE, INSERT, and DELETE privileges on SEQUENCE",
+					backend,
+				));
+			}
 			if object_type == ObjectType::Database
 				&& privileges.iter().any(|spec| {
 					!matches!(
@@ -2236,6 +2249,21 @@ pub(crate) fn validate_alter_default_privileges_for_backend(
 			.contains(&crate::dcl::Privilege::Create)
 	{
 		return Err(unsupported("CREATE privilege on TABLE", backend));
+	}
+	if backend == "PostgreSQL"
+		&& statement.object == Some(crate::dcl::DefaultPrivilegeObject::Sequences)
+		&& statement.privileges.iter().any(|privilege| {
+			matches!(
+				privilege,
+				crate::dcl::Privilege::Create
+					| crate::dcl::Privilege::Insert
+					| crate::dcl::Privilege::Delete
+			)
+		}) {
+		return Err(unsupported(
+			"CREATE, INSERT, and DELETE privileges on SEQUENCE",
+			backend,
+		));
 	}
 	if backend == "CockroachDB"
 		&& statement.object == Some(crate::dcl::DefaultPrivilegeObject::Functions)

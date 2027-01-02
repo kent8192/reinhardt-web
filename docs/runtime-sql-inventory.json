@@ -64240,8 +64240,8 @@
       "path": "crates/reinhardt-query/src/error.rs",
       "symbol": "validate_alter_default_privileges_for_backend",
       "kind": "sql-literal",
-      "line": 2229,
-      "fingerprint": "5c8f6cf6afd25187e3cb644f10ea15afbc55d07fe7ba1512ba68a2d0cc2cbeab",
+      "line": 2242,
+      "fingerprint": "8a4fb8d24de9cf5e70cddbae243ca71ea3ea583a814640220f7599f0f23c8180",
       "conditions": [],
       "test_only": false,
       "category": "schema",
@@ -64266,8 +64266,33 @@
       "path": "crates/reinhardt-query/src/error.rs",
       "symbol": "validate_alter_default_privileges_for_backend",
       "kind": "sql-literal",
-      "line": 2238,
-      "fingerprint": "fdcd5aade812f689553aae3392e1152c8c4c17c2be696e915ac30da416961e98",
+      "line": 2251,
+      "fingerprint": "81a41ef512cfa027f63ae3b95f08a198ab9f912d54079866445e8cd93ffa3331",
+      "conditions": [],
+      "test_only": false,
+      "category": "schema",
+      "ownership": "non-sql",
+      "status": "excluded",
+      "operation": "not-executed",
+      "representation": "not-executed",
+      "feature_reachability": [
+        "reinhardt-query native and WASM"
+      ],
+      "rationale": "DCL capability and statement validation returns an error or unsupported-feature label; the literal is not executed SQL and this validator never constructs or executes a runtime statement.",
+      "backends": [
+        "not-applicable"
+      ],
+      "evidence": [
+        "Reviewed for #6976: complete DCL validation bodies return QueryBuildError or String diagnostics; covered by dcl_privileges unit and integration tests."
+      ]
+    },
+    {
+      "id": "crates/reinhardt-query/src/error.rs::validate_alter_default_privileges_for_backend::sql-literal#3",
+      "path": "crates/reinhardt-query/src/error.rs",
+      "symbol": "validate_alter_default_privileges_for_backend",
+      "kind": "sql-literal",
+      "line": 2264,
+      "fingerprint": "49a387adff200384c6e7a8de6eb361b61bb280482c2d11f3d410affae2659bf5",
       "conditions": [],
       "test_only": false,
       "category": "schema",
@@ -64617,7 +64642,7 @@
       "symbol": "validate_privilege_backend",
       "kind": "sql-literal",
       "line": 2040,
-      "fingerprint": "83368c39d959943a5db2c50db12457d64947d463e0a23461c31e4014fdb7c17a",
+      "fingerprint": "252f5ac6915430c1493ead2d31a69f085c6d535ea9f92d52bf2889db8374ca3a",
       "conditions": [],
       "test_only": false,
       "category": "vendor-administration",
@@ -64645,7 +64670,7 @@
       "symbol": "validate_privilege_backend",
       "kind": "sql-literal",
       "line": 2049,
-      "fingerprint": "2150251325f8bb21de613483738f4c087ce762d0d0fffadedd54a825fa0df276",
+      "fingerprint": "596a2656491df5a383423b4b741b0c4e9c409b7f0a50a0b61c81ecb7432210a9",
       "conditions": [],
       "test_only": false,
       "category": "vendor-administration",
@@ -64673,7 +64698,7 @@
       "symbol": "validate_privilege_backend",
       "kind": "sql-literal",
       "line": 2052,
-      "fingerprint": "d04a9af9b52f34b4e1ccd71b0f3ee9801ee730eb45de6bd71c1359bb13f2282f",
+      "fingerprint": "c46cd65c36024b03f9871dcbd7ccb51b6ac0b9323c83c03e3c7f581faf525716",
       "conditions": [],
       "test_only": false,
       "category": "vendor-administration",
@@ -64699,7 +64724,7 @@
       "symbol": "validate_privilege_backend",
       "kind": "sql-literal",
       "line": 2115,
-      "fingerprint": "847afdc3ca0f3805ceb72970e66c618e1a425a2f45aee510f6010af1818e949e",
+      "fingerprint": "8171c8c80aae0183874718654ed739c108674b373522f624e1624df78abdd07e",
       "conditions": [],
       "test_only": false,
       "category": "schema",
@@ -64723,8 +64748,33 @@
       "path": "crates/reinhardt-query/src/error.rs",
       "symbol": "validate_privilege_backend",
       "kind": "sql-literal",
-      "line": 2147,
-      "fingerprint": "2150251325f8bb21de613483738f4c087ce762d0d0fffadedd54a825fa0df276",
+      "line": 2126,
+      "fingerprint": "9ab9b888a155b1e983f78cff1cdce448d211e1d5dd06d23e26f2e42e170bb8d5",
+      "conditions": [],
+      "test_only": false,
+      "category": "schema",
+      "ownership": "non-sql",
+      "status": "excluded",
+      "operation": "not-executed",
+      "representation": "not-executed",
+      "feature_reachability": [
+        "reinhardt-query native and WASM"
+      ],
+      "rationale": "DCL capability and statement validation returns an error or unsupported-feature label; the literal is not executed SQL and this validator never constructs or executes a runtime statement.",
+      "backends": [
+        "not-applicable"
+      ],
+      "evidence": [
+        "Reviewed for #6976: complete DCL validation bodies return QueryBuildError or String diagnostics; covered by dcl_privileges unit and integration tests."
+      ]
+    },
+    {
+      "id": "crates/reinhardt-query/src/error.rs::validate_privilege_backend::sql-literal#6",
+      "path": "crates/reinhardt-query/src/error.rs",
+      "symbol": "validate_privilege_backend",
+      "kind": "sql-literal",
+      "line": 2160,
+      "fingerprint": "596a2656491df5a383423b4b741b0c4e9c409b7f0a50a0b61c81ecb7432210a9",
       "conditions": [],
       "test_only": false,
       "category": "vendor-administration",

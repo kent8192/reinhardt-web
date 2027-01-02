@@ -106,11 +106,14 @@ mod privilege_tests {
 		assert!(Privilege::Usage.is_valid_for_object(ObjectType::Sequence));
 		assert!(Privilege::Select.is_valid_for_object(ObjectType::Sequence));
 		assert!(Privilege::Update.is_valid_for_object(ObjectType::Sequence));
+		assert!(Privilege::Create.is_valid_for_object(ObjectType::Sequence));
+		assert!(Privilege::Insert.is_valid_for_object(ObjectType::Sequence));
+		assert!(Privilege::Delete.is_valid_for_object(ObjectType::Sequence));
 		assert!(Privilege::All.is_valid_for_object(ObjectType::Sequence));
 
 		// Invalid for sequence
-		assert!(!Privilege::Insert.is_valid_for_object(ObjectType::Sequence));
-		assert!(!Privilege::Delete.is_valid_for_object(ObjectType::Sequence));
+		assert!(!Privilege::Truncate.is_valid_for_object(ObjectType::Sequence));
+		assert!(!Privilege::References.is_valid_for_object(ObjectType::Sequence));
 		assert!(!Privilege::Connect.is_valid_for_object(ObjectType::Sequence));
 	}
 
@@ -1772,5 +1775,88 @@ mod create_role_statement_tests {
 			r#"ALTER DEFAULT PRIVILEGES GRANT CREATE ON TABLES TO "app""#
 		);
 		assert!(crdb_def_vals.is_empty());
+	}
+
+	#[test]
+	fn test_cockroachdb_sequence_create_insert_delete_privileges_and_postgres_rejection() {
+		use crate::QueryBuildError;
+		use crate::backend::{CockroachDBQueryBuilder, PostgresQueryBuilder, QueryBuilder};
+		use crate::dcl::{DefaultPrivilegeObject, ObjectType, Privilege};
+		use crate::query::Query;
+
+		for privilege in [Privilege::Create, Privilege::Insert, Privilege::Delete] {
+			assert!(privilege.is_valid_for_object(ObjectType::Sequence));
+
+			let grant_stmt = Query::grant()
+				.privilege(privilege)
+				.on_sequence("seq")
+				.to("app");
+			let expected_grant =
+				format!(r#"GRANT {} ON SEQUENCE "seq" TO "app""#, privilege.as_sql());
+			let (crdb_grant_sql, crdb_grant_vals) = CockroachDBQueryBuilder::new()
+				.build_grant_checked(&grant_stmt)
+				.expect("CockroachDB supports CREATE/INSERT/DELETE on sequences");
+			assert_eq!(crdb_grant_sql, expected_grant);
+			assert!(crdb_grant_vals.is_empty());
+			assert_eq!(
+				CockroachDBQueryBuilder::new().build_grant(&grant_stmt),
+				(expected_grant, crdb_grant_vals)
+			);
+			assert_eq!(
+				PostgresQueryBuilder.build_grant_checked(&grant_stmt),
+				Err(QueryBuildError::UnsupportedBackendFeature {
+					feature: "CREATE, INSERT, and DELETE privileges on SEQUENCE",
+					backend: "PostgreSQL",
+				})
+			);
+
+			let revoke_stmt = Query::revoke()
+				.privilege(privilege)
+				.from_sequence("seq")
+				.from("app");
+			let expected_revoke = format!(
+				r#"REVOKE {} ON SEQUENCE "seq" FROM "app""#,
+				privilege.as_sql()
+			);
+			let (crdb_revoke_sql, crdb_revoke_vals) = CockroachDBQueryBuilder::new()
+				.build_revoke_checked(&revoke_stmt)
+				.expect("CockroachDB supports revoking CREATE/INSERT/DELETE on sequences");
+			assert_eq!(crdb_revoke_sql, expected_revoke);
+			assert!(crdb_revoke_vals.is_empty());
+			assert_eq!(
+				CockroachDBQueryBuilder::new().build_revoke(&revoke_stmt),
+				(expected_revoke, crdb_revoke_vals)
+			);
+			assert_eq!(
+				PostgresQueryBuilder.build_revoke_checked(&revoke_stmt),
+				Err(QueryBuildError::UnsupportedBackendFeature {
+					feature: "CREATE, INSERT, and DELETE privileges on SEQUENCE",
+					backend: "PostgreSQL",
+				})
+			);
+
+			let default_privs = Query::alter_default_privileges()
+				.on(DefaultPrivilegeObject::Sequences)
+				.grant([privilege])
+				.to("app");
+			assert_eq!(
+				PostgresQueryBuilder.build_alter_default_privileges_checked(&default_privs),
+				Err(QueryBuildError::UnsupportedBackendFeature {
+					feature: "CREATE, INSERT, and DELETE privileges on SEQUENCE",
+					backend: "PostgreSQL",
+				})
+			);
+			let (crdb_def_sql, crdb_def_vals) = CockroachDBQueryBuilder::new()
+				.build_alter_default_privileges_checked(&default_privs)
+				.expect("CockroachDB supports default CREATE/INSERT/DELETE ON SEQUENCES");
+			assert_eq!(
+				crdb_def_sql,
+				format!(
+					r#"ALTER DEFAULT PRIVILEGES GRANT {} ON SEQUENCES TO "app""#,
+					privilege.as_sql()
+				)
+			);
+			assert!(crdb_def_vals.is_empty());
+		}
 	}
 }
