@@ -333,11 +333,21 @@ impl BaseCommand for MigrateCommand {
 
 			// 6. Apply migrations (or fake them).
 			let completed_count = if is_fake {
+				use reinhardt_db::migrations::DatabaseMigrationRecorder;
+
 				ctx.info("Faking migrations (marking as applied without execution):");
+
+				let migrations_to_fake = dependency_ordered_migrations(migrations_to_apply.iter())?;
+				let recorder = DatabaseMigrationRecorder::new(connection.clone());
+				recorder.ensure_schema_table().await.map_err(|e| {
+					crate::CommandError::ExecutionError(format!(
+						"Failed to ensure migration recorder table: {}",
+						e
+					))
+				})?;
 
 				// Create migration executor for fake migrations
 				let mut executor = DatabaseMigrationExecutor::new(connection);
-				let migrations_to_fake = dependency_ordered_migrations(migrations_to_apply.iter())?;
 
 				// Record each migration as applied without executing
 				for migration in &migrations_to_fake {
@@ -5491,6 +5501,107 @@ mod tests {
 				.map(|record| format!("{}:{}", record.app, record.name))
 				.collect::<Vec<_>>(),
 			vec!["consumer:0001_references", "foundation:0002_squashed"]
+		);
+	}
+
+	#[rstest::rstest]
+	#[tokio::test]
+	#[cfg(all(feature = "migrations", feature = "sqlite"))]
+	async fn migrate_fake_without_target_creates_recorder_table_on_fresh_database() {
+		use reinhardt_db::migrations::{DatabaseMigrationRecorder, SchemaEditor};
+
+		// Arrange: a fresh SQLite database with no tables and one DDL migration on disk.
+		let tempdir = tempfile::tempdir().expect("create tempdir");
+		let migrations_root = tempdir.path().join("migrations");
+		let app_dir = migrations_root.join("myapp");
+		std::fs::create_dir_all(&app_dir).expect("create migrations app dir");
+		std::fs::write(
+			app_dir.join("0001_initial.rs"),
+			r#"use reinhardt::db::migrations::prelude::*;
+pub(super) fn migration() -> Migration {
+	Migration {
+		app_label: "myapp".to_string(),
+		name: "0001_initial".to_string(),
+		operations: vec![Operation::CreateTable {
+			name: "myapp_items".to_string(),
+			columns: vec![ColumnDefinition {
+				name: "id".to_string(),
+				type_definition: FieldType::Integer,
+				not_null: true,
+				unique: false,
+				primary_key: true,
+				auto_increment: true,
+				default: None,
+			}],
+			constraints: vec![],
+		}],
+		dependencies: vec![],
+		atomic: true,
+		replaces: vec![],
+		initial: Some(true),
+		state_only: false,
+		database_only: false,
+		swappable_dependencies: vec![],
+		optional_dependencies: vec![],
+	}
+}
+"#,
+		)
+		.expect("write 0001_initial.rs");
+
+		let db_path = tempdir.path().join("fresh.sqlite3");
+		let path_str = db_path.to_string_lossy().replace('\\', "/");
+		let database_url = if cfg!(windows) {
+			format!("sqlite:///{path_str}")
+		} else {
+			format!("sqlite://{path_str}")
+		};
+
+		let mut ctx = CommandContext::default();
+		ctx.set_option("database".to_string(), database_url.clone());
+		ctx.set_option(
+			"migrations-dir".to_string(),
+			migrations_root.to_string_lossy().to_string(),
+		);
+		ctx.set_option("fake".to_string(), "true".to_string());
+
+		// Act: run `migrate --fake` with no target migration argument on the fresh DB.
+		MigrateCommand
+			.execute(&ctx)
+			.await
+			.expect("migrate --fake without target should succeed on a fresh database");
+
+		// Assert: recorder table exists with 0001_initial recorded, while the DDL table was not created.
+		let connection = DatabaseConnection::connect_sqlite(&database_url)
+			.await
+			.expect("re-connect to SQLite test database");
+		let recorder = DatabaseMigrationRecorder::new(connection.clone());
+		let applied = recorder
+			.get_applied_migrations()
+			.await
+			.expect("query applied migrations");
+		let applied_keys: Vec<(&str, &str)> = applied
+			.iter()
+			.map(|record| (record.app.as_str(), record.name.as_str()))
+			.collect();
+		assert_eq!(applied_keys, vec![("myapp", "0001_initial")]);
+
+		let mut editor = SchemaEditor::new(connection.clone(), false, connection.database_type())
+			.await
+			.expect("create schema editor");
+		assert!(
+			editor
+				.table_exists("reinhardt_migrations")
+				.await
+				.expect("check recorder table existence"),
+			"reinhardt_migrations table must exist after migrate --fake"
+		);
+		assert!(
+			!editor
+				.table_exists("myapp_items")
+				.await
+				.expect("check faked DDL table existence"),
+			"migrate --fake must not execute DDL operations from 0001_initial"
 		);
 	}
 
