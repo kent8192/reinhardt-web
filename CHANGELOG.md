@@ -7,6 +7,54 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.0-alpha.24](https://github.com/kent8192/reinhardt-web/compare/reinhardt-web@v0.4.0-alpha.23...reinhardt-web@v0.4.0-alpha.24) - 2027-01-01
+
+### Changed
+
+- *(orm)* rely on reinhardt-query empty condition chain semantics
+
+### Documentation
+
+- update version references to v0.3.26
+- add release announcement(s)
+- update version references to v0.3.27
+
+### Fixed
+
+- *(ci)* build wasm-bindgen-cli from source on main
+- *(ci)* retry DTO schema fixture after offline dependency resolution
+- *(test)* retry the facade binary-model consumer after offline cache misses
+- *(test)* retry the REST scaffold routing consumer after offline cache misses
+- *(deps)* restore removed feature edges as empty features
+- *(test)* build non-ASCII User-Agent header from bytes for http 1.6
+- *(ci)* allow pre-0.101 windows-registry, windows-result, and windows-strings duplicates
+- *(ci)* allow parking_lot 0.12 family duplicates in deny policy
+- *(db)* pre-validate RunRust batches, preserve .into() forms, and align to_reverse_sql
+- *(ci)* apply MSRV-aware API dependency resolution on main
+- *(ci)* fetch WASM dependencies before offline coverage fixtures
+- *(ci)* keep scheduled stale-run cleanup off the hosted backlog
+- *(ci)* prefer MSRV-compatible example dependencies on main
+- *(deps)* upgrade maxminddb to 0.31 on the stable line
+- *(ci)* allow the retained email_address 0.2 line in deny policy
+- *(ci)* pin the docs check to a nightly that compiles asn1-rs
+- *(deps)* allow the tower-http 0.6 line beside reqwest 0.13.6
+- *(ci)* pin cargo-make to a release that installs on arm64 runners
+- *(query)* check effective conditions for SQLite ON CONFLICT guard and PostgreSQL row locking
+- *(db,admin)* follow chained references to the declared column type
+
+### Maintenance
+
+- merge main to pick up inventory clippy fix ([[#7005](https://github.com/kent8192/reinhardt-web/issues/7005)](https://github.com/kent8192/reinhardt-web/issues/7005))
+- merge main to pick up CI fixes
+- auto-fix fmt and clippy
+- *(sync)* merge main into develop/0.4.0
+- *(query)* refresh renderer SQL inventory
+
+### Testing
+
+- *(macros)* remove the duplicate model name from the merged shim
+- *(migrations)* cover the unique index of self-references without pgvector
+
 ### Performance
 
 - *(features,commands)* [**breaking**] decouple `reinhardt-pages` from `standard` and `api-only` presets, switch `uuid`/`chrono` forwarding to weak `reinhardt-pages?/{uuid,chrono}`, and move `reinhardt-admin` out of `reinhardt-commands/server` into a dedicated `reinhardt-commands/admin` feature.

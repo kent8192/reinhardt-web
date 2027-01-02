@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.0-alpha.24](https://github.com/kent8192/reinhardt-web/compare/reinhardt-grpc-macros@v0.4.0-alpha.23...reinhardt-grpc-macros@v0.4.0-alpha.24) - 2027-01-01
+
+### Fixed
+
+- *(graphql-macros,grpc-macros)* reject invalid #[inject] attribute forms and options
+- *(di,macros)* preserve hand-written inject_uncached override and use rstest
+
 ## [0.4.0-alpha.7](https://github.com/kent8192/reinhardt-web/compare/reinhardt-grpc-macros@v0.4.0-alpha.6...reinhardt-grpc-macros@v0.4.0-alpha.7) - 2026-08-19
 
 ### Fixed

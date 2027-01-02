@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.0-alpha.24](https://github.com/kent8192/reinhardt-web/compare/reinhardt-commands@v0.4.0-alpha.23...reinhardt-commands@v0.4.0-alpha.24) - 2027-01-01
+
+### Added
+
+- feat!(openapi): generate documents from the mounted route topology
+- feat!(openapi): declare security schemes and add the security route option
+- *(openapi)* declare document metadata on the root router
+- *(commands)* validate linked models before migration work
+
+### Fixed
+
+- *(openapi)* reject empty default security lists and let router defaults supply inferred 200 descriptions
+- *(ci)* format shared develop sources and reconcile affected SQL fingerprints
+- *(db)* resolve relationship targets by exact model identity
+- *(db)* carry relationship timing into generated migrations
+
+### Testing
+
+- *(commands)* qualify the runserver environment guard
+
 ### Performance
 
 - *(commands)* [**breaking**] move `dep:reinhardt-admin` out of the `server` feature into a dedicated `admin` feature so API servers using `commands` + `server` do not transitively pull in `reinhardt-admin` and `reinhardt-pages`.

@@ -7,6 +7,37 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.0-alpha.24](https://github.com/kent8192/reinhardt-web/compare/reinhardt-macros@v0.4.0-alpha.23...reinhardt-macros@v0.4.0-alpha.24) - 2027-01-01
+
+### Added
+
+- feat!(openapi): generate documents from the mounted route topology
+- *(macros)* add scalar OpenAPI route options to HTTP method macros
+- *(macros)* add response route options to HTTP method macros
+- feat!(openapi): declare security schemes and add the security route option
+- *(openapi)* document operation parameters from handler extractors
+- *(macros)* [**breaking**] call #[action] methods from their registered handlers
+- *(macros)* [**breaking**] derive Serde for models and companions by default
+- *(core)* register qualified model declarations without the app layer
+- *(db)* resolve reverse accessors and validate linked model graphs
+
+### Fixed
+
+- *(openapi)* complete scalar route option support after merging S1
+- *(urls)* keep marker actions on the mount that declares them
+- *(openapi)* emit content_type-only responses, track missing response schemas, and tighten headers() parsing
+- *(openapi)* strip doc comment indent by char count and omit docs: None routes in SchemaGenerator
+- *(macros)* share DI ParamContext with route extractors and skip when unused
+- *(http,macros)* share body_consumed across DI clones, use route_impl in macro tests, and test exception snapshots
+- *(db)* retain conflicting model definitions for validation
+- *(db)* carry relationship timing into generated migrations
+
+### Testing
+
+- *(macros)* mirror the native registration API in the model shim
+- *(macros)* refresh diagnostics for target-gated model expansion
+- *(macros)* remove the duplicate model name from the merged shim
+
 ### Changed
 
 - **Breaking**. Starting with 0.4, `#[model]` supplies both Serde derives on

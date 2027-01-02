@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.0-alpha.24](https://github.com/kent8192/reinhardt-web/compare/reinhardt-throttling@v0.4.0-alpha.23...reinhardt-throttling@v0.4.0-alpha.24) - 2027-01-01
+
+### Fixed
+
+- *(deps)* upgrade maxminddb to 0.31 on the stable line
+
+### Maintenance
+
+- *(sync)* merge main into develop/0.4.0
+
 ## [0.4.0-alpha.1](https://github.com/kent8192/reinhardt-web/compare/reinhardt-throttling@v0.3.2...reinhardt-throttling@v0.4.0-alpha.1) - 2026-07-21
 
 ### Fixed
