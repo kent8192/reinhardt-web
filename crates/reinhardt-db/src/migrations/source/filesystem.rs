@@ -44,13 +44,8 @@ impl FilesystemSource {
 		}
 	}
 
-	/// Parse a migration file and extract metadata
-	///
-	/// This function reads the file, parses it with `syn`, and extracts:
-	/// - dependencies from `dependencies()` function
-	/// - atomic flag from `atomic()` function
-	/// - replaces from `replaces()` function
-	fn parse_migration_file(&self, path: &Path) -> Result<Migration> {
+	/// Read a migration file, parse its Rust syntax, and extract path metadata.
+	fn read_and_parse_syntax(&self, path: &Path) -> Result<(File, String, String)> {
 		// Read file contents
 		let content = std::fs::read_to_string(path).map_err(|e| {
 			MigrationError::IoError(std::io::Error::other(format!(
@@ -69,8 +64,7 @@ impl FilesystemSource {
 		// Expected format: <root_dir>/<app_label>/migrations/<name>.rs
 		let (app_label, name) = self.extract_app_and_name(path)?;
 
-		// Extract metadata from AST using ast_parser utility
-		ast_parser::extract_migration_metadata(&ast, &app_label, &name)
+		Ok((ast, app_label, name))
 	}
 
 	/// Extract app_label and migration name from file path
@@ -174,14 +168,24 @@ impl MigrationSource for FilesystemSource {
 				continue;
 			}
 
-			// Parse migration file
-			match self.parse_migration_file(path) {
-				Ok(migration) => migrations.push(migration),
+			// Parse migration file: keep warning-skip for IO/syntax failures on 0.3.x,
+			// but fail loudly when a syntactically valid migration contains unsupported
+			// or malformed metadata/operations.
+			let (ast, app_label, name) = match self.read_and_parse_syntax(path) {
+				Ok(parsed) => parsed,
 				Err(e) => {
-					// Log error but continue scanning
 					eprintln!("Warning: Failed to parse {}: {}", path.display(), e);
+					continue;
 				}
-			}
+			};
+			let migration = ast_parser::extract_migration_metadata(&ast, &app_label, &name)
+				.map_err(|e| match e {
+					MigrationError::InvalidMigration(message) => MigrationError::InvalidMigration(
+						format!("Failed to parse {}: {}", path.display(), message),
+					),
+					other => other,
+				})?;
+			migrations.push(migration);
 		}
 
 		// Sort by numeric prefix for deterministic ordering (#1335)
@@ -698,6 +702,102 @@ pub fn migration() -> Migration {
 			has_warning,
 			"Expected warning log for SQL file, but got: {:?}",
 			*captured
+		);
+	}
+
+	#[rstest]
+	#[tokio::test]
+	#[serial(filesystem_source)]
+	async fn test_filesystem_source_loads_schema_and_extension_operations() {
+		// Arrange
+		let temp_dir = TempDir::new().unwrap();
+		create_migration_file(
+			temp_dir.path(),
+			"myapp",
+			"0001_initial",
+			r#"
+use reinhardt_db::migrations::prelude::*;
+
+pub fn migration() -> Migration {
+	Migration {
+		app_label: "myapp".to_string(),
+		name: "0001_initial".to_string(),
+		operations: vec![
+			Operation::CreateSchema {
+				name: "analytics".to_string(),
+				if_not_exists: true,
+			},
+			Operation::CreateExtension {
+				name: "pg_trgm".to_string(),
+				if_not_exists: true,
+				schema: Some("analytics".to_string()),
+			},
+		],
+		dependencies: vec![],
+		atomic: true,
+		replaces: vec![],
+	}
+}
+"#,
+		);
+		let source = FilesystemSource::new(temp_dir.path());
+
+		// Act
+		let migration = source.get_migration("myapp", "0001_initial").await.unwrap();
+
+		// Assert
+		assert_eq!(
+			migration.operations,
+			vec![
+				crate::migrations::Operation::CreateSchema {
+					name: "analytics".into(),
+					if_not_exists: true,
+				},
+				crate::migrations::Operation::CreateExtension {
+					name: "pg_trgm".into(),
+					if_not_exists: true,
+					schema: Some("analytics".into()),
+				},
+			]
+		);
+	}
+
+	#[rstest]
+	#[tokio::test]
+	#[serial(filesystem_source)]
+	async fn test_filesystem_source_rejects_unrecognized_operation() {
+		// Arrange
+		let temp_dir = TempDir::new().unwrap();
+		create_migration_file(
+			temp_dir.path(),
+			"myapp",
+			"0001_initial",
+			r#"
+use reinhardt_db::migrations::prelude::*;
+
+pub fn migration() -> Migration {
+	Migration {
+		app_label: "myapp".to_string(),
+		name: "0001_initial".to_string(),
+		operations: vec![
+			Operation::UnknownOp { value: 1 },
+		],
+		dependencies: vec![],
+		atomic: true,
+		replaces: vec![],
+	}
+}
+"#,
+		);
+		let source = FilesystemSource::new(temp_dir.path());
+
+		// Act
+		let error = source.all_migrations().await.unwrap_err();
+
+		// Assert
+		assert!(
+			matches!(error, MigrationError::InvalidMigration(ref message) if message.contains("UnknownOp")),
+			"expected InvalidMigration mentioning UnknownOp, got: {error}"
 		);
 	}
 }
