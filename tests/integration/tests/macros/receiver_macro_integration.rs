@@ -10,6 +10,7 @@
 
 use reinhardt_core::signals::{SignalError, auto_connect_receivers, get_signal_with_string};
 use reinhardt_macros::receiver;
+use rstest::rstest;
 use serial_test::serial;
 use std::any::Any;
 use std::sync::Arc;
@@ -131,4 +132,53 @@ async fn test_receiver_priority_ordering() {
 
 	// Note: Actual priority ordering verification would require access to receiver execution order
 	// This test verifies that the priority parameter is accepted without errors
+}
+
+#[rstest]
+#[tokio::test]
+#[serial(receiver_registry)]
+async fn test_auto_connect_receivers_idempotent_and_reconnects() {
+	// Arrange
+	SAVE_HANDLER_CALLS.store(0, Ordering::SeqCst);
+	DELETE_HANDLER_CALLS.store(0, Ordering::SeqCst);
+	CUSTOM_HANDLER_CALLS.store(0, Ordering::SeqCst);
+
+	type AnyData = Arc<dyn Any + Send + Sync>;
+	let post_save_signal = get_signal_with_string::<AnyData>("post_save");
+	let pre_delete_signal = get_signal_with_string::<AnyData>("pre_delete");
+	let custom_signal = get_signal_with_string::<AnyData>("custom_signal");
+
+	// Act: call auto_connect_receivers multiple times without disconnecting
+	auto_connect_receivers();
+	auto_connect_receivers();
+	auto_connect_receivers();
+
+	post_save_signal
+		.send(Arc::new(String::from("save")) as AnyData)
+		.await
+		.unwrap();
+	pre_delete_signal
+		.send(Arc::new(String::from("delete")) as AnyData)
+		.await
+		.unwrap();
+	custom_signal
+		.send(Arc::new(String::from("custom")) as AnyData)
+		.await
+		.unwrap();
+
+	// Assert: each #[receiver] handler executes once despite repeated auto_connect_receivers calls
+	assert_eq!(SAVE_HANDLER_CALLS.load(Ordering::SeqCst), 1);
+	assert_eq!(DELETE_HANDLER_CALLS.load(Ordering::SeqCst), 1);
+	assert_eq!(CUSTOM_HANDLER_CALLS.load(Ordering::SeqCst), 1);
+
+	// Act: clear receivers and reconnect
+	post_save_signal.disconnect_all();
+	auto_connect_receivers();
+	post_save_signal
+		.send(Arc::new(String::from("save_after_reconnect")) as AnyData)
+		.await
+		.unwrap();
+
+	// Assert: receiver reconnects cleanly after disconnect_all
+	assert_eq!(SAVE_HANDLER_CALLS.load(Ordering::SeqCst), 2);
 }
