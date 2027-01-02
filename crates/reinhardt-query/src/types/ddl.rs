@@ -77,6 +77,85 @@ pub enum ColumnType {
 	Custom(String),
 }
 
+impl ColumnType {
+	/// Create a fixed-length `CHAR(len)` column type.
+	#[must_use]
+	pub const fn char_len(len: u32) -> Self {
+		Self::Char(Some(len))
+	}
+
+	/// Create an unbounded `CHAR` column type.
+	#[must_use]
+	pub const fn char_unbounded() -> Self {
+		Self::Char(None)
+	}
+
+	/// Create a bounded `VARCHAR(len)` column type.
+	#[must_use]
+	pub const fn string_len(len: u32) -> Self {
+		Self::String(Some(len))
+	}
+
+	/// Create an unbounded `VARCHAR` column type.
+	#[must_use]
+	pub const fn string_unbounded() -> Self {
+		Self::String(None)
+	}
+
+	/// Create a `DECIMAL(precision, scale)` column type.
+	#[must_use]
+	pub const fn decimal_len(precision: u32, scale: u32) -> Self {
+		Self::Decimal(Some((precision, scale)))
+	}
+
+	/// Create an unbounded `DECIMAL` column type.
+	#[must_use]
+	pub const fn decimal_unbounded() -> Self {
+		Self::Decimal(None)
+	}
+
+	/// Create a fixed-length `BINARY(len)` column type.
+	#[must_use]
+	pub const fn binary_len(len: u32) -> Self {
+		Self::Binary(Some(len))
+	}
+
+	/// Create an unbounded `BINARY` column type.
+	#[must_use]
+	pub const fn binary_unbounded() -> Self {
+		Self::Binary(None)
+	}
+
+	/// Create a `VARBINARY(len)` column type.
+	#[must_use]
+	pub const fn var_binary(len: u32) -> Self {
+		Self::VarBinary(len)
+	}
+
+	/// Create an `ARRAY` column type with the given element type.
+	#[must_use]
+	pub fn array(inner: ColumnType) -> Self {
+		Self::Array(Box::new(inner))
+	}
+
+	/// Create a pgvector `VECTOR(dimensions)` column type.
+	#[cfg(feature = "pgvector")]
+	#[must_use]
+	pub const fn vector(dimensions: u32) -> Self {
+		Self::Vector(dimensions)
+	}
+
+	/// Create a database-specific custom column type.
+	///
+	/// # Security Note
+	///
+	/// Only use with trusted type names. Do not use with user input.
+	#[must_use]
+	pub fn custom(name: impl Into<String>) -> Self {
+		Self::Custom(name.into())
+	}
+}
+
 /// Column definition for CREATE TABLE
 ///
 /// This struct represents a column definition, including its type,
@@ -547,6 +626,39 @@ impl IndexDef {
 mod tests {
 	use super::*;
 	use rstest::rstest;
+
+	#[rstest]
+	#[case(ColumnType::char_len(16), ColumnType::Char(Some(16)))]
+	#[case(ColumnType::char_unbounded(), ColumnType::Char(None))]
+	#[case(ColumnType::string_len(255), ColumnType::String(Some(255)))]
+	#[case(ColumnType::string_unbounded(), ColumnType::String(None))]
+	#[case(ColumnType::decimal_len(10, 2), ColumnType::Decimal(Some((10, 2))))]
+	#[case(ColumnType::decimal_unbounded(), ColumnType::Decimal(None))]
+	#[case(ColumnType::binary_len(32), ColumnType::Binary(Some(32)))]
+	#[case(ColumnType::binary_unbounded(), ColumnType::Binary(None))]
+	#[case(ColumnType::var_binary(64), ColumnType::VarBinary(64))]
+	#[case(
+		ColumnType::array(ColumnType::string_len(32)),
+		ColumnType::Array(Box::new(ColumnType::String(Some(32))))
+	)]
+	#[case(ColumnType::custom("citext"), ColumnType::Custom("citext".to_string()))]
+	fn column_type_constructors_produce_expected_variant(
+		#[case] actual: ColumnType,
+		#[case] expected: ColumnType,
+	) {
+		// Assert
+		assert_eq!(actual, expected);
+	}
+
+	#[cfg(feature = "pgvector")]
+	#[rstest]
+	fn column_type_vector_constructor_produces_expected_variant() {
+		// Arrange & Act
+		let actual = ColumnType::vector(1536);
+
+		// Assert
+		assert_eq!(actual, ColumnType::Vector(1536));
+	}
 
 	#[rstest]
 	fn test_column_def_integer() {
