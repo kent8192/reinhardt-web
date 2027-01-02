@@ -29,6 +29,8 @@ const ALLOWED_MODULE_PREFIXES: &[&str] = &[
 	"super",
 	"db",
 	"migrations",
+	"migration",
+	"autodetector",
 	"operations",
 	"fields",
 	"field_domain",
@@ -74,6 +76,7 @@ pub(crate) fn extract_migration_expression_format2(
 	name: &str,
 	assets: &mut Option<SqlAssetScope<'_>>,
 ) -> Result<Migration> {
+	reject_attributed_expressions(expr, "Migration")?;
 	let (root, calls) = unwind_chain(expr, "Migration", false)?;
 	let base_call = match root {
 		Expr::Call(call) => call,
@@ -226,6 +229,7 @@ pub(crate) fn parse_operation(
 	if is_run_rust_expr(expr) {
 		return Err(removed_run_rust_error(app_label, name));
 	}
+	reject_attributed_expressions(expr, &format!("operations[{index}]"))?;
 	let value = parse_operation_value(expr, index, assets)?;
 	let mut operation: Operation = serde_json::from_value(value).map_err(|error| {
 		MigrationError::InvalidMigration(format!("operations[{index}]: {error}"))
@@ -293,6 +297,159 @@ fn normalize_operation(operation: &mut Operation) {
 
 fn invalid(context: &str, detail: &str) -> MigrationError {
 	MigrationError::InvalidMigration(format!("{context}: {detail}"))
+}
+
+pub(super) fn expr_has_outer_attrs(expr: &Expr) -> bool {
+	match expr {
+		Expr::Array(node) => !node.attrs.is_empty(),
+		Expr::Assign(node) => !node.attrs.is_empty(),
+		Expr::Async(node) => !node.attrs.is_empty(),
+		Expr::Await(node) => !node.attrs.is_empty(),
+		Expr::Binary(node) => !node.attrs.is_empty(),
+		Expr::Block(node) => !node.attrs.is_empty(),
+		Expr::Break(node) => !node.attrs.is_empty(),
+		Expr::Call(node) => !node.attrs.is_empty(),
+		Expr::Cast(node) => !node.attrs.is_empty(),
+		Expr::Closure(node) => !node.attrs.is_empty(),
+		Expr::Const(node) => !node.attrs.is_empty(),
+		Expr::Continue(node) => !node.attrs.is_empty(),
+		Expr::Field(node) => !node.attrs.is_empty(),
+		Expr::ForLoop(node) => !node.attrs.is_empty(),
+		Expr::Group(node) => !node.attrs.is_empty(),
+		Expr::If(node) => !node.attrs.is_empty(),
+		Expr::Index(node) => !node.attrs.is_empty(),
+		Expr::Infer(node) => !node.attrs.is_empty(),
+		Expr::Let(node) => !node.attrs.is_empty(),
+		Expr::Lit(node) => !node.attrs.is_empty(),
+		Expr::Loop(node) => !node.attrs.is_empty(),
+		Expr::Macro(node) => !node.attrs.is_empty(),
+		Expr::Match(node) => !node.attrs.is_empty(),
+		Expr::MethodCall(node) => !node.attrs.is_empty(),
+		Expr::Paren(node) => !node.attrs.is_empty(),
+		Expr::Path(node) => !node.attrs.is_empty(),
+		Expr::Range(node) => !node.attrs.is_empty(),
+		Expr::RawAddr(node) => !node.attrs.is_empty(),
+		Expr::Reference(node) => !node.attrs.is_empty(),
+		Expr::Repeat(node) => !node.attrs.is_empty(),
+		Expr::Return(node) => !node.attrs.is_empty(),
+		Expr::Struct(node) => !node.attrs.is_empty(),
+		Expr::Try(node) => !node.attrs.is_empty(),
+		Expr::TryBlock(node) => !node.attrs.is_empty(),
+		Expr::Tuple(node) => !node.attrs.is_empty(),
+		Expr::Unary(node) => !node.attrs.is_empty(),
+		Expr::Unsafe(node) => !node.attrs.is_empty(),
+		Expr::While(node) => !node.attrs.is_empty(),
+		Expr::Yield(node) => !node.attrs.is_empty(),
+		Expr::Verbatim(_) => false,
+		_ => false,
+	}
+}
+
+/// Rejects any attributed or `#[cfg(...)]`-gated sub-expression inside a migration AST.
+///
+/// Unwinds `Expr::MethodCall` chains iteratively (`O(1)` stack frames) and inspects
+/// `vec![...]` macro element lists so conditional items inside collections or method
+/// arguments cannot be silently interpreted as unconditional schema changes.
+pub(super) fn reject_attributed_expressions(expr: &Expr, context: &str) -> Result<()> {
+	use syn::visit::Visit;
+
+	#[derive(Default)]
+	struct AttrFinder {
+		found: bool,
+	}
+
+	impl<'ast> Visit<'ast> for AttrFinder {
+		fn visit_expr(&mut self, node: &'ast Expr) {
+			if self.found {
+				return;
+			}
+			if expr_has_outer_attrs(node) {
+				self.found = true;
+				return;
+			}
+			syn::visit::visit_expr(self, node);
+		}
+
+		fn visit_expr_method_call(&mut self, node: &'ast ExprMethodCall) {
+			if self.found {
+				return;
+			}
+			let mut calls = Vec::new();
+			let mut current = node;
+			loop {
+				if !current.attrs.is_empty() {
+					self.found = true;
+					return;
+				}
+				calls.push(current);
+				match &*current.receiver {
+					Expr::MethodCall(inner) => current = inner,
+					other => {
+						self.visit_expr(other);
+						break;
+					}
+				}
+			}
+			for call in calls.into_iter().rev() {
+				if self.found {
+					return;
+				}
+				for arg in &call.args {
+					self.visit_expr(arg);
+					if self.found {
+						return;
+					}
+				}
+			}
+		}
+
+		fn visit_field_value(&mut self, node: &'ast syn::FieldValue) {
+			if self.found {
+				return;
+			}
+			if !node.attrs.is_empty() {
+				self.found = true;
+				return;
+			}
+			syn::visit::visit_field_value(self, node);
+		}
+
+		fn visit_expr_macro(&mut self, node: &'ast syn::ExprMacro) {
+			if self.found {
+				return;
+			}
+			if !node.attrs.is_empty() {
+				self.found = true;
+				return;
+			}
+			if node
+				.mac
+				.path
+				.segments
+				.last()
+				.is_some_and(|seg| seg.ident == "vec")
+				&& let Ok(elements) = node.mac.parse_body_with(
+					syn::punctuated::Punctuated::<Expr, syn::Token![,]>::parse_terminated,
+				) {
+				for element in elements {
+					self.visit_expr(&element);
+					if self.found {
+						return;
+					}
+				}
+			}
+		}
+	}
+
+	let mut finder = AttrFinder::default();
+	finder.visit_expr(expr);
+	if finder.found {
+		return Err(invalid(
+			context,
+			"conditional or attributed expressions are unsupported",
+		));
+	}
+	Ok(())
 }
 
 fn strip_wrappers(mut expr: &Expr) -> &Expr {
@@ -648,18 +805,33 @@ fn parse_list_elements(expr: &Expr, context: &str) -> Result<Vec<Expr>> {
 			if !mac.attrs.is_empty() {
 				return Err(invalid(context, "attributed collection is unsupported"));
 			}
-			mac.mac
+			let elements: Vec<Expr> = mac
+				.mac
 				.parse_body_with(
 					syn::punctuated::Punctuated::<Expr, syn::Token![,]>::parse_terminated,
 				)
 				.map(|items| items.into_iter().collect())
-				.map_err(|_| invalid(context, "malformed vec![] literal"))
+				.map_err(|_| invalid(context, "malformed vec![] literal"))?;
+			if elements.iter().any(expr_has_outer_attrs) {
+				return Err(invalid(
+					context,
+					"attributed collection elements are unsupported",
+				));
+			}
+			Ok(elements)
 		}
 		Expr::Array(array) => {
 			if !array.attrs.is_empty() {
 				return Err(invalid(context, "attributed array is unsupported"));
 			}
-			Ok(array.elems.iter().cloned().collect())
+			let elements: Vec<Expr> = array.elems.iter().cloned().collect();
+			if elements.iter().any(expr_has_outer_attrs) {
+				return Err(invalid(
+					context,
+					"attributed collection elements are unsupported",
+				));
+			}
+			Ok(elements)
 		}
 		Expr::Call(call) => {
 			let Expr::Path(path) = strip_wrappers(&call.func) else {

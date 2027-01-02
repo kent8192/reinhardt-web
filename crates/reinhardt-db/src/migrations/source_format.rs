@@ -1467,6 +1467,8 @@ fn is_allowed_override_module_prefix(segment: &str) -> bool {
 			| "reinhardt_query"
 			| "crate" | "super"
 			| "db" | "migrations"
+			| "migration"
+			| "autodetector"
 			| "operations"
 			| "fields"
 			| "field_domain"
@@ -1813,6 +1815,7 @@ fn is_framework_migrations_member(segment: &str) -> bool {
 		|| matches!(
 			segment,
 			"migration"
+				| "autodetector"
 				| "operations"
 				| "fields" | "dependency"
 				| "sequences"
@@ -3251,5 +3254,133 @@ pub fn migration() -> Migration {
 		let repeated = upgrade_source(&upgraded.source).expect("repeat upgrade must succeed");
 		assert!(!repeated.changed);
 		assert_eq!(repeated.source, upgraded.source);
+	}
+
+	#[rstest]
+	#[case::singular_migration_submodule(
+		r#"pub fn migration() -> reinhardt_db::migrations::migration::Migration {
+	reinhardt_db::migrations::migration::Migration::new("0001_initial", "app").add_operation(
+		reinhardt_db::migrations::Operation::DropTable {
+			name: "items".to_string(),
+		},
+	)
+}
+"#,
+		"use reinhardt_db::migrations::prelude::*;",
+		"reinhardt_db::migrations::migration::Migration::new(\"0001_initial\", \"app\")"
+	)]
+	#[case::autodetector_foreign_key_action_submodule(
+		r#"// reinhardt-migration-source: 1
+use reinhardt_db::migrations::prelude::*;
+
+pub fn migration() -> Migration {
+	Migration::new("0001_initial", "app")
+		.add_operation(
+			Operation::create_table("items").with_constraints(vec![Constraint::foreign_key(
+				"fk_items_user",
+				vec!["user_id"],
+				"users",
+				vec!["id"],
+				reinhardt_db::migrations::autodetector::ForeignKeyAction::Cascade,
+				reinhardt_db::migrations::autodetector::ForeignKeyAction::NoAction,
+			)]),
+		)
+		.with_atomic(true)
+}
+"#,
+		"ForeignKeyAction::Cascade",
+		"Constraint::foreign_key"
+	)]
+	fn upgrades_public_migration_and_autodetector_submodule_paths(
+		#[case] source: &str,
+		#[case] expected_a: &str,
+		#[case] expected_b: &str,
+	) {
+		// Act
+		let upgraded = upgrade_source(source).expect("public submodule paths must upgrade");
+
+		// Assert
+		assert!(upgraded.changed);
+		assert!(upgraded.source.contains(expected_a), "{}", upgraded.source);
+		assert!(upgraded.source.contains(expected_b), "{}", upgraded.source);
+		let repeated = upgrade_source(&upgraded.source).expect("repeat upgrade must succeed");
+		assert!(!repeated.changed);
+		assert_eq!(repeated.source, upgraded.source);
+	}
+
+	#[rstest]
+	#[case::format2_attributed_vec_column(
+		r#"// reinhardt-migration-source: 2
+use reinhardt_db::migrations::prelude::*;
+
+pub fn migration() -> Migration {
+	Migration::new("0001", "app").add_operation(
+		Operation::create_table("items").with_columns(vec![
+			#[cfg(any())]
+			ColumnDefinition::new("disabled", FieldType::Integer),
+			ColumnDefinition::new("id", FieldType::Integer),
+		]),
+	)
+}
+"#
+	)]
+	#[case::format2_regen_attributed_vec_column(
+		r#"// reinhardt-migration-source: 1
+use reinhardt_db::migrations::prelude::*;
+
+pub fn migration() -> Migration {
+	Migration::new("0001", "app")
+		.add_operation(
+			Operation::create_table("items").with_columns(vec![
+				#[cfg(any())]
+				ColumnDefinition::new("disabled", FieldType::Integer),
+				ColumnDefinition::new("id", FieldType::Integer),
+			]),
+		)
+		.with_atomic(true)
+}
+"#
+	)]
+	#[case::format1_builder_attributed_vec_column(
+		r#"use reinhardt_db::migrations::prelude::*;
+
+pub fn migration() -> Migration {
+	Migration::new("0001", "app").add_operation(Operation::CreateTable {
+		name: "items".to_string(),
+		columns: vec![
+			#[cfg(any())]
+			ColumnDefinition::new("disabled", FieldType::Integer),
+			ColumnDefinition::new("id", FieldType::Integer),
+		],
+		constraints: vec![],
+		without_rowid: None,
+		interleave_in_parent: None,
+		partition: None,
+	})
+}
+"#
+	)]
+	#[case::format2_attributed_add_operation_arg(
+		r#"// reinhardt-migration-source: 2
+use reinhardt_db::migrations::prelude::*;
+
+pub fn migration() -> Migration {
+	Migration::new("0001", "app").add_operation(
+		#[cfg(any())]
+		Operation::drop_table("disabled"),
+	)
+}
+"#
+	)]
+	fn rejects_conditional_attributes_inside_builder_collections_and_args(#[case] source: &str) {
+		// Act
+		let error = upgrade_source(source)
+			.expect_err("conditional attributes inside expressions must fail");
+
+		// Assert
+		assert!(
+			matches!(error, MigrationError::InvalidMigration(_)),
+			"{error}"
+		);
 	}
 }

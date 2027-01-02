@@ -485,6 +485,18 @@ async fn emit_then_parse_round_trip_omits_defaults_and_preserves_non_defaults() 
 #[case::include_str_outside_sql_slot_rejected(
 	"// reinhardt-migration-source: 2\npub fn migration() -> Migration {\n    Migration::new(\"0001\", \"app\").add_operation(Operation::drop_table(include_str!(\"table.txt\")))\n}\n"
 )]
+#[case::attributed_vec_column_element_rejected(
+	"// reinhardt-migration-source: 2\npub fn migration() -> Migration {\n    Migration::new(\"0001\", \"app\").add_operation(Operation::create_table(\"items\").with_columns(vec![#[cfg(any())] ColumnDefinition::new(\"disabled\", FieldType::Integer), ColumnDefinition::new(\"id\", FieldType::Integer)]))\n}\n"
+)]
+#[case::attributed_array_column_element_rejected(
+	"// reinhardt-migration-source: 2\npub fn migration() -> Migration {\n    Migration::new(\"0001\", \"app\").add_operation(Operation::create_table(\"items\").with_columns([#[cfg(any())] ColumnDefinition::new(\"disabled\", FieldType::Integer), ColumnDefinition::new(\"id\", FieldType::Integer)]))\n}\n"
+)]
+#[case::attributed_vec_from_element_rejected(
+	"// reinhardt-migration-source: 2\npub fn migration() -> Migration {\n    Migration::new(\"0001\", \"app\").add_operation(Operation::create_table(\"items\").with_columns(Vec::from([#[cfg(any())] ColumnDefinition::new(\"disabled\", FieldType::Integer)])))\n}\n"
+)]
+#[case::attributed_operation_argument_rejected(
+	"// reinhardt-migration-source: 2\npub fn migration() -> Migration {\n    Migration::new(\"0001\", \"app\").add_operation(#[cfg(any())] Operation::drop_table(\"disabled\"))\n}\n"
+)]
 #[tokio::test]
 async fn format2_strict_parser_fails_closed_on_invalid_input(#[case] source: &str) {
 	let temp_dir = TempDir::new().unwrap();

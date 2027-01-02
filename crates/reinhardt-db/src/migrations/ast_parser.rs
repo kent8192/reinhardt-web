@@ -195,6 +195,7 @@ pub(super) fn extract_migration_expression_strict(
 	name: &str,
 	assets: &mut Option<SqlAssetScope<'_>>,
 ) -> Result<Migration> {
+	format2::reject_attributed_expressions(migration_expr, "Migration")?;
 	if matches!(migration_expr, Expr::Call(_) | Expr::MethodCall(_)) {
 		let mut migration =
 			parse_migration_builder_strict(migration_expr, app_label, name, assets)?;
@@ -2103,9 +2104,25 @@ fn parse_vec_expressions(expr: &Expr, field_name: &str) -> Result<Vec<Expr>> {
 						field_name
 					))
 				})?;
-			Ok(parsed.elems.into_iter().collect())
+			let elements: Vec<Expr> = parsed.elems.into_iter().collect();
+			if elements.iter().any(format2::expr_has_outer_attrs) {
+				return Err(MigrationError::InvalidMigration(format!(
+					"Migration '{}' metadata contains attributed elements; conditional entries are unsupported",
+					field_name
+				)));
+			}
+			Ok(elements)
 		}
-		Expr::Array(array) => Ok(array.elems.iter().cloned().collect()),
+		Expr::Array(array) => {
+			let elements: Vec<Expr> = array.elems.iter().cloned().collect();
+			if elements.iter().any(format2::expr_has_outer_attrs) {
+				return Err(MigrationError::InvalidMigration(format!(
+					"Migration '{}' metadata contains attributed elements; conditional entries are unsupported",
+					field_name
+				)));
+			}
+			Ok(elements)
+		}
 		Expr::Call(call) => {
 			let Expr::Path(func_path) = &*call.func else {
 				return Err(MigrationError::InvalidMigration(format!(
