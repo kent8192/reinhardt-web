@@ -90,18 +90,27 @@
 //!
 //! # Database Support
 //!
-//! | Feature | PostgreSQL | MySQL | SQLite |
-//! |---------|-----------|-------|--------|
-//! | CREATE/DROP/ALTER ROLE | ✓ | ✓ | ✗ (panics) |
-//! | CREATE/DROP/ALTER USER | ✓ | ✓ | ✗ (panics) |
-//! | RENAME USER | ✗ (use ALTER ROLE) | ✓ | ✗ (panics) |
-//! | SET ROLE | ✓ | ✓ | ✗ (panics) |
-//! | RESET ROLE | ✓ | ✗ (panics) | ✗ (panics) |
-//! | SET DEFAULT ROLE | ✗ (panics) | ✓ | ✗ (panics) |
-//! | GRANT/REVOKE | ✓ | ✓ | ✗ (panics) |
+//! All 15 DCL statement builders provide checked `build_*_checked` methods on
+//! [`crate::backend::QueryBuilder`] (and directly on each backend builder) that
+//! return [`crate::QueryBuildError`] when a statement is invalid or uses a
+//! feature unsupported by the selected backend. The infallible `build_*`
+//! methods delegate to `build_*_checked` and panic on error.
 //!
-//! SQLite does not support DCL operations. Attempting to use DCL builders
-//! with `` `SqliteQueryBuilder` `` will panic with a descriptive error message.
+//! | Feature | PostgreSQL | CockroachDB | MySQL | SQLite |
+//! |---------|-----------|-------------|-------|--------|
+//! | CREATE/DROP ROLE | ✓ | ✓ | ✓ | ✗ |
+//! | ALTER ROLE | ✓ | ✓ (no `RENAME TO`) | ✗ | ✗ |
+//! | CREATE/DROP/ALTER USER | ✓ | ✓ | ✓ | ✗ |
+//! | RENAME USER | ✗ | ✗ | ✓ | ✗ |
+//! | SET ROLE | ✓ (`named`, `NONE`) | ✓ (`named`, `NONE`) | ✓ | ✗ |
+//! | RESET ROLE | ✓ | ✓ | ✗ | ✗ |
+//! | SET DEFAULT ROLE | ✗ | ✗ | ✓ | ✗ |
+//! | GRANT/REVOKE | ✓ | ✓ | ✓ | ✗ |
+//! | ALTER DEFAULT PRIVILEGES | ✓ | ✓ (no `FUNCTIONS`) | ✗ | ✗ |
+//!
+//! SQLite does not support DCL operations. Checked builders return
+//! `QueryBuildError::UnsupportedBackendFeature`; infallible builders panic with
+//! the same diagnostic message.
 
 mod alter_default_privileges;
 mod alter_role;

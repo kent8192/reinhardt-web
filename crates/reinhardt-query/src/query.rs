@@ -1362,41 +1362,55 @@ impl Query {
 		DetachDatabaseStatement::new()
 	}
 
-	/// Construct a new GRANT statement
+	/// Construct a new GRANT statement.
+	///
+	/// Accepts unqualified names or `(schema, name)` tuples via [`crate::dcl::IntoObjectName`].
+	/// Use `build_grant_checked` on any query builder to validate backend support.
 	///
 	/// # Examples
 	///
-	/// ```rust,ignore
+	/// ```rust
 	/// use reinhardt_query::prelude::*;
-	/// use reinhardt_query::dcl::{GrantStatement, Privilege};
 	///
 	/// let grant = Query::grant()
 	///     .privilege(Privilege::Select)
-	///     .on_table("users")
+	///     .on_table(("app_schema", "users"))
 	///     .to("app_user");
+	/// let (sql, _) = PostgresQueryBuilder::new().build_grant_checked(&grant).unwrap();
+	/// assert_eq!(
+	///     sql,
+	///     r#"GRANT SELECT ON TABLE "app_schema"."users" TO "app_user""#
+	/// );
 	/// ```
 	pub fn grant() -> crate::dcl::GrantStatement {
 		crate::dcl::GrantStatement::new()
 	}
 
-	/// Construct a new REVOKE statement
+	/// Construct a new REVOKE statement.
+	///
+	/// Accepts unqualified names or `(schema, name)` tuples via [`crate::dcl::IntoObjectName`].
+	/// Use `build_revoke_checked` on any query builder to validate backend support.
 	///
 	/// # Examples
 	///
-	/// ```rust,ignore
+	/// ```rust
 	/// use reinhardt_query::prelude::*;
-	/// use reinhardt_query::dcl::{RevokeStatement, Privilege};
 	///
 	/// let revoke = Query::revoke()
 	///     .privilege(Privilege::Insert)
-	///     .from_table("users")
+	///     .from_table(("app_schema", "users"))
 	///     .from("app_user");
+	/// let (sql, _) = PostgresQueryBuilder::new().build_revoke_checked(&revoke).unwrap();
+	/// assert_eq!(
+	///     sql,
+	///     r#"REVOKE INSERT ON TABLE "app_schema"."users" FROM "app_user""#
+	/// );
 	/// ```
 	pub fn revoke() -> crate::dcl::RevokeStatement {
 		crate::dcl::RevokeStatement::new()
 	}
 
-	/// Construct a new ALTER DEFAULT PRIVILEGES statement (PostgreSQL)
+	/// Construct a new ALTER DEFAULT PRIVILEGES statement (PostgreSQL and CockroachDB).
 	///
 	/// # Examples
 	///
@@ -1415,169 +1429,208 @@ impl Query {
 		crate::dcl::AlterDefaultPrivilegesStatement::new()
 	}
 
-	/// Construct a new CREATE ROLE statement
+	/// Construct a new CREATE ROLE statement.
 	///
 	/// # Examples
 	///
-	/// ```rust,ignore
+	/// ```rust
 	/// use reinhardt_query::prelude::*;
-	/// use reinhardt_query::dcl::{CreateRoleStatement, RoleAttribute};
 	///
-	/// let create_role = Query::create_role()
+	/// let pg_role = Query::create_role()
 	///     .role("developer")
-	///     .attribute(RoleAttribute::Login)
-	///     .attribute(RoleAttribute::Password("secret".to_string()));
-	/// ```
+	///     .attribute(RoleAttribute::Login);
+	/// let (pg_sql, _) = PostgresQueryBuilder::new()
+	///     .build_create_role_checked(&pg_role)
+	///     .unwrap();
+	/// assert_eq!(pg_sql, r#"CREATE ROLE "developer" WITH LOGIN"#);
 	///
-	/// ```rust,ignore
-	/// use reinhardt_query::prelude::*;
-	/// use reinhardt_query::dcl::*;
-	///
-	/// // MySQL CREATE ROLE:
-	///
-	/// let query = Query::create_role()
+	/// let mysql_role = Query::create_role()
 	///     .role("app_role")
-	///     .if_not_exists(true)
-	///     .option(UserOption::Comment("Application role".to_string()));
+	///     .if_not_exists(true);
+	/// let (mysql_sql, _) = MySqlQueryBuilder::new()
+	///     .build_create_role_checked(&mysql_role)
+	///     .unwrap();
+	/// assert_eq!(mysql_sql, "CREATE ROLE IF NOT EXISTS `app_role`");
 	/// ```
 	pub fn create_role() -> crate::dcl::CreateRoleStatement {
 		crate::dcl::CreateRoleStatement::new()
 	}
 
-	/// Construct a new DROP ROLE statement
+	/// Construct a new DROP ROLE statement.
 	///
 	/// # Examples
 	///
-	/// ```rust,ignore
+	/// ```rust
 	/// use reinhardt_query::prelude::*;
-	/// use reinhardt_query::dcl::DropRoleStatement;
 	///
 	/// let drop_role = Query::drop_role()
 	///     .role("old_role")
 	///     .if_exists(true);
+	/// let (sql, _) = PostgresQueryBuilder::new()
+	///     .build_drop_role_checked(&drop_role)
+	///     .unwrap();
+	/// assert_eq!(sql, r#"DROP ROLE IF EXISTS "old_role""#);
 	/// ```
 	pub fn drop_role() -> crate::dcl::DropRoleStatement {
 		crate::dcl::DropRoleStatement::new()
 	}
 
-	/// Construct a new ALTER ROLE statement
+	/// Construct a new ALTER ROLE statement (PostgreSQL and CockroachDB).
+	///
+	/// MySQL 8.0 has no `ALTER ROLE` statement; use `build_alter_role_checked`
+	/// to handle unsupported backends cleanly.
 	///
 	/// # Examples
 	///
-	/// ```rust,ignore
+	/// ```rust
 	/// use reinhardt_query::prelude::*;
-	/// use reinhardt_query::dcl::{AlterRoleStatement, RoleAttribute};
-	///
-	/// // PostgreSQL:
 	///
 	/// let query = Query::alter_role()
 	///     .role("developer")
 	///     .attribute(RoleAttribute::NoLogin);
-	/// ```
-	///
-	/// ```rust,ignore
-	/// use reinhardt_query::prelude::*;
-	/// use reinhardt_query::dcl::*;
-	///
-	/// // MySQL:
-	///
-	/// let query = Query::alter_role()
-	///     .role("app_role")
-	///     .option(UserOption::AccountLock);
+	/// let (sql, _) = PostgresQueryBuilder::new()
+	///     .build_alter_role_checked(&query)
+	///     .unwrap();
+	/// assert_eq!(sql, r#"ALTER ROLE "developer" WITH NOLOGIN"#);
 	/// ```
 	pub fn alter_role() -> crate::dcl::AlterRoleStatement {
 		crate::dcl::AlterRoleStatement::new()
 	}
 
-	/// Construct a new SET ROLE statement (PostgreSQL only)
+	/// Construct a new SET ROLE statement (PostgreSQL, CockroachDB, and MySQL).
 	///
 	/// # Examples
 	///
-	/// ```rust,ignore
+	/// ```rust
 	/// use reinhardt_query::prelude::*;
 	///
 	/// let query = Query::set_role()
-	///     .role_name("developer")
+	///     .role(RoleTarget::Named("developer".to_string()));
+	/// let (sql, _) = PostgresQueryBuilder::new()
+	///     .build_set_role_checked(&query)
+	///     .unwrap();
+	/// assert_eq!(sql, r#"SET ROLE "developer""#);
 	/// ```
 	pub fn set_role() -> crate::dcl::SetRoleStatement {
 		crate::dcl::SetRoleStatement::new()
 	}
 
-	/// Construct a new RESET ROLE statement (PostgreSQL only)
+	/// Construct a new RESET ROLE statement (PostgreSQL and CockroachDB).
 	///
 	/// # Examples
 	///
-	/// ```rust,ignore
+	/// ```rust
 	/// use reinhardt_query::prelude::*;
 	///
-	/// let query = Query::reset_role()
-	///     .role_name("developer")
+	/// let query = Query::reset_role();
+	/// let (sql, _) = PostgresQueryBuilder::new()
+	///     .build_reset_role_checked(&query)
+	///     .unwrap();
+	/// assert_eq!(sql, "RESET ROLE");
 	/// ```
 	pub fn reset_role() -> crate::dcl::ResetRoleStatement {
 		crate::dcl::ResetRoleStatement::new()
 	}
 
-	/// Construct a new SET DEFAULT ROLE statement (MySQL only)
+	/// Construct a new SET DEFAULT ROLE statement (MySQL only).
+	///
+	/// Pass a `(user, host)` tuple for host-scoped MySQL accounts via [`crate::dcl::IntoUserTarget`].
 	///
 	/// # Examples
 	///
-	/// ```rust,ignore
+	/// ```rust
 	/// use reinhardt_query::prelude::*;
 	///
 	/// let query = Query::set_default_role()
-	///     .role_name("developer")
+	///     .roles(DefaultRoleSpec::All)
+	///     .user(("webapp", "localhost"));
+	/// let (sql, _) = MySqlQueryBuilder::new()
+	///     .build_set_default_role_checked(&query)
+	///     .unwrap();
+	/// assert_eq!(sql, "SET DEFAULT ROLE ALL TO 'webapp'@'localhost'");
 	/// ```
 	pub fn set_default_role() -> crate::dcl::SetDefaultRoleStatement {
 		crate::dcl::SetDefaultRoleStatement::new()
 	}
 
-	/// Construct a new CREATE USER statement
+	/// Construct a new CREATE USER statement.
+	///
+	/// Accepts a hostless username or `(user, host)` tuple via [`crate::dcl::IntoUserTarget`].
 	///
 	/// # Examples
 	///
-	/// ```rust,ignore
-	/// use reinhardt_query::query::Query;
+	/// ```rust
+	/// use reinhardt_query::prelude::*;
 	///
-	/// let stmt = Query::create_user();
+	/// let stmt = Query::create_user()
+	///     .user(("webapp", "localhost"))
+	///     .if_not_exists(true);
+	/// let (sql, _) = MySqlQueryBuilder::new()
+	///     .build_create_user_checked(&stmt)
+	///     .unwrap();
+	/// assert_eq!(sql, "CREATE USER IF NOT EXISTS 'webapp'@'localhost'");
 	/// ```
 	pub fn create_user() -> crate::dcl::CreateUserStatement {
 		crate::dcl::CreateUserStatement::new()
 	}
 
-	/// Construct a new DROP USER statement
+	/// Construct a new DROP USER statement.
+	///
+	/// Accepts hostless usernames or `(user, host)` tuples via [`crate::dcl::IntoUserTarget`].
 	///
 	/// # Examples
 	///
-	/// ```rust,ignore
-	/// use reinhardt_query::query::Query;
+	/// ```rust
+	/// use reinhardt_query::prelude::*;
 	///
-	/// let stmt = Query::drop_user();
+	/// let stmt = Query::drop_user()
+	///     .user(("webapp", "localhost"))
+	///     .if_exists(true);
+	/// let (sql, _) = MySqlQueryBuilder::new()
+	///     .build_drop_user_checked(&stmt)
+	///     .unwrap();
+	/// assert_eq!(sql, "DROP USER IF EXISTS 'webapp'@'localhost'");
 	/// ```
 	pub fn drop_user() -> crate::dcl::DropUserStatement {
 		crate::dcl::DropUserStatement::new()
 	}
 
-	/// Construct a new ALTER USER statement
+	/// Construct a new ALTER USER statement.
+	///
+	/// Accepts a hostless username or `(user, host)` tuple via [`crate::dcl::IntoUserTarget`].
 	///
 	/// # Examples
 	///
-	/// ```rust,ignore
-	/// use reinhardt_query::query::Query;
+	/// ```rust
+	/// use reinhardt_query::prelude::*;
 	///
-	/// let stmt = Query::alter_user();
+	/// let stmt = Query::alter_user()
+	///     .user(("webapp", "localhost"))
+	///     .option(UserOption::AccountUnlock);
+	/// let (sql, _) = MySqlQueryBuilder::new()
+	///     .build_alter_user_checked(&stmt)
+	///     .unwrap();
+	/// assert_eq!(sql, "ALTER USER 'webapp'@'localhost' ACCOUNT UNLOCK");
 	/// ```
 	pub fn alter_user() -> crate::dcl::AlterUserStatement {
 		crate::dcl::AlterUserStatement::new()
 	}
 
-	/// Construct a new RENAME USER statement (MySQL only)
+	/// Construct a new RENAME USER statement (MySQL only).
+	///
+	/// Accepts hostless usernames or `(user, host)` tuples via [`crate::dcl::IntoUserTarget`].
 	///
 	/// # Examples
 	///
-	/// ```rust,ignore
-	/// use reinhardt_query::query::Query;
+	/// ```rust
+	/// use reinhardt_query::prelude::*;
 	///
-	/// let stmt = Query::rename_user();
+	/// let stmt = Query::rename_user()
+	///     .rename(("old_user", "localhost"), ("new_user", "localhost"));
+	/// let (sql, _) = MySqlQueryBuilder::new()
+	///     .build_rename_user_checked(&stmt)
+	///     .unwrap();
+	/// assert_eq!(sql, "RENAME USER 'old_user'@'localhost' TO 'new_user'@'localhost'");
 	/// ```
 	pub fn rename_user() -> crate::dcl::RenameUserStatement {
 		crate::dcl::RenameUserStatement::new()
