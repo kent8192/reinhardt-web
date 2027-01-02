@@ -1,44 +1,17 @@
-// reinhardt-migration-source: 1
+// reinhardt-migration-source: 2
 use reinhardt::db::migrations::FieldType;
 use reinhardt::db::migrations::prelude::*;
 pub(super) fn migration() -> Migration {
-	Migration::new("0001_initial".to_string(), "default".to_string())
-		.add_operation(Operation::CreateTable {
-			name: "sessions".to_string(),
-			columns: vec![
-				ColumnDefinition::new("created_at".to_string(), FieldType::BigInteger)
+	Migration::new("0001_initial", "default")
+		.add_operation(Operation::create_table("sessions").with_columns(vec![
+				ColumnDefinition::new("created_at", FieldType::BigInteger).with_not_null(true),
+				ColumnDefinition::new("expire_date", FieldType::BigInteger).with_not_null(true),
+				ColumnDefinition::new("last_accessed", FieldType::BigInteger),
+				ColumnDefinition::new("session_data", FieldType::varchar(65535u32))
+					.with_not_null(true),
+				ColumnDefinition::new("session_key", FieldType::varchar(255u32))
 					.with_not_null(true)
-					.with_unique(false)
-					.with_primary_key(false)
-					.with_auto_increment(false),
-				ColumnDefinition::new("expire_date".to_string(), FieldType::BigInteger)
-					.with_not_null(true)
-					.with_unique(false)
-					.with_primary_key(false)
-					.with_auto_increment(false),
-				ColumnDefinition::new("last_accessed".to_string(), FieldType::BigInteger)
-					.with_not_null(false)
-					.with_unique(false)
-					.with_primary_key(false)
-					.with_auto_increment(false),
-				ColumnDefinition::new("session_data".to_string(), FieldType::VarChar(65535u32))
-					.with_not_null(true)
-					.with_unique(false)
-					.with_primary_key(false)
-					.with_auto_increment(false),
-				ColumnDefinition::new("session_key".to_string(), FieldType::VarChar(255u32))
-					.with_not_null(true)
-					.with_unique(false)
-					.with_primary_key(true)
-					.with_auto_increment(false),
-			],
-			constraints: vec![],
-			without_rowid: None,
-			interleave_in_parent: None,
-			partition: None,
-		})
-		.with_atomic(true)
+					.with_primary_key(true),
+			]))
 		.with_initial(true)
-		.with_state_only(false)
-		.with_database_only(false)
 }
