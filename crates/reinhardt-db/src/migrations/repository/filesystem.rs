@@ -362,13 +362,32 @@ impl MigrationRepository for FilesystemRepository {
 
 			// Extract name from filename
 			if let Some(name) = path.file_stem().and_then(|s| s.to_str()) {
-				// Get migration
-				match self.get(app_label, name).await {
-					Ok(migration) => migrations.push(migration),
+				let content = match tokio::fs::read_to_string(&path).await {
+					Ok(content) => content,
 					Err(e) => {
 						eprintln!("Warning: Failed to load migration {}: {}", name, e);
+						continue;
 					}
-				}
+				};
+				let ast: syn::File = match syn::parse_file(&content) {
+					Ok(ast) => ast,
+					Err(e) => {
+						eprintln!("Warning: Failed to load migration {}: {}", name, e);
+						continue;
+					}
+				};
+				let migration = ast_parser::extract_migration_metadata(&ast, app_label, name)
+					.map_err(|e| match e {
+						MigrationError::InvalidMigration(message) => {
+							MigrationError::InvalidMigration(format!(
+								"Failed to parse {}: {}",
+								path.display(),
+								message
+							))
+						}
+						other => other,
+					})?;
+				migrations.push(migration);
 			}
 		}
 
@@ -799,5 +818,49 @@ mod tests {
 		// Assert - round-trip: get() parses back the same initial value
 		let retrieved = repo.get("polls", "0001_initial_false").await.unwrap();
 		assert_eq!(retrieved.initial, Some(false));
+	}
+
+	#[rstest]
+	#[tokio::test]
+	#[serial(filesystem_repository)]
+	async fn test_filesystem_repository_rejects_unrecognized_operation() {
+		// Arrange
+		let temp_dir = TempDir::new().unwrap();
+		let app_dir = temp_dir.path().join("myapp");
+		tokio::fs::create_dir_all(&app_dir).await.unwrap();
+		tokio::fs::write(
+			app_dir.join("0001_initial.rs"),
+			r#"
+use reinhardt_db::migrations::prelude::*;
+
+pub fn migration() -> Migration {
+	Migration {
+		app_label: "myapp".to_string(),
+		name: "0001_initial".to_string(),
+		operations: vec![Operation::UnknownOp { value: 1 }],
+		dependencies: vec![],
+		atomic: true,
+		replaces: vec![],
+	}
+}
+"#,
+		)
+		.await
+		.unwrap();
+		let repo = FilesystemRepository::new(temp_dir.path());
+
+		// Act
+		let get_err = repo.get("myapp", "0001_initial").await.unwrap_err();
+		let list_err = repo.list("myapp").await.unwrap_err();
+
+		// Assert
+		assert!(
+			matches!(get_err, MigrationError::InvalidMigration(ref message) if message.contains("UnknownOp")),
+			"expected get() InvalidMigration mentioning UnknownOp, got: {get_err}"
+		);
+		assert!(
+			matches!(list_err, MigrationError::InvalidMigration(ref message) if message.contains("UnknownOp")),
+			"expected list() InvalidMigration mentioning UnknownOp, got: {list_err}"
+		);
 	}
 }

@@ -4,7 +4,8 @@
 //! from parsed Rust ASTs. Cross-app `MoveModel` literals retain app labels,
 //! the table-rename flag, and optional table names through filesystem round trips.
 
-use super::{Migration, Result};
+use super::{Migration, MigrationError, Result};
+use quote::ToTokens;
 use syn::{Expr, File, Item, ItemFn, Stmt};
 
 /// Extract migration metadata from parsed AST
@@ -12,7 +13,7 @@ pub fn extract_migration_metadata(ast: &File, app_label: &str, name: &str) -> Re
 	let dependencies = extract_dependencies(ast)?;
 	let atomic = extract_atomic(ast).unwrap_or(true);
 	let replaces = extract_replaces(ast).unwrap_or_default();
-	let operations = extract_operations(ast).unwrap_or_default();
+	let operations = extract_operations(ast)?;
 	let initial = extract_initial(ast);
 	let swappable_dependencies =
 		extract_dependency_metadata(ast, "swappable_dependencies", parse_swappable_dependency)?;
@@ -248,8 +249,6 @@ fn parse_option_bool_expr(expr: &Expr) -> Option<bool> {
 
 /// Extract operations from `migration()` function
 fn extract_operations(ast: &File) -> Result<Vec<super::Operation>> {
-	let mut operations = Vec::new();
-
 	// Find the migration() function
 	for item in &ast.items {
 		if let Item::Fn(func) = item
@@ -259,171 +258,771 @@ fn extract_operations(ast: &File) -> Result<Vec<super::Operation>> {
 			if let Some(Stmt::Expr(expr, _)) = func.block.stmts.last()
 				&& let Some(ops_expr) = extract_field_from_migration_struct(expr, "operations")
 			{
-				operations = parse_operations_vec(&ops_expr);
+				return parse_operations_vec(&ops_expr);
 			}
 		}
 	}
 
-	Ok(operations)
+	Ok(Vec::new())
 }
 
-/// Parse operations from vec![...] expression
-fn parse_operations_vec(expr: &Expr) -> Vec<super::Operation> {
-	let mut operations = Vec::new();
+/// Parse operations from `vec![...]`, `[...]`, or `Vec::new()` expression
+fn parse_operations_vec(expr: &Expr) -> Result<Vec<super::Operation>> {
+	let elements = parse_expr_list(expr).ok_or_else(|| {
+		MigrationError::InvalidMigration(
+			"Unsupported operations expression in AST parser; expected vec![...], [...], or Vec::new()"
+				.to_string(),
+		)
+	})?;
+	elements.iter().map(parse_single_operation).collect()
+}
 
+fn invalid_operation_field(operation: &str, field: &str) -> MigrationError {
+	MigrationError::InvalidMigration(format!(
+		"Invalid or missing field '{field}' in Operation::{operation}"
+	))
+}
+
+fn is_empty_type_constructor(call: &syn::ExprCall, type_name: &str, method: &str) -> bool {
+	if !call.args.is_empty() {
+		return false;
+	}
+	let Expr::Path(path) = call.func.as_ref() else {
+		return false;
+	};
+	let mut segments = path.path.segments.iter().rev();
+	segments
+		.next()
+		.is_some_and(|segment| segment.ident == method)
+		&& segments
+			.next()
+			.is_some_and(|segment| segment.ident == type_name)
+}
+
+fn is_default_call(expr: &Expr) -> bool {
+	let Expr::Call(call) = expr else {
+		return false;
+	};
+	if !call.args.is_empty() {
+		return false;
+	}
+	let Expr::Path(path) = call.func.as_ref() else {
+		return false;
+	};
+	let mut segments = path.path.segments.iter().rev();
+	segments
+		.next()
+		.is_some_and(|segment| segment.ident == "default")
+		&& segments
+			.next()
+			.is_some_and(|segment| segment.ident == "Default")
+}
+
+fn parse_expr_list(expr: &Expr) -> Option<Vec<Expr>> {
 	match expr {
-		// Handle vec![...] macro
 		Expr::Macro(expr_macro) if expr_macro.mac.path.is_ident("vec") => {
 			let tokens = &expr_macro.mac.tokens;
-			// The tokens contain the operation expressions separated by commas
-			// We need to parse them as expressions
-			if let Ok(parsed) = syn::parse2::<syn::ExprArray>(quote::quote! { [#tokens] }) {
-				for elem in &parsed.elems {
-					if let Some(op) = parse_single_operation(elem) {
-						operations.push(op);
-					}
-				}
-			}
+			syn::parse2::<syn::ExprArray>(quote::quote! { [#tokens] })
+				.ok()
+				.map(|parsed| parsed.elems.into_iter().collect())
 		}
-		// Handle array literal [...]
-		Expr::Array(expr_array) => {
-			for elem in &expr_array.elems {
-				if let Some(op) = parse_single_operation(elem) {
-					operations.push(op);
-				}
-			}
+		Expr::Array(expr_array) => Some(expr_array.elems.iter().cloned().collect()),
+		Expr::Call(call) if is_empty_type_constructor(call, "Vec", "new") => Some(Vec::new()),
+		_ => None,
+	}
+}
+
+fn find_field<'a>(
+	fields: &'a syn::punctuated::Punctuated<syn::FieldValue, syn::token::Comma>,
+	field_name: &str,
+) -> Option<&'a Expr> {
+	fields.iter().find_map(|field| {
+		matches!(&field.member, syn::Member::Named(ident) if ident == field_name)
+			.then_some(&field.expr)
+	})
+}
+
+fn is_none_expr(expr: &Expr) -> bool {
+	let Expr::Path(path) = expr else {
+		return false;
+	};
+	if path.path.is_ident("None") {
+		return true;
+	}
+	let mut segments = path.path.segments.iter().rev();
+	segments
+		.next()
+		.is_some_and(|segment| segment.ident == "None")
+		&& segments
+			.next()
+			.is_some_and(|segment| segment.ident == "Option")
+}
+
+fn unwrap_some_expr(expr: &Expr) -> Option<&Expr> {
+	let Expr::Call(call) = expr else {
+		return None;
+	};
+	let Expr::Path(path) = &*call.func else {
+		return None;
+	};
+	let is_some = path.path.is_ident("Some") || {
+		let mut segments = path.path.segments.iter().rev();
+		segments
+			.next()
+			.is_some_and(|segment| segment.ident == "Some")
+			&& segments
+				.next()
+				.is_some_and(|segment| segment.ident == "Option")
+	};
+	(is_some && call.args.len() == 1).then(|| &call.args[0])
+}
+
+fn parse_required_string_field(
+	fields: &syn::punctuated::Punctuated<syn::FieldValue, syn::token::Comma>,
+	field_name: &str,
+	operation: &str,
+) -> Result<String> {
+	extract_string_field(fields, field_name)
+		.ok_or_else(|| invalid_operation_field(operation, field_name))
+}
+
+fn parse_optional_string_expr_strict(expr: &Expr) -> Option<Option<String>> {
+	if is_none_expr(expr) {
+		return Some(None);
+	}
+	let inner = unwrap_some_expr(expr)?;
+	extract_string_literal(inner).map(Some)
+}
+
+fn parse_optional_string_field_strict(
+	fields: &syn::punctuated::Punctuated<syn::FieldValue, syn::token::Comma>,
+	field_name: &str,
+	operation: &str,
+) -> Result<Option<String>> {
+	let Some(expr) = find_field(fields, field_name) else {
+		return Ok(None);
+	};
+	parse_optional_string_expr_strict(expr)
+		.ok_or_else(|| invalid_operation_field(operation, field_name))
+}
+
+fn parse_bool_expr(expr: &Expr) -> Option<bool> {
+	match expr {
+		Expr::Lit(syn::ExprLit {
+			lit: syn::Lit::Bool(lit_bool),
+			..
+		}) => Some(lit_bool.value),
+		_ => None,
+	}
+}
+
+fn parse_bool_field_or(
+	fields: &syn::punctuated::Punctuated<syn::FieldValue, syn::token::Comma>,
+	field_name: &str,
+	default: bool,
+	operation: &str,
+) -> Result<bool> {
+	let Some(expr) = find_field(fields, field_name) else {
+		return Ok(default);
+	};
+	parse_bool_expr(expr).ok_or_else(|| invalid_operation_field(operation, field_name))
+}
+
+fn parse_required_bool_field(
+	fields: &syn::punctuated::Punctuated<syn::FieldValue, syn::token::Comma>,
+	field_name: &str,
+	operation: &str,
+) -> Result<bool> {
+	let expr = find_field(fields, field_name)
+		.ok_or_else(|| invalid_operation_field(operation, field_name))?;
+	parse_bool_expr(expr).ok_or_else(|| invalid_operation_field(operation, field_name))
+}
+
+fn parse_optional_bool_field_strict(
+	fields: &syn::punctuated::Punctuated<syn::FieldValue, syn::token::Comma>,
+	field_name: &str,
+	operation: &str,
+) -> Result<Option<bool>> {
+	let Some(expr) = find_field(fields, field_name) else {
+		return Ok(None);
+	};
+	if is_none_expr(expr) {
+		return Ok(None);
+	}
+	let Some(inner) = unwrap_some_expr(expr) else {
+		return Err(invalid_operation_field(operation, field_name));
+	};
+	parse_bool_expr(inner)
+		.map(Some)
+		.ok_or_else(|| invalid_operation_field(operation, field_name))
+}
+
+fn parse_i64_expr(expr: &Expr) -> Option<i64> {
+	match expr {
+		Expr::Lit(syn::ExprLit {
+			lit: syn::Lit::Int(value),
+			..
+		}) => value.base10_parse().ok(),
+		Expr::Unary(unary) if matches!(unary.op, syn::UnOp::Neg(_)) => {
+			let Expr::Lit(syn::ExprLit {
+				lit: syn::Lit::Int(value),
+				..
+			}) = &*unary.expr
+			else {
+				return None;
+			};
+			i64::try_from(value.base10_parse::<i128>().ok()?.checked_neg()?).ok()
 		}
-		_ => {}
+		_ => None,
+	}
+}
+
+fn parse_char_expr(expr: &Expr) -> Option<char> {
+	match expr {
+		Expr::Lit(syn::ExprLit {
+			lit: syn::Lit::Char(value),
+			..
+		}) => Some(value.value()),
+		_ => None,
+	}
+}
+
+fn parse_optional_char_expr_strict(expr: &Expr) -> Option<Option<char>> {
+	if is_none_expr(expr) {
+		return Some(None);
+	}
+	let inner = unwrap_some_expr(expr)?;
+	parse_char_expr(inner).map(Some)
+}
+
+fn parse_string_vec_strict(expr: &Expr, operation: &str, field_name: &str) -> Result<Vec<String>> {
+	let elements =
+		parse_expr_list(expr).ok_or_else(|| invalid_operation_field(operation, field_name))?;
+	elements
+		.iter()
+		.map(|elem| {
+			extract_string_literal(elem)
+				.ok_or_else(|| invalid_operation_field(operation, field_name))
+		})
+		.collect()
+}
+
+fn parse_optional_string_vec_expr_strict(
+	expr: &Expr,
+	operation: &str,
+	field_name: &str,
+) -> Result<Option<Vec<String>>> {
+	if is_none_expr(expr) {
+		return Ok(None);
+	}
+	let Some(inner) = unwrap_some_expr(expr) else {
+		return Err(invalid_operation_field(operation, field_name));
+	};
+	parse_string_vec_strict(inner, operation, field_name).map(Some)
+}
+
+fn parse_required_string_vec_field(
+	fields: &syn::punctuated::Punctuated<syn::FieldValue, syn::token::Comma>,
+	field_name: &str,
+	operation: &str,
+) -> Result<Vec<String>> {
+	let expr = find_field(fields, field_name)
+		.ok_or_else(|| invalid_operation_field(operation, field_name))?;
+	parse_string_vec_strict(expr, operation, field_name)
+}
+
+fn parse_string_matrix_field(
+	fields: &syn::punctuated::Punctuated<syn::FieldValue, syn::token::Comma>,
+	field_name: &str,
+	operation: &str,
+) -> Result<Vec<Vec<String>>> {
+	let expr = find_field(fields, field_name)
+		.ok_or_else(|| invalid_operation_field(operation, field_name))?;
+	let rows =
+		parse_expr_list(expr).ok_or_else(|| invalid_operation_field(operation, field_name))?;
+	rows.iter()
+		.map(|row| parse_string_vec_strict(row, operation, field_name))
+		.collect()
+}
+
+fn parse_columns_field_strict(
+	fields: &syn::punctuated::Punctuated<syn::FieldValue, syn::token::Comma>,
+	operation: &str,
+) -> Result<Vec<super::ColumnDefinition>> {
+	let expr = find_field(fields, "columns")
+		.ok_or_else(|| invalid_operation_field(operation, "columns"))?;
+	let elements =
+		parse_expr_list(expr).ok_or_else(|| invalid_operation_field(operation, "columns"))?;
+	elements
+		.iter()
+		.map(|elem| {
+			parse_column_definition(elem)
+				.ok_or_else(|| invalid_operation_field(operation, "columns"))
+		})
+		.collect()
+}
+
+fn is_empty_hashmap_constructor(expr: &Expr) -> bool {
+	let Expr::Call(call) = expr else {
+		return false;
+	};
+	is_empty_type_constructor(call, "HashMap", "new")
+		|| is_empty_type_constructor(call, "HashMap", "default")
+		|| is_default_call(expr)
+}
+
+fn parse_string_map_expr(expr: &Expr) -> Option<std::collections::HashMap<String, String>> {
+	if is_empty_hashmap_constructor(expr) {
+		return Some(std::collections::HashMap::new());
 	}
 
-	operations
+	if let Expr::Call(call) = expr
+		&& call.args.len() == 1
+		&& let Expr::Path(path) = call.func.as_ref()
+	{
+		let mut segments = path.path.segments.iter().rev();
+		if segments.next().is_some_and(|s| s.ident == "from")
+			&& segments.next().is_some_and(|s| s.ident == "HashMap")
+		{
+			let entries = parse_expr_list(&call.args[0])?;
+			let mut map = std::collections::HashMap::new();
+			for entry in entries {
+				let (key, value) = extract_string_tuple(&entry)?;
+				map.insert(key, value);
+			}
+			return Some(map);
+		}
+	}
+
+	let Expr::Block(block) = expr else {
+		return None;
+	};
+	if let [Stmt::Expr(inner, None)] = block.block.stmts.as_slice()
+		&& is_empty_hashmap_constructor(inner)
+	{
+		return Some(std::collections::HashMap::new());
+	}
+
+	let mut options = std::collections::HashMap::new();
+	let mut map_name: Option<String> = None;
+	for (index, statement) in block.block.stmts.iter().enumerate() {
+		match statement {
+			Stmt::Local(local) if map_name.is_none() => {
+				let syn::Pat::Ident(binding) = &local.pat else {
+					return None;
+				};
+				let initializer = local.init.as_ref()?;
+				if binding.mutability.is_none() || !is_empty_hashmap_constructor(&initializer.expr)
+				{
+					return None;
+				}
+				map_name = Some(binding.ident.to_string());
+			}
+			Stmt::Expr(Expr::MethodCall(call), Some(_)) => {
+				let name = map_name.as_deref()?;
+				let Expr::Path(receiver) = &*call.receiver else {
+					return None;
+				};
+				if !receiver.path.is_ident(name) || call.method != "insert" || call.args.len() != 2
+				{
+					return None;
+				}
+				let key = extract_string_literal(&call.args[0])?;
+				let value = extract_string_literal(&call.args[1])?;
+				options.insert(key, value);
+			}
+			Stmt::Expr(Expr::Path(path), None)
+				if index + 1 == block.block.stmts.len()
+					&& map_name
+						.as_deref()
+						.is_some_and(|name| path.path.is_ident(name)) =>
+			{
+				return Some(options);
+			}
+			_ => return None,
+		}
+	}
+
+	None
+}
+
+fn parse_bulk_load_source_field(
+	fields: &syn::punctuated::Punctuated<syn::FieldValue, syn::token::Comma>,
+) -> Result<super::operations::BulkLoadSource> {
+	use super::operations::BulkLoadSource;
+	let err = || invalid_operation_field("BulkLoad", "source");
+	let expr = find_field(fields, "source").ok_or_else(err)?;
+
+	if let Expr::Path(path) = expr
+		&& path
+			.path
+			.segments
+			.last()
+			.is_some_and(|segment| segment.ident == "Stdin")
+	{
+		return Ok(BulkLoadSource::Stdin);
+	}
+
+	let Expr::Call(call) = expr else {
+		return Err(err());
+	};
+	let Expr::Path(path) = &*call.func else {
+		return Err(err());
+	};
+	if call.args.len() != 1 {
+		return Err(err());
+	}
+	let value = extract_string_literal(&call.args[0]).ok_or_else(err)?;
+	match path
+		.path
+		.segments
+		.last()
+		.map(|s| s.ident.to_string())
+		.as_deref()
+	{
+		Some("File") => Ok(BulkLoadSource::File(value)),
+		Some("Program") => Ok(BulkLoadSource::Program(value)),
+		_ => Err(err()),
+	}
+}
+
+fn parse_bulk_load_format_field(
+	fields: &syn::punctuated::Punctuated<syn::FieldValue, syn::token::Comma>,
+) -> Result<super::operations::BulkLoadFormat> {
+	use super::operations::BulkLoadFormat;
+	let Some(expr) = find_field(fields, "format") else {
+		return Ok(BulkLoadFormat::default());
+	};
+	let err = || invalid_operation_field("BulkLoad", "format");
+	let Expr::Path(path) = expr else {
+		return Err(err());
+	};
+	match path
+		.path
+		.segments
+		.last()
+		.map(|s| s.ident.to_string())
+		.as_deref()
+	{
+		Some("Text") => Ok(BulkLoadFormat::Text),
+		Some("Csv") => Ok(BulkLoadFormat::Csv),
+		Some("Binary") => Ok(BulkLoadFormat::Binary),
+		_ => Err(err()),
+	}
+}
+
+fn parse_bulk_load_options_expr(expr: &Expr) -> Result<super::operations::BulkLoadOptions> {
+	use super::operations::BulkLoadOptions;
+	let err = || invalid_operation_field("BulkLoad", "options");
+
+	if is_default_call(expr) {
+		return Ok(BulkLoadOptions::default());
+	}
+	if let Expr::Call(call) = expr
+		&& (is_empty_type_constructor(call, "BulkLoadOptions", "new")
+			|| is_empty_type_constructor(call, "BulkLoadOptions", "default"))
+	{
+		return Ok(BulkLoadOptions::default());
+	}
+	if let Expr::MethodCall(call) = expr {
+		let mut options = parse_bulk_load_options_expr(&call.receiver)?;
+		if call.args.len() != 1 {
+			return Err(err());
+		}
+		let arg = &call.args[0];
+		match call.method.to_string().as_str() {
+			"with_delimiter" => {
+				options.delimiter = Some(parse_char_expr(arg).ok_or_else(err)?);
+			}
+			"with_null_string" => {
+				options.null_string = Some(extract_string_literal(arg).ok_or_else(err)?);
+			}
+			"with_header" => {
+				options.header = parse_bool_expr(arg).ok_or_else(err)?;
+			}
+			"with_columns" => {
+				options.columns = Some(parse_string_vec_strict(arg, "BulkLoad", "options")?);
+			}
+			"with_local" => {
+				options.local = parse_bool_expr(arg).ok_or_else(err)?;
+			}
+			"with_quote" => {
+				options.quote = Some(parse_char_expr(arg).ok_or_else(err)?);
+			}
+			"with_escape" => {
+				options.escape = Some(parse_char_expr(arg).ok_or_else(err)?);
+			}
+			"with_line_terminator" => {
+				options.line_terminator = Some(extract_string_literal(arg).ok_or_else(err)?);
+			}
+			"with_encoding" => {
+				options.encoding = Some(extract_string_literal(arg).ok_or_else(err)?);
+			}
+			_ => return Err(err()),
+		}
+		return Ok(options);
+	}
+
+	let Expr::Struct(struct_expr) = expr else {
+		return Err(err());
+	};
+	if struct_expr
+		.path
+		.segments
+		.last()
+		.is_none_or(|segment| segment.ident != "BulkLoadOptions")
+	{
+		return Err(err());
+	}
+	if let Some(rest) = &struct_expr.rest {
+		let valid_rest = is_default_call(rest)
+			|| matches!(rest.as_ref(), Expr::Call(call) if is_empty_type_constructor(call, "BulkLoadOptions", "default") || is_empty_type_constructor(call, "BulkLoadOptions", "new"));
+		if !valid_rest {
+			return Err(err());
+		}
+	}
+
+	let mut options = BulkLoadOptions::default();
+	for field in &struct_expr.fields {
+		let syn::Member::Named(ident) = &field.member else {
+			return Err(err());
+		};
+		match ident.to_string().as_str() {
+			"delimiter" => {
+				options.delimiter = parse_optional_char_expr_strict(&field.expr).ok_or_else(err)?;
+			}
+			"null_string" => {
+				options.null_string =
+					parse_optional_string_expr_strict(&field.expr).ok_or_else(err)?;
+			}
+			"header" => {
+				options.header = parse_bool_expr(&field.expr).ok_or_else(err)?;
+			}
+			"columns" => {
+				options.columns =
+					parse_optional_string_vec_expr_strict(&field.expr, "BulkLoad", "options")?;
+			}
+			"local" => {
+				options.local = parse_bool_expr(&field.expr).ok_or_else(err)?;
+			}
+			"quote" => {
+				options.quote = parse_optional_char_expr_strict(&field.expr).ok_or_else(err)?;
+			}
+			"escape" => {
+				options.escape = parse_optional_char_expr_strict(&field.expr).ok_or_else(err)?;
+			}
+			"line_terminator" => {
+				options.line_terminator =
+					parse_optional_string_expr_strict(&field.expr).ok_or_else(err)?;
+			}
+			"encoding" => {
+				options.encoding =
+					parse_optional_string_expr_strict(&field.expr).ok_or_else(err)?;
+			}
+			_ => return Err(err()),
+		}
+	}
+	Ok(options)
 }
 
 /// Parse a single Operation from an expression
-fn parse_single_operation(expr: &Expr) -> Option<super::Operation> {
+fn parse_single_operation(expr: &Expr) -> Result<super::Operation> {
 	// Handle Operation::CreateTable { ... }
 	if let Expr::Struct(expr_struct) = expr {
 		// Extract the variant name
-		let variant_name = expr_struct.path.segments.last()?.ident.to_string();
+		let variant_name = expr_struct
+			.path
+			.segments
+			.last()
+			.ok_or_else(|| {
+				MigrationError::InvalidMigration(format!(
+					"Unsupported operation expression in AST parser: {}",
+					expr.to_token_stream()
+				))
+			})?
+			.ident
+			.to_string();
 
-		match variant_name.as_str() {
+		return match variant_name.as_str() {
 			"CreateTable" => {
-				let name = extract_string_field(&expr_struct.fields, "name")?;
-				let columns = extract_columns_field(&expr_struct.fields)?;
+				let name = parse_required_string_field(&expr_struct.fields, "name", "CreateTable")?;
+				let columns = parse_columns_field_strict(&expr_struct.fields, "CreateTable")?;
 				let constraints = extract_constraints_field(&expr_struct.fields);
+				let without_rowid = parse_optional_bool_field_strict(
+					&expr_struct.fields,
+					"without_rowid",
+					"CreateTable",
+				)?;
 
-				return Some(super::Operation::CreateTable {
+				Ok(super::Operation::CreateTable {
 					name,
 					columns,
 					constraints,
-					without_rowid: None,
+					without_rowid,
 					interleave_in_parent: None,
 					partition: None,
-				});
+				})
 			}
 			"DropTable" => {
-				let name = extract_string_field(&expr_struct.fields, "name")?;
-				return Some(super::Operation::DropTable { name });
+				let name = parse_required_string_field(&expr_struct.fields, "name", "DropTable")?;
+				Ok(super::Operation::DropTable { name })
 			}
 			"AddColumn" => {
-				let table = extract_string_field(&expr_struct.fields, "table")?;
-				let column = extract_column_definition_field(&expr_struct.fields, "column")?;
-				return Some(super::Operation::AddColumn {
+				let table = parse_required_string_field(&expr_struct.fields, "table", "AddColumn")?;
+				let column = extract_column_definition_field(&expr_struct.fields, "column")
+					.ok_or_else(|| invalid_operation_field("AddColumn", "column"))?;
+				Ok(super::Operation::AddColumn {
 					table,
 					column,
-					mysql_options: None,
-				});
+					mysql_options: extract_mysql_options_field(
+						&expr_struct.fields,
+						"mysql_options",
+					),
+				})
 			}
 			"DropColumn" => {
-				let table = extract_string_field(&expr_struct.fields, "table")?;
-				let column = extract_string_field(&expr_struct.fields, "column")?;
-				return Some(super::Operation::DropColumn { table, column });
+				let table =
+					parse_required_string_field(&expr_struct.fields, "table", "DropColumn")?;
+				let column =
+					parse_required_string_field(&expr_struct.fields, "column", "DropColumn")?;
+				Ok(super::Operation::DropColumn { table, column })
 			}
 			"AlterColumn" => {
-				let table = extract_string_field(&expr_struct.fields, "table")?;
-				let column = extract_string_field(&expr_struct.fields, "column")?;
+				let table =
+					parse_required_string_field(&expr_struct.fields, "table", "AlterColumn")?;
+				let column =
+					parse_required_string_field(&expr_struct.fields, "column", "AlterColumn")?;
 				let new_definition =
-					extract_column_definition_field(&expr_struct.fields, "new_definition")?;
+					extract_column_definition_field(&expr_struct.fields, "new_definition")
+						.ok_or_else(|| invalid_operation_field("AlterColumn", "new_definition"))?;
 				let old_definition =
 					extract_optional_column_definition_field(&expr_struct.fields, "old_definition");
-				return Some(super::Operation::AlterColumn {
+				Ok(super::Operation::AlterColumn {
 					table,
 					column,
 					new_definition,
 					old_definition,
-					mysql_options: None,
-				});
+					mysql_options: extract_mysql_options_field(
+						&expr_struct.fields,
+						"mysql_options",
+					),
+				})
 			}
 			"RenameTable" => {
-				let old_name = extract_string_field(&expr_struct.fields, "old_name")?;
-				let new_name = extract_string_field(&expr_struct.fields, "new_name")?;
-				return Some(super::Operation::RenameTable { old_name, new_name });
+				let old_name =
+					parse_required_string_field(&expr_struct.fields, "old_name", "RenameTable")?;
+				let new_name =
+					parse_required_string_field(&expr_struct.fields, "new_name", "RenameTable")?;
+				Ok(super::Operation::RenameTable { old_name, new_name })
 			}
-			"MoveModel" => {
-				return Some(super::Operation::MoveModel {
-					model_name: extract_string_field(&expr_struct.fields, "model_name")?,
-					from_app: extract_string_field(&expr_struct.fields, "from_app")?,
-					to_app: extract_string_field(&expr_struct.fields, "to_app")?,
-					rename_table: extract_bool_field(&expr_struct.fields, "rename_table")?,
-					old_table_name: extract_optional_str_field(
-						&expr_struct.fields,
-						"old_table_name",
-					),
-					new_table_name: extract_optional_str_field(
-						&expr_struct.fields,
-						"new_table_name",
-					),
-				});
-			}
+			"MoveModel" => Ok(super::Operation::MoveModel {
+				model_name: parse_required_string_field(
+					&expr_struct.fields,
+					"model_name",
+					"MoveModel",
+				)?,
+				from_app: parse_required_string_field(
+					&expr_struct.fields,
+					"from_app",
+					"MoveModel",
+				)?,
+				to_app: parse_required_string_field(&expr_struct.fields, "to_app", "MoveModel")?,
+				rename_table: parse_required_bool_field(
+					&expr_struct.fields,
+					"rename_table",
+					"MoveModel",
+				)?,
+				old_table_name: parse_optional_string_field_strict(
+					&expr_struct.fields,
+					"old_table_name",
+					"MoveModel",
+				)?,
+				new_table_name: parse_optional_string_field_strict(
+					&expr_struct.fields,
+					"new_table_name",
+					"MoveModel",
+				)?,
+			}),
 			"RenameColumn" => {
-				let table = extract_string_field(&expr_struct.fields, "table")?;
-				let old_name = extract_string_field(&expr_struct.fields, "old_name")?;
-				let new_name = extract_string_field(&expr_struct.fields, "new_name")?;
-				return Some(super::Operation::RenameColumn {
+				let table =
+					parse_required_string_field(&expr_struct.fields, "table", "RenameColumn")?;
+				let old_name =
+					parse_required_string_field(&expr_struct.fields, "old_name", "RenameColumn")?;
+				let new_name =
+					parse_required_string_field(&expr_struct.fields, "new_name", "RenameColumn")?;
+				Ok(super::Operation::RenameColumn {
 					table,
 					old_name,
 					new_name,
-				});
+				})
 			}
 			"CreateIndex" => {
-				let table = extract_string_field(&expr_struct.fields, "table")?;
+				let table =
+					parse_required_string_field(&expr_struct.fields, "table", "CreateIndex")?;
 				let columns = extract_string_vec_field(&expr_struct.fields, "columns");
-				let unique = extract_bool_field(&expr_struct.fields, "unique").unwrap_or(false);
+				let unique =
+					parse_bool_field_or(&expr_struct.fields, "unique", false, "CreateIndex")?;
 				let index_type = extract_index_type_field(&expr_struct.fields, "index_type");
-				let where_clause = extract_optional_str_field(&expr_struct.fields, "where_clause");
+				let where_clause = parse_optional_string_field_strict(
+					&expr_struct.fields,
+					"where_clause",
+					"CreateIndex",
+				)?;
 				let concurrently =
-					extract_bool_field(&expr_struct.fields, "concurrently").unwrap_or(false);
+					parse_bool_field_or(&expr_struct.fields, "concurrently", false, "CreateIndex")?;
+				let expressions = {
+					let values = extract_string_vec_field(&expr_struct.fields, "expressions");
+					(!values.is_empty()).then_some(values)
+				};
 
-				return Some(super::Operation::CreateIndex {
+				Ok(super::Operation::CreateIndex {
 					table,
 					columns,
 					unique,
 					index_type,
 					where_clause,
 					concurrently,
-					expressions: None,
+					expressions,
 					mysql_options: extract_mysql_options_field(
 						&expr_struct.fields,
 						"mysql_options",
 					),
-					operator_class: None,
-				});
+					operator_class: parse_optional_string_field_strict(
+						&expr_struct.fields,
+						"operator_class",
+						"CreateIndex",
+					)?,
+				})
 			}
 			"CreateIndexRepair" => {
-				let table = extract_string_field(&expr_struct.fields, "table")?;
-				let name = extract_optional_str_field(&expr_struct.fields, "name");
+				let table =
+					parse_required_string_field(&expr_struct.fields, "table", "CreateIndexRepair")?;
+				let name = parse_optional_string_field_strict(
+					&expr_struct.fields,
+					"name",
+					"CreateIndexRepair",
+				)?;
 				let columns = extract_string_vec_field(&expr_struct.fields, "columns");
-				let unique = extract_bool_field(&expr_struct.fields, "unique").unwrap_or(false);
+				let unique =
+					parse_bool_field_or(&expr_struct.fields, "unique", false, "CreateIndexRepair")?;
 				let index_type = extract_index_type_field(&expr_struct.fields, "index_type");
-				let where_clause = extract_optional_str_field(&expr_struct.fields, "where_clause");
-				let concurrently =
-					extract_bool_field(&expr_struct.fields, "concurrently").unwrap_or(false);
+				let where_clause = parse_optional_string_field_strict(
+					&expr_struct.fields,
+					"where_clause",
+					"CreateIndexRepair",
+				)?;
+				let concurrently = parse_bool_field_or(
+					&expr_struct.fields,
+					"concurrently",
+					false,
+					"CreateIndexRepair",
+				)?;
 				let expressions = {
 					let values = extract_string_vec_field(&expr_struct.fields, "expressions");
 					(!values.is_empty()).then_some(values)
 				};
 
-				return Some(super::Operation::CreateIndexRepair {
+				Ok(super::Operation::CreateIndexRepair {
 					table,
 					name,
 					columns,
@@ -436,32 +1035,44 @@ fn parse_single_operation(expr: &Expr) -> Option<super::Operation> {
 						&expr_struct.fields,
 						"mysql_options",
 					),
-					operator_class: extract_optional_str_field(
+					operator_class: parse_optional_string_field_strict(
 						&expr_struct.fields,
 						"operator_class",
-					),
-				});
+						"CreateIndexRepair",
+					)?,
+				})
 			}
 			"DropIndex" => {
-				let table = extract_string_field(&expr_struct.fields, "table")?;
+				let table = parse_required_string_field(&expr_struct.fields, "table", "DropIndex")?;
 				let columns = extract_string_vec_field(&expr_struct.fields, "columns");
-				return Some(super::Operation::DropIndex { table, columns });
+				Ok(super::Operation::DropIndex { table, columns })
 			}
 			"DropNamedIndex" => {
-				let table = extract_string_field(&expr_struct.fields, "table")?;
-				let name = extract_string_field(&expr_struct.fields, "name")?;
+				let table =
+					parse_required_string_field(&expr_struct.fields, "table", "DropNamedIndex")?;
+				let name =
+					parse_required_string_field(&expr_struct.fields, "name", "DropNamedIndex")?;
 				let columns = extract_string_vec_field(&expr_struct.fields, "columns");
-				let unique = extract_bool_field(&expr_struct.fields, "unique").unwrap_or(false);
+				let unique =
+					parse_bool_field_or(&expr_struct.fields, "unique", false, "DropNamedIndex")?;
 				let index_type = extract_index_type_field(&expr_struct.fields, "index_type");
-				let where_clause = extract_optional_str_field(&expr_struct.fields, "where_clause");
-				let concurrently =
-					extract_bool_field(&expr_struct.fields, "concurrently").unwrap_or(false);
+				let where_clause = parse_optional_string_field_strict(
+					&expr_struct.fields,
+					"where_clause",
+					"DropNamedIndex",
+				)?;
+				let concurrently = parse_bool_field_or(
+					&expr_struct.fields,
+					"concurrently",
+					false,
+					"DropNamedIndex",
+				)?;
 				let expressions = {
 					let values = extract_string_vec_field(&expr_struct.fields, "expressions");
 					(!values.is_empty()).then_some(values)
 				};
 
-				return Some(super::Operation::DropNamedIndex {
+				Ok(super::Operation::DropNamedIndex {
 					table,
 					name,
 					columns,
@@ -474,33 +1085,48 @@ fn parse_single_operation(expr: &Expr) -> Option<super::Operation> {
 						&expr_struct.fields,
 						"mysql_options",
 					),
-					operator_class: extract_optional_str_field(
+					operator_class: parse_optional_string_field_strict(
 						&expr_struct.fields,
 						"operator_class",
-					),
-				});
+						"DropNamedIndex",
+					)?,
+				})
 			}
 			"AddConstraint" => {
-				let table = extract_string_field(&expr_struct.fields, "table")?;
-				let constraint_sql = extract_string_field(&expr_struct.fields, "constraint_sql")?;
-				return Some(super::Operation::AddConstraint {
+				let table =
+					parse_required_string_field(&expr_struct.fields, "table", "AddConstraint")?;
+				let constraint_sql = parse_required_string_field(
+					&expr_struct.fields,
+					"constraint_sql",
+					"AddConstraint",
+				)?;
+				Ok(super::Operation::AddConstraint {
 					table,
 					constraint_sql,
-				});
+				})
 			}
 			"DropConstraint" => {
-				let table = extract_string_field(&expr_struct.fields, "table")?;
-				let constraint_name = extract_string_field(&expr_struct.fields, "constraint_name")?;
-				return Some(super::Operation::DropConstraint {
+				let table =
+					parse_required_string_field(&expr_struct.fields, "table", "DropConstraint")?;
+				let constraint_name = parse_required_string_field(
+					&expr_struct.fields,
+					"constraint_name",
+					"DropConstraint",
+				)?;
+				Ok(super::Operation::DropConstraint {
 					table,
 					constraint_name,
-				});
+				})
 			}
 			"RunSQL" => {
 				// Use extract_string_field to handle both literal and .to_string() patterns (#1336)
-				let sql = extract_string_field(&expr_struct.fields, "sql")?;
-				let reverse_sql = extract_optional_str_field(&expr_struct.fields, "reverse_sql");
-				return Some(super::Operation::RunSQL { sql, reverse_sql });
+				let sql = parse_required_string_field(&expr_struct.fields, "sql", "RunSQL")?;
+				let reverse_sql = parse_optional_string_field_strict(
+					&expr_struct.fields,
+					"reverse_sql",
+					"RunSQL",
+				)?;
+				Ok(super::Operation::RunSQL { sql, reverse_sql })
 			}
 			"RunRust" => {
 				// Kept rather than dropped so the executor can reject it: its code
@@ -511,19 +1137,204 @@ fn parse_single_operation(expr: &Expr) -> Option<super::Operation> {
 				let reverse_code =
 					extract_optional_run_rust_string_field(&expr_struct.fields, "reverse_code");
 				#[allow(deprecated)] // Parsed so the executor can reject it.
-				return Some(super::Operation::RunRust { code, reverse_code });
+				Ok(super::Operation::RunRust { code, reverse_code })
 			}
-			_ => {
-				// Log unhandled operation types
-				eprintln!(
-					"Warning: Unhandled operation type in AST parser: {}",
-					variant_name
-				);
+			"AlterTableComment" => {
+				let table =
+					parse_required_string_field(&expr_struct.fields, "table", "AlterTableComment")?;
+				let comment = parse_optional_string_field_strict(
+					&expr_struct.fields,
+					"comment",
+					"AlterTableComment",
+				)?;
+				Ok(super::Operation::AlterTableComment { table, comment })
 			}
-		}
+			"AlterUniqueTogether" => {
+				let table = parse_required_string_field(
+					&expr_struct.fields,
+					"table",
+					"AlterUniqueTogether",
+				)?;
+				let unique_together = parse_string_matrix_field(
+					&expr_struct.fields,
+					"unique_together",
+					"AlterUniqueTogether",
+				)?;
+				Ok(super::Operation::AlterUniqueTogether {
+					table,
+					unique_together,
+				})
+			}
+			"AlterModelOptions" => {
+				let table =
+					parse_required_string_field(&expr_struct.fields, "table", "AlterModelOptions")?;
+				let options_expr = find_field(&expr_struct.fields, "options")
+					.ok_or_else(|| invalid_operation_field("AlterModelOptions", "options"))?;
+				let options = parse_string_map_expr(options_expr)
+					.ok_or_else(|| invalid_operation_field("AlterModelOptions", "options"))?;
+				Ok(super::Operation::AlterModelOptions { table, options })
+			}
+			"CreateInheritedTable" => {
+				let name = parse_required_string_field(
+					&expr_struct.fields,
+					"name",
+					"CreateInheritedTable",
+				)?;
+				let columns =
+					parse_columns_field_strict(&expr_struct.fields, "CreateInheritedTable")?;
+				let base_table = parse_required_string_field(
+					&expr_struct.fields,
+					"base_table",
+					"CreateInheritedTable",
+				)?;
+				let join_column = parse_required_string_field(
+					&expr_struct.fields,
+					"join_column",
+					"CreateInheritedTable",
+				)?;
+				Ok(super::Operation::CreateInheritedTable {
+					name,
+					columns,
+					base_table,
+					join_column,
+				})
+			}
+			"AddDiscriminatorColumn" => {
+				let table = parse_required_string_field(
+					&expr_struct.fields,
+					"table",
+					"AddDiscriminatorColumn",
+				)?;
+				let column_name = parse_required_string_field(
+					&expr_struct.fields,
+					"column_name",
+					"AddDiscriminatorColumn",
+				)?;
+				let default_value = parse_required_string_field(
+					&expr_struct.fields,
+					"default_value",
+					"AddDiscriminatorColumn",
+				)?;
+				Ok(super::Operation::AddDiscriminatorColumn {
+					table,
+					column_name,
+					default_value,
+				})
+			}
+			"CreateSchema" => {
+				let name =
+					parse_required_string_field(&expr_struct.fields, "name", "CreateSchema")?;
+				let if_not_exists = parse_bool_field_or(
+					&expr_struct.fields,
+					"if_not_exists",
+					false,
+					"CreateSchema",
+				)?;
+				Ok(super::Operation::CreateSchema {
+					name,
+					if_not_exists,
+				})
+			}
+			"DropSchema" => {
+				let name = parse_required_string_field(&expr_struct.fields, "name", "DropSchema")?;
+				let cascade =
+					parse_bool_field_or(&expr_struct.fields, "cascade", false, "DropSchema")?;
+				let if_exists =
+					parse_bool_field_or(&expr_struct.fields, "if_exists", true, "DropSchema")?;
+				Ok(super::Operation::DropSchema {
+					name,
+					cascade,
+					if_exists,
+				})
+			}
+			"CreateExtension" => {
+				let name =
+					parse_required_string_field(&expr_struct.fields, "name", "CreateExtension")?;
+				let if_not_exists = parse_bool_field_or(
+					&expr_struct.fields,
+					"if_not_exists",
+					true,
+					"CreateExtension",
+				)?;
+				let schema = parse_optional_string_field_strict(
+					&expr_struct.fields,
+					"schema",
+					"CreateExtension",
+				)?;
+				Ok(super::Operation::CreateExtension {
+					name,
+					if_not_exists,
+					schema,
+				})
+			}
+			"BulkLoad" => {
+				let table = parse_required_string_field(&expr_struct.fields, "table", "BulkLoad")?;
+				let source = parse_bulk_load_source_field(&expr_struct.fields)?;
+				let format = parse_bulk_load_format_field(&expr_struct.fields)?;
+				let options = match find_field(&expr_struct.fields, "options") {
+					Some(expr) => parse_bulk_load_options_expr(expr)?,
+					None => super::operations::BulkLoadOptions::default(),
+				};
+				Ok(super::Operation::BulkLoad {
+					table,
+					source,
+					format,
+					options,
+				})
+			}
+			"SetAutoIncrementValue" => {
+				let table = parse_required_string_field(
+					&expr_struct.fields,
+					"table",
+					"SetAutoIncrementValue",
+				)?;
+				let column = parse_required_string_field(
+					&expr_struct.fields,
+					"column",
+					"SetAutoIncrementValue",
+				)?;
+				let value_expr = find_field(&expr_struct.fields, "value")
+					.ok_or_else(|| invalid_operation_field("SetAutoIncrementValue", "value"))?;
+				let value = parse_i64_expr(value_expr)
+					.ok_or_else(|| invalid_operation_field("SetAutoIncrementValue", "value"))?;
+				Ok(super::Operation::SetAutoIncrementValue {
+					table,
+					column,
+					value,
+				})
+			}
+			"CreateCompositePrimaryKey" => {
+				let table = parse_required_string_field(
+					&expr_struct.fields,
+					"table",
+					"CreateCompositePrimaryKey",
+				)?;
+				let columns = parse_required_string_vec_field(
+					&expr_struct.fields,
+					"columns",
+					"CreateCompositePrimaryKey",
+				)?;
+				let constraint_name = parse_optional_string_field_strict(
+					&expr_struct.fields,
+					"constraint_name",
+					"CreateCompositePrimaryKey",
+				)?;
+				Ok(super::Operation::CreateCompositePrimaryKey {
+					table,
+					columns,
+					constraint_name,
+				})
+			}
+			_ => Err(MigrationError::InvalidMigration(format!(
+				"Unsupported operation type in AST parser: {variant_name}"
+			))),
+		};
 	}
 
-	None
+	Err(MigrationError::InvalidMigration(format!(
+		"Unsupported operation expression in AST parser: {}",
+		expr.to_token_stream()
+	)))
 }
 
 /// Extract a boolean field from struct fields
@@ -625,20 +1436,6 @@ fn extract_string_vec(expr: &Expr) -> Vec<String> {
 	}
 
 	result
-}
-
-/// Extract columns (`Vec<ColumnDefinition>`) field from struct
-fn extract_columns_field(
-	fields: &syn::punctuated::Punctuated<syn::FieldValue, syn::token::Comma>,
-) -> Option<Vec<super::ColumnDefinition>> {
-	for field in fields {
-		if let syn::Member::Named(ident) = &field.member
-			&& ident == "columns"
-		{
-			return Some(parse_columns_vec(&field.expr));
-		}
-	}
-	None
 }
 
 /// Extract a string expression for `RunRust` fields, accepting string literals,
@@ -1110,34 +1907,6 @@ fn extract_optional_column_definition_field(
 		}
 	}
 	None
-}
-
-/// Parse `Vec<ColumnDefinition>` from expression
-fn parse_columns_vec(expr: &Expr) -> Vec<super::ColumnDefinition> {
-	let mut columns = Vec::new();
-
-	match expr {
-		Expr::Macro(expr_macro) if expr_macro.mac.path.is_ident("vec") => {
-			let tokens = &expr_macro.mac.tokens;
-			if let Ok(parsed) = syn::parse2::<syn::ExprArray>(quote::quote! { [#tokens] }) {
-				for elem in &parsed.elems {
-					if let Some(col) = parse_column_definition(elem) {
-						columns.push(col);
-					}
-				}
-			}
-		}
-		Expr::Array(expr_array) => {
-			for elem in &expr_array.elems {
-				if let Some(col) = parse_column_definition(elem) {
-					columns.push(col);
-				}
-			}
-		}
-		_ => {}
-	}
-
-	columns
 }
 
 /// Parse a single ColumnDefinition from struct expression
@@ -1737,7 +2506,6 @@ mod tests {
 							sql: "VACUUM".to_string(),
 							reverse_sql: Some("ANALYZE".to_string()),
 						},
-						Ignored { value: 1 },
 					],
 					dependencies: vec![("auth", "0001"), ("accounts".to_string(), "0002".to_string())],
 					atomic: false,
@@ -1793,7 +2561,8 @@ mod tests {
 				Operation::RunRust { code: String::from("seed()"), reverse_code: None },
 				Operation::RunRust { code: dynamic_code(), reverse_code: None },
 			]"#,
-		));
+		))
+		.expect("RunRust operations should parse");
 
 		assert_eq!(
 			operations,
@@ -1829,7 +2598,8 @@ mod tests {
 	#[test]
 	fn parses_array_forms_and_field_type_variants() {
 		let operations =
-			parse_operations_vec(&parse_expr("[Operation::DropTable { name: \"archive\" }]"));
+			parse_operations_vec(&parse_expr("[Operation::DropTable { name: \"archive\" }]"))
+				.expect("DropTable array should parse");
 		assert!(
 			matches!(operations.as_slice(), [super::super::Operation::DropTable { name }] if name == "archive")
 		);
@@ -1841,9 +2611,13 @@ mod tests {
 			matches!(constraints.as_slice(), [super::super::Constraint::Unique { name, columns }] if name == "uq" && columns == &["email"])
 		);
 
-		let columns = parse_columns_vec(&parse_expr(
-			"[ColumnDefinition { name: \"code\", type_definition: FieldType::Text }]",
-		));
+		let columns = parse_columns_field_strict(
+			&fields(
+				"columns: [ColumnDefinition { name: \"code\", type_definition: FieldType::Text }]",
+			),
+			"CreateTable",
+		)
+		.expect("column array should parse");
 		assert!(
 			matches!(columns.as_slice(), [column] if column.type_definition == super::super::FieldType::Text)
 		);
@@ -2038,7 +2812,10 @@ mod tests {
 		assert_eq!(parsed.default.as_deref(), Some("active"));
 
 		assert!(parse_column_definition(&parse_expr("Other { name: \"x\" }"),).is_none());
-		assert!(parse_single_operation(&parse_expr("Operation::Unknown { value: 1 }")).is_none());
+		assert!(matches!(
+			parse_single_operation(&parse_expr("Operation::Unknown { value: 1 }")),
+			Err(MigrationError::InvalidMigration(ref message)) if message.contains("Unknown")
+		));
 		assert!(parse_single_constraint(&parse_expr("Constraint::Unknown { value: 1 }")).is_none());
 		assert!(
 			extract_field_from_migration_struct(
@@ -2071,8 +2848,14 @@ mod tests {
 		assert_eq!(extract_replaces(&empty_ast), None);
 		assert_eq!(extract_initial(&empty_ast), None);
 		assert_eq!(extract_operations(&empty_ast).unwrap(), []);
-		assert_eq!(parse_operations_vec(&parse_expr("1")), []);
-		assert_eq!(parse_single_operation(&parse_expr("1")), None);
+		assert!(matches!(
+			parse_operations_vec(&parse_expr("1")),
+			Err(MigrationError::InvalidMigration(_))
+		));
+		assert!(matches!(
+			parse_single_operation(&parse_expr("1")),
+			Err(MigrationError::InvalidMigration(_))
+		));
 		assert_eq!(extract_bool_field(&fields("value: 1"), "missing"), None);
 		assert_eq!(
 			extract_optional_str_field(&fields("default: Some()"), "default"),
@@ -2083,7 +2866,10 @@ mod tests {
 			Vec::<String>::new()
 		);
 		assert_eq!(extract_string_vec(&parse_expr("1")), Vec::<String>::new());
-		assert_eq!(extract_columns_field(&fields("value: 1")), None);
+		assert!(matches!(
+			parse_columns_field_strict(&fields("value: 1"), "CreateTable"),
+			Err(MigrationError::InvalidMigration(_))
+		));
 		assert_eq!(extract_string_field(&fields("value: 1"), "missing"), None);
 		assert_eq!(
 			extract_foreign_key_action_field(
@@ -2126,7 +2912,10 @@ mod tests {
 			extract_column_definition_field(&fields("value: 1"), "missing"),
 			None
 		);
-		assert_eq!(parse_columns_vec(&parse_expr("1")), []);
+		assert!(matches!(
+			parse_columns_field_strict(&fields("columns: 1"), "CreateTable"),
+			Err(MigrationError::InvalidMigration(_))
+		));
 		assert_eq!(parse_column_definition(&parse_expr("1")), None);
 		assert!(
 			extract_field_from_migration_struct(&parse_expr("Migration { value: 1 }"), "missing")
@@ -2145,6 +2934,276 @@ mod tests {
 		assert_eq!(
 			extract_field_type(&fields("type_definition: FieldType::Other {}")),
 			None
+		);
+	}
+
+	#[rstest::rstest]
+	#[case::alter_table_comment_some(Operation::AlterTableComment {
+		table: "users".into(),
+		comment: Some("User accounts".into()),
+	})]
+	#[case::alter_table_comment_none(Operation::AlterTableComment {
+		table: "users".into(),
+		comment: None,
+	})]
+	#[case::alter_unique_together(Operation::AlterUniqueTogether {
+		table: "memberships".into(),
+		unique_together: vec![
+			vec!["tenant_id".into(), "email".into()],
+			vec!["slug".into()],
+		],
+	})]
+	#[case::alter_model_options_populated(Operation::AlterModelOptions {
+		table: "posts".into(),
+		options: std::collections::HashMap::from([
+			("db_table".into(), "blog_posts".into()),
+			("ordering".into(), "-created_at".into()),
+		]),
+	})]
+	#[case::alter_model_options_empty(Operation::AlterModelOptions {
+		table: "posts".into(),
+		options: std::collections::HashMap::new(),
+	})]
+	#[case::create_inherited_table(Operation::CreateInheritedTable {
+		name: "admin_users".into(),
+		columns: vec![ColumnDefinition::new("role", FieldType::VarChar(32))],
+		base_table: "users".into(),
+		join_column: "user_id".into(),
+	})]
+	#[case::add_discriminator_column(Operation::AddDiscriminatorColumn {
+		table: "vehicles".into(),
+		column_name: "vehicle_type".into(),
+		default_value: "car".into(),
+	})]
+	#[case::create_schema(Operation::CreateSchema {
+		name: "analytics".into(),
+		if_not_exists: true,
+	})]
+	#[case::drop_schema(Operation::DropSchema {
+		name: "legacy".into(),
+		cascade: true,
+		if_exists: false,
+	})]
+	#[case::create_extension_with_schema(Operation::CreateExtension {
+		name: "pg_trgm".into(),
+		if_not_exists: true,
+		schema: Some("extensions".into()),
+	})]
+	#[case::create_extension_without_schema(Operation::CreateExtension {
+		name: "uuid-ossp".into(),
+		if_not_exists: false,
+		schema: None,
+	})]
+	#[case::bulk_load_file_csv(Operation::BulkLoad {
+		table: "events".into(),
+		source: crate::migrations::operations::BulkLoadSource::File("/tmp/events.csv".into()),
+		format: crate::migrations::operations::BulkLoadFormat::Csv,
+		options: crate::migrations::operations::BulkLoadOptions::new()
+			.with_delimiter(',')
+			.with_null_string("\\N")
+			.with_header(true)
+			.with_columns(vec!["id".into(), "name".into()])
+			.with_local(true)
+			.with_quote('"')
+			.with_escape('\\')
+			.with_line_terminator("\r\n")
+			.with_encoding("utf8"),
+	})]
+	#[case::bulk_load_stdin_text(Operation::BulkLoad {
+		table: "logs".into(),
+		source: crate::migrations::operations::BulkLoadSource::Stdin,
+		format: crate::migrations::operations::BulkLoadFormat::Text,
+		options: crate::migrations::operations::BulkLoadOptions::default(),
+	})]
+	#[case::bulk_load_program_binary(Operation::BulkLoad {
+		table: "metrics".into(),
+		source: crate::migrations::operations::BulkLoadSource::Program("gunzip -c metrics.bin.gz".into()),
+		format: crate::migrations::operations::BulkLoadFormat::Binary,
+		options: crate::migrations::operations::BulkLoadOptions::new().with_header(false),
+	})]
+	#[case::set_auto_increment_positive(Operation::SetAutoIncrementValue {
+		table: "orders".into(),
+		column: "id".into(),
+		value: 1000,
+	})]
+	#[case::set_auto_increment_negative(Operation::SetAutoIncrementValue {
+		table: "orders".into(),
+		column: "id".into(),
+		value: -1,
+	})]
+	#[case::create_composite_primary_key_named(Operation::CreateCompositePrimaryKey {
+		table: "order_items".into(),
+		columns: vec!["order_id".into(), "line_number".into()],
+		constraint_name: Some("pk_order_items".into()),
+	})]
+	#[case::create_composite_primary_key_unnamed(Operation::CreateCompositePrimaryKey {
+		table: "order_items".into(),
+		columns: vec!["order_id".into(), "line_number".into()],
+		constraint_name: None,
+	})]
+	fn round_trips_previously_unhandled_operations(#[case] operation: Operation) {
+		// Arrange
+		let tokens = operation.to_token_stream();
+		let ast = syn::parse_file(&format!(
+			"fn migration() -> Migration {{ Migration {{ operations: vec![{tokens}] }} }}"
+		))
+		.unwrap();
+
+		// Act
+		let migration = extract_migration_metadata(&ast, "myapp", "0001_initial").unwrap();
+
+		// Assert
+		assert_eq!(migration.operations, vec![operation]);
+	}
+
+	#[rstest::rstest]
+	fn parses_hand_written_operation_forms() {
+		// Arrange
+		let ast = syn::parse_file(
+			r#"
+			fn migration() -> Migration {
+				Migration {
+					operations: vec![
+						Operation::BulkLoad {
+							table: "events".to_string(),
+							source: BulkLoadSource::File("/tmp/events.csv".to_string()),
+							format: BulkLoadFormat::Csv,
+							options: BulkLoadOptions::new()
+								.with_header(true)
+								.with_delimiter(',')
+								.with_null_string("NULL")
+								.with_columns(vec!["id".to_string(), "kind".to_string()])
+								.with_local(true)
+								.with_quote('"')
+								.with_escape('\\')
+								.with_line_terminator("\n")
+								.with_encoding("utf8"),
+						},
+						Operation::BulkLoad {
+							table: "raw_events",
+							source: BulkLoadSource::Stdin,
+							format: BulkLoadFormat::Text,
+							options: BulkLoadOptions::default(),
+						},
+						Operation::AlterModelOptions {
+							table: "posts",
+							options: HashMap::from([("db_table", "blog_posts")]),
+						},
+						Operation::AlterModelOptions {
+							table: "comments",
+							options: std::collections::HashMap::new(),
+						},
+						Operation::AlterUniqueTogether {
+							table: "memberships",
+							unique_together: [["tenant_id", "email"]],
+						},
+					],
+				}
+			}
+			"#,
+		)
+		.unwrap();
+
+		// Act
+		let migration = extract_migration_metadata(&ast, "myapp", "0001_handwritten").unwrap();
+
+		// Assert
+		assert_eq!(migration.operations.len(), 5);
+		assert_eq!(
+			migration.operations[0],
+			Operation::BulkLoad {
+				table: "events".into(),
+				source: super::super::operations::BulkLoadSource::File("/tmp/events.csv".into()),
+				format: super::super::operations::BulkLoadFormat::Csv,
+				options: super::super::operations::BulkLoadOptions::new()
+					.with_header(true)
+					.with_delimiter(',')
+					.with_null_string("NULL")
+					.with_columns(vec!["id".into(), "kind".into()])
+					.with_local(true)
+					.with_quote('"')
+					.with_escape('\\')
+					.with_line_terminator("\n")
+					.with_encoding("utf8"),
+			}
+		);
+		assert_eq!(
+			migration.operations[1],
+			Operation::BulkLoad {
+				table: "raw_events".into(),
+				source: super::super::operations::BulkLoadSource::Stdin,
+				format: super::super::operations::BulkLoadFormat::Text,
+				options: super::super::operations::BulkLoadOptions::default(),
+			}
+		);
+		assert_eq!(
+			migration.operations[2],
+			Operation::AlterModelOptions {
+				table: "posts".into(),
+				options: std::collections::HashMap::from([(
+					"db_table".into(),
+					"blog_posts".into()
+				)]),
+			}
+		);
+		assert_eq!(
+			migration.operations[3],
+			Operation::AlterModelOptions {
+				table: "comments".into(),
+				options: std::collections::HashMap::new(),
+			}
+		);
+		assert_eq!(
+			migration.operations[4],
+			Operation::AlterUniqueTogether {
+				table: "memberships".into(),
+				unique_together: vec![vec!["tenant_id".into(), "email".into()]],
+			}
+		);
+	}
+
+	#[rstest::rstest]
+	#[case::unknown_variant("vec![Operation::UnknownOp { value: 1 }]", "UnknownOp")]
+	#[case::unknown_bare_struct("vec![Ignored { value: 1 }]", "Ignored")]
+	#[case::mixed_valid_and_unknown(
+		"vec![Operation::DropTable { name: \"users\".to_string() }, Operation::FutureOp { flag: true }]",
+		"FutureOp"
+	)]
+	#[case::non_struct_operation("vec![dynamic_operation()]", "dynamic_operation")]
+	#[case::unsupported_operations_expr("dynamic_operations()", "operations")]
+	#[case::missing_required_field(
+		"vec![Operation::CreateSchema { if_not_exists: true }]",
+		"CreateSchema"
+	)]
+	#[case::invalid_auto_increment_value(
+		"vec![Operation::SetAutoIncrementValue { table: \"t\".to_string(), column: \"id\".to_string(), value: \"bad\" }]",
+		"SetAutoIncrementValue"
+	)]
+	#[case::invalid_bulk_load_source(
+		"vec![Operation::BulkLoad { table: \"t\".to_string(), source: BulkLoadSource::Http(\"http://x\"), format: BulkLoadFormat::Csv, options: BulkLoadOptions::new() }]",
+		"BulkLoad"
+	)]
+	#[case::invalid_model_options(
+		"vec![Operation::AlterModelOptions { table: \"t\".to_string(), options: dynamic_map() }]",
+		"AlterModelOptions"
+	)]
+	fn rejects_unrecognized_or_malformed_operations(
+		#[case] operations_expr: &str,
+		#[case] expected_fragment: &str,
+	) {
+		// Arrange
+		let ast = syn::parse_file(&format!(
+			"fn migration() -> Migration {{ Migration {{ operations: {operations_expr} }} }}"
+		))
+		.unwrap();
+
+		// Act
+		let error = extract_migration_metadata(&ast, "myapp", "0001_invalid").unwrap_err();
+
+		// Assert
+		assert!(
+			matches!(error, super::super::MigrationError::InvalidMigration(ref message) if message.contains(expected_fragment)),
+			"expected InvalidMigration containing '{expected_fragment}', got: {error}"
 		);
 	}
 }
