@@ -58762,56 +58762,6 @@
       ]
     },
     {
-      "id": "crates/reinhardt-query/src/backend/mysql.rs::MySqlQueryBuilder as QueryBuilder::build_alter_role::sql-literal#1",
-      "path": "crates/reinhardt-query/src/backend/mysql.rs",
-      "symbol": "MySqlQueryBuilder as QueryBuilder::build_alter_role",
-      "kind": "sql-literal",
-      "line": 3122,
-      "fingerprint": "6f1832a3cc56909ec39ff085adc23b25d1b214b4a113e353f1b8f1d04267c77a",
-      "conditions": [],
-      "test_only": false,
-      "category": "schema",
-      "ownership": "renderer",
-      "status": "excluded",
-      "operation": "not-executed",
-      "representation": "not-executed",
-      "feature_reachability": [
-        "native and wasm; query feature selections"
-      ],
-      "rationale": "Executor-independent query rendering and caller-requested raw/inlined SQL capabilities; no runtime database execution.",
-      "backends": [
-        "renderer-selected"
-      ],
-      "evidence": [
-        "Reviewed reinhardt-query dependency/renderer boundary; query unit and executable rustdoc coverage."
-      ]
-    },
-    {
-      "id": "crates/reinhardt-query/src/backend/mysql.rs::MySqlQueryBuilder as QueryBuilder::build_alter_role::sql-literal#2",
-      "path": "crates/reinhardt-query/src/backend/mysql.rs",
-      "symbol": "MySqlQueryBuilder as QueryBuilder::build_alter_role",
-      "kind": "sql-literal",
-      "line": 3222,
-      "fingerprint": "3ceb0fd3dc1e0eaa29b9985575f548908eed3ffcab804b763b66b3f00e31ce24",
-      "conditions": [],
-      "test_only": false,
-      "category": "schema",
-      "ownership": "renderer",
-      "status": "excluded",
-      "operation": "not-executed",
-      "representation": "not-executed",
-      "feature_reachability": [
-        "native and wasm; query feature selections"
-      ],
-      "rationale": "Executor-independent query rendering and caller-requested raw/inlined SQL capabilities; no runtime database execution.",
-      "backends": [
-        "renderer-selected"
-      ],
-      "evidence": [
-        "Reviewed reinhardt-query dependency/renderer boundary; query unit and executable rustdoc coverage."
-      ]
-    },
-    {
       "id": "crates/reinhardt-query/src/backend/mysql.rs::MySqlQueryBuilder as QueryBuilder::build_alter_table::sql-literal#1",
       "path": "crates/reinhardt-query/src/backend/mysql.rs",
       "symbol": "MySqlQueryBuilder as QueryBuilder::build_alter_table",
@@ -58926,56 +58876,6 @@
       "kind": "macro-sql-literal",
       "line": 3918,
       "fingerprint": "212a71f24e7c2306affc8a9de73cb25ed854ec67dc96aaa9073cc043ffe12f53",
-      "conditions": [],
-      "test_only": false,
-      "category": "schema",
-      "ownership": "renderer",
-      "status": "excluded",
-      "operation": "not-executed",
-      "representation": "not-executed",
-      "feature_reachability": [
-        "native and wasm; query feature selections"
-      ],
-      "rationale": "Executor-independent query rendering and caller-requested raw/inlined SQL capabilities; no runtime database execution.",
-      "backends": [
-        "renderer-selected"
-      ],
-      "evidence": [
-        "Reviewed reinhardt-query dependency/renderer boundary; query unit and executable rustdoc coverage."
-      ]
-    },
-    {
-      "id": "crates/reinhardt-query/src/backend/mysql.rs::MySqlQueryBuilder as QueryBuilder::build_alter_user::sql-literal#1",
-      "path": "crates/reinhardt-query/src/backend/mysql.rs",
-      "symbol": "MySqlQueryBuilder as QueryBuilder::build_alter_user",
-      "kind": "sql-literal",
-      "line": 3397,
-      "fingerprint": "a9339047fa5d6c51f61f73364c8e377ce3f134d513ed7810fa893456f96ba243",
-      "conditions": [],
-      "test_only": false,
-      "category": "schema",
-      "ownership": "renderer",
-      "status": "excluded",
-      "operation": "not-executed",
-      "representation": "not-executed",
-      "feature_reachability": [
-        "native and wasm; query feature selections"
-      ],
-      "rationale": "Executor-independent query rendering and caller-requested raw/inlined SQL capabilities; no runtime database execution.",
-      "backends": [
-        "renderer-selected"
-      ],
-      "evidence": [
-        "Reviewed reinhardt-query dependency/renderer boundary; query unit and executable rustdoc coverage."
-      ]
-    },
-    {
-      "id": "crates/reinhardt-query/src/backend/mysql.rs::MySqlQueryBuilder as QueryBuilder::build_alter_user::sql-literal#2",
-      "path": "crates/reinhardt-query/src/backend/mysql.rs",
-      "symbol": "MySqlQueryBuilder as QueryBuilder::build_alter_user",
-      "kind": "sql-literal",
-      "line": 3489,
-      "fingerprint": "7cc4d953ecc24c907e9716c2a8f223d97868d50f794cb31589ec3779b7ff942f",
       "conditions": [],
       "test_only": false,
       "category": "schema",
@@ -59155,56 +59055,6 @@
       "conditions": [],
       "test_only": false,
       "category": "control",
-      "ownership": "renderer",
-      "status": "excluded",
-      "operation": "not-executed",
-      "representation": "not-executed",
-      "feature_reachability": [
-        "native and wasm; query feature selections"
-      ],
-      "rationale": "Executor-independent query rendering and caller-requested raw/inlined SQL capabilities; no runtime database execution.",
-      "backends": [
-        "renderer-selected"
-      ],
-      "evidence": [
-        "Reviewed reinhardt-query dependency/renderer boundary; query unit and executable rustdoc coverage."
-      ]
-    },
-    {
-      "id": "crates/reinhardt-query/src/backend/mysql.rs::MySqlQueryBuilder as QueryBuilder::build_create_role::sql-literal#1",
-      "path": "crates/reinhardt-query/src/backend/mysql.rs",
-      "symbol": "MySqlQueryBuilder as QueryBuilder::build_create_role",
-      "kind": "sql-literal",
-      "line": 2968,
-      "fingerprint": "82b811bbdcb7e8299c01b53b2ab8cd60a3e1e052902647e2e77f96d602193418",
-      "conditions": [],
-      "test_only": false,
-      "category": "schema",
-      "ownership": "renderer",
-      "status": "excluded",
-      "operation": "not-executed",
-      "representation": "not-executed",
-      "feature_reachability": [
-        "native and wasm; query feature selections"
-      ],
-      "rationale": "Executor-independent query rendering and caller-requested raw/inlined SQL capabilities; no runtime database execution.",
-      "backends": [
-        "renderer-selected"
-      ],
-      "evidence": [
-        "Reviewed reinhardt-query dependency/renderer boundary; query unit and executable rustdoc coverage."
-      ]
-    },
-    {
-      "id": "crates/reinhardt-query/src/backend/mysql.rs::MySqlQueryBuilder as QueryBuilder::build_create_role::sql-literal#2",
-      "path": "crates/reinhardt-query/src/backend/mysql.rs",
-      "symbol": "MySqlQueryBuilder as QueryBuilder::build_create_role",
-      "kind": "sql-literal",
-      "line": 3074,
-      "fingerprint": "ed46c4fb05324145f8aefecbad0303fdf25fe6281bc437584b5227fb9bbfc512",
-      "conditions": [],
-      "test_only": false,
-      "category": "schema",
       "ownership": "renderer",
       "status": "excluded",
       "operation": "not-executed",
@@ -59448,56 +59298,6 @@
       ]
     },
     {
-      "id": "crates/reinhardt-query/src/backend/mysql.rs::MySqlQueryBuilder as QueryBuilder::build_create_user::sql-literal#1",
-      "path": "crates/reinhardt-query/src/backend/mysql.rs",
-      "symbol": "MySqlQueryBuilder as QueryBuilder::build_create_user",
-      "kind": "sql-literal",
-      "line": 3248,
-      "fingerprint": "b9450a58f8477b4f1331203414b241c0c523d4c30b8c45c897e4d20afbfde28b",
-      "conditions": [],
-      "test_only": false,
-      "category": "schema",
-      "ownership": "renderer",
-      "status": "excluded",
-      "operation": "not-executed",
-      "representation": "not-executed",
-      "feature_reachability": [
-        "native and wasm; query feature selections"
-      ],
-      "rationale": "Executor-independent query rendering and caller-requested raw/inlined SQL capabilities; no runtime database execution.",
-      "backends": [
-        "renderer-selected"
-      ],
-      "evidence": [
-        "Reviewed reinhardt-query dependency/renderer boundary; query unit and executable rustdoc coverage."
-      ]
-    },
-    {
-      "id": "crates/reinhardt-query/src/backend/mysql.rs::MySqlQueryBuilder as QueryBuilder::build_create_user::sql-literal#2",
-      "path": "crates/reinhardt-query/src/backend/mysql.rs",
-      "symbol": "MySqlQueryBuilder as QueryBuilder::build_create_user",
-      "kind": "sql-literal",
-      "line": 3340,
-      "fingerprint": "6f60cdd1af1a48fdc853b1a0bd28292b27acb85e696fcdc3bc7618281467c241",
-      "conditions": [],
-      "test_only": false,
-      "category": "schema",
-      "ownership": "renderer",
-      "status": "excluded",
-      "operation": "not-executed",
-      "representation": "not-executed",
-      "feature_reachability": [
-        "native and wasm; query feature selections"
-      ],
-      "rationale": "Executor-independent query rendering and caller-requested raw/inlined SQL capabilities; no runtime database execution.",
-      "backends": [
-        "renderer-selected"
-      ],
-      "evidence": [
-        "Reviewed reinhardt-query dependency/renderer boundary; query unit and executable rustdoc coverage."
-      ]
-    },
-    {
       "id": "crates/reinhardt-query/src/backend/mysql.rs::MySqlQueryBuilder as QueryBuilder::build_create_view::sql-literal#1",
       "path": "crates/reinhardt-query/src/backend/mysql.rs",
       "symbol": "MySqlQueryBuilder as QueryBuilder::build_create_view",
@@ -59648,31 +59448,6 @@
       ]
     },
     {
-      "id": "crates/reinhardt-query/src/backend/mysql.rs::MySqlQueryBuilder as QueryBuilder::build_drop_role::sql-literal#1",
-      "path": "crates/reinhardt-query/src/backend/mysql.rs",
-      "symbol": "MySqlQueryBuilder as QueryBuilder::build_drop_role",
-      "kind": "sql-literal",
-      "line": 3097,
-      "fingerprint": "e8b38ef959a3f188e1f40f6f37465e933b20ce3ca19c3d77b49f384d24734b37",
-      "conditions": [],
-      "test_only": false,
-      "category": "schema",
-      "ownership": "renderer",
-      "status": "excluded",
-      "operation": "not-executed",
-      "representation": "not-executed",
-      "feature_reachability": [
-        "native and wasm; query feature selections"
-      ],
-      "rationale": "Executor-independent query rendering and caller-requested raw/inlined SQL capabilities; no runtime database execution.",
-      "backends": [
-        "renderer-selected"
-      ],
-      "evidence": [
-        "Reviewed reinhardt-query dependency/renderer boundary; query unit and executable rustdoc coverage."
-      ]
-    },
-    {
       "id": "crates/reinhardt-query/src/backend/mysql.rs::MySqlQueryBuilder as QueryBuilder::build_drop_table::sql-literal#1",
       "path": "crates/reinhardt-query/src/backend/mysql.rs",
       "symbol": "MySqlQueryBuilder as QueryBuilder::build_drop_table",
@@ -59748,31 +59523,6 @@
       ]
     },
     {
-      "id": "crates/reinhardt-query/src/backend/mysql.rs::MySqlQueryBuilder as QueryBuilder::build_drop_user::sql-literal#1",
-      "path": "crates/reinhardt-query/src/backend/mysql.rs",
-      "symbol": "MySqlQueryBuilder as QueryBuilder::build_drop_user",
-      "kind": "sql-literal",
-      "line": 3373,
-      "fingerprint": "1479547697384b70eb7ef9619920035b0f457d466a31295deea88376f0ad1065",
-      "conditions": [],
-      "test_only": false,
-      "category": "schema",
-      "ownership": "renderer",
-      "status": "excluded",
-      "operation": "not-executed",
-      "representation": "not-executed",
-      "feature_reachability": [
-        "native and wasm; query feature selections"
-      ],
-      "rationale": "Executor-independent query rendering and caller-requested raw/inlined SQL capabilities; no runtime database execution.",
-      "backends": [
-        "renderer-selected"
-      ],
-      "evidence": [
-        "Reviewed reinhardt-query dependency/renderer boundary; query unit and executable rustdoc coverage."
-      ]
-    },
-    {
       "id": "crates/reinhardt-query/src/backend/mysql.rs::MySqlQueryBuilder as QueryBuilder::build_drop_view::sql-literal#1",
       "path": "crates/reinhardt-query/src/backend/mysql.rs",
       "symbol": "MySqlQueryBuilder as QueryBuilder::build_drop_view",
@@ -59782,108 +59532,6 @@
       "conditions": [],
       "test_only": false,
       "category": "schema",
-      "ownership": "renderer",
-      "status": "excluded",
-      "operation": "not-executed",
-      "representation": "not-executed",
-      "feature_reachability": [
-        "native and wasm; query feature selections"
-      ],
-      "rationale": "Executor-independent query rendering and caller-requested raw/inlined SQL capabilities; no runtime database execution.",
-      "backends": [
-        "renderer-selected"
-      ],
-      "evidence": [
-        "Reviewed reinhardt-query dependency/renderer boundary; query unit and executable rustdoc coverage."
-      ]
-    },
-    {
-      "id": "crates/reinhardt-query/src/backend/mysql.rs::MySqlQueryBuilder as QueryBuilder::build_grant::sql-literal#1",
-      "path": "crates/reinhardt-query/src/backend/mysql.rs",
-      "symbol": "MySqlQueryBuilder as QueryBuilder::build_grant",
-      "kind": "sql-literal",
-      "line": 2739,
-      "fingerprint": "2782598560b14f109ea5136fb182bb1ae8e35d8e377094b7e4207c115035a70d",
-      "conditions": [],
-      "test_only": false,
-      "category": "vendor-administration",
-      "ownership": "renderer",
-      "status": "excluded",
-      "operation": "not-executed",
-      "representation": "not-executed",
-      "feature_reachability": [
-        "native and wasm; query feature selections"
-      ],
-      "rationale": "Executor-independent query rendering and caller-requested raw/inlined SQL capabilities; no runtime database execution.",
-      "backends": [
-        "renderer-selected"
-      ],
-      "evidence": [
-        "Reviewed reinhardt-query dependency/renderer boundary; query unit and executable rustdoc coverage.",
-        "Re-reviewed at 22ed6e10: the typed statement is rendered with SqlWriter/identifier and expression writers; no executor or database connection is acquired. This is renderer provenance, not a new backend execution result."
-      ]
-    },
-    {
-      "id": "crates/reinhardt-query/src/backend/mysql.rs::MySqlQueryBuilder as QueryBuilder::build_grant::sql-literal#2",
-      "path": "crates/reinhardt-query/src/backend/mysql.rs",
-      "symbol": "MySqlQueryBuilder as QueryBuilder::build_grant",
-      "kind": "sql-literal",
-      "line": 2798,
-      "fingerprint": "2738c834cf36acb167b172c3651b1eb4c3af115e39614b16c810678b3358618d",
-      "conditions": [],
-      "test_only": false,
-      "category": "dml",
-      "ownership": "renderer",
-      "status": "excluded",
-      "operation": "not-executed",
-      "representation": "not-executed",
-      "feature_reachability": [
-        "native and wasm; query feature selections"
-      ],
-      "rationale": "Executor-independent query rendering and caller-requested raw/inlined SQL capabilities; no runtime database execution.",
-      "backends": [
-        "renderer-selected"
-      ],
-      "evidence": [
-        "Reviewed reinhardt-query dependency/renderer boundary; query unit and executable rustdoc coverage.",
-        "Re-reviewed at 22ed6e10: the typed statement is rendered with SqlWriter/identifier and expression writers; no executor or database connection is acquired. This is renderer provenance, not a new backend execution result."
-      ]
-    },
-    {
-      "id": "crates/reinhardt-query/src/backend/mysql.rs::MySqlQueryBuilder as QueryBuilder::build_grant_role::sql-literal#1",
-      "path": "crates/reinhardt-query/src/backend/mysql.rs",
-      "symbol": "MySqlQueryBuilder as QueryBuilder::build_grant_role",
-      "kind": "sql-literal",
-      "line": 2897,
-      "fingerprint": "b7225fdc57e32d1c627058c1f13d9a01fa085a13d287f32780ad347558de0d83",
-      "conditions": [],
-      "test_only": false,
-      "category": "vendor-administration",
-      "ownership": "renderer",
-      "status": "excluded",
-      "operation": "not-executed",
-      "representation": "not-executed",
-      "feature_reachability": [
-        "native and wasm; query feature selections"
-      ],
-      "rationale": "Executor-independent query rendering and caller-requested raw/inlined SQL capabilities; no runtime database execution.",
-      "backends": [
-        "renderer-selected"
-      ],
-      "evidence": [
-        "Reviewed reinhardt-query dependency/renderer boundary; query unit and executable rustdoc coverage."
-      ]
-    },
-    {
-      "id": "crates/reinhardt-query/src/backend/mysql.rs::MySqlQueryBuilder as QueryBuilder::build_grant_role::sql-literal#2",
-      "path": "crates/reinhardt-query/src/backend/mysql.rs",
-      "symbol": "MySqlQueryBuilder as QueryBuilder::build_grant_role",
-      "kind": "sql-literal",
-      "line": 2916,
-      "fingerprint": "8774f3498308cb8708dac711a62aee6c78756610f42bdd7e90ae197f7a25ce07",
-      "conditions": [],
-      "test_only": false,
-      "category": "dml",
       "ownership": "renderer",
       "status": "excluded",
       "operation": "not-executed",
@@ -59950,83 +59598,6 @@
       ]
     },
     {
-      "id": "crates/reinhardt-query/src/backend/mysql.rs::MySqlQueryBuilder as QueryBuilder::build_revoke::sql-literal#1",
-      "path": "crates/reinhardt-query/src/backend/mysql.rs",
-      "symbol": "MySqlQueryBuilder as QueryBuilder::build_revoke",
-      "kind": "sql-literal",
-      "line": 2815,
-      "fingerprint": "9d9ea99b5b4abd52bbae9c1b8628afbfe5153610ea212cea5ca25914d3be9a24",
-      "conditions": [],
-      "test_only": false,
-      "category": "vendor-administration",
-      "ownership": "renderer",
-      "status": "excluded",
-      "operation": "not-executed",
-      "representation": "not-executed",
-      "feature_reachability": [
-        "native and wasm; query feature selections"
-      ],
-      "rationale": "Executor-independent query rendering and caller-requested raw/inlined SQL capabilities; no runtime database execution.",
-      "backends": [
-        "renderer-selected"
-      ],
-      "evidence": [
-        "Reviewed reinhardt-query dependency/renderer boundary; query unit and executable rustdoc coverage.",
-        "Re-reviewed at 22ed6e10: the typed statement is rendered with SqlWriter/identifier and expression writers; no executor or database connection is acquired. This is renderer provenance, not a new backend execution result."
-      ]
-    },
-    {
-      "id": "crates/reinhardt-query/src/backend/mysql.rs::MySqlQueryBuilder as QueryBuilder::build_revoke::sql-literal#2",
-      "path": "crates/reinhardt-query/src/backend/mysql.rs",
-      "symbol": "MySqlQueryBuilder as QueryBuilder::build_revoke",
-      "kind": "sql-literal",
-      "line": 2820,
-      "fingerprint": "9687fad9687c54a2f0134df6e53bebe6e580454f9f7b81dc46e2d570dcfb33cd",
-      "conditions": [],
-      "test_only": false,
-      "category": "vendor-administration",
-      "ownership": "renderer",
-      "status": "excluded",
-      "operation": "not-executed",
-      "representation": "not-executed",
-      "feature_reachability": [
-        "native and wasm; query feature selections"
-      ],
-      "rationale": "Executor-independent query rendering and caller-requested raw/inlined SQL capabilities; no runtime database execution.",
-      "backends": [
-        "renderer-selected"
-      ],
-      "evidence": [
-        "Reviewed reinhardt-query dependency/renderer boundary; query unit and executable rustdoc coverage.",
-        "Re-reviewed at 22ed6e10: the typed statement is rendered with SqlWriter/identifier and expression writers; no executor or database connection is acquired. This is renderer provenance, not a new backend execution result."
-      ]
-    },
-    {
-      "id": "crates/reinhardt-query/src/backend/mysql.rs::MySqlQueryBuilder as QueryBuilder::build_revoke_role::sql-literal#1",
-      "path": "crates/reinhardt-query/src/backend/mysql.rs",
-      "symbol": "MySqlQueryBuilder as QueryBuilder::build_revoke_role",
-      "kind": "sql-literal",
-      "line": 2929,
-      "fingerprint": "4b3c0f6d4baefc4d0c5896ab4e9ec056cbe0fe60f01ed706f926f1984a7580c9",
-      "conditions": [],
-      "test_only": false,
-      "category": "vendor-administration",
-      "ownership": "renderer",
-      "status": "excluded",
-      "operation": "not-executed",
-      "representation": "not-executed",
-      "feature_reachability": [
-        "native and wasm; query feature selections"
-      ],
-      "rationale": "Executor-independent query rendering and caller-requested raw/inlined SQL capabilities; no runtime database execution.",
-      "backends": [
-        "renderer-selected"
-      ],
-      "evidence": [
-        "Reviewed reinhardt-query dependency/renderer boundary; query unit and executable rustdoc coverage."
-      ]
-    },
-    {
       "id": "crates/reinhardt-query/src/backend/mysql.rs::MySqlQueryBuilder as QueryBuilder::build_select::sql-literal#1",
       "path": "crates/reinhardt-query/src/backend/mysql.rs",
       "symbol": "MySqlQueryBuilder as QueryBuilder::build_select",
@@ -60074,106 +59645,6 @@
       ],
       "evidence": [
         "Reviewed SELECT renderer literal-limit branch: formats a structural unsigned integer before OFFSET/row locks and adds no bind slot. Eight four-backend tests, 2021 unit tests, 560 doctests, Clippy, warning-denied rustdoc, WASM and SemVer (196 pass / 49 skip) passed."
-      ]
-    },
-    {
-      "id": "crates/reinhardt-query/src/backend/mysql.rs::MySqlQueryBuilder as QueryBuilder::build_set_default_role::macro-sql-literal#1",
-      "path": "crates/reinhardt-query/src/backend/mysql.rs",
-      "symbol": "MySqlQueryBuilder as QueryBuilder::build_set_default_role",
-      "kind": "macro-sql-literal",
-      "line": 3601,
-      "fingerprint": "b81a70e44d5a554a1bfd5cb4fb70be9f801fb9cf2b9790baf4d69a05c583d7ae",
-      "conditions": [],
-      "test_only": false,
-      "category": "control",
-      "ownership": "renderer",
-      "status": "excluded",
-      "operation": "not-executed",
-      "representation": "not-executed",
-      "feature_reachability": [
-        "native and wasm; query feature selections"
-      ],
-      "rationale": "Executor-independent query rendering and caller-requested raw/inlined SQL capabilities; no runtime database execution.",
-      "backends": [
-        "renderer-selected"
-      ],
-      "evidence": [
-        "Reviewed reinhardt-query dependency/renderer boundary; query unit and executable rustdoc coverage."
-      ]
-    },
-    {
-      "id": "crates/reinhardt-query/src/backend/mysql.rs::MySqlQueryBuilder as QueryBuilder::build_set_default_role::sql-literal#1",
-      "path": "crates/reinhardt-query/src/backend/mysql.rs",
-      "symbol": "MySqlQueryBuilder as QueryBuilder::build_set_default_role",
-      "kind": "sql-literal",
-      "line": 3585,
-      "fingerprint": "5ca1c31f12b320a4163ac930420865aca47be0510b2b6e943cf81ea2ac1cc5f8",
-      "conditions": [],
-      "test_only": false,
-      "category": "control",
-      "ownership": "renderer",
-      "status": "excluded",
-      "operation": "not-executed",
-      "representation": "not-executed",
-      "feature_reachability": [
-        "native and wasm; query feature selections"
-      ],
-      "rationale": "Executor-independent query rendering and caller-requested raw/inlined SQL capabilities; no runtime database execution.",
-      "backends": [
-        "renderer-selected"
-      ],
-      "evidence": [
-        "Reviewed reinhardt-query dependency/renderer boundary; query unit and executable rustdoc coverage."
-      ]
-    },
-    {
-      "id": "crates/reinhardt-query/src/backend/mysql.rs::MySqlQueryBuilder as QueryBuilder::build_set_role::macro-sql-literal#1",
-      "path": "crates/reinhardt-query/src/backend/mysql.rs",
-      "symbol": "MySqlQueryBuilder as QueryBuilder::build_set_role",
-      "kind": "macro-sql-literal",
-      "line": 3566,
-      "fingerprint": "e918a70aaceb90cf9841b149f99630a4be90772357f7e42ae7fb546973ba1fa5",
-      "conditions": [],
-      "test_only": false,
-      "category": "control",
-      "ownership": "renderer",
-      "status": "excluded",
-      "operation": "not-executed",
-      "representation": "not-executed",
-      "feature_reachability": [
-        "native and wasm; query feature selections"
-      ],
-      "rationale": "Executor-independent query rendering and caller-requested raw/inlined SQL capabilities; no runtime database execution.",
-      "backends": [
-        "renderer-selected"
-      ],
-      "evidence": [
-        "Reviewed reinhardt-query dependency/renderer boundary; query unit and executable rustdoc coverage."
-      ]
-    },
-    {
-      "id": "crates/reinhardt-query/src/backend/mysql.rs::MySqlQueryBuilder as QueryBuilder::build_set_role::sql-literal#1",
-      "path": "crates/reinhardt-query/src/backend/mysql.rs",
-      "symbol": "MySqlQueryBuilder as QueryBuilder::build_set_role",
-      "kind": "sql-literal",
-      "line": 3542,
-      "fingerprint": "742ed8232d8f6b4aac7e980c2ab8912ab9fa73dd6f819a41cd232cd08fd001e6",
-      "conditions": [],
-      "test_only": false,
-      "category": "control",
-      "ownership": "renderer",
-      "status": "excluded",
-      "operation": "not-executed",
-      "representation": "not-executed",
-      "feature_reachability": [
-        "native and wasm; query feature selections"
-      ],
-      "rationale": "Executor-independent query rendering and caller-requested raw/inlined SQL capabilities; no runtime database execution.",
-      "backends": [
-        "renderer-selected"
-      ],
-      "evidence": [
-        "Reviewed reinhardt-query dependency/renderer boundary; query unit and executable rustdoc coverage."
       ]
     },
     {
@@ -60302,6 +59773,370 @@
       ]
     },
     {
+      "id": "crates/reinhardt-query/src/backend/mysql.rs::MySqlQueryBuilder::push_user_options::sql-literal#1",
+      "path": "crates/reinhardt-query/src/backend/mysql.rs",
+      "symbol": "MySqlQueryBuilder::push_user_options",
+      "kind": "sql-literal",
+      "line": 4021,
+      "fingerprint": "2608f9bdb7d42ff1654cfd54cf01cf0233c3baadbebc2b374a1d85fc3fdd8ffe",
+      "conditions": [],
+      "test_only": false,
+      "category": "schema",
+      "ownership": "renderer",
+      "status": "excluded",
+      "operation": "not-executed",
+      "representation": "not-executed",
+      "feature_reachability": [
+        "native and wasm; query feature selections"
+      ],
+      "rationale": "Executor-independent query rendering and caller-requested raw/inlined SQL capabilities; no runtime database execution.",
+      "backends": [
+        "renderer-selected"
+      ],
+      "evidence": [
+        "Reviewed reinhardt-query dependency/renderer boundary; query unit and executable rustdoc coverage.",
+        "Reviewed for #6976: DCL renderer helpers emit backend-specific SQL keywords into SqlWriter without executing statements."
+      ]
+    },
+    {
+      "id": "crates/reinhardt-query/src/backend/mysql.rs::MySqlQueryBuilder::render_alter_user::sql-literal#1",
+      "path": "crates/reinhardt-query/src/backend/mysql.rs",
+      "symbol": "MySqlQueryBuilder::render_alter_user",
+      "kind": "sql-literal",
+      "line": 3747,
+      "fingerprint": "e1edc22cf4258de1d216ba0a943f4a775f156843de58f2c92a7318d90bf09f4d",
+      "conditions": [],
+      "test_only": false,
+      "category": "schema",
+      "ownership": "renderer",
+      "status": "excluded",
+      "operation": "not-executed",
+      "representation": "not-executed",
+      "feature_reachability": [
+        "native and wasm; query feature selections"
+      ],
+      "rationale": "Executor-independent query rendering and caller-requested raw/inlined SQL capabilities; no runtime database execution.",
+      "backends": [
+        "renderer-selected"
+      ],
+      "evidence": [
+        "Reviewed reinhardt-query dependency/renderer boundary; query unit and executable rustdoc coverage.",
+        "Reviewed for #6976: DCL renderer helpers emit backend-specific SQL keywords into SqlWriter without executing statements."
+      ]
+    },
+    {
+      "id": "crates/reinhardt-query/src/backend/mysql.rs::MySqlQueryBuilder::render_create_role::sql-literal#1",
+      "path": "crates/reinhardt-query/src/backend/mysql.rs",
+      "symbol": "MySqlQueryBuilder::render_create_role",
+      "kind": "sql-literal",
+      "line": 3669,
+      "fingerprint": "82f9b9fa7da4325297cf24165dba5001b7f578928a7f5253e6debcbdeca4d42b",
+      "conditions": [],
+      "test_only": false,
+      "category": "schema",
+      "ownership": "renderer",
+      "status": "excluded",
+      "operation": "not-executed",
+      "representation": "not-executed",
+      "feature_reachability": [
+        "native and wasm; query feature selections"
+      ],
+      "rationale": "Executor-independent query rendering and caller-requested raw/inlined SQL capabilities; no runtime database execution.",
+      "backends": [
+        "renderer-selected"
+      ],
+      "evidence": [
+        "Reviewed reinhardt-query dependency/renderer boundary; query unit and executable rustdoc coverage.",
+        "Reviewed for #6976: DCL renderer helpers emit backend-specific SQL keywords into SqlWriter without executing statements."
+      ]
+    },
+    {
+      "id": "crates/reinhardt-query/src/backend/mysql.rs::MySqlQueryBuilder::render_create_user::sql-literal#1",
+      "path": "crates/reinhardt-query/src/backend/mysql.rs",
+      "symbol": "MySqlQueryBuilder::render_create_user",
+      "kind": "sql-literal",
+      "line": 3703,
+      "fingerprint": "fc0cd87b3a33b7eb6633def4767579c0317d451ef4941916cf9acafa37feb7a5",
+      "conditions": [],
+      "test_only": false,
+      "category": "schema",
+      "ownership": "renderer",
+      "status": "excluded",
+      "operation": "not-executed",
+      "representation": "not-executed",
+      "feature_reachability": [
+        "native and wasm; query feature selections"
+      ],
+      "rationale": "Executor-independent query rendering and caller-requested raw/inlined SQL capabilities; no runtime database execution.",
+      "backends": [
+        "renderer-selected"
+      ],
+      "evidence": [
+        "Reviewed reinhardt-query dependency/renderer boundary; query unit and executable rustdoc coverage.",
+        "Reviewed for #6976: DCL renderer helpers emit backend-specific SQL keywords into SqlWriter without executing statements."
+      ]
+    },
+    {
+      "id": "crates/reinhardt-query/src/backend/mysql.rs::MySqlQueryBuilder::render_drop_role::sql-literal#1",
+      "path": "crates/reinhardt-query/src/backend/mysql.rs",
+      "symbol": "MySqlQueryBuilder::render_drop_role",
+      "kind": "sql-literal",
+      "line": 3683,
+      "fingerprint": "e8b38ef959a3f188e1f40f6f37465e933b20ce3ca19c3d77b49f384d24734b37",
+      "conditions": [],
+      "test_only": false,
+      "category": "schema",
+      "ownership": "renderer",
+      "status": "excluded",
+      "operation": "not-executed",
+      "representation": "not-executed",
+      "feature_reachability": [
+        "native and wasm; query feature selections"
+      ],
+      "rationale": "Executor-independent query rendering and caller-requested raw/inlined SQL capabilities; no runtime database execution.",
+      "backends": [
+        "renderer-selected"
+      ],
+      "evidence": [
+        "Reviewed reinhardt-query dependency/renderer boundary; query unit and executable rustdoc coverage.",
+        "Reviewed for #6976: DCL renderer helpers emit backend-specific SQL keywords into SqlWriter without executing statements."
+      ]
+    },
+    {
+      "id": "crates/reinhardt-query/src/backend/mysql.rs::MySqlQueryBuilder::render_drop_user::sql-literal#1",
+      "path": "crates/reinhardt-query/src/backend/mysql.rs",
+      "symbol": "MySqlQueryBuilder::render_drop_user",
+      "kind": "sql-literal",
+      "line": 3727,
+      "fingerprint": "31b7f2dc3c9b0290812598f003103b54afd68eb97a5ba23a07cb095cb092a185",
+      "conditions": [],
+      "test_only": false,
+      "category": "schema",
+      "ownership": "renderer",
+      "status": "excluded",
+      "operation": "not-executed",
+      "representation": "not-executed",
+      "feature_reachability": [
+        "native and wasm; query feature selections"
+      ],
+      "rationale": "Executor-independent query rendering and caller-requested raw/inlined SQL capabilities; no runtime database execution.",
+      "backends": [
+        "renderer-selected"
+      ],
+      "evidence": [
+        "Reviewed reinhardt-query dependency/renderer boundary; query unit and executable rustdoc coverage.",
+        "Reviewed for #6976: DCL renderer helpers emit backend-specific SQL keywords into SqlWriter without executing statements."
+      ]
+    },
+    {
+      "id": "crates/reinhardt-query/src/backend/mysql.rs::MySqlQueryBuilder::render_grant::sql-literal#1",
+      "path": "crates/reinhardt-query/src/backend/mysql.rs",
+      "symbol": "MySqlQueryBuilder::render_grant",
+      "kind": "sql-literal",
+      "line": 3572,
+      "fingerprint": "67c86b8064ea1c726007bfb2f718e6028aacf6131c7b5ce31d04f33c2d6438ec",
+      "conditions": [],
+      "test_only": false,
+      "category": "vendor-administration",
+      "ownership": "renderer",
+      "status": "excluded",
+      "operation": "not-executed",
+      "representation": "not-executed",
+      "feature_reachability": [
+        "native and wasm; query feature selections"
+      ],
+      "rationale": "Executor-independent query rendering and caller-requested raw/inlined SQL capabilities; no runtime database execution.",
+      "backends": [
+        "renderer-selected"
+      ],
+      "evidence": [
+        "Reviewed reinhardt-query dependency/renderer boundary; query unit and executable rustdoc coverage.",
+        "Reviewed for #6976: DCL renderer helpers emit backend-specific SQL keywords into SqlWriter without executing statements."
+      ]
+    },
+    {
+      "id": "crates/reinhardt-query/src/backend/mysql.rs::MySqlQueryBuilder::render_grant::sql-literal#2",
+      "path": "crates/reinhardt-query/src/backend/mysql.rs",
+      "symbol": "MySqlQueryBuilder::render_grant",
+      "kind": "sql-literal",
+      "line": 3589,
+      "fingerprint": "350af7eab8468c3cbc1670388b64cb089c28edd233fb6b5070ceb3c4a3b510aa",
+      "conditions": [],
+      "test_only": false,
+      "category": "dml",
+      "ownership": "renderer",
+      "status": "excluded",
+      "operation": "not-executed",
+      "representation": "not-executed",
+      "feature_reachability": [
+        "native and wasm; query feature selections"
+      ],
+      "rationale": "Executor-independent query rendering and caller-requested raw/inlined SQL capabilities; no runtime database execution.",
+      "backends": [
+        "renderer-selected"
+      ],
+      "evidence": [
+        "Reviewed reinhardt-query dependency/renderer boundary; query unit and executable rustdoc coverage.",
+        "Reviewed for #6976: DCL renderer helpers emit backend-specific SQL keywords into SqlWriter without executing statements."
+      ]
+    },
+    {
+      "id": "crates/reinhardt-query/src/backend/mysql.rs::MySqlQueryBuilder::render_grant_role::sql-literal#1",
+      "path": "crates/reinhardt-query/src/backend/mysql.rs",
+      "symbol": "MySqlQueryBuilder::render_grant_role",
+      "kind": "sql-literal",
+      "line": 3624,
+      "fingerprint": "0aaa56b252c68aa9ff36ff6ecdf0be9faea9aa0cf8410430b9fef8a0cfbe6c4a",
+      "conditions": [],
+      "test_only": false,
+      "category": "vendor-administration",
+      "ownership": "renderer",
+      "status": "excluded",
+      "operation": "not-executed",
+      "representation": "not-executed",
+      "feature_reachability": [
+        "native and wasm; query feature selections"
+      ],
+      "rationale": "Executor-independent query rendering and caller-requested raw/inlined SQL capabilities; no runtime database execution.",
+      "backends": [
+        "renderer-selected"
+      ],
+      "evidence": [
+        "Reviewed reinhardt-query dependency/renderer boundary; query unit and executable rustdoc coverage.",
+        "Reviewed for #6976: DCL renderer helpers emit backend-specific SQL keywords into SqlWriter without executing statements."
+      ]
+    },
+    {
+      "id": "crates/reinhardt-query/src/backend/mysql.rs::MySqlQueryBuilder::render_grant_role::sql-literal#2",
+      "path": "crates/reinhardt-query/src/backend/mysql.rs",
+      "symbol": "MySqlQueryBuilder::render_grant_role",
+      "kind": "sql-literal",
+      "line": 3637,
+      "fingerprint": "951ff1b19c9b1abd054d365af9f385c12d2f4233fc72341e3ca87508470ba67f",
+      "conditions": [],
+      "test_only": false,
+      "category": "dml",
+      "ownership": "renderer",
+      "status": "excluded",
+      "operation": "not-executed",
+      "representation": "not-executed",
+      "feature_reachability": [
+        "native and wasm; query feature selections"
+      ],
+      "rationale": "Executor-independent query rendering and caller-requested raw/inlined SQL capabilities; no runtime database execution.",
+      "backends": [
+        "renderer-selected"
+      ],
+      "evidence": [
+        "Reviewed reinhardt-query dependency/renderer boundary; query unit and executable rustdoc coverage.",
+        "Reviewed for #6976: DCL renderer helpers emit backend-specific SQL keywords into SqlWriter without executing statements."
+      ]
+    },
+    {
+      "id": "crates/reinhardt-query/src/backend/mysql.rs::MySqlQueryBuilder::render_revoke::sql-literal#1",
+      "path": "crates/reinhardt-query/src/backend/mysql.rs",
+      "symbol": "MySqlQueryBuilder::render_revoke",
+      "kind": "sql-literal",
+      "line": 3602,
+      "fingerprint": "59d550d55abb5c2862f28a0c5cc7590cc8201deaedee3010a082ed198ef2f1e3",
+      "conditions": [],
+      "test_only": false,
+      "category": "vendor-administration",
+      "ownership": "renderer",
+      "status": "excluded",
+      "operation": "not-executed",
+      "representation": "not-executed",
+      "feature_reachability": [
+        "native and wasm; query feature selections"
+      ],
+      "rationale": "Executor-independent query rendering and caller-requested raw/inlined SQL capabilities; no runtime database execution.",
+      "backends": [
+        "renderer-selected"
+      ],
+      "evidence": [
+        "Reviewed reinhardt-query dependency/renderer boundary; query unit and executable rustdoc coverage.",
+        "Reviewed for #6976: DCL renderer helpers emit backend-specific SQL keywords into SqlWriter without executing statements."
+      ]
+    },
+    {
+      "id": "crates/reinhardt-query/src/backend/mysql.rs::MySqlQueryBuilder::render_revoke_role::sql-literal#1",
+      "path": "crates/reinhardt-query/src/backend/mysql.rs",
+      "symbol": "MySqlQueryBuilder::render_revoke_role",
+      "kind": "sql-literal",
+      "line": 3646,
+      "fingerprint": "31827a5a2ca2e62b27c06917a470d80b8d31ba948c21138f70699b78f56ea921",
+      "conditions": [],
+      "test_only": false,
+      "category": "vendor-administration",
+      "ownership": "renderer",
+      "status": "excluded",
+      "operation": "not-executed",
+      "representation": "not-executed",
+      "feature_reachability": [
+        "native and wasm; query feature selections"
+      ],
+      "rationale": "Executor-independent query rendering and caller-requested raw/inlined SQL capabilities; no runtime database execution.",
+      "backends": [
+        "renderer-selected"
+      ],
+      "evidence": [
+        "Reviewed reinhardt-query dependency/renderer boundary; query unit and executable rustdoc coverage.",
+        "Reviewed for #6976: DCL renderer helpers emit backend-specific SQL keywords into SqlWriter without executing statements."
+      ]
+    },
+    {
+      "id": "crates/reinhardt-query/src/backend/mysql.rs::MySqlQueryBuilder::render_set_default_role::sql-literal#1",
+      "path": "crates/reinhardt-query/src/backend/mysql.rs",
+      "symbol": "MySqlQueryBuilder::render_set_default_role",
+      "kind": "sql-literal",
+      "line": 3818,
+      "fingerprint": "84ce0bc3a2968182bac9bc4a4e02c012c4417575515a8072277a8b13d3664c03",
+      "conditions": [],
+      "test_only": false,
+      "category": "control",
+      "ownership": "renderer",
+      "status": "excluded",
+      "operation": "not-executed",
+      "representation": "not-executed",
+      "feature_reachability": [
+        "native and wasm; query feature selections"
+      ],
+      "rationale": "Executor-independent query rendering and caller-requested raw/inlined SQL capabilities; no runtime database execution.",
+      "backends": [
+        "renderer-selected"
+      ],
+      "evidence": [
+        "Reviewed reinhardt-query dependency/renderer boundary; query unit and executable rustdoc coverage.",
+        "Reviewed for #6976: DCL renderer helpers emit backend-specific SQL keywords into SqlWriter without executing statements."
+      ]
+    },
+    {
+      "id": "crates/reinhardt-query/src/backend/mysql.rs::MySqlQueryBuilder::render_set_role::sql-literal#1",
+      "path": "crates/reinhardt-query/src/backend/mysql.rs",
+      "symbol": "MySqlQueryBuilder::render_set_role",
+      "kind": "sql-literal",
+      "line": 3788,
+      "fingerprint": "d98d0194f3c3fb6bd4ef04decbe7432beac7d38265fbf383d6dfd21c06642a31",
+      "conditions": [],
+      "test_only": false,
+      "category": "control",
+      "ownership": "renderer",
+      "status": "excluded",
+      "operation": "not-executed",
+      "representation": "not-executed",
+      "feature_reachability": [
+        "native and wasm; query feature selections"
+      ],
+      "rationale": "Executor-independent query rendering and caller-requested raw/inlined SQL capabilities; no runtime database execution.",
+      "backends": [
+        "renderer-selected"
+      ],
+      "evidence": [
+        "Reviewed reinhardt-query dependency/renderer boundary; query unit and executable rustdoc coverage.",
+        "Reviewed for #6976: DCL renderer helpers emit backend-specific SQL keywords into SqlWriter without executing statements."
+      ]
+    },
+    {
       "id": "crates/reinhardt-query/src/backend/postgres.rs::PostgresQueryBuilder as QueryBuilder::build_alter_database::sql-literal#1",
       "path": "crates/reinhardt-query/src/backend/postgres.rs",
       "symbol": "PostgresQueryBuilder as QueryBuilder::build_alter_database",
@@ -60349,162 +60184,6 @@
       ],
       "evidence": [
         "Reviewed reinhardt-query dependency/renderer boundary; query unit and executable rustdoc coverage."
-      ]
-    },
-    {
-      "id": "crates/reinhardt-query/src/backend/postgres.rs::PostgresQueryBuilder as QueryBuilder::build_alter_default_privileges::macro-sql-literal#1",
-      "path": "crates/reinhardt-query/src/backend/postgres.rs",
-      "symbol": "PostgresQueryBuilder as QueryBuilder::build_alter_default_privileges",
-      "kind": "macro-sql-literal",
-      "line": 3935,
-      "fingerprint": "e3bd4a3b5b240655bf72432b89cff011aa1d3e89d81d54fac35f3bd966817568",
-      "conditions": [],
-      "test_only": false,
-      "category": "schema",
-      "ownership": "renderer",
-      "status": "excluded",
-      "operation": "not-executed",
-      "representation": "not-executed",
-      "feature_reachability": [
-        "native and wasm; query feature selections"
-      ],
-      "rationale": "Executor-independent query rendering and caller-requested raw/inlined SQL capabilities; no runtime database execution.",
-      "backends": [
-        "renderer-selected"
-      ],
-      "evidence": [
-        "Reviewed reinhardt-query dependency/renderer boundary; query unit and executable rustdoc coverage.",
-        "Classified for #6994 with the reviewed entries of the same component: new privilege renderer, validator, or parser code that renders or labels SQL without executing it."
-      ]
-    },
-    {
-      "id": "crates/reinhardt-query/src/backend/postgres.rs::PostgresQueryBuilder as QueryBuilder::build_alter_default_privileges::sql-literal#1",
-      "path": "crates/reinhardt-query/src/backend/postgres.rs",
-      "symbol": "PostgresQueryBuilder as QueryBuilder::build_alter_default_privileges",
-      "kind": "sql-literal",
-      "line": 3938,
-      "fingerprint": "5ab4c8c728b2b1d149a89384e4f063be214e8557b165dfe7e28d491339bc730c",
-      "conditions": [],
-      "test_only": false,
-      "category": "schema",
-      "ownership": "renderer",
-      "status": "excluded",
-      "operation": "not-executed",
-      "representation": "not-executed",
-      "feature_reachability": [
-        "native and wasm; query feature selections"
-      ],
-      "rationale": "Executor-independent query rendering and caller-requested raw/inlined SQL capabilities; no runtime database execution.",
-      "backends": [
-        "renderer-selected"
-      ],
-      "evidence": [
-        "Reviewed reinhardt-query dependency/renderer boundary; query unit and executable rustdoc coverage.",
-        "Classified for #6994 with the reviewed entries of the same component: new privilege renderer, validator, or parser code that renders or labels SQL without executing it."
-      ]
-    },
-    {
-      "id": "crates/reinhardt-query/src/backend/postgres.rs::PostgresQueryBuilder as QueryBuilder::build_alter_default_privileges::sql-literal#2",
-      "path": "crates/reinhardt-query/src/backend/postgres.rs",
-      "symbol": "PostgresQueryBuilder as QueryBuilder::build_alter_default_privileges",
-      "kind": "sql-literal",
-      "line": 3957,
-      "fingerprint": "2762aabd5a2e52b6dc12918237ff396340b6d2b893bb5180f1d3770a4e5f1249",
-      "conditions": [],
-      "test_only": false,
-      "category": "vendor-administration",
-      "ownership": "renderer",
-      "status": "excluded",
-      "operation": "not-executed",
-      "representation": "not-executed",
-      "feature_reachability": [
-        "native and wasm; query feature selections"
-      ],
-      "rationale": "Executor-independent query rendering and caller-requested raw/inlined SQL capabilities; no runtime database execution.",
-      "backends": [
-        "renderer-selected"
-      ],
-      "evidence": [
-        "Reviewed reinhardt-query dependency/renderer boundary; query unit and executable rustdoc coverage.",
-        "Classified for #6994 with the reviewed entries of the same component: new privilege renderer, validator, or parser code that renders or labels SQL without executing it."
-      ]
-    },
-    {
-      "id": "crates/reinhardt-query/src/backend/postgres.rs::PostgresQueryBuilder as QueryBuilder::build_alter_default_privileges::sql-literal#3",
-      "path": "crates/reinhardt-query/src/backend/postgres.rs",
-      "symbol": "PostgresQueryBuilder as QueryBuilder::build_alter_default_privileges",
-      "kind": "sql-literal",
-      "line": 3961,
-      "fingerprint": "bb6a06a4a68eac364c7e8e284cc545075e917d3a33a1d6e08260cd2127cdb79d",
-      "conditions": [],
-      "test_only": false,
-      "category": "vendor-administration",
-      "ownership": "renderer",
-      "status": "excluded",
-      "operation": "not-executed",
-      "representation": "not-executed",
-      "feature_reachability": [
-        "native and wasm; query feature selections"
-      ],
-      "rationale": "Executor-independent query rendering and caller-requested raw/inlined SQL capabilities; no runtime database execution.",
-      "backends": [
-        "renderer-selected"
-      ],
-      "evidence": [
-        "Reviewed reinhardt-query dependency/renderer boundary; query unit and executable rustdoc coverage.",
-        "Classified for #6994 with the reviewed entries of the same component: new privilege renderer, validator, or parser code that renders or labels SQL without executing it."
-      ]
-    },
-    {
-      "id": "crates/reinhardt-query/src/backend/postgres.rs::PostgresQueryBuilder as QueryBuilder::build_alter_default_privileges::sql-literal#4",
-      "path": "crates/reinhardt-query/src/backend/postgres.rs",
-      "symbol": "PostgresQueryBuilder as QueryBuilder::build_alter_default_privileges",
-      "kind": "sql-literal",
-      "line": 3963,
-      "fingerprint": "07d8ea9b9347ba91a24200fbffb727d047e6b90d5f3094d67ef8dcbd24798479",
-      "conditions": [],
-      "test_only": false,
-      "category": "vendor-administration",
-      "ownership": "renderer",
-      "status": "excluded",
-      "operation": "not-executed",
-      "representation": "not-executed",
-      "feature_reachability": [
-        "native and wasm; query feature selections"
-      ],
-      "rationale": "Executor-independent query rendering and caller-requested raw/inlined SQL capabilities; no runtime database execution.",
-      "backends": [
-        "renderer-selected"
-      ],
-      "evidence": [
-        "Reviewed reinhardt-query dependency/renderer boundary; query unit and executable rustdoc coverage.",
-        "Classified for #6994 with the reviewed entries of the same component: new privilege renderer, validator, or parser code that renders or labels SQL without executing it."
-      ]
-    },
-    {
-      "id": "crates/reinhardt-query/src/backend/postgres.rs::PostgresQueryBuilder as QueryBuilder::build_alter_default_privileges::sql-literal#5",
-      "path": "crates/reinhardt-query/src/backend/postgres.rs",
-      "symbol": "PostgresQueryBuilder as QueryBuilder::build_alter_default_privileges",
-      "kind": "sql-literal",
-      "line": 3988,
-      "fingerprint": "1e014fca86e1e42e1c7bc14b26e009effec81a9807472d9662910ecfd4d7ec11",
-      "conditions": [],
-      "test_only": false,
-      "category": "dml",
-      "ownership": "renderer",
-      "status": "excluded",
-      "operation": "not-executed",
-      "representation": "not-executed",
-      "feature_reachability": [
-        "native and wasm; query feature selections"
-      ],
-      "rationale": "Executor-independent query rendering and caller-requested raw/inlined SQL capabilities; no runtime database execution.",
-      "backends": [
-        "renderer-selected"
-      ],
-      "evidence": [
-        "Reviewed reinhardt-query dependency/renderer boundary; query unit and executable rustdoc coverage.",
-        "Classified for #6994 with the reviewed entries of the same component: new privilege renderer, validator, or parser code that renders or labels SQL without executing it."
       ]
     },
     {
@@ -60717,81 +60396,6 @@
       "conditions": [],
       "test_only": false,
       "category": "control",
-      "ownership": "renderer",
-      "status": "excluded",
-      "operation": "not-executed",
-      "representation": "not-executed",
-      "feature_reachability": [
-        "native and wasm; query feature selections"
-      ],
-      "rationale": "Executor-independent query rendering and caller-requested raw/inlined SQL capabilities; no runtime database execution.",
-      "backends": [
-        "renderer-selected"
-      ],
-      "evidence": [
-        "Reviewed reinhardt-query dependency/renderer boundary; query unit and executable rustdoc coverage."
-      ]
-    },
-    {
-      "id": "crates/reinhardt-query/src/backend/postgres.rs::PostgresQueryBuilder as QueryBuilder::build_alter_role::sql-literal#1",
-      "path": "crates/reinhardt-query/src/backend/postgres.rs",
-      "symbol": "PostgresQueryBuilder as QueryBuilder::build_alter_role",
-      "kind": "sql-literal",
-      "line": 4207,
-      "fingerprint": "700b44b80da65a91637587acdc4c561517fcf4e1d68a6f7488180ffb322cd803",
-      "conditions": [],
-      "test_only": false,
-      "category": "schema",
-      "ownership": "renderer",
-      "status": "excluded",
-      "operation": "not-executed",
-      "representation": "not-executed",
-      "feature_reachability": [
-        "native and wasm; query feature selections"
-      ],
-      "rationale": "Executor-independent query rendering and caller-requested raw/inlined SQL capabilities; no runtime database execution.",
-      "backends": [
-        "renderer-selected"
-      ],
-      "evidence": [
-        "Reviewed reinhardt-query dependency/renderer boundary; query unit and executable rustdoc coverage."
-      ]
-    },
-    {
-      "id": "crates/reinhardt-query/src/backend/postgres.rs::PostgresQueryBuilder as QueryBuilder::build_alter_role::sql-literal#2",
-      "path": "crates/reinhardt-query/src/backend/postgres.rs",
-      "symbol": "PostgresQueryBuilder as QueryBuilder::build_alter_role",
-      "kind": "sql-literal",
-      "line": 4217,
-      "fingerprint": "700b44b80da65a91637587acdc4c561517fcf4e1d68a6f7488180ffb322cd803",
-      "conditions": [],
-      "test_only": false,
-      "category": "schema",
-      "ownership": "renderer",
-      "status": "excluded",
-      "operation": "not-executed",
-      "representation": "not-executed",
-      "feature_reachability": [
-        "native and wasm; query feature selections"
-      ],
-      "rationale": "Executor-independent query rendering and caller-requested raw/inlined SQL capabilities; no runtime database execution.",
-      "backends": [
-        "renderer-selected"
-      ],
-      "evidence": [
-        "Reviewed reinhardt-query dependency/renderer boundary; query unit and executable rustdoc coverage."
-      ]
-    },
-    {
-      "id": "crates/reinhardt-query/src/backend/postgres.rs::PostgresQueryBuilder as QueryBuilder::build_alter_role::sql-literal#3",
-      "path": "crates/reinhardt-query/src/backend/postgres.rs",
-      "symbol": "PostgresQueryBuilder as QueryBuilder::build_alter_role",
-      "kind": "sql-literal",
-      "line": 4225,
-      "fingerprint": "6bb6be08df3d7c1743e1ada2ceb49c78ea0df6b6b6f4e794dc1a88f654f5d9ae",
-      "conditions": [],
-      "test_only": false,
-      "category": "dml",
       "ownership": "renderer",
       "status": "excluded",
       "operation": "not-executed",
@@ -61209,56 +60813,6 @@
       ]
     },
     {
-      "id": "crates/reinhardt-query/src/backend/postgres.rs::PostgresQueryBuilder as QueryBuilder::build_create_role::sql-literal#1",
-      "path": "crates/reinhardt-query/src/backend/postgres.rs",
-      "symbol": "PostgresQueryBuilder as QueryBuilder::build_create_role",
-      "kind": "sql-literal",
-      "line": 4088,
-      "fingerprint": "2e5cd7ddba50e4e1886863344447bff07285217ba71a8f2a3426669fb573b753",
-      "conditions": [],
-      "test_only": false,
-      "category": "schema",
-      "ownership": "renderer",
-      "status": "excluded",
-      "operation": "not-executed",
-      "representation": "not-executed",
-      "feature_reachability": [
-        "native and wasm; query feature selections"
-      ],
-      "rationale": "Executor-independent query rendering and caller-requested raw/inlined SQL capabilities; no runtime database execution.",
-      "backends": [
-        "renderer-selected"
-      ],
-      "evidence": [
-        "Reviewed reinhardt-query dependency/renderer boundary; query unit and executable rustdoc coverage."
-      ]
-    },
-    {
-      "id": "crates/reinhardt-query/src/backend/postgres.rs::PostgresQueryBuilder as QueryBuilder::build_create_role::sql-literal#2",
-      "path": "crates/reinhardt-query/src/backend/postgres.rs",
-      "symbol": "PostgresQueryBuilder as QueryBuilder::build_create_role",
-      "kind": "sql-literal",
-      "line": 4096,
-      "fingerprint": "e51f96a37cdea054d74005df9f33285af29d931fd9df8e9321e14a9c5cbe63c2",
-      "conditions": [],
-      "test_only": false,
-      "category": "dml",
-      "ownership": "renderer",
-      "status": "excluded",
-      "operation": "not-executed",
-      "representation": "not-executed",
-      "feature_reachability": [
-        "native and wasm; query feature selections"
-      ],
-      "rationale": "Executor-independent query rendering and caller-requested raw/inlined SQL capabilities; no runtime database execution.",
-      "backends": [
-        "renderer-selected"
-      ],
-      "evidence": [
-        "Reviewed reinhardt-query dependency/renderer boundary; query unit and executable rustdoc coverage."
-      ]
-    },
-    {
       "id": "crates/reinhardt-query/src/backend/postgres.rs::PostgresQueryBuilder as QueryBuilder::build_create_schema::sql-literal#1",
       "path": "crates/reinhardt-query/src/backend/postgres.rs",
       "symbol": "PostgresQueryBuilder as QueryBuilder::build_create_schema",
@@ -61509,31 +61063,6 @@
       ]
     },
     {
-      "id": "crates/reinhardt-query/src/backend/postgres.rs::PostgresQueryBuilder as QueryBuilder::build_drop_role::sql-literal#1",
-      "path": "crates/reinhardt-query/src/backend/postgres.rs",
-      "symbol": "PostgresQueryBuilder as QueryBuilder::build_drop_role",
-      "kind": "sql-literal",
-      "line": 4182,
-      "fingerprint": "e8b38ef959a3f188e1f40f6f37465e933b20ce3ca19c3d77b49f384d24734b37",
-      "conditions": [],
-      "test_only": false,
-      "category": "schema",
-      "ownership": "renderer",
-      "status": "excluded",
-      "operation": "not-executed",
-      "representation": "not-executed",
-      "feature_reachability": [
-        "native and wasm; query feature selections"
-      ],
-      "rationale": "Executor-independent query rendering and caller-requested raw/inlined SQL capabilities; no runtime database execution.",
-      "backends": [
-        "renderer-selected"
-      ],
-      "evidence": [
-        "Reviewed reinhardt-query dependency/renderer boundary; query unit and executable rustdoc coverage."
-      ]
-    },
-    {
       "id": "crates/reinhardt-query/src/backend/postgres.rs::PostgresQueryBuilder as QueryBuilder::build_drop_schema::sql-literal#1",
       "path": "crates/reinhardt-query/src/backend/postgres.rs",
       "symbol": "PostgresQueryBuilder as QueryBuilder::build_drop_schema",
@@ -61684,108 +61213,6 @@
       ]
     },
     {
-      "id": "crates/reinhardt-query/src/backend/postgres.rs::PostgresQueryBuilder as QueryBuilder::build_grant::sql-literal#1",
-      "path": "crates/reinhardt-query/src/backend/postgres.rs",
-      "symbol": "PostgresQueryBuilder as QueryBuilder::build_grant",
-      "kind": "sql-literal",
-      "line": 3782,
-      "fingerprint": "f41a1427c2f8cfaa13eb242ff981e33b0d0e27210976a6f3f18e073cfd8ccaf2",
-      "conditions": [],
-      "test_only": false,
-      "category": "vendor-administration",
-      "ownership": "renderer",
-      "status": "excluded",
-      "operation": "not-executed",
-      "representation": "not-executed",
-      "feature_reachability": [
-        "native and wasm; query feature selections"
-      ],
-      "rationale": "Executor-independent query rendering and caller-requested raw/inlined SQL capabilities; no runtime database execution.",
-      "backends": [
-        "renderer-selected"
-      ],
-      "evidence": [
-        "Reviewed reinhardt-query dependency/renderer boundary; query unit and executable rustdoc coverage.",
-        "Re-reviewed at 22ed6e10: the typed statement is rendered with SqlWriter/identifier and expression writers; no executor or database connection is acquired. This is renderer provenance, not a new backend execution result."
-      ]
-    },
-    {
-      "id": "crates/reinhardt-query/src/backend/postgres.rs::PostgresQueryBuilder as QueryBuilder::build_grant::sql-literal#2",
-      "path": "crates/reinhardt-query/src/backend/postgres.rs",
-      "symbol": "PostgresQueryBuilder as QueryBuilder::build_grant",
-      "kind": "sql-literal",
-      "line": 3830,
-      "fingerprint": "dc8de1b942415f59cb49edf00f9d3bce3b0fede833aeb3c5c5e258644c00db22",
-      "conditions": [],
-      "test_only": false,
-      "category": "dml",
-      "ownership": "renderer",
-      "status": "excluded",
-      "operation": "not-executed",
-      "representation": "not-executed",
-      "feature_reachability": [
-        "native and wasm; query feature selections"
-      ],
-      "rationale": "Executor-independent query rendering and caller-requested raw/inlined SQL capabilities; no runtime database execution.",
-      "backends": [
-        "renderer-selected"
-      ],
-      "evidence": [
-        "Reviewed reinhardt-query dependency/renderer boundary; query unit and executable rustdoc coverage.",
-        "Re-reviewed at 22ed6e10: the typed statement is rendered with SqlWriter/identifier and expression writers; no executor or database connection is acquired. This is renderer provenance, not a new backend execution result."
-      ]
-    },
-    {
-      "id": "crates/reinhardt-query/src/backend/postgres.rs::PostgresQueryBuilder as QueryBuilder::build_grant_role::sql-literal#1",
-      "path": "crates/reinhardt-query/src/backend/postgres.rs",
-      "symbol": "PostgresQueryBuilder as QueryBuilder::build_grant_role",
-      "kind": "sql-literal",
-      "line": 4002,
-      "fingerprint": "a94086bcc3185a8a5a6e9781074acc8a88a7f2847cc2410e7e9ba106def65b33",
-      "conditions": [],
-      "test_only": false,
-      "category": "vendor-administration",
-      "ownership": "renderer",
-      "status": "excluded",
-      "operation": "not-executed",
-      "representation": "not-executed",
-      "feature_reachability": [
-        "native and wasm; query feature selections"
-      ],
-      "rationale": "Executor-independent query rendering and caller-requested raw/inlined SQL capabilities; no runtime database execution.",
-      "backends": [
-        "renderer-selected"
-      ],
-      "evidence": [
-        "Reviewed reinhardt-query dependency/renderer boundary; query unit and executable rustdoc coverage."
-      ]
-    },
-    {
-      "id": "crates/reinhardt-query/src/backend/postgres.rs::PostgresQueryBuilder as QueryBuilder::build_grant_role::sql-literal#2",
-      "path": "crates/reinhardt-query/src/backend/postgres.rs",
-      "symbol": "PostgresQueryBuilder as QueryBuilder::build_grant_role",
-      "kind": "sql-literal",
-      "line": 4021,
-      "fingerprint": "672836772bebf5f8dc46ae128aa89d56c90316a3df90191d552aa7795a02e8ca",
-      "conditions": [],
-      "test_only": false,
-      "category": "dml",
-      "ownership": "renderer",
-      "status": "excluded",
-      "operation": "not-executed",
-      "representation": "not-executed",
-      "feature_reachability": [
-        "native and wasm; query feature selections"
-      ],
-      "rationale": "Executor-independent query rendering and caller-requested raw/inlined SQL capabilities; no runtime database execution.",
-      "backends": [
-        "renderer-selected"
-      ],
-      "evidence": [
-        "Reviewed reinhardt-query dependency/renderer boundary; query unit and executable rustdoc coverage."
-      ]
-    },
-    {
       "id": "crates/reinhardt-query/src/backend/postgres.rs::PostgresQueryBuilder as QueryBuilder::build_refresh_materialized_view::sql-literal#1",
       "path": "crates/reinhardt-query/src/backend/postgres.rs",
       "symbol": "PostgresQueryBuilder as QueryBuilder::build_refresh_materialized_view",
@@ -61820,233 +61247,6 @@
       "conditions": [],
       "test_only": false,
       "category": "dml",
-      "ownership": "renderer",
-      "status": "excluded",
-      "operation": "not-executed",
-      "representation": "not-executed",
-      "feature_reachability": [
-        "native and wasm; query feature selections"
-      ],
-      "rationale": "Executor-independent query rendering and caller-requested raw/inlined SQL capabilities; no runtime database execution.",
-      "backends": [
-        "renderer-selected"
-      ],
-      "evidence": [
-        "Reviewed reinhardt-query dependency/renderer boundary; query unit and executable rustdoc coverage."
-      ]
-    },
-    {
-      "id": "crates/reinhardt-query/src/backend/postgres.rs::PostgresQueryBuilder as QueryBuilder::build_revoke::sql-literal#1",
-      "path": "crates/reinhardt-query/src/backend/postgres.rs",
-      "symbol": "PostgresQueryBuilder as QueryBuilder::build_revoke",
-      "kind": "sql-literal",
-      "line": 3868,
-      "fingerprint": "234c9685d493034263034e097cffb9f627b33b68b6380e37411b1a471d4dabd9",
-      "conditions": [],
-      "test_only": false,
-      "category": "vendor-administration",
-      "ownership": "renderer",
-      "status": "excluded",
-      "operation": "not-executed",
-      "representation": "not-executed",
-      "feature_reachability": [
-        "native and wasm; query feature selections"
-      ],
-      "rationale": "Executor-independent query rendering and caller-requested raw/inlined SQL capabilities; no runtime database execution.",
-      "backends": [
-        "renderer-selected"
-      ],
-      "evidence": [
-        "Reviewed reinhardt-query dependency/renderer boundary; query unit and executable rustdoc coverage.",
-        "Re-reviewed at 22ed6e10: the typed statement is rendered with SqlWriter/identifier and expression writers; no executor or database connection is acquired. This is renderer provenance, not a new backend execution result."
-      ]
-    },
-    {
-      "id": "crates/reinhardt-query/src/backend/postgres.rs::PostgresQueryBuilder as QueryBuilder::build_revoke::sql-literal#2",
-      "path": "crates/reinhardt-query/src/backend/postgres.rs",
-      "symbol": "PostgresQueryBuilder as QueryBuilder::build_revoke",
-      "kind": "sql-literal",
-      "line": 3873,
-      "fingerprint": "83709d74589d0a208be837b912c0f8b15d478c7c1df2b4c5403f3e9b856bde36",
-      "conditions": [],
-      "test_only": false,
-      "category": "vendor-administration",
-      "ownership": "renderer",
-      "status": "excluded",
-      "operation": "not-executed",
-      "representation": "not-executed",
-      "feature_reachability": [
-        "native and wasm; query feature selections"
-      ],
-      "rationale": "Executor-independent query rendering and caller-requested raw/inlined SQL capabilities; no runtime database execution.",
-      "backends": [
-        "renderer-selected"
-      ],
-      "evidence": [
-        "Reviewed reinhardt-query dependency/renderer boundary; query unit and executable rustdoc coverage.",
-        "Re-reviewed at 22ed6e10: the typed statement is rendered with SqlWriter/identifier and expression writers; no executor or database connection is acquired. This is renderer provenance, not a new backend execution result."
-      ]
-    },
-    {
-      "id": "crates/reinhardt-query/src/backend/postgres.rs::PostgresQueryBuilder as QueryBuilder::build_revoke_role::sql-literal#1",
-      "path": "crates/reinhardt-query/src/backend/postgres.rs",
-      "symbol": "PostgresQueryBuilder as QueryBuilder::build_revoke_role",
-      "kind": "sql-literal",
-      "line": 4040,
-      "fingerprint": "7d008773e64af6c31fa997df89aac9167f27b6f51f006848f9df9f7c96bab16a",
-      "conditions": [],
-      "test_only": false,
-      "category": "vendor-administration",
-      "ownership": "renderer",
-      "status": "excluded",
-      "operation": "not-executed",
-      "representation": "not-executed",
-      "feature_reachability": [
-        "native and wasm; query feature selections"
-      ],
-      "rationale": "Executor-independent query rendering and caller-requested raw/inlined SQL capabilities; no runtime database execution.",
-      "backends": [
-        "renderer-selected"
-      ],
-      "evidence": [
-        "Reviewed reinhardt-query dependency/renderer boundary; query unit and executable rustdoc coverage."
-      ]
-    },
-    {
-      "id": "crates/reinhardt-query/src/backend/postgres.rs::PostgresQueryBuilder as QueryBuilder::build_set_default_role::macro-sql-literal#1",
-      "path": "crates/reinhardt-query/src/backend/postgres.rs",
-      "symbol": "PostgresQueryBuilder as QueryBuilder::build_set_default_role",
-      "kind": "macro-sql-literal",
-      "line": 4397,
-      "fingerprint": "f5311ff60f4f181491f2113d566aa2fdbf5edc5b3de8d13842f031e1596860b1",
-      "conditions": [],
-      "test_only": false,
-      "category": "control",
-      "ownership": "renderer",
-      "status": "excluded",
-      "operation": "not-executed",
-      "representation": "not-executed",
-      "feature_reachability": [
-        "native and wasm; query feature selections"
-      ],
-      "rationale": "Executor-independent query rendering and caller-requested raw/inlined SQL capabilities; no runtime database execution.",
-      "backends": [
-        "renderer-selected"
-      ],
-      "evidence": [
-        "Reviewed reinhardt-query dependency/renderer boundary; query unit and executable rustdoc coverage."
-      ]
-    },
-    {
-      "id": "crates/reinhardt-query/src/backend/postgres.rs::PostgresQueryBuilder as QueryBuilder::build_set_role::macro-sql-literal#1",
-      "path": "crates/reinhardt-query/src/backend/postgres.rs",
-      "symbol": "PostgresQueryBuilder as QueryBuilder::build_set_role",
-      "kind": "macro-sql-literal",
-      "line": 4371,
-      "fingerprint": "d617add3671478e35c5e1d0d1096495b90eb8714a2d46ad2a2189412532caf17",
-      "conditions": [],
-      "test_only": false,
-      "category": "control",
-      "ownership": "renderer",
-      "status": "excluded",
-      "operation": "not-executed",
-      "representation": "not-executed",
-      "feature_reachability": [
-        "native and wasm; query feature selections"
-      ],
-      "rationale": "Executor-independent query rendering and caller-requested raw/inlined SQL capabilities; no runtime database execution.",
-      "backends": [
-        "renderer-selected"
-      ],
-      "evidence": [
-        "Reviewed reinhardt-query dependency/renderer boundary; query unit and executable rustdoc coverage."
-      ]
-    },
-    {
-      "id": "crates/reinhardt-query/src/backend/postgres.rs::PostgresQueryBuilder as QueryBuilder::build_set_role::macro-sql-literal#2",
-      "path": "crates/reinhardt-query/src/backend/postgres.rs",
-      "symbol": "PostgresQueryBuilder as QueryBuilder::build_set_role",
-      "kind": "macro-sql-literal",
-      "line": 4374,
-      "fingerprint": "3159e0862da4a4811ce3cf217fb789e329844e0c6a5d2d7eae4eb34717dccf31",
-      "conditions": [],
-      "test_only": false,
-      "category": "control",
-      "ownership": "renderer",
-      "status": "excluded",
-      "operation": "not-executed",
-      "representation": "not-executed",
-      "feature_reachability": [
-        "native and wasm; query feature selections"
-      ],
-      "rationale": "Executor-independent query rendering and caller-requested raw/inlined SQL capabilities; no runtime database execution.",
-      "backends": [
-        "renderer-selected"
-      ],
-      "evidence": [
-        "Reviewed reinhardt-query dependency/renderer boundary; query unit and executable rustdoc coverage."
-      ]
-    },
-    {
-      "id": "crates/reinhardt-query/src/backend/postgres.rs::PostgresQueryBuilder as QueryBuilder::build_set_role::macro-sql-literal#3",
-      "path": "crates/reinhardt-query/src/backend/postgres.rs",
-      "symbol": "PostgresQueryBuilder as QueryBuilder::build_set_role",
-      "kind": "macro-sql-literal",
-      "line": 4377,
-      "fingerprint": "42b2cd62f203b3cdb8a312127e630ef09c532111f6fbbecf5cca68ce9926d492",
-      "conditions": [],
-      "test_only": false,
-      "category": "control",
-      "ownership": "renderer",
-      "status": "excluded",
-      "operation": "not-executed",
-      "representation": "not-executed",
-      "feature_reachability": [
-        "native and wasm; query feature selections"
-      ],
-      "rationale": "Executor-independent query rendering and caller-requested raw/inlined SQL capabilities; no runtime database execution.",
-      "backends": [
-        "renderer-selected"
-      ],
-      "evidence": [
-        "Reviewed reinhardt-query dependency/renderer boundary; query unit and executable rustdoc coverage."
-      ]
-    },
-    {
-      "id": "crates/reinhardt-query/src/backend/postgres.rs::PostgresQueryBuilder as QueryBuilder::build_set_role::macro-sql-literal#4",
-      "path": "crates/reinhardt-query/src/backend/postgres.rs",
-      "symbol": "PostgresQueryBuilder as QueryBuilder::build_set_role",
-      "kind": "macro-sql-literal",
-      "line": 4380,
-      "fingerprint": "275aa90b9c5c889174d48f549554539a3feb0dac2092219cf2deb8d152d436ff",
-      "conditions": [],
-      "test_only": false,
-      "category": "control",
-      "ownership": "renderer",
-      "status": "excluded",
-      "operation": "not-executed",
-      "representation": "not-executed",
-      "feature_reachability": [
-        "native and wasm; query feature selections"
-      ],
-      "rationale": "Executor-independent query rendering and caller-requested raw/inlined SQL capabilities; no runtime database execution.",
-      "backends": [
-        "renderer-selected"
-      ],
-      "evidence": [
-        "Reviewed reinhardt-query dependency/renderer boundary; query unit and executable rustdoc coverage."
-      ]
-    },
-    {
-      "id": "crates/reinhardt-query/src/backend/postgres.rs::PostgresQueryBuilder as QueryBuilder::build_set_role::sql-literal#1",
-      "path": "crates/reinhardt-query/src/backend/postgres.rs",
-      "symbol": "PostgresQueryBuilder as QueryBuilder::build_set_role",
-      "kind": "sql-literal",
-      "line": 4360,
-      "fingerprint": "ac0f42d11d6bb89d41ead62ae0bef3cabcc28d33b76d24d10feae37cf692e761",
-      "conditions": [],
-      "test_only": false,
-      "category": "control",
       "ownership": "renderer",
       "status": "excluded",
       "operation": "not-executed",
@@ -63276,12 +62476,12 @@
       ]
     },
     {
-      "id": "crates/reinhardt-query/src/backend/postgres.rs::PostgresQueryBuilder::push_default_privilege_grantee::macro-sql-literal#1",
+      "id": "crates/reinhardt-query/src/backend/postgres.rs::PostgresQueryBuilder::render_alter_default_privileges::sql-literal#1",
       "path": "crates/reinhardt-query/src/backend/postgres.rs",
-      "symbol": "PostgresQueryBuilder::push_default_privilege_grantee",
-      "kind": "macro-sql-literal",
-      "line": 5976,
-      "fingerprint": "53861aae33ef23cddb7767d1341b75b287122d8b662c9a6e2931feae81cf647e",
+      "symbol": "PostgresQueryBuilder::render_alter_default_privileges",
+      "kind": "sql-literal",
+      "line": 5621,
+      "fingerprint": "93a510db3c1684626216889bcc8396dc9801e6fad8027ccf8e9c6fd1f6fc4c61",
       "conditions": [],
       "test_only": false,
       "category": "schema",
@@ -63298,7 +62498,475 @@
       ],
       "evidence": [
         "Reviewed reinhardt-query dependency/renderer boundary; query unit and executable rustdoc coverage.",
-        "Classified for #6994 with the reviewed entries of the same component: new privilege renderer, validator, or parser code that renders or labels SQL without executing it."
+        "Reviewed for #6976: DCL renderer helpers emit backend-specific SQL keywords into SqlWriter without executing statements."
+      ]
+    },
+    {
+      "id": "crates/reinhardt-query/src/backend/postgres.rs::PostgresQueryBuilder::render_alter_default_privileges::sql-literal#2",
+      "path": "crates/reinhardt-query/src/backend/postgres.rs",
+      "symbol": "PostgresQueryBuilder::render_alter_default_privileges",
+      "kind": "sql-literal",
+      "line": 5640,
+      "fingerprint": "6b042522251869bc25d467ef207fd5b0180bf39e5b1454b24bbe26dd556e39e3",
+      "conditions": [],
+      "test_only": false,
+      "category": "vendor-administration",
+      "ownership": "renderer",
+      "status": "excluded",
+      "operation": "not-executed",
+      "representation": "not-executed",
+      "feature_reachability": [
+        "native and wasm; query feature selections"
+      ],
+      "rationale": "Executor-independent query rendering and caller-requested raw/inlined SQL capabilities; no runtime database execution.",
+      "backends": [
+        "renderer-selected"
+      ],
+      "evidence": [
+        "Reviewed reinhardt-query dependency/renderer boundary; query unit and executable rustdoc coverage.",
+        "Reviewed for #6976: DCL renderer helpers emit backend-specific SQL keywords into SqlWriter without executing statements."
+      ]
+    },
+    {
+      "id": "crates/reinhardt-query/src/backend/postgres.rs::PostgresQueryBuilder::render_alter_default_privileges::sql-literal#3",
+      "path": "crates/reinhardt-query/src/backend/postgres.rs",
+      "symbol": "PostgresQueryBuilder::render_alter_default_privileges",
+      "kind": "sql-literal",
+      "line": 5644,
+      "fingerprint": "e1c9bc4f989a35cbb4d1856cebddc0f932cb039f3651033dfce224e1f0eda8f6",
+      "conditions": [],
+      "test_only": false,
+      "category": "vendor-administration",
+      "ownership": "renderer",
+      "status": "excluded",
+      "operation": "not-executed",
+      "representation": "not-executed",
+      "feature_reachability": [
+        "native and wasm; query feature selections"
+      ],
+      "rationale": "Executor-independent query rendering and caller-requested raw/inlined SQL capabilities; no runtime database execution.",
+      "backends": [
+        "renderer-selected"
+      ],
+      "evidence": [
+        "Reviewed reinhardt-query dependency/renderer boundary; query unit and executable rustdoc coverage.",
+        "Reviewed for #6976: DCL renderer helpers emit backend-specific SQL keywords into SqlWriter without executing statements."
+      ]
+    },
+    {
+      "id": "crates/reinhardt-query/src/backend/postgres.rs::PostgresQueryBuilder::render_alter_default_privileges::sql-literal#4",
+      "path": "crates/reinhardt-query/src/backend/postgres.rs",
+      "symbol": "PostgresQueryBuilder::render_alter_default_privileges",
+      "kind": "sql-literal",
+      "line": 5646,
+      "fingerprint": "019ee866bafddc57d8f9360a5a4daf095561d4469fb988204e10025238e60be2",
+      "conditions": [],
+      "test_only": false,
+      "category": "vendor-administration",
+      "ownership": "renderer",
+      "status": "excluded",
+      "operation": "not-executed",
+      "representation": "not-executed",
+      "feature_reachability": [
+        "native and wasm; query feature selections"
+      ],
+      "rationale": "Executor-independent query rendering and caller-requested raw/inlined SQL capabilities; no runtime database execution.",
+      "backends": [
+        "renderer-selected"
+      ],
+      "evidence": [
+        "Reviewed reinhardt-query dependency/renderer boundary; query unit and executable rustdoc coverage.",
+        "Reviewed for #6976: DCL renderer helpers emit backend-specific SQL keywords into SqlWriter without executing statements."
+      ]
+    },
+    {
+      "id": "crates/reinhardt-query/src/backend/postgres.rs::PostgresQueryBuilder::render_alter_default_privileges::sql-literal#5",
+      "path": "crates/reinhardt-query/src/backend/postgres.rs",
+      "symbol": "PostgresQueryBuilder::render_alter_default_privileges",
+      "kind": "sql-literal",
+      "line": 5671,
+      "fingerprint": "adfa9436e13195f4e0842730e002fd6e30e3d145c52eba78d717a68f30cd247b",
+      "conditions": [],
+      "test_only": false,
+      "category": "dml",
+      "ownership": "renderer",
+      "status": "excluded",
+      "operation": "not-executed",
+      "representation": "not-executed",
+      "feature_reachability": [
+        "native and wasm; query feature selections"
+      ],
+      "rationale": "Executor-independent query rendering and caller-requested raw/inlined SQL capabilities; no runtime database execution.",
+      "backends": [
+        "renderer-selected"
+      ],
+      "evidence": [
+        "Reviewed reinhardt-query dependency/renderer boundary; query unit and executable rustdoc coverage.",
+        "Reviewed for #6976: DCL renderer helpers emit backend-specific SQL keywords into SqlWriter without executing statements."
+      ]
+    },
+    {
+      "id": "crates/reinhardt-query/src/backend/postgres.rs::PostgresQueryBuilder::render_alter_role::sql-literal#1",
+      "path": "crates/reinhardt-query/src/backend/postgres.rs",
+      "symbol": "PostgresQueryBuilder::render_alter_role",
+      "kind": "sql-literal",
+      "line": 5798,
+      "fingerprint": "7b654ff7233e84192726ce0f7b60f2fc15e618a33298ec5d27ffe2b4ec1f8f21",
+      "conditions": [],
+      "test_only": false,
+      "category": "schema",
+      "ownership": "renderer",
+      "status": "excluded",
+      "operation": "not-executed",
+      "representation": "not-executed",
+      "feature_reachability": [
+        "native and wasm; query feature selections"
+      ],
+      "rationale": "Executor-independent query rendering and caller-requested raw/inlined SQL capabilities; no runtime database execution.",
+      "backends": [
+        "renderer-selected"
+      ],
+      "evidence": [
+        "Reviewed reinhardt-query dependency/renderer boundary; query unit and executable rustdoc coverage.",
+        "Reviewed for #6976: DCL renderer helpers emit backend-specific SQL keywords into SqlWriter without executing statements."
+      ]
+    },
+    {
+      "id": "crates/reinhardt-query/src/backend/postgres.rs::PostgresQueryBuilder::render_alter_role::sql-literal#2",
+      "path": "crates/reinhardt-query/src/backend/postgres.rs",
+      "symbol": "PostgresQueryBuilder::render_alter_role",
+      "kind": "sql-literal",
+      "line": 5807,
+      "fingerprint": "7b654ff7233e84192726ce0f7b60f2fc15e618a33298ec5d27ffe2b4ec1f8f21",
+      "conditions": [],
+      "test_only": false,
+      "category": "schema",
+      "ownership": "renderer",
+      "status": "excluded",
+      "operation": "not-executed",
+      "representation": "not-executed",
+      "feature_reachability": [
+        "native and wasm; query feature selections"
+      ],
+      "rationale": "Executor-independent query rendering and caller-requested raw/inlined SQL capabilities; no runtime database execution.",
+      "backends": [
+        "renderer-selected"
+      ],
+      "evidence": [
+        "Reviewed reinhardt-query dependency/renderer boundary; query unit and executable rustdoc coverage.",
+        "Reviewed for #6976: DCL renderer helpers emit backend-specific SQL keywords into SqlWriter without executing statements."
+      ]
+    },
+    {
+      "id": "crates/reinhardt-query/src/backend/postgres.rs::PostgresQueryBuilder::render_alter_role::sql-literal#3",
+      "path": "crates/reinhardt-query/src/backend/postgres.rs",
+      "symbol": "PostgresQueryBuilder::render_alter_role",
+      "kind": "sql-literal",
+      "line": 5812,
+      "fingerprint": "6f397ef3a4e003461d037c38e21f280c88e5e59bfb5d4570a03bd8ae6ecd6a0a",
+      "conditions": [],
+      "test_only": false,
+      "category": "dml",
+      "ownership": "renderer",
+      "status": "excluded",
+      "operation": "not-executed",
+      "representation": "not-executed",
+      "feature_reachability": [
+        "native and wasm; query feature selections"
+      ],
+      "rationale": "Executor-independent query rendering and caller-requested raw/inlined SQL capabilities; no runtime database execution.",
+      "backends": [
+        "renderer-selected"
+      ],
+      "evidence": [
+        "Reviewed reinhardt-query dependency/renderer boundary; query unit and executable rustdoc coverage.",
+        "Reviewed for #6976: DCL renderer helpers emit backend-specific SQL keywords into SqlWriter without executing statements."
+      ]
+    },
+    {
+      "id": "crates/reinhardt-query/src/backend/postgres.rs::PostgresQueryBuilder::render_create_role::sql-literal#1",
+      "path": "crates/reinhardt-query/src/backend/postgres.rs",
+      "symbol": "PostgresQueryBuilder::render_create_role",
+      "kind": "sql-literal",
+      "line": 5759,
+      "fingerprint": "fe5735a8c9eafcb9fba557579e827c83509ff1827bdb90c843b5158fe01b63b1",
+      "conditions": [],
+      "test_only": false,
+      "category": "schema",
+      "ownership": "renderer",
+      "status": "excluded",
+      "operation": "not-executed",
+      "representation": "not-executed",
+      "feature_reachability": [
+        "native and wasm; query feature selections"
+      ],
+      "rationale": "Executor-independent query rendering and caller-requested raw/inlined SQL capabilities; no runtime database execution.",
+      "backends": [
+        "renderer-selected"
+      ],
+      "evidence": [
+        "Reviewed reinhardt-query dependency/renderer boundary; query unit and executable rustdoc coverage.",
+        "Reviewed for #6976: DCL renderer helpers emit backend-specific SQL keywords into SqlWriter without executing statements."
+      ]
+    },
+    {
+      "id": "crates/reinhardt-query/src/backend/postgres.rs::PostgresQueryBuilder::render_create_role::sql-literal#2",
+      "path": "crates/reinhardt-query/src/backend/postgres.rs",
+      "symbol": "PostgresQueryBuilder::render_create_role",
+      "kind": "sql-literal",
+      "line": 5764,
+      "fingerprint": "3aa24967b58e544cc4da49b3475b8a83517b38bf6c9f7a856ca44bdc6652bc02",
+      "conditions": [],
+      "test_only": false,
+      "category": "dml",
+      "ownership": "renderer",
+      "status": "excluded",
+      "operation": "not-executed",
+      "representation": "not-executed",
+      "feature_reachability": [
+        "native and wasm; query feature selections"
+      ],
+      "rationale": "Executor-independent query rendering and caller-requested raw/inlined SQL capabilities; no runtime database execution.",
+      "backends": [
+        "renderer-selected"
+      ],
+      "evidence": [
+        "Reviewed reinhardt-query dependency/renderer boundary; query unit and executable rustdoc coverage.",
+        "Reviewed for #6976: DCL renderer helpers emit backend-specific SQL keywords into SqlWriter without executing statements."
+      ]
+    },
+    {
+      "id": "crates/reinhardt-query/src/backend/postgres.rs::PostgresQueryBuilder::render_drop_role::sql-literal#1",
+      "path": "crates/reinhardt-query/src/backend/postgres.rs",
+      "symbol": "PostgresQueryBuilder::render_drop_role",
+      "kind": "sql-literal",
+      "line": 5777,
+      "fingerprint": "e8b38ef959a3f188e1f40f6f37465e933b20ce3ca19c3d77b49f384d24734b37",
+      "conditions": [],
+      "test_only": false,
+      "category": "schema",
+      "ownership": "renderer",
+      "status": "excluded",
+      "operation": "not-executed",
+      "representation": "not-executed",
+      "feature_reachability": [
+        "native and wasm; query feature selections"
+      ],
+      "rationale": "Executor-independent query rendering and caller-requested raw/inlined SQL capabilities; no runtime database execution.",
+      "backends": [
+        "renderer-selected"
+      ],
+      "evidence": [
+        "Reviewed reinhardt-query dependency/renderer boundary; query unit and executable rustdoc coverage.",
+        "Reviewed for #6976: DCL renderer helpers emit backend-specific SQL keywords into SqlWriter without executing statements."
+      ]
+    },
+    {
+      "id": "crates/reinhardt-query/src/backend/postgres.rs::PostgresQueryBuilder::render_grant::sql-literal#1",
+      "path": "crates/reinhardt-query/src/backend/postgres.rs",
+      "symbol": "PostgresQueryBuilder::render_grant",
+      "kind": "sql-literal",
+      "line": 5547,
+      "fingerprint": "1d4b359aea26c62f6db3d41004bac194727f053336078c2634da48455b1e5010",
+      "conditions": [],
+      "test_only": false,
+      "category": "vendor-administration",
+      "ownership": "renderer",
+      "status": "excluded",
+      "operation": "not-executed",
+      "representation": "not-executed",
+      "feature_reachability": [
+        "native and wasm; query feature selections"
+      ],
+      "rationale": "Executor-independent query rendering and caller-requested raw/inlined SQL capabilities; no runtime database execution.",
+      "backends": [
+        "renderer-selected"
+      ],
+      "evidence": [
+        "Reviewed reinhardt-query dependency/renderer boundary; query unit and executable rustdoc coverage.",
+        "Reviewed for #6976: DCL renderer helpers emit backend-specific SQL keywords into SqlWriter without executing statements."
+      ]
+    },
+    {
+      "id": "crates/reinhardt-query/src/backend/postgres.rs::PostgresQueryBuilder::render_grant::sql-literal#2",
+      "path": "crates/reinhardt-query/src/backend/postgres.rs",
+      "symbol": "PostgresQueryBuilder::render_grant",
+      "kind": "sql-literal",
+      "line": 5566,
+      "fingerprint": "31b62efd4005b6afdd86706ff498bd4690e4993168454dd9277e180d77e27729",
+      "conditions": [],
+      "test_only": false,
+      "category": "dml",
+      "ownership": "renderer",
+      "status": "excluded",
+      "operation": "not-executed",
+      "representation": "not-executed",
+      "feature_reachability": [
+        "native and wasm; query feature selections"
+      ],
+      "rationale": "Executor-independent query rendering and caller-requested raw/inlined SQL capabilities; no runtime database execution.",
+      "backends": [
+        "renderer-selected"
+      ],
+      "evidence": [
+        "Reviewed reinhardt-query dependency/renderer boundary; query unit and executable rustdoc coverage.",
+        "Reviewed for #6976: DCL renderer helpers emit backend-specific SQL keywords into SqlWriter without executing statements."
+      ]
+    },
+    {
+      "id": "crates/reinhardt-query/src/backend/postgres.rs::PostgresQueryBuilder::render_grant_role::sql-literal#1",
+      "path": "crates/reinhardt-query/src/backend/postgres.rs",
+      "symbol": "PostgresQueryBuilder::render_grant_role",
+      "kind": "sql-literal",
+      "line": 5687,
+      "fingerprint": "6b5d89522b7abdb66515b82e7985c079fd82bc9daef3652214a9e242ba1da6e9",
+      "conditions": [],
+      "test_only": false,
+      "category": "vendor-administration",
+      "ownership": "renderer",
+      "status": "excluded",
+      "operation": "not-executed",
+      "representation": "not-executed",
+      "feature_reachability": [
+        "native and wasm; query feature selections"
+      ],
+      "rationale": "Executor-independent query rendering and caller-requested raw/inlined SQL capabilities; no runtime database execution.",
+      "backends": [
+        "renderer-selected"
+      ],
+      "evidence": [
+        "Reviewed reinhardt-query dependency/renderer boundary; query unit and executable rustdoc coverage.",
+        "Reviewed for #6976: DCL renderer helpers emit backend-specific SQL keywords into SqlWriter without executing statements."
+      ]
+    },
+    {
+      "id": "crates/reinhardt-query/src/backend/postgres.rs::PostgresQueryBuilder::render_grant_role::sql-literal#2",
+      "path": "crates/reinhardt-query/src/backend/postgres.rs",
+      "symbol": "PostgresQueryBuilder::render_grant_role",
+      "kind": "sql-literal",
+      "line": 5700,
+      "fingerprint": "f78565ab5cdecc7642c30098579a7ce93dd7d042f356b1be6641b36429acc044",
+      "conditions": [],
+      "test_only": false,
+      "category": "dml",
+      "ownership": "renderer",
+      "status": "excluded",
+      "operation": "not-executed",
+      "representation": "not-executed",
+      "feature_reachability": [
+        "native and wasm; query feature selections"
+      ],
+      "rationale": "Executor-independent query rendering and caller-requested raw/inlined SQL capabilities; no runtime database execution.",
+      "backends": [
+        "renderer-selected"
+      ],
+      "evidence": [
+        "Reviewed reinhardt-query dependency/renderer boundary; query unit and executable rustdoc coverage.",
+        "Reviewed for #6976: DCL renderer helpers emit backend-specific SQL keywords into SqlWriter without executing statements."
+      ]
+    },
+    {
+      "id": "crates/reinhardt-query/src/backend/postgres.rs::PostgresQueryBuilder::render_revoke::sql-literal#1",
+      "path": "crates/reinhardt-query/src/backend/postgres.rs",
+      "symbol": "PostgresQueryBuilder::render_revoke",
+      "kind": "sql-literal",
+      "line": 5581,
+      "fingerprint": "a6f521dfba77afbd268c03c776a5dd0477c6d92f0f231f37180984de5b377093",
+      "conditions": [],
+      "test_only": false,
+      "category": "vendor-administration",
+      "ownership": "renderer",
+      "status": "excluded",
+      "operation": "not-executed",
+      "representation": "not-executed",
+      "feature_reachability": [
+        "native and wasm; query feature selections"
+      ],
+      "rationale": "Executor-independent query rendering and caller-requested raw/inlined SQL capabilities; no runtime database execution.",
+      "backends": [
+        "renderer-selected"
+      ],
+      "evidence": [
+        "Reviewed reinhardt-query dependency/renderer boundary; query unit and executable rustdoc coverage.",
+        "Reviewed for #6976: DCL renderer helpers emit backend-specific SQL keywords into SqlWriter without executing statements."
+      ]
+    },
+    {
+      "id": "crates/reinhardt-query/src/backend/postgres.rs::PostgresQueryBuilder::render_revoke::sql-literal#2",
+      "path": "crates/reinhardt-query/src/backend/postgres.rs",
+      "symbol": "PostgresQueryBuilder::render_revoke",
+      "kind": "sql-literal",
+      "line": 5584,
+      "fingerprint": "7d8987103ff767e88a12eadbe2d6f44f7cb851193372cc0663ac8632414c770d",
+      "conditions": [],
+      "test_only": false,
+      "category": "vendor-administration",
+      "ownership": "renderer",
+      "status": "excluded",
+      "operation": "not-executed",
+      "representation": "not-executed",
+      "feature_reachability": [
+        "native and wasm; query feature selections"
+      ],
+      "rationale": "Executor-independent query rendering and caller-requested raw/inlined SQL capabilities; no runtime database execution.",
+      "backends": [
+        "renderer-selected"
+      ],
+      "evidence": [
+        "Reviewed reinhardt-query dependency/renderer boundary; query unit and executable rustdoc coverage.",
+        "Reviewed for #6976: DCL renderer helpers emit backend-specific SQL keywords into SqlWriter without executing statements."
+      ]
+    },
+    {
+      "id": "crates/reinhardt-query/src/backend/postgres.rs::PostgresQueryBuilder::render_revoke_role::sql-literal#1",
+      "path": "crates/reinhardt-query/src/backend/postgres.rs",
+      "symbol": "PostgresQueryBuilder::render_revoke_role",
+      "kind": "sql-literal",
+      "line": 5720,
+      "fingerprint": "0fd8719236cef250040f816922d64da0098d31bd0d8d3b7a284f0bb903b41f45",
+      "conditions": [],
+      "test_only": false,
+      "category": "vendor-administration",
+      "ownership": "renderer",
+      "status": "excluded",
+      "operation": "not-executed",
+      "representation": "not-executed",
+      "feature_reachability": [
+        "native and wasm; query feature selections"
+      ],
+      "rationale": "Executor-independent query rendering and caller-requested raw/inlined SQL capabilities; no runtime database execution.",
+      "backends": [
+        "renderer-selected"
+      ],
+      "evidence": [
+        "Reviewed reinhardt-query dependency/renderer boundary; query unit and executable rustdoc coverage.",
+        "Reviewed for #6976: DCL renderer helpers emit backend-specific SQL keywords into SqlWriter without executing statements."
+      ]
+    },
+    {
+      "id": "crates/reinhardt-query/src/backend/postgres.rs::PostgresQueryBuilder::render_set_role::sql-literal#1",
+      "path": "crates/reinhardt-query/src/backend/postgres.rs",
+      "symbol": "PostgresQueryBuilder::render_set_role",
+      "kind": "sql-literal",
+      "line": 5885,
+      "fingerprint": "a37e06abb0d4f06812d1e8dc7ae0f2f3d8af03bf72c220076ae60ecaa06604f0",
+      "conditions": [],
+      "test_only": false,
+      "category": "control",
+      "ownership": "renderer",
+      "status": "excluded",
+      "operation": "not-executed",
+      "representation": "not-executed",
+      "feature_reachability": [
+        "native and wasm; query feature selections"
+      ],
+      "rationale": "Executor-independent query rendering and caller-requested raw/inlined SQL capabilities; no runtime database execution.",
+      "backends": [
+        "renderer-selected"
+      ],
+      "evidence": [
+        "Reviewed reinhardt-query dependency/renderer boundary; query unit and executable rustdoc coverage.",
+        "Reviewed for #6976: DCL renderer helpers emit backend-specific SQL keywords into SqlWriter without executing statements."
       ]
     },
     {
@@ -64318,12 +63986,37 @@
       ]
     },
     {
+      "id": "crates/reinhardt-query/src/dcl/alter_role.rs::AlterRoleStatement::validate::sql-literal#1",
+      "path": "crates/reinhardt-query/src/dcl/alter_role.rs",
+      "symbol": "AlterRoleStatement::validate",
+      "kind": "sql-literal",
+      "line": 150,
+      "fingerprint": "ee485c404484ff273b0e5687ff5656a5787e66fc69d181190b083112408d2bc2",
+      "conditions": [],
+      "test_only": false,
+      "category": "schema",
+      "ownership": "non-sql",
+      "status": "excluded",
+      "operation": "not-executed",
+      "representation": "not-executed",
+      "feature_reachability": [
+        "reinhardt-query native and WASM"
+      ],
+      "rationale": "DCL capability and statement validation returns an error or unsupported-feature label; the literal is not executed SQL and this validator never constructs or executes a runtime statement.",
+      "backends": [
+        "not-applicable"
+      ],
+      "evidence": [
+        "Reviewed for #6976: complete DCL validation bodies return QueryBuildError or String diagnostics; covered by dcl_privileges unit and integration tests."
+      ]
+    },
+    {
       "id": "crates/reinhardt-query/src/dcl/grant.rs::GrantStatement::validate::sql-literal#1",
       "path": "crates/reinhardt-query/src/dcl/grant.rs",
       "symbol": "GrantStatement::validate",
       "kind": "sql-literal",
-      "line": 393,
-      "fingerprint": "a747eeabd8f5aef5cc518d67bf58d024ce928cba804d31ce14de3b14e5229fce",
+      "line": 431,
+      "fingerprint": "9100a8ee9329d1af36eb99a38bbfc0974a285ecce76d00d593bc33cbbf67b8e6",
       "conditions": [],
       "test_only": false,
       "category": "vendor-administration",
@@ -64569,6 +64262,106 @@
       ]
     },
     {
+      "id": "crates/reinhardt-query/src/error.rs::validate_alter_role_for_backend::sql-literal#1",
+      "path": "crates/reinhardt-query/src/error.rs",
+      "symbol": "validate_alter_role_for_backend",
+      "kind": "sql-literal",
+      "line": 2369,
+      "fingerprint": "ce4153abef16c934084d975de70d3b326cb4f1b01b709b90004f193c65a3c810",
+      "conditions": [],
+      "test_only": false,
+      "category": "schema",
+      "ownership": "non-sql",
+      "status": "excluded",
+      "operation": "not-executed",
+      "representation": "not-executed",
+      "feature_reachability": [
+        "reinhardt-query native and WASM"
+      ],
+      "rationale": "DCL capability and statement validation returns an error or unsupported-feature label; the literal is not executed SQL and this validator never constructs or executes a runtime statement.",
+      "backends": [
+        "not-applicable"
+      ],
+      "evidence": [
+        "Reviewed for #6976: complete DCL validation bodies return QueryBuildError or String diagnostics; covered by dcl_privileges unit and integration tests."
+      ]
+    },
+    {
+      "id": "crates/reinhardt-query/src/error.rs::validate_alter_role_for_backend::sql-literal#2",
+      "path": "crates/reinhardt-query/src/error.rs",
+      "symbol": "validate_alter_role_for_backend",
+      "kind": "sql-literal",
+      "line": 2374,
+      "fingerprint": "0df209e5210a2ab648af444d56db325abc5c73352a933115ccd91af267c6122e",
+      "conditions": [],
+      "test_only": false,
+      "category": "schema",
+      "ownership": "non-sql",
+      "status": "excluded",
+      "operation": "not-executed",
+      "representation": "not-executed",
+      "feature_reachability": [
+        "reinhardt-query native and WASM"
+      ],
+      "rationale": "DCL capability and statement validation returns an error or unsupported-feature label; the literal is not executed SQL and this validator never constructs or executes a runtime statement.",
+      "backends": [
+        "not-applicable"
+      ],
+      "evidence": [
+        "Reviewed for #6976: complete DCL validation bodies return QueryBuildError or String diagnostics; covered by dcl_privileges unit and integration tests."
+      ]
+    },
+    {
+      "id": "crates/reinhardt-query/src/error.rs::validate_alter_user_for_backend::sql-literal#1",
+      "path": "crates/reinhardt-query/src/error.rs",
+      "symbol": "validate_alter_user_for_backend",
+      "kind": "sql-literal",
+      "line": 2444,
+      "fingerprint": "9d41dbe8a5a0977ecbecf7fd547bb371e373f201c09f850426ea73b4b30583f8",
+      "conditions": [],
+      "test_only": false,
+      "category": "schema",
+      "ownership": "non-sql",
+      "status": "excluded",
+      "operation": "not-executed",
+      "representation": "not-executed",
+      "feature_reachability": [
+        "reinhardt-query native and WASM"
+      ],
+      "rationale": "DCL capability and statement validation returns an error or unsupported-feature label; the literal is not executed SQL and this validator never constructs or executes a runtime statement.",
+      "backends": [
+        "not-applicable"
+      ],
+      "evidence": [
+        "Reviewed for #6976: complete DCL validation bodies return QueryBuildError or String diagnostics; covered by dcl_privileges unit and integration tests."
+      ]
+    },
+    {
+      "id": "crates/reinhardt-query/src/error.rs::validate_alter_user_for_backend::sql-literal#2",
+      "path": "crates/reinhardt-query/src/error.rs",
+      "symbol": "validate_alter_user_for_backend",
+      "kind": "sql-literal",
+      "line": 2458,
+      "fingerprint": "416251aed9764597ebe52b53864663498e11219bf02a3561cea2a2d7c90943b0",
+      "conditions": [],
+      "test_only": false,
+      "category": "schema",
+      "ownership": "non-sql",
+      "status": "excluded",
+      "operation": "not-executed",
+      "representation": "not-executed",
+      "feature_reachability": [
+        "reinhardt-query native and WASM"
+      ],
+      "rationale": "DCL capability and statement validation returns an error or unsupported-feature label; the literal is not executed SQL and this validator never constructs or executes a runtime statement.",
+      "backends": [
+        "not-applicable"
+      ],
+      "evidence": [
+        "Reviewed for #6976: complete DCL validation bodies return QueryBuildError or String diagnostics; covered by dcl_privileges unit and integration tests."
+      ]
+    },
+    {
       "id": "crates/reinhardt-query/src/error.rs::validate_analyze_for_backend::sql-literal#1",
       "path": "crates/reinhardt-query/src/error.rs",
       "symbol": "validate_analyze_for_backend",
@@ -64594,12 +64387,212 @@
       ]
     },
     {
+      "id": "crates/reinhardt-query/src/error.rs::validate_create_role_for_backend::sql-literal#1",
+      "path": "crates/reinhardt-query/src/error.rs",
+      "symbol": "validate_create_role_for_backend",
+      "kind": "sql-literal",
+      "line": 2329,
+      "fingerprint": "54f75baa4cceba0742b07300afa2c25f0766410cd68ae1e6b3f0bda2ae4565fa",
+      "conditions": [],
+      "test_only": false,
+      "category": "schema",
+      "ownership": "non-sql",
+      "status": "excluded",
+      "operation": "not-executed",
+      "representation": "not-executed",
+      "feature_reachability": [
+        "reinhardt-query native and WASM"
+      ],
+      "rationale": "DCL capability and statement validation returns an error or unsupported-feature label; the literal is not executed SQL and this validator never constructs or executes a runtime statement.",
+      "backends": [
+        "not-applicable"
+      ],
+      "evidence": [
+        "Reviewed for #6976: complete DCL validation bodies return QueryBuildError or String diagnostics; covered by dcl_privileges unit and integration tests."
+      ]
+    },
+    {
+      "id": "crates/reinhardt-query/src/error.rs::validate_create_role_for_backend::sql-literal#2",
+      "path": "crates/reinhardt-query/src/error.rs",
+      "symbol": "validate_create_role_for_backend",
+      "kind": "sql-literal",
+      "line": 2340,
+      "fingerprint": "f2add153412bd6e5ca89055f47d8e7c63aa2519df6863888ee6218a35e656b94",
+      "conditions": [],
+      "test_only": false,
+      "category": "schema",
+      "ownership": "non-sql",
+      "status": "excluded",
+      "operation": "not-executed",
+      "representation": "not-executed",
+      "feature_reachability": [
+        "reinhardt-query native and WASM"
+      ],
+      "rationale": "DCL capability and statement validation returns an error or unsupported-feature label; the literal is not executed SQL and this validator never constructs or executes a runtime statement.",
+      "backends": [
+        "not-applicable"
+      ],
+      "evidence": [
+        "Reviewed for #6976: complete DCL validation bodies return QueryBuildError or String diagnostics; covered by dcl_privileges unit and integration tests."
+      ]
+    },
+    {
+      "id": "crates/reinhardt-query/src/error.rs::validate_create_user_for_backend::sql-literal#1",
+      "path": "crates/reinhardt-query/src/error.rs",
+      "symbol": "validate_create_user_for_backend",
+      "kind": "sql-literal",
+      "line": 2387,
+      "fingerprint": "d9dda47ae8de2e324588c0fe75608631576426c92a7d21ec00bf73a21eea5244",
+      "conditions": [],
+      "test_only": false,
+      "category": "schema",
+      "ownership": "non-sql",
+      "status": "excluded",
+      "operation": "not-executed",
+      "representation": "not-executed",
+      "feature_reachability": [
+        "reinhardt-query native and WASM"
+      ],
+      "rationale": "DCL capability and statement validation returns an error or unsupported-feature label; the literal is not executed SQL and this validator never constructs or executes a runtime statement.",
+      "backends": [
+        "not-applicable"
+      ],
+      "evidence": [
+        "Reviewed for #6976: complete DCL validation bodies return QueryBuildError or String diagnostics; covered by dcl_privileges unit and integration tests."
+      ]
+    },
+    {
+      "id": "crates/reinhardt-query/src/error.rs::validate_create_user_for_backend::sql-literal#2",
+      "path": "crates/reinhardt-query/src/error.rs",
+      "symbol": "validate_create_user_for_backend",
+      "kind": "sql-literal",
+      "line": 2401,
+      "fingerprint": "68741b6df4b440e0628a490d7a53b03283f61a95918cdb76a8d96211fa65585b",
+      "conditions": [],
+      "test_only": false,
+      "category": "schema",
+      "ownership": "non-sql",
+      "status": "excluded",
+      "operation": "not-executed",
+      "representation": "not-executed",
+      "feature_reachability": [
+        "reinhardt-query native and WASM"
+      ],
+      "rationale": "DCL capability and statement validation returns an error or unsupported-feature label; the literal is not executed SQL and this validator never constructs or executes a runtime statement.",
+      "backends": [
+        "not-applicable"
+      ],
+      "evidence": [
+        "Reviewed for #6976: complete DCL validation bodies return QueryBuildError or String diagnostics; covered by dcl_privileges unit and integration tests."
+      ]
+    },
+    {
+      "id": "crates/reinhardt-query/src/error.rs::validate_drop_role_for_backend::sql-literal#1",
+      "path": "crates/reinhardt-query/src/error.rs",
+      "symbol": "validate_drop_role_for_backend",
+      "kind": "sql-literal",
+      "line": 2357,
+      "fingerprint": "4e5498faa8a820c448a9959a6f4330ddcd45df391bb99bdd4f53db7e454d89cd",
+      "conditions": [],
+      "test_only": false,
+      "category": "schema",
+      "ownership": "non-sql",
+      "status": "excluded",
+      "operation": "not-executed",
+      "representation": "not-executed",
+      "feature_reachability": [
+        "reinhardt-query native and WASM"
+      ],
+      "rationale": "DCL capability and statement validation returns an error or unsupported-feature label; the literal is not executed SQL and this validator never constructs or executes a runtime statement.",
+      "backends": [
+        "not-applicable"
+      ],
+      "evidence": [
+        "Reviewed for #6976: complete DCL validation bodies return QueryBuildError or String diagnostics; covered by dcl_privileges unit and integration tests."
+      ]
+    },
+    {
+      "id": "crates/reinhardt-query/src/error.rs::validate_drop_user_for_backend::sql-literal#1",
+      "path": "crates/reinhardt-query/src/error.rs",
+      "symbol": "validate_drop_user_for_backend",
+      "kind": "sql-literal",
+      "line": 2424,
+      "fingerprint": "922ed26be0de9e3c65c8829c8bf85115bd803bf7fa498800595079a531109acc",
+      "conditions": [],
+      "test_only": false,
+      "category": "schema",
+      "ownership": "non-sql",
+      "status": "excluded",
+      "operation": "not-executed",
+      "representation": "not-executed",
+      "feature_reachability": [
+        "reinhardt-query native and WASM"
+      ],
+      "rationale": "DCL capability and statement validation returns an error or unsupported-feature label; the literal is not executed SQL and this validator never constructs or executes a runtime statement.",
+      "backends": [
+        "not-applicable"
+      ],
+      "evidence": [
+        "Reviewed for #6976: complete DCL validation bodies return QueryBuildError or String diagnostics; covered by dcl_privileges unit and integration tests."
+      ]
+    },
+    {
+      "id": "crates/reinhardt-query/src/error.rs::validate_grant_for_backend_with_options::sql-literal#1",
+      "path": "crates/reinhardt-query/src/error.rs",
+      "symbol": "validate_grant_for_backend_with_options",
+      "kind": "sql-literal",
+      "line": 2161,
+      "fingerprint": "bffd989b96d307f3f57aa3c3a0549bef0830b4b508fb5906d0af6c3fc04340f6",
+      "conditions": [],
+      "test_only": false,
+      "category": "vendor-administration",
+      "ownership": "non-sql",
+      "status": "excluded",
+      "operation": "not-executed",
+      "representation": "not-executed",
+      "feature_reachability": [
+        "reinhardt-query native and WASM"
+      ],
+      "rationale": "DCL capability and statement validation returns an error or unsupported-feature label; the literal is not executed SQL and this validator never constructs or executes a runtime statement.",
+      "backends": [
+        "not-applicable"
+      ],
+      "evidence": [
+        "Reviewed for #6976: complete DCL validation bodies return QueryBuildError or String diagnostics; covered by dcl_privileges unit and integration tests."
+      ]
+    },
+    {
+      "id": "crates/reinhardt-query/src/error.rs::validate_grant_role_for_backend::sql-literal#1",
+      "path": "crates/reinhardt-query/src/error.rs",
+      "symbol": "validate_grant_role_for_backend",
+      "kind": "sql-literal",
+      "line": 2239,
+      "fingerprint": "578876ca32564787b94961112c3157bee0278d0bc8ab6ba9b597f479fbbd1679",
+      "conditions": [],
+      "test_only": false,
+      "category": "vendor-administration",
+      "ownership": "non-sql",
+      "status": "excluded",
+      "operation": "not-executed",
+      "representation": "not-executed",
+      "feature_reachability": [
+        "reinhardt-query native and WASM"
+      ],
+      "rationale": "DCL capability and statement validation returns an error or unsupported-feature label; the literal is not executed SQL and this validator never constructs or executes a runtime statement.",
+      "backends": [
+        "not-applicable"
+      ],
+      "evidence": [
+        "Reviewed for #6976: complete DCL validation bodies return QueryBuildError or String diagnostics; covered by dcl_privileges unit and integration tests."
+      ]
+    },
+    {
       "id": "crates/reinhardt-query/src/error.rs::validate_privilege_backend::sql-literal#1",
       "path": "crates/reinhardt-query/src/error.rs",
       "symbol": "validate_privilege_backend",
       "kind": "sql-literal",
-      "line": 1963,
-      "fingerprint": "00ac737c2c81f87c4aa1d9819091eea24b195fe864879573cc0bda52d2058056",
+      "line": 2040,
+      "fingerprint": "4dff1daa9b4278132e10df766e4cea03c80358a12406a6238360adce17f15764",
       "conditions": [],
       "test_only": false,
       "category": "vendor-administration",
@@ -64626,8 +64619,8 @@
       "path": "crates/reinhardt-query/src/error.rs",
       "symbol": "validate_privilege_backend",
       "kind": "sql-literal",
-      "line": 1969,
-      "fingerprint": "04742f60d53052d482bee0e18a93c25a282f34bbb836a7279bc6ae99e31f1b9d",
+      "line": 2049,
+      "fingerprint": "259962f1072b8027cc4f427d4dfca168712cd2fbbcbcc606e2f54d237c38c640",
       "conditions": [],
       "test_only": false,
       "category": "vendor-administration",
@@ -64654,8 +64647,8 @@
       "path": "crates/reinhardt-query/src/error.rs",
       "symbol": "validate_privilege_backend",
       "kind": "sql-literal",
-      "line": 1972,
-      "fingerprint": "ed7c2f49ee87b17b76d2f06b128153039be8d428be56417fda6f611d5c69d198",
+      "line": 2052,
+      "fingerprint": "0a5e10999fcc1be9e3ce618b4a0edd51950b5f14ed89bfefbe59cebb0161f8c6",
       "conditions": [],
       "test_only": false,
       "category": "vendor-administration",
@@ -64676,12 +64669,12 @@
       ]
     },
     {
-      "id": "crates/reinhardt-query/src/error.rs::validate_revoke_for_backend::sql-literal#1",
+      "id": "crates/reinhardt-query/src/error.rs::validate_privilege_backend::sql-literal#4",
       "path": "crates/reinhardt-query/src/error.rs",
-      "symbol": "validate_revoke_for_backend",
+      "symbol": "validate_privilege_backend",
       "kind": "sql-literal",
-      "line": 2062,
-      "fingerprint": "9822fd3742f5c9625686317359b2d90f4cb2f2e6c1515254de594dd7de96b2ed",
+      "line": 2138,
+      "fingerprint": "259962f1072b8027cc4f427d4dfca168712cd2fbbcbcc606e2f54d237c38c640",
       "conditions": [],
       "test_only": false,
       "category": "vendor-administration",
@@ -64692,23 +64685,21 @@
       "feature_reachability": [
         "reinhardt-query native and WASM"
       ],
-      "rationale": "Privilege and grantee capability validation returns an error/unsupported-feature label; the literal is not executed SQL and this function does not construct a runtime statement.",
+      "rationale": "DCL capability and statement validation returns an error or unsupported-feature label; the literal is not executed SQL and this validator never constructs or executes a runtime statement.",
       "backends": [
         "not-applicable"
       ],
       "evidence": [
-        "Complete capability-validation body reviewed; explicit UnsupportedBackendFeature regression assertions pass for MySQL/SQLite/CockroachDB options.",
-        "Classified for #6994 with the reviewed entries of the same component: new privilege renderer, validator, or parser code that renders or labels SQL without executing it.",
-        "Re-reviewed at 22ed6e10: validation matches typed privilege/grantee values and returns Result; the detected GRANT/REVOKE string appears in an error message or capability label."
+        "Reviewed for #6976: complete DCL validation bodies return QueryBuildError or String diagnostics; covered by dcl_privileges unit and integration tests."
       ]
     },
     {
-      "id": "crates/reinhardt-query/src/error.rs::validate_revoke_for_backend::sql-literal#2",
+      "id": "crates/reinhardt-query/src/error.rs::validate_revoke_for_backend_with_options::sql-literal#1",
       "path": "crates/reinhardt-query/src/error.rs",
-      "symbol": "validate_revoke_for_backend",
+      "symbol": "validate_revoke_for_backend_with_options",
       "kind": "sql-literal",
-      "line": 2065,
-      "fingerprint": "6a50115575ff5910595d7c65f1d315414310832983c6feff9037daaa1c5d8469",
+      "line": 2193,
+      "fingerprint": "44e997e0938532a46080f56473a0bfed64cc6c1dfb18c877c8c685cca7446c7c",
       "conditions": [],
       "test_only": false,
       "category": "vendor-administration",
@@ -64719,12 +64710,212 @@
       "feature_reachability": [
         "reinhardt-query native and WASM"
       ],
-      "rationale": "Privilege and grantee capability validation returns an error/unsupported-feature label; the literal is not executed SQL and this function does not construct a runtime statement.",
+      "rationale": "DCL capability and statement validation returns an error or unsupported-feature label; the literal is not executed SQL and this validator never constructs or executes a runtime statement.",
       "backends": [
         "not-applicable"
       ],
       "evidence": [
-        "Re-reviewed at 22ed6e10: validation matches typed privilege/grantee values and returns Result; the detected GRANT/REVOKE string appears in an error message or capability label."
+        "Reviewed for #6976: complete DCL validation bodies return QueryBuildError or String diagnostics; covered by dcl_privileges unit and integration tests."
+      ]
+    },
+    {
+      "id": "crates/reinhardt-query/src/error.rs::validate_revoke_for_backend_with_options::sql-literal#2",
+      "path": "crates/reinhardt-query/src/error.rs",
+      "symbol": "validate_revoke_for_backend_with_options",
+      "kind": "sql-literal",
+      "line": 2205,
+      "fingerprint": "685438314f586decf2837eb16eee9845b35c7ac22982089c145008ad4f76f559",
+      "conditions": [],
+      "test_only": false,
+      "category": "vendor-administration",
+      "ownership": "non-sql",
+      "status": "excluded",
+      "operation": "not-executed",
+      "representation": "not-executed",
+      "feature_reachability": [
+        "reinhardt-query native and WASM"
+      ],
+      "rationale": "DCL capability and statement validation returns an error or unsupported-feature label; the literal is not executed SQL and this validator never constructs or executes a runtime statement.",
+      "backends": [
+        "not-applicable"
+      ],
+      "evidence": [
+        "Reviewed for #6976: complete DCL validation bodies return QueryBuildError or String diagnostics; covered by dcl_privileges unit and integration tests."
+      ]
+    },
+    {
+      "id": "crates/reinhardt-query/src/error.rs::validate_revoke_for_backend_with_options::sql-literal#3",
+      "path": "crates/reinhardt-query/src/error.rs",
+      "symbol": "validate_revoke_for_backend_with_options",
+      "kind": "sql-literal",
+      "line": 2208,
+      "fingerprint": "ce70d571a390d76b36503e5d43ff8962ad4b8819344fb7e050c6056294ab872d",
+      "conditions": [],
+      "test_only": false,
+      "category": "vendor-administration",
+      "ownership": "non-sql",
+      "status": "excluded",
+      "operation": "not-executed",
+      "representation": "not-executed",
+      "feature_reachability": [
+        "reinhardt-query native and WASM"
+      ],
+      "rationale": "DCL capability and statement validation returns an error or unsupported-feature label; the literal is not executed SQL and this validator never constructs or executes a runtime statement.",
+      "backends": [
+        "not-applicable"
+      ],
+      "evidence": [
+        "Reviewed for #6976: complete DCL validation bodies return QueryBuildError or String diagnostics; covered by dcl_privileges unit and integration tests."
+      ]
+    },
+    {
+      "id": "crates/reinhardt-query/src/error.rs::validate_revoke_role_for_backend::sql-literal#1",
+      "path": "crates/reinhardt-query/src/error.rs",
+      "symbol": "validate_revoke_role_for_backend",
+      "kind": "sql-literal",
+      "line": 2281,
+      "fingerprint": "4a95d5bf9c58edb79159e993b166dbafb915a6685dcb521dd857df9365ddc503",
+      "conditions": [],
+      "test_only": false,
+      "category": "vendor-administration",
+      "ownership": "non-sql",
+      "status": "excluded",
+      "operation": "not-executed",
+      "representation": "not-executed",
+      "feature_reachability": [
+        "reinhardt-query native and WASM"
+      ],
+      "rationale": "DCL capability and statement validation returns an error or unsupported-feature label; the literal is not executed SQL and this validator never constructs or executes a runtime statement.",
+      "backends": [
+        "not-applicable"
+      ],
+      "evidence": [
+        "Reviewed for #6976: complete DCL validation bodies return QueryBuildError or String diagnostics; covered by dcl_privileges unit and integration tests."
+      ]
+    },
+    {
+      "id": "crates/reinhardt-query/src/error.rs::validate_revoke_role_for_backend::sql-literal#2",
+      "path": "crates/reinhardt-query/src/error.rs",
+      "symbol": "validate_revoke_role_for_backend",
+      "kind": "sql-literal",
+      "line": 2298,
+      "fingerprint": "1f93511631ec4c39a171e13dca2a25835b4120ddf88ae2f60b51cb46c4157765",
+      "conditions": [],
+      "test_only": false,
+      "category": "vendor-administration",
+      "ownership": "non-sql",
+      "status": "excluded",
+      "operation": "not-executed",
+      "representation": "not-executed",
+      "feature_reachability": [
+        "reinhardt-query native and WASM"
+      ],
+      "rationale": "DCL capability and statement validation returns an error or unsupported-feature label; the literal is not executed SQL and this validator never constructs or executes a runtime statement.",
+      "backends": [
+        "not-applicable"
+      ],
+      "evidence": [
+        "Reviewed for #6976: complete DCL validation bodies return QueryBuildError or String diagnostics; covered by dcl_privileges unit and integration tests."
+      ]
+    },
+    {
+      "id": "crates/reinhardt-query/src/error.rs::validate_revoke_role_for_backend::sql-literal#3",
+      "path": "crates/reinhardt-query/src/error.rs",
+      "symbol": "validate_revoke_role_for_backend",
+      "kind": "sql-literal",
+      "line": 2314,
+      "fingerprint": "1f93511631ec4c39a171e13dca2a25835b4120ddf88ae2f60b51cb46c4157765",
+      "conditions": [],
+      "test_only": false,
+      "category": "vendor-administration",
+      "ownership": "non-sql",
+      "status": "excluded",
+      "operation": "not-executed",
+      "representation": "not-executed",
+      "feature_reachability": [
+        "reinhardt-query native and WASM"
+      ],
+      "rationale": "DCL capability and statement validation returns an error or unsupported-feature label; the literal is not executed SQL and this validator never constructs or executes a runtime statement.",
+      "backends": [
+        "not-applicable"
+      ],
+      "evidence": [
+        "Reviewed for #6976: complete DCL validation bodies return QueryBuildError or String diagnostics; covered by dcl_privileges unit and integration tests."
+      ]
+    },
+    {
+      "id": "crates/reinhardt-query/src/error.rs::validate_set_default_role_for_backend::sql-literal#1",
+      "path": "crates/reinhardt-query/src/error.rs",
+      "symbol": "validate_set_default_role_for_backend",
+      "kind": "sql-literal",
+      "line": 2525,
+      "fingerprint": "a0afbe1ca96c3eb6731ef10ec52da669f49730651c15d23d2a9a68e8e8ad3aeb",
+      "conditions": [],
+      "test_only": false,
+      "category": "control",
+      "ownership": "non-sql",
+      "status": "excluded",
+      "operation": "not-executed",
+      "representation": "not-executed",
+      "feature_reachability": [
+        "reinhardt-query native and WASM"
+      ],
+      "rationale": "DCL capability and statement validation returns an error or unsupported-feature label; the literal is not executed SQL and this validator never constructs or executes a runtime statement.",
+      "backends": [
+        "not-applicable"
+      ],
+      "evidence": [
+        "Reviewed for #6976: complete DCL validation bodies return QueryBuildError or String diagnostics; covered by dcl_privileges unit and integration tests."
+      ]
+    },
+    {
+      "id": "crates/reinhardt-query/src/error.rs::validate_set_role_for_backend::sql-literal#1",
+      "path": "crates/reinhardt-query/src/error.rs",
+      "symbol": "validate_set_role_for_backend",
+      "kind": "sql-literal",
+      "line": 2495,
+      "fingerprint": "39c2a071569f21bc26ec62b33c0cc9aff81c9b1034d76ba87d9d3fbb0253bfff",
+      "conditions": [],
+      "test_only": false,
+      "category": "control",
+      "ownership": "non-sql",
+      "status": "excluded",
+      "operation": "not-executed",
+      "representation": "not-executed",
+      "feature_reachability": [
+        "reinhardt-query native and WASM"
+      ],
+      "rationale": "DCL capability and statement validation returns an error or unsupported-feature label; the literal is not executed SQL and this validator never constructs or executes a runtime statement.",
+      "backends": [
+        "not-applicable"
+      ],
+      "evidence": [
+        "Reviewed for #6976: complete DCL validation bodies return QueryBuildError or String diagnostics; covered by dcl_privileges unit and integration tests."
+      ]
+    },
+    {
+      "id": "crates/reinhardt-query/src/error.rs::validate_set_role_for_backend::sql-literal#2",
+      "path": "crates/reinhardt-query/src/error.rs",
+      "symbol": "validate_set_role_for_backend",
+      "kind": "sql-literal",
+      "line": 2503,
+      "fingerprint": "7acdb8eca619fc2ddd8bdc535794efd0c2669cb0a4e0b61c6c7a84f01c7a7daf",
+      "conditions": [],
+      "test_only": false,
+      "category": "control",
+      "ownership": "non-sql",
+      "status": "excluded",
+      "operation": "not-executed",
+      "representation": "not-executed",
+      "feature_reachability": [
+        "reinhardt-query native and WASM"
+      ],
+      "rationale": "DCL capability and statement validation returns an error or unsupported-feature label; the literal is not executed SQL and this validator never constructs or executes a runtime statement.",
+      "backends": [
+        "not-applicable"
+      ],
+      "evidence": [
+        "Reviewed for #6976: complete DCL validation bodies return QueryBuildError or String diagnostics; covered by dcl_privileges unit and integration tests."
       ]
     },
     {
