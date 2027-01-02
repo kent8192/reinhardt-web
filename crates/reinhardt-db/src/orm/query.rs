@@ -1870,7 +1870,7 @@ struct TypedPrefetchRelation {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct TypedSelectRelation {
-	steps: SmallVec<[RelationStep; 4]>,
+	pub(super) steps: SmallVec<[RelationStep; 4]>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -2071,10 +2071,6 @@ impl TypedSelectRelation {
 		let mut steps: SmallVec<[RelationStep; 4]> = SmallVec::new();
 		steps.extend(path.steps().iter().cloned());
 		Self { steps }
-	}
-
-	fn aliases(&self, graph: &RelationJoinGraph) -> SmallVec<[String; 4]> {
-		graph.aliases_for_steps(&self.steps).unwrap_or_default()
 	}
 }
 
@@ -7228,11 +7224,12 @@ where
 	///     .filter(Filter::new("published", FilterOperator::Eq, FilterValue::Boolean(true)));
 	///
 	/// let stmt = queryset.select_related_query().expect("select-related query should compile");
-	/// // Generates:
-	/// // SELECT posts.*, author.*, category.* FROM posts
-	/// //   LEFT JOIN users AS author ON author.id = posts.author_id
-	/// //   LEFT JOIN categories AS category ON category.id = posts.category_id
+	/// // Generates (for unregistered models without eager-loading metadata):
+	/// // SELECT posts.* FROM posts
+	/// //   LEFT JOIN authors AS author ON author.id = posts.author_id
+	/// //   LEFT JOIN categorys AS category ON category.id = posts.category_id
 	/// //   WHERE posts.published = $1
+	/// // For registered `#[model]` models, related columns are also projected with unique aliases.
 	/// ```
 	pub fn select_related_query(&self) -> reinhardt_core::exception::Result<SelectStatement> {
 		self.select_related_query_with_condition(self.build_where_condition()?)
@@ -7258,11 +7255,6 @@ where
 		let table_name = T::table_name();
 		let root_alias = self.from_alias.as_deref().unwrap_or(table_name);
 		let relation_joins = self.expression_relation_join_graph_for_query();
-		let typed_relation_aliases: Vec<_> = self
-			.typed_select_related
-			.iter()
-			.map(|relation| relation.aliases(&relation_joins))
-			.collect();
 		let mut stmt = Query::select();
 
 		// Apply FROM clause with optional alias
@@ -7281,12 +7273,15 @@ where
 		self.add_select_related_root_columns(&mut stmt);
 		self.apply_typed_select_expressions(&mut stmt)?;
 
-		// Add LEFT JOIN for each legacy related field that is not already covered
-		// by a typed join. The typed graph owns its aliases and join order.
-		let mut selected_relation_aliases = Vec::new();
+		// Apply typed relation joins first so loading::Plan can reuse planned
+		// aliases instead of adding duplicate joins for the same relation hops.
+		Self::apply_relation_join_graph(&mut stmt, &relation_joins);
+
+		// Add aliased related projections (and any joins not already in
+		// relation_joins) when model metadata is available.
 		#[cfg(feature = "migrations")]
 		if let Some(plan) = plan {
-			plan.select(self, &mut stmt);
+			plan.select(self, &relation_joins, &mut stmt);
 		}
 		#[cfg(feature = "migrations")]
 		let legacy = plan.is_none();
@@ -7305,23 +7300,18 @@ where
 					"select_related path '{related_field}' is a collection. Use prefetch_related instead"
 				)));
 			}
-			if let Some(alias) = relation_joins
+			if relation_joins
 				.joins()
 				.iter()
-				.find(|join| {
-					join.source_alias == root_alias && join.relation_name == *related_field
-				})
-				.map(|join| join.alias.clone())
+				.any(|join| join.source_alias == root_alias && join.relation_name == *related_field)
 			{
-				if !selected_relation_aliases.contains(&alias) {
-					stmt.column(ColumnRef::table_asterisk(Alias::new(&alias)));
-					selected_relation_aliases.push(alias);
-				}
 				continue;
 			}
 
 			// Convention: related_field is the field name in the model
-			// We assume FK field is "{related_field}_id" and join to "{related_field}s" table
+			// We assume FK field is "{related_field}_id" and join to "{related_field}s" table.
+			// Do not project `<related_alias>.*`: backends store rows in a column-name map,
+			// so unaliased joined columns would overwrite root model columns.
 			let fk_field = Alias::new(format!("{}_id", related_field));
 			let related_table = Alias::new(format!("{}s", related_field));
 			let related_alias = Alias::new(related_field);
@@ -7329,27 +7319,9 @@ where
 			// LEFT JOIN related_table AS related_field ON related_field.id = table.fk_field
 			stmt.left_join(
 				TableRef::table_alias(related_table, related_alias.clone()),
-				Expr::col((related_alias.clone(), Alias::new("id")))
+				Expr::col((related_alias, Alias::new("id")))
 					.equals((Alias::new(root_alias), fk_field)),
 			);
-
-			// Add related table columns to SELECT
-			stmt.column(ColumnRef::table_asterisk(related_alias));
-			selected_relation_aliases.push(related_field.clone());
-		}
-
-		Self::apply_relation_join_graph(&mut stmt, &relation_joins);
-
-		let mut selected_typed_aliases = Vec::new();
-		for aliases in typed_relation_aliases {
-			for alias in aliases {
-				if !selected_relation_aliases.contains(&alias)
-					&& !selected_typed_aliases.contains(&alias)
-				{
-					stmt.column(ColumnRef::table_asterisk(Alias::new(&alias)));
-					selected_typed_aliases.push(alias);
-				}
-			}
 		}
 
 		self.apply_manual_joins(&mut stmt);
@@ -9393,7 +9365,7 @@ where
 			return Ok(None);
 		}
 
-		if (!self.select_related_fields.is_empty() || !self.prefetch_related_fields.is_empty())
+		if (self.has_select_related() || !self.prefetch_related_fields.is_empty())
 			&& self.limit.is_none()
 		{
 			return Ok(self
@@ -16106,7 +16078,8 @@ mod tests {
 			.to_sql()
 			.expect("query SQL should compile");
 
-		assert!(sql.starts_with(r#"SELECT "test_users".*, "corpus_file".* FROM "test_users""#));
+		assert!(sql.starts_with(r#"SELECT "test_users".* FROM "test_users""#));
+		assert!(!sql.contains(r#""corpus_file".*"#));
 		assert_eq!(
 			sql.matches(r#"JOIN "test_corpus_files" AS "corpus_file""#)
 				.count(),
@@ -16133,7 +16106,7 @@ mod tests {
 
 		assert_eq!(
 			values_sql,
-			r#"SELECT "test_users"."id", "corpus_file".* FROM "test_users" INNER JOIN "test_corpus_files" AS "corpus_file" ON "corpus_file"."id" = "test_users"."corpus_file_id""#
+			r#"SELECT "test_users"."id" FROM "test_users" INNER JOIN "test_corpus_files" AS "corpus_file" ON "corpus_file"."id" = "test_users"."corpus_file_id""#
 		);
 		assert_eq!(only_sql, values_sql);
 	}
@@ -16170,12 +16143,12 @@ mod tests {
 
 		assert_eq!(
 			sql,
-			r#"SELECT "test_users".*, "corpus_file".* FROM "test_users" INNER JOIN "test_corpus_files" AS "corpus_file" ON "corpus_file"."id" = "test_users"."corpus_file_id""#
+			r#"SELECT "test_users".* FROM "test_users" INNER JOIN "test_corpus_files" AS "corpus_file" ON "corpus_file"."id" = "test_users"."corpus_file_id""#
 		);
 	}
 
 	#[test]
-	fn test_nested_typed_select_related_selects_intermediate_hops() {
+	fn test_nested_typed_select_related_joins_intermediate_hops_without_wildcard_collision() {
 		let path =
 			crate::orm::relations::RelationPath::<TestUser, TestCorpusFile>::from_descriptor::<
 				TestUserCorpusFile,
@@ -16187,8 +16160,14 @@ mod tests {
 			.to_sql()
 			.expect("query SQL should compile");
 
-		assert!(sql.starts_with(
-			r#"SELECT "test_users".*, "corpus_file".*, "corpus_file__project".* FROM "test_users""#
+		assert!(sql.starts_with(r#"SELECT "test_users".* FROM "test_users""#));
+		assert!(!sql.contains(r#""corpus_file".*"#));
+		assert!(!sql.contains(r#""corpus_file__project".*"#));
+		assert!(sql.contains(
+			r#"INNER JOIN "test_corpus_files" AS "corpus_file" ON "corpus_file"."id" = "test_users"."corpus_file_id""#
+		));
+		assert!(sql.contains(
+			r#"LEFT JOIN "test_projects" AS "corpus_file__project" ON "corpus_file__project"."id" = "corpus_file"."project_id""#
 		));
 	}
 
@@ -16207,7 +16186,12 @@ mod tests {
 			.expect("query SQL should compile");
 
 		assert!(sql.starts_with(
-			r#"SELECT "corpus_file__project".*, "corpus_file".*, "corpus_file__project__project".* FROM "test_users" AS "corpus_file__project""#
+			r#"SELECT "corpus_file__project".* FROM "test_users" AS "corpus_file__project""#
+		));
+		assert!(!sql.contains(r#""corpus_file".*"#));
+		assert!(!sql.contains(r#""corpus_file__project__project".*"#));
+		assert!(sql.contains(
+			r#"INNER JOIN "test_corpus_files" AS "corpus_file" ON "corpus_file"."id" = "corpus_file__project"."corpus_file_id""#
 		));
 		assert!(sql.contains(
 			r#"LEFT JOIN "test_projects" AS "corpus_file__project__project" ON "corpus_file__project__project"."id" = "corpus_file"."project_id""#

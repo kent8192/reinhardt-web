@@ -2,6 +2,7 @@ use super::{Model, QuerySet};
 use crate::migrations::model_registry::{ModelMetadata, global_registry};
 use crate::orm::registry::{ModelRuntimeDescriptor, global_model_registry};
 use crate::orm::relation_loading::{Column, Kind, Relation};
+use crate::orm::relations::{RelationJoinGraph, RelationMultiplicity};
 use reinhardt_core::exception::{Error, Result};
 use reinhardt_query::prelude::{
 	Alias, ColumnRef, Condition, Expr, ExprTrait, Query, SelectStatement, TableRef, Value,
@@ -21,24 +22,53 @@ pub(super) struct Plan {
 	pub hops: Vec<Hop>,
 }
 
+struct PendingPath<'a> {
+	parent: Option<usize>,
+	path: Cow<'a, str>,
+	parts: VecDeque<&'a str>,
+	joined: bool,
+}
+
 impl<T: Model> QuerySet<T> {
 	pub(super) fn loading_plan(&self) -> Result<Option<Plan>> {
 		let mut queue = VecDeque::new();
-		for (paths, joined) in [
-			(&self.select_related_fields, true),
-			(&self.prefetch_related_fields, false),
-		] {
-			for path in paths {
-				if !joined
-					&& self
-						.typed_prefetch_related
-						.iter()
-						.any(|typed| typed.field == *path)
-				{
-					continue;
-				}
-				queue.push_back((None, path, path.split("__"), joined));
+		for path in &self.select_related_fields {
+			queue.push_back(PendingPath {
+				parent: None,
+				path: Cow::Borrowed(path.as_str()),
+				parts: path.split("__").collect(),
+				joined: true,
+			});
+		}
+		for typed in &self.typed_select_related {
+			let parts: VecDeque<&str> = typed.steps.iter().map(|step| step.name.as_ref()).collect();
+			let display = typed
+				.steps
+				.iter()
+				.map(|step| step.name.as_ref())
+				.collect::<Vec<_>>()
+				.join("__");
+			queue.push_back(PendingPath {
+				parent: None,
+				path: Cow::Owned(display),
+				parts,
+				joined: true,
+			});
+		}
+		for path in &self.prefetch_related_fields {
+			if self
+				.typed_prefetch_related
+				.iter()
+				.any(|typed| typed.field == *path)
+			{
+				continue;
 			}
+			queue.push_back(PendingPath {
+				parent: None,
+				path: Cow::Borrowed(path.as_str()),
+				parts: path.split("__").collect(),
+				joined: false,
+			});
 		}
 		if queue.is_empty() {
 			return Ok(None);
@@ -46,11 +76,25 @@ impl<T: Model> QuerySet<T> {
 		let Some(root) = global_registry().get_model(T::app_label(), T::model_name()) else {
 			return Ok(None);
 		};
-		let mut aliases: HashSet<_> = root.fields.keys().cloned().collect();
+		let mut aliases: HashSet<_> = root
+			.fields
+			.iter()
+			.flat_map(|(column, meta)| {
+				std::iter::once(column.clone()).chain(meta.params.get("db_column").cloned())
+			})
+			.collect();
 		let mut hops: Vec<Hop> = Vec::new();
 		let mut prefixes = HashMap::new();
-		while let Some((parent, path, mut parts, joined)) = queue.pop_front() {
-			let Some(field) = parts.next() else { continue };
+		while let Some(PendingPath {
+			parent,
+			path,
+			mut parts,
+			joined,
+		}) = queue.pop_front()
+		{
+			let Some(field) = parts.pop_front() else {
+				continue;
+			};
 			let index = if let Some(&index) = prefixes.get(&(parent, field)) {
 				index
 			} else {
@@ -109,7 +153,12 @@ impl<T: Model> QuerySet<T> {
 				});
 				index
 			};
-			queue.push_back((Some(index), path, parts, joined));
+			queue.push_back(PendingPath {
+				parent: Some(index),
+				path,
+				parts,
+				joined,
+			});
 		}
 		Ok(Some(Plan { hops }))
 	}
@@ -187,33 +236,49 @@ impl Plan {
 		Cow::Owned(query)
 	}
 
-	pub(super) fn select<T: Model>(&self, query: &QuerySet<T>, stmt: &mut SelectStatement) {
+	pub(super) fn select<T: Model>(
+		&self,
+		query: &QuerySet<T>,
+		relation_joins: &RelationJoinGraph,
+		stmt: &mut SelectStatement,
+	) {
 		let root = query.root_alias();
 		let mut reserved: HashSet<_> = query.manual_join_aliases().collect();
 		reserved.insert(root.to_owned());
-		reserved.extend(
-			query
-				.expression_relation_join_graph_for_query()
-				.joins()
-				.iter()
-				.map(|join| join.alias.clone()),
-		);
+		reserved.extend(relation_joins.joins().iter().map(|join| join.alias.clone()));
 		let mut aliases = Vec::<String>::new();
 		for (index, hop) in self.hops.iter().enumerate() {
-			let mut alias = format!("__sr_{index}");
-			while !reserved.insert(alias.clone()) {
-				alias.push('_');
-			}
+			let source = hop.parent.map_or(root, |i| aliases[i].as_str());
+			let existing_alias = relation_joins
+				.joins()
+				.iter()
+				.find(|join| {
+					join.source_alias == source
+						&& join.relation_name == hop.field
+						&& join.target_table == hop.relation.target.table_name
+						&& join.multiplicity == RelationMultiplicity::Single
+				})
+				.map(|join| join.alias.clone());
+			let alias = if let Some(alias) = existing_alias {
+				alias
+			} else {
+				let mut alias = format!("__sr_{index}");
+				while !reserved.insert(alias.clone()) {
+					alias.push('_');
+				}
+				if !hop.projection.is_empty() {
+					let relation = &hop.relation;
+					stmt.left_join(
+						TableRef::table_alias(
+							Alias::new(&relation.target.table_name),
+							Alias::new(&alias),
+						),
+						direct_join(relation, source, &alias),
+					);
+				}
+				alias
+			};
 			if !hop.projection.is_empty() {
-				let source = hop.parent.map_or(root, |i| &aliases[i]);
-				let relation = &hop.relation;
-				stmt.left_join(
-					TableRef::table_alias(
-						Alias::new(&relation.target.table_name),
-						Alias::new(&alias),
-					),
-					direct_join(relation, source, &alias),
-				);
 				for (name, projected) in &hop.projection {
 					stmt.expr_as(Expr::col(column(&alias, name)), Alias::new(projected));
 				}
