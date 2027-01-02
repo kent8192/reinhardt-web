@@ -305,9 +305,13 @@ fn rewrite_identity_changes(operations: &mut Vec<Operation>, to: &ProjectState, 
 					} else {
 						new.type_definition.clone()
 					},
-					old_identity.clone(),
-					new_identity.clone(),
 				);
+				if let Some(old_identity) = old_identity.clone() {
+					transition = transition.with_old(old_identity);
+				}
+				if let Some(new_identity) = new_identity.clone() {
+					transition = transition.with_new(new_identity);
+				}
 				if old_identity.is_some()
 					&& new_identity.is_some()
 					&& old.type_definition != new.type_definition

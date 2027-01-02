@@ -3001,9 +3001,13 @@ pub(crate) async fn execute_makemigrations_with_state(
 					dependencies.push((app.clone(), name));
 				}
 			}
+			let mut new_migration =
+				reinhardt_db::migrations::Migration::new(final_name, app_name.clone());
+			if migration_number == "0001" {
+				new_migration = new_migration.with_initial(true);
+			}
 			let new_migration = dependencies.into_iter().fold(
-				reinhardt_db::migrations::Migration::new(final_name, app_name.clone())
-					.with_initial((migration_number == "0001").then_some(true)),
+				new_migration,
 				|migration, (app_label, migration_name)| {
 					migration.add_dependency(app_label, migration_name)
 				},
@@ -11081,7 +11085,7 @@ name = "db.sqlite3"
 		target
 			.add_sequence(
 				SequenceDefinition::new(key.clone(), name.clone())
-					.with_owned_by(Some(SequenceOwner::new(QualifiedName::new("events"), "n"))),
+					.with_owned_by(SequenceOwner::new(QualifiedName::new("events"), "n")),
 			)
 			.unwrap();
 		let mut model = ModelState::new("runs", "Event");

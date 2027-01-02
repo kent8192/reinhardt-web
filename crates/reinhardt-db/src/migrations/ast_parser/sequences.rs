@@ -63,7 +63,10 @@ fn expression_value(expression: &Expr, context: &str) -> Result<Value> {
 			}
 			let owner = &names[names.len() - 2];
 			let method = &names[names.len() - 1];
-			if owner == "SequenceBound" && method == "Value" && call.args.len() == 1 {
+			if owner == "SequenceBound"
+				&& (method == "Value" || method == "value")
+				&& call.args.len() == 1
+			{
 				return Ok(json!({"Value": expression_value(&call.args[0], context)?}));
 			}
 			if method != "new" {
@@ -86,6 +89,10 @@ fn expression_value(expression: &Expr, context: &str) -> Result<Value> {
 				"IdentityDefinition" => (
 					&["generation"],
 					json!({"sequence_name": null, "options": serde_json::to_value(super::super::SequenceOptions::new()).expect("serializable options")}),
+				),
+				"IdentityOperation" if call.args.len() == 3 => (
+					&["table", "column", "field_type"],
+					json!({"old_field_type": null, "old": null, "new": null}),
 				),
 				"IdentityOperation" => (
 					&["table", "column", "field_type", "old", "new"],
@@ -120,7 +127,7 @@ fn expression_value(expression: &Expr, context: &str) -> Result<Value> {
 			};
 			// Only methods on the concrete framework builder are accepted.
 			let allowed: &[&str] = if value.get("field_type").is_some() {
-				&["old_field_type"]
+				&["old", "new", "old_field_type"]
 			} else if value.get("logical_name").is_some() || value.get("column").is_some() {
 				&[]
 			} else if value.get("generation").is_some() {

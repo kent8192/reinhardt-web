@@ -80,10 +80,11 @@ impl ToTokens for SequenceDefinition {
 		let key = &self.key;
 		let name = &self.name;
 		let options = &self.options;
-		let owner = optional(&self.owned_by);
-		tokens.extend(
-			quote! { SequenceDefinition::new(#key, #name).with_options(#options).with_owned_by(#owner) },
-		);
+		let mut builder = quote! { SequenceDefinition::new(#key, #name).with_options(#options) };
+		if let Some(owner) = &self.owned_by {
+			builder.extend(quote! { .with_owned_by(#owner) });
+		}
+		tokens.extend(builder);
 	}
 }
 impl ToTokens for SequenceDefault {
@@ -122,10 +123,13 @@ impl ToTokens for IdentityOperation {
 			FieldType::BigInteger => quote! { FieldType::BigInteger },
 			_ => panic!("identity operation requires an integer column"),
 		};
-		let old = optional(&self.old);
-		let new = optional(&self.new);
-		let mut builder =
-			quote! { IdentityOperation::new(#table, #column, #field_type, #old, #new) };
+		let mut builder = quote! { IdentityOperation::new(#table, #column, #field_type) };
+		if let Some(old) = &self.old {
+			builder.extend(quote! { .with_old(#old) });
+		}
+		if let Some(new) = &self.new {
+			builder.extend(quote! { .with_new(#new) });
+		}
 		if let Some(old_type) = &self.old_field_type {
 			let old_type = match old_type {
 				FieldType::SmallInteger => quote! { FieldType::SmallInteger },

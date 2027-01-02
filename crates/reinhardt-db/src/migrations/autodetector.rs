@@ -15545,7 +15545,6 @@ mod tests {
 				super::super::SchemaExpr::val(" "),
 				super::super::SchemaExpr::col("last_name"),
 			]),
-			"SchemaExpr::concat([SchemaExpr::col(\"first_name\"), SchemaExpr::val(\" \"), SchemaExpr::col(\"last_name\")])",
 			super::super::GeneratedStorage::Stored,
 		));
 		let detector = MigrationAutodetector::new(ProjectState::new(), ProjectState::new());
@@ -15572,7 +15571,6 @@ mod tests {
 				super::super::SchemaExpr::val(" "),
 				super::super::SchemaExpr::col("last_name"),
 			]),
-			"SchemaExpr::concat([SchemaExpr::col(\"first_name\"), SchemaExpr::val(\" \"), SchemaExpr::col(\"last_name\")])",
 			super::super::GeneratedStorage::Stored,
 		);
 		from_field.generated = Some(from_generated.clone());
@@ -15580,7 +15578,6 @@ mod tests {
 			FieldState::new("full_name", super::super::FieldType::VarChar(201), false);
 		let to_generated = super::super::GeneratedColumnDefinition::typed(
 			super::super::SchemaExpr::col("display_name"),
-			"SchemaExpr::col(\"display_name\")",
 			super::super::GeneratedStorage::Stored,
 		);
 		to_field.generated = Some(to_generated.clone());
@@ -15640,13 +15637,11 @@ mod tests {
 				super::super::SchemaExpr::val(" "),
 				super::super::SchemaExpr::col("last_name"),
 			]),
-			"SchemaExpr::concat([SchemaExpr::col(\"first_name\"), SchemaExpr::val(\" \"), SchemaExpr::col(\"last_name\")])",
 			super::super::GeneratedStorage::Stored,
 		));
 		let mut to_field = FieldState::new("full_name", super::super::FieldType::Text, false);
 		to_field.generated = Some(super::super::GeneratedColumnDefinition::typed(
 			super::super::SchemaExpr::col("display_name"),
-			"SchemaExpr::col(\"display_name\")",
 			super::super::GeneratedStorage::Stored,
 		));
 		let from_model =
@@ -15695,14 +15690,12 @@ mod tests {
 			FieldState::new("full_name", super::super::FieldType::VarChar(201), false);
 		from_full_name.generated = Some(super::super::GeneratedColumnDefinition::typed(
 			super::super::SchemaExpr::col("name"),
-			"SchemaExpr::col(\"name\")",
 			super::super::GeneratedStorage::Stored,
 		));
 		let mut to_full_name =
 			FieldState::new("full_name", super::super::FieldType::VarChar(201), false);
 		let to_full_name_generated = super::super::GeneratedColumnDefinition::typed(
 			super::super::SchemaExpr::col("display_name"),
-			"SchemaExpr::col(\"display_name\")",
 			super::super::GeneratedStorage::Stored,
 		);
 		to_full_name.generated = Some(to_full_name_generated.clone());
@@ -15711,7 +15704,6 @@ mod tests {
 			FieldState::new("search_name", super::super::FieldType::VarChar(201), false);
 		let search_name_generated = super::super::GeneratedColumnDefinition::typed(
 			super::super::SchemaExpr::col("full_name"),
-			"SchemaExpr::col(\"full_name\")",
 			super::super::GeneratedStorage::Stored,
 		);
 		from_search_name.generated = Some(search_name_generated.clone());
@@ -15722,7 +15714,6 @@ mod tests {
 			FieldState::new("search_key", super::super::FieldType::VarChar(201), false);
 		let search_key_generated = super::super::GeneratedColumnDefinition::typed(
 			super::super::SchemaExpr::col("search_name"),
-			"SchemaExpr::col(\"search_name\")",
 			super::super::GeneratedStorage::Stored,
 		);
 		from_search_key.generated = Some(search_key_generated.clone());
@@ -15817,7 +15808,6 @@ mod tests {
 			FieldState::new("full_name", super::super::FieldType::VarChar(201), false);
 		let full_name_generated = super::super::GeneratedColumnDefinition::typed(
 			super::super::SchemaExpr::col("last_name"),
-			"SchemaExpr::col(\"last_name\")",
 			super::super::GeneratedStorage::Stored,
 		);
 		full_name.generated = Some(full_name_generated.clone());
@@ -15867,7 +15857,6 @@ mod tests {
 			FieldState::new("full_name", super::super::FieldType::VarChar(201), false);
 		let full_name_generated = super::super::GeneratedColumnDefinition::typed(
 			super::super::SchemaExpr::col("name"),
-			"SchemaExpr::col(\"name\")",
 			super::super::GeneratedStorage::Stored,
 		);
 		full_name.generated = Some(full_name_generated.clone());
@@ -15923,7 +15912,6 @@ mod tests {
 		let mut dependent = FieldState::new("z", super::super::FieldType::Integer, false);
 		let dependent_generated = super::super::GeneratedColumnDefinition::typed(
 			super::super::SchemaExpr::col("a"),
-			"SchemaExpr::col(\"a\")",
 			super::super::GeneratedStorage::Stored,
 		);
 		dependent.generated = Some(dependent_generated.clone());
@@ -15976,7 +15964,6 @@ mod tests {
 		let mut dependent = FieldState::new("z", super::super::FieldType::Integer, false);
 		let dependent_generated = super::super::GeneratedColumnDefinition::typed(
 			super::super::SchemaExpr::col("a"),
-			"SchemaExpr::col(\"a\")",
 			super::super::GeneratedStorage::Stored,
 		);
 		dependent.generated = Some(dependent_generated.clone());
@@ -16041,7 +16028,6 @@ mod tests {
 			FieldState::new("amount_text", super::super::FieldType::VarChar(20), false);
 		let amount_text_generated = super::super::GeneratedColumnDefinition::typed(
 			super::super::SchemaExpr::col("amount"),
-			"SchemaExpr::col(\"amount\")",
 			super::super::GeneratedStorage::Stored,
 		);
 		from_amount_text.generated = Some(amount_text_generated.clone());
@@ -16120,7 +16106,6 @@ mod tests {
 			FieldState::new("full_name", super::super::FieldType::VarChar(201), false);
 		let from_full_name_generated = super::super::GeneratedColumnDefinition::typed(
 			super::super::SchemaExpr::col("name"),
-			"SchemaExpr::col(\"name\")",
 			super::super::GeneratedStorage::Stored,
 		);
 		from_full_name.generated = Some(from_full_name_generated.clone());
@@ -16198,13 +16183,11 @@ mod tests {
 		let mut z = FieldState::new("z", super::super::FieldType::Integer, false);
 		z.generated = Some(super::super::GeneratedColumnDefinition::typed(
 			super::super::SchemaExpr::col("source"),
-			"SchemaExpr::col(\"source\")",
 			super::super::GeneratedStorage::Stored,
 		));
 		let mut a = FieldState::new("a", super::super::FieldType::Integer, false);
 		a.generated = Some(super::super::GeneratedColumnDefinition::typed(
 			super::super::SchemaExpr::col("z"),
-			"SchemaExpr::col(\"z\")",
 			super::super::GeneratedStorage::Stored,
 		));
 		let to_model = build_model_state(
@@ -16239,14 +16222,12 @@ mod tests {
 		let mut from_name = FieldState::new("name", super::super::FieldType::VarChar(100), false);
 		let from_name_generated = super::super::GeneratedColumnDefinition::typed(
 			super::super::SchemaExpr::col("raw_name"),
-			"SchemaExpr::col(\"raw_name\")",
 			super::super::GeneratedStorage::Stored,
 		);
 		from_name.generated = Some(from_name_generated.clone());
 		let mut to_name = FieldState::new("name", super::super::FieldType::VarChar(100), false);
 		let to_name_generated = super::super::GeneratedColumnDefinition::typed(
 			super::super::SchemaExpr::col("display_name"),
-			"SchemaExpr::col(\"display_name\")",
 			super::super::GeneratedStorage::Stored,
 		);
 		to_name.generated = Some(to_name_generated);
@@ -16319,7 +16300,6 @@ mod tests {
 			FieldState::new("full_name", super::super::FieldType::VarChar(201), false);
 		let from_full_name_generated = super::super::GeneratedColumnDefinition::typed(
 			super::super::SchemaExpr::col("name"),
-			"SchemaExpr::col(\"name\")",
 			super::super::GeneratedStorage::Stored,
 		);
 		from_full_name.generated = Some(from_full_name_generated.clone());
@@ -16327,7 +16307,6 @@ mod tests {
 			FieldState::new("full_name", super::super::FieldType::VarChar(201), false);
 		let to_full_name_generated = super::super::GeneratedColumnDefinition::typed(
 			super::super::SchemaExpr::col("display_name"),
-			"SchemaExpr::col(\"display_name\")",
 			super::super::GeneratedStorage::Stored,
 		);
 		to_full_name.generated = Some(to_full_name_generated.clone());
@@ -16336,7 +16315,6 @@ mod tests {
 			FieldState::new("search_name", super::super::FieldType::VarChar(201), false);
 		let from_search_name_generated = super::super::GeneratedColumnDefinition::typed(
 			super::super::SchemaExpr::col("full_name"),
-			"SchemaExpr::col(\"full_name\")",
 			super::super::GeneratedStorage::Stored,
 		);
 		from_search_name.generated = Some(from_search_name_generated.clone());
@@ -16347,7 +16325,6 @@ mod tests {
 				super::super::SchemaExpr::col("full_name"),
 				super::super::SchemaExpr::val("!"),
 			]),
-			"SchemaExpr::concat([SchemaExpr::col(\"full_name\"), SchemaExpr::val(\"!\")])",
 			super::super::GeneratedStorage::Stored,
 		);
 		to_search_name.generated = Some(to_search_name_generated.clone());
@@ -16427,7 +16404,6 @@ mod tests {
 			FieldState::new("full_name", super::super::FieldType::VarChar(201), false);
 		let from_full_name_generated = super::super::GeneratedColumnDefinition::typed(
 			super::super::SchemaExpr::col("first_name"),
-			"SchemaExpr::col(\"first_name\")",
 			super::super::GeneratedStorage::Stored,
 		);
 		from_full_name.generated = Some(from_full_name_generated.clone());
@@ -16438,7 +16414,6 @@ mod tests {
 			FieldState::new("full_name", super::super::FieldType::VarChar(201), false);
 		let to_full_name_generated = super::super::GeneratedColumnDefinition::typed(
 			super::super::SchemaExpr::col("given_name"),
-			"SchemaExpr::col(\"given_name\")",
 			super::super::GeneratedStorage::Stored,
 		);
 		to_full_name.generated = Some(to_full_name_generated.clone());
@@ -16513,7 +16488,6 @@ mod tests {
 			FieldState::new("full_name", super::super::FieldType::VarChar(201), false);
 		let to_full_name_generated = super::super::GeneratedColumnDefinition::typed(
 			super::super::SchemaExpr::col("given_name"),
-			"SchemaExpr::col(\"given_name\")",
 			super::super::GeneratedStorage::Stored,
 		);
 		to_full_name.generated = Some(to_full_name_generated.clone());
@@ -16575,14 +16549,12 @@ mod tests {
 			FieldState::new("full_name", super::super::FieldType::VarChar(201), false);
 		from_field.generated = Some(super::super::GeneratedColumnDefinition::typed(
 			super::super::SchemaExpr::col("name"),
-			"SchemaExpr::col(\"name\")",
 			super::super::GeneratedStorage::Stored,
 		));
 		let mut to_field =
 			FieldState::new("full_name", super::super::FieldType::VarChar(201), false);
 		to_field.generated = Some(super::super::GeneratedColumnDefinition::typed(
 			super::super::SchemaExpr::col("display_name"),
-			"SchemaExpr::col(\"display_name\")",
 			super::super::GeneratedStorage::Stored,
 		));
 		let index = IndexDefinition {
@@ -16730,14 +16702,12 @@ mod tests {
 			FieldState::new("full_name", super::super::FieldType::VarChar(201), false);
 		from_field.generated = Some(super::super::GeneratedColumnDefinition::typed(
 			super::super::SchemaExpr::col("first_name"),
-			"SchemaExpr::col(\"first_name\")",
 			super::super::GeneratedStorage::Stored,
 		));
 		let mut to_field =
 			FieldState::new("full_name", super::super::FieldType::VarChar(201), false);
 		to_field.generated = Some(super::super::GeneratedColumnDefinition::typed(
 			super::super::SchemaExpr::col("display_name"),
-			"SchemaExpr::col(\"display_name\")",
 			super::super::GeneratedStorage::Stored,
 		));
 		let constraint = ConstraintDefinition {
@@ -16802,14 +16772,12 @@ mod tests {
 			FieldState::new("full_name", super::super::FieldType::VarChar(201), false);
 		from_field.generated = Some(super::super::GeneratedColumnDefinition::typed(
 			super::super::SchemaExpr::col("name"),
-			"SchemaExpr::col(\"name\")",
 			super::super::GeneratedStorage::Stored,
 		));
 		let mut to_field =
 			FieldState::new("full_name", super::super::FieldType::VarChar(201), false);
 		to_field.generated = Some(super::super::GeneratedColumnDefinition::typed(
 			super::super::SchemaExpr::col("display_name"),
-			"SchemaExpr::col(\"display_name\")",
 			super::super::GeneratedStorage::Stored,
 		));
 		let constraint = ConstraintDefinition {

@@ -269,6 +269,7 @@ pub struct PrivilegeEntry {
 	/// The privilege.
 	pub privilege: PrivilegeKind,
 	/// Columns the privilege is limited to; `None` for a table privilege.
+	#[serde(default)]
 	pub columns: Option<Vec<String>>,
 }
 
@@ -311,22 +312,25 @@ pub struct ObjectPrivileges {
 	/// The roles that gain or lose the privileges.
 	pub grantees: Vec<PrivilegeGrantee>,
 	/// Whether the set includes the grant option.
+	#[serde(default)]
 	pub grant_option: bool,
 	/// Whether only the grant option changes, for grantees that keep the
 	/// privileges themselves. Requires `grant_option`.
+	#[serde(default)]
 	pub option_only: bool,
 }
 
 impl ObjectPrivileges {
 	/// Describes `privileges` on `target` for `grantees`, without the grant option.
-	pub fn new<P, G>(target: PrivilegeTarget, privileges: P, grantees: G) -> Self
+	pub fn new<P, PE, G>(target: PrivilegeTarget, privileges: P, grantees: G) -> Self
 	where
-		P: IntoIterator<Item = PrivilegeEntry>,
+		P: IntoIterator<Item = PE>,
+		PE: Into<PrivilegeEntry>,
 		G: IntoIterator<Item = PrivilegeGrantee>,
 	{
 		Self {
 			target,
-			privileges: privileges.into_iter().collect(),
+			privileges: privileges.into_iter().map(Into::into).collect(),
 			grantees: grantees.into_iter().collect(),
 			grant_option: false,
 			option_only: false,
@@ -473,6 +477,7 @@ pub struct DefaultPrivileges {
 	/// under another login.
 	pub target_roles: Vec<String>,
 	/// Schemas the defaults are limited to; empty for the global defaults.
+	#[serde(default)]
 	pub schemas: Vec<String>,
 	/// The kind of objects.
 	pub object: DefaultPrivilegeTarget,
@@ -481,8 +486,10 @@ pub struct DefaultPrivileges {
 	/// The roles that gain or lose the privileges.
 	pub grantees: Vec<PrivilegeGrantee>,
 	/// Whether the set includes the grant option.
+	#[serde(default)]
 	pub grant_option: bool,
 	/// Whether only the grant option changes. Requires `grant_option`.
+	#[serde(default)]
 	pub option_only: bool,
 }
 
@@ -581,6 +588,7 @@ pub enum PrivilegeOperation {
 		/// The privileges that grantees lose.
 		definition: ObjectPrivileges,
 		/// Whether privileges that grantees passed on are revoked too; irreversible.
+		#[serde(default)]
 		cascade: bool,
 	},
 	/// Grants default privileges.
@@ -595,7 +603,101 @@ pub enum PrivilegeOperation {
 	},
 }
 
+/// Builder for [`PrivilegeOperation::Grant`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GrantPrivilegeBuilder {
+	definition: ObjectPrivileges,
+}
+
+impl From<GrantPrivilegeBuilder> for PrivilegeOperation {
+	fn from(builder: GrantPrivilegeBuilder) -> Self {
+		Self::Grant {
+			definition: builder.definition,
+		}
+	}
+}
+
+/// Builder for [`PrivilegeOperation::Revoke`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RevokePrivilegeBuilder {
+	definition: ObjectPrivileges,
+	cascade: bool,
+}
+
+impl RevokePrivilegeBuilder {
+	/// Sets whether dependent privileges are revoked with `CASCADE`.
+	#[must_use]
+	pub fn with_cascade(mut self, cascade: bool) -> Self {
+		self.cascade = cascade;
+		self
+	}
+}
+
+impl From<RevokePrivilegeBuilder> for PrivilegeOperation {
+	fn from(builder: RevokePrivilegeBuilder) -> Self {
+		Self::Revoke {
+			definition: builder.definition,
+			cascade: builder.cascade,
+		}
+	}
+}
+
+/// Builder for [`PrivilegeOperation::GrantDefault`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GrantDefaultPrivilegeBuilder {
+	definition: DefaultPrivileges,
+}
+
+impl From<GrantDefaultPrivilegeBuilder> for PrivilegeOperation {
+	fn from(builder: GrantDefaultPrivilegeBuilder) -> Self {
+		Self::GrantDefault {
+			definition: builder.definition,
+		}
+	}
+}
+
+/// Builder for [`PrivilegeOperation::RevokeDefault`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RevokeDefaultPrivilegeBuilder {
+	definition: DefaultPrivileges,
+}
+
+impl From<RevokeDefaultPrivilegeBuilder> for PrivilegeOperation {
+	fn from(builder: RevokeDefaultPrivilegeBuilder) -> Self {
+		Self::RevokeDefault {
+			definition: builder.definition,
+		}
+	}
+}
+
 impl PrivilegeOperation {
+	/// Starts building a [`PrivilegeOperation::Grant`] operation.
+	#[must_use]
+	pub fn grant(definition: ObjectPrivileges) -> GrantPrivilegeBuilder {
+		GrantPrivilegeBuilder { definition }
+	}
+
+	/// Starts building a [`PrivilegeOperation::Revoke`] operation.
+	#[must_use]
+	pub fn revoke(definition: ObjectPrivileges) -> RevokePrivilegeBuilder {
+		RevokePrivilegeBuilder {
+			definition,
+			cascade: false,
+		}
+	}
+
+	/// Starts building a [`PrivilegeOperation::GrantDefault`] operation.
+	#[must_use]
+	pub fn grant_default(definition: DefaultPrivileges) -> GrantDefaultPrivilegeBuilder {
+		GrantDefaultPrivilegeBuilder { definition }
+	}
+
+	/// Starts building a [`PrivilegeOperation::RevokeDefault`] operation.
+	#[must_use]
+	pub fn revoke_default(definition: DefaultPrivileges) -> RevokeDefaultPrivilegeBuilder {
+		RevokeDefaultPrivilegeBuilder { definition }
+	}
+
 	/// Validates the operation before SQL planning.
 	pub fn validate(&self) -> Result<()> {
 		match self {

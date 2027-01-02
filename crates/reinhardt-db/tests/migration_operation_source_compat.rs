@@ -90,7 +90,6 @@ fn rendered_data_bearing_source_compiles_with_its_own_imports() {
 	let mut generated_column = ColumnDefinition::new("normalized_id", FieldType::Integer);
 	generated_column.generated = Some(GeneratedColumnDefinition::typed(
 		SchemaExpr::val(1_i32).cast(reinhardt_db::migrations::ColumnType::Integer),
-		"SchemaExpr::val(1_i32).cast(ColumnType::Integer)",
 		GeneratedStorage::Virtual,
 	));
 	let mut migration = Migration::new("0001_compile", "accounts");
@@ -102,15 +101,15 @@ fn rendered_data_bearing_source_compiles_with_its_own_imports() {
 				generated_column,
 				ColumnDefinition::new("number", FieldType::BigInteger)
 					.with_not_null(true)
-					.with_identity(Some(
+					.with_identity(
 						IdentityDefinition::new(IdentityGeneration::Always)
 							.with_sequence_name(QualifiedName::new("identity_numbers")),
-					)),
+					),
 				ColumnDefinition::new("sequence_value", FieldType::SmallInteger)
-					.with_sequence_default(Some(SequenceDefault::new(
+					.with_sequence_default(SequenceDefault::new(
 						SequenceKey::new("accounts", "numbers"),
 						QualifiedName::new("account_numbers"),
-					))),
+					)),
 			],
 			constraints: vec![Constraint::ForeignKey {
 				name: "accounts_owner_fk".to_string(),
@@ -166,10 +165,10 @@ fn rendered_data_bearing_source_compiles_with_its_own_imports() {
 						.with_cache(5)
 						.with_cycle(false),
 				)
-				.with_owned_by(Some(SequenceOwner::new(
+				.with_owned_by(SequenceOwner::new(
 					QualifiedName::new("accounts"),
 					"sequence_value",
-				))),
+				)),
 			},
 		},
 		Operation::Identity {
@@ -177,9 +176,9 @@ fn rendered_data_bearing_source_compiles_with_its_own_imports() {
 				QualifiedName::new("accounts"),
 				"number",
 				FieldType::BigInteger,
-				Some(IdentityDefinition::new(IdentityGeneration::Always)),
-				Some(IdentityDefinition::new(IdentityGeneration::ByDefault)),
-			),
+			)
+			.with_old(IdentityDefinition::new(IdentityGeneration::Always))
+			.with_new(IdentityDefinition::new(IdentityGeneration::ByDefault)),
 		},
 		Operation::Privilege {
 			operation: PrivilegeOperation::Revoke {
@@ -290,7 +289,6 @@ fn migration_renderer_rejects_unsupported_generated_values_on_every_column_path(
 		let mut column = ColumnDefinition::new("payload", FieldType::Binary);
 		column.generated = Some(GeneratedColumnDefinition::typed(
 			SchemaExpr::val(Value::Bytes(Some(Box::new(vec![1, 2, 3])))),
-			"SchemaExpr::val(Value::Bytes(Some(Box::new(vec![1, 2, 3]))))",
 			GeneratedStorage::Stored,
 		));
 		column
@@ -358,7 +356,6 @@ fn migration_renderer_attributes_nested_failure_to_the_later_operation() {
 	let mut column = ColumnDefinition::new("payload", FieldType::Binary);
 	column.generated = Some(GeneratedColumnDefinition::typed(
 		SchemaExpr::val(Value::Bytes(Some(Box::new(vec![4, 5, 6])))),
-		"SchemaExpr::val(Value::Bytes(Some(Box::new(vec![4, 5, 6]))))",
 		GeneratedStorage::Stored,
 	));
 	let mut migration = Migration::new("0002_bad_second", "documents");
@@ -690,9 +687,8 @@ async fn migration_renderer_compatibility_matrix_covers_every_operation_variant(
 				QualifiedName::new("accounts"),
 				"value",
 				FieldType::Integer,
-				None,
-				Some(IdentityDefinition::new(IdentityGeneration::Always)),
-			),
+			)
+			.with_new(IdentityDefinition::new(IdentityGeneration::Always)),
 		},
 		Operation::Privilege {
 			operation: PrivilegeOperation::Grant {

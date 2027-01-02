@@ -10,50 +10,35 @@ pub(super) fn migration() -> Migration {
 					.with_not_null(true)
 					.with_unique(false)
 					.with_primary_key(false)
-					.with_auto_increment(false)
-					.with_default(None)
-					.with_generated(None)
-					.with_domain_option(None),
+					.with_auto_increment(false),
 				ColumnDefinition::new("expire_date".to_string(), FieldType::BigInteger)
 					.with_not_null(true)
 					.with_unique(false)
 					.with_primary_key(false)
-					.with_auto_increment(false)
-					.with_default(None)
-					.with_generated(None)
-					.with_domain_option(None),
+					.with_auto_increment(false),
 				ColumnDefinition::new("last_accessed".to_string(), FieldType::BigInteger)
 					.with_not_null(false)
 					.with_unique(false)
 					.with_primary_key(false)
-					.with_auto_increment(false)
-					.with_default(None)
-					.with_generated(None)
-					.with_domain_option(None),
+					.with_auto_increment(false),
 				ColumnDefinition::new("session_data".to_string(), FieldType::VarChar(65535u32))
 					.with_not_null(true)
 					.with_unique(false)
 					.with_primary_key(false)
-					.with_auto_increment(false)
-					.with_default(None)
-					.with_generated(None)
-					.with_domain_option(None),
+					.with_auto_increment(false),
 				ColumnDefinition::new("session_key".to_string(), FieldType::VarChar(255u32))
 					.with_not_null(true)
 					.with_unique(false)
 					.with_primary_key(true)
-					.with_auto_increment(false)
-					.with_default(None)
-					.with_generated(None)
-					.with_domain_option(None),
+					.with_auto_increment(false),
 			],
 			constraints: vec![],
 			without_rowid: None,
 			interleave_in_parent: None,
 			partition: None,
 		})
-		.atomic(true)
-		.with_initial(Some(true))
-		.state_only(false)
-		.database_only(false)
+		.with_atomic(true)
+		.with_initial(true)
+		.with_state_only(false)
+		.with_database_only(false)
 }

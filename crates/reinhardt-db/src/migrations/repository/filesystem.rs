@@ -352,13 +352,6 @@ impl FilesystemRepository {
 		let state_only = migration.state_only;
 		let database_only = migration.database_only;
 
-		// Build initial field token
-		let initial_tokens = match migration.initial {
-			Some(true) => quote! { Some(true) },
-			Some(false) => quote! { Some(false) },
-			None => quote! { None },
-		};
-
 		let mut migration_builder = quote! { Migration::new(#name, #app_label) };
 		for operation in &migration.operations {
 			migration_builder.extend(quote! { .add_operation(#operation) });
@@ -370,11 +363,13 @@ impl FilesystemRepository {
 			migration_builder
 				.extend(quote! { .add_replacement(#replacement_app, #replacement_name) });
 		}
+		migration_builder.extend(quote! { .with_atomic(#atomic) });
+		if let Some(initial) = migration.initial {
+			migration_builder.extend(quote! { .with_initial(#initial) });
+		}
 		migration_builder.extend(quote! {
-			.atomic(#atomic)
-			.with_initial(#initial_tokens)
-			.state_only(#state_only)
-			.database_only(#database_only)
+			.with_state_only(#state_only)
+			.with_database_only(#database_only)
 		});
 		for dependency in swappable_dependencies {
 			migration_builder.extend(quote! { .add_swappable_dependency(#dependency) });
@@ -1285,8 +1280,7 @@ pub fn migration() -> Migration {
 		Migration::new("0001_generated", "polls").add_operation(Operation::CreateTable {
 			name: "items".to_string(),
 			columns: vec![
-				ColumnDefinition::new("computed", FieldType::Integer)
-					.with_generated(Some(generated)),
+				ColumnDefinition::new("computed", FieldType::Integer).with_generated(generated),
 			],
 			constraints: vec![],
 			without_rowid: None,
@@ -1422,9 +1416,10 @@ pub fn migration() -> Migration {
 	#[case("SchemaExpr::col(\"other\")")]
 	fn render_rejects_inconsistent_generated_column_tokens(#[case] expr_tokens: &str) {
 		let repository = FilesystemRepository::new(TempDir::new().unwrap().path());
-		let migration = migration_with_generated_column(GeneratedColumnDefinition::typed(
-			SchemaExpr::col("source"),
-			expr_tokens,
+		let migration = migration_with_generated_column(GeneratedColumnDefinition::from_parts(
+			Some(Box::new(SchemaExpr::col("source"))),
+			Some(expr_tokens.to_string()),
+			None,
 			GeneratedStorage::Stored,
 		));
 
@@ -2455,12 +2450,12 @@ fn migration() -> Migration {
 		// Act
 		repo.save(&migration).await.unwrap();
 
-		// Assert - verify generated code contains initial: Some(true)
+		// Assert - verify generated code contains .with_initial(true)
 		let path = repo.migration_path("polls", "0001_initial_true").unwrap();
 		let content = tokio::fs::read_to_string(&path).await.unwrap();
 		assert!(
-			content.contains("Some(true)"),
-			"Generated code should contain Some(true), got: {}",
+			content.contains(".with_initial(true)"),
+			"Generated code should contain .with_initial(true), got: {}",
 			content
 		);
 
@@ -2482,12 +2477,12 @@ fn migration() -> Migration {
 		// Act
 		repo.save(&migration).await.unwrap();
 
-		// Assert - verify generated code contains initial: Some(false)
+		// Assert - verify generated code contains .with_initial(false)
 		let path = repo.migration_path("polls", "0001_initial_false").unwrap();
 		let content = tokio::fs::read_to_string(&path).await.unwrap();
 		assert!(
-			content.contains("Some(false)"),
-			"Generated code should contain Some(false), got: {}",
+			content.contains(".with_initial(false)"),
+			"Generated code should contain .with_initial(false), got: {}",
 			content
 		);
 

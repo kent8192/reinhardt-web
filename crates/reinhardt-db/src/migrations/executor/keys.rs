@@ -578,7 +578,7 @@ mod tests {
 		#[case] expected: bool,
 	) {
 		let physical = Migration::new("0001_keys", "app")
-			.database_only(true)
+			.with_database_only(true)
 			.add_operation(raw(sql));
 		let target = scoped_reference();
 
@@ -626,12 +626,15 @@ mod tests {
 			},
 		] {
 			let physical = Migration::new("0001_keys", "app")
-				.database_only(true)
+				.with_database_only(true)
 				.add_operation(operation);
 			assert!(unverified_target_keys(&ProjectState::new(), [&physical, &target]).is_empty());
 			assert_eq!(
-				unverified_target_keys(&ProjectState::new(), [&physical.state_only(true), &target])
-					.len(),
+				unverified_target_keys(
+					&ProjectState::new(),
+					[&physical.with_state_only(true), &target]
+				)
+				.len(),
 				1
 			);
 		}
@@ -694,7 +697,7 @@ mod tests {
 			.unwrap();
 		let mut executor = DatabaseMigrationExecutor::new(db.clone());
 		let physical = Migration::new("0001_keys", "app")
-			.database_only(true)
+			.with_database_only(true)
 			.add_operation(raw(
 				"CREATE TABLE objects (tenant INTEGER NOT NULL, code INTEGER NOT NULL)",
 			))

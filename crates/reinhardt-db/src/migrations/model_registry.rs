@@ -1697,11 +1697,8 @@ mod tests {
 	#[test]
 	fn test_model_metadata_to_model_state_preserves_generated_metadata() {
 		let mut metadata = ModelMetadata::new("blog", "Post", "blog_post");
-		let generated = GeneratedColumnDefinition::typed(
-			SchemaExpr::col("title"),
-			"SchemaExpr::col(\"title\")",
-			GeneratedStorage::Stored,
-		);
+		let generated =
+			GeneratedColumnDefinition::typed(SchemaExpr::col("title"), GeneratedStorage::Stored);
 		let field = FieldMetadata::new(FieldType::VarChar(255)).with_generated(generated.clone());
 		metadata.add_field("title_slug".to_string(), field);
 

@@ -12670,7 +12670,7 @@ mod tests {
 		assert!(
 			error
 				.to_string()
-				.contains("CreateExtension::new(\"vector\")")
+				.contains("Operation::create_extension(\"vector\")")
 		);
 		let sqlx_error = error
 			.source()
@@ -13096,7 +13096,7 @@ mod tests {
 		assert!(
 			error
 				.to_string()
-				.contains("CreateExtension::new(\"vector\")")
+				.contains("Operation::create_extension(\"vector\")")
 		);
 	}
 

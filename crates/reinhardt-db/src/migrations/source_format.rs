@@ -649,17 +649,18 @@ fn convert_migration(expression: &ExprStruct) -> Result<TokenStream> {
 			syn::parse_quote!(true)
 		}
 	});
-	let initial =
-		optional_field_expression(expression, "initial").unwrap_or_else(|| syn::parse_quote!(None));
+	let initial = optional_field_expression(expression, "initial").and_then(option_inner);
 	let state_only = optional_field_expression(expression, "state_only")
 		.unwrap_or_else(|| syn::parse_quote!(false));
 	let database_only = optional_field_expression(expression, "database_only")
 		.unwrap_or_else(|| syn::parse_quote!(false));
+	builder.extend(quote! { .with_atomic(#atomic) });
+	if let Some(initial) = initial {
+		builder.extend(quote! { .with_initial(#initial) });
+	}
 	builder.extend(quote! {
-		.atomic(#atomic)
-		.with_initial(#initial)
-		.state_only(#state_only)
-		.database_only(#database_only)
+		.with_state_only(#state_only)
+		.with_database_only(#database_only)
 	});
 	for dependency in optional_vec_expressions(expression, "swappable_dependencies")? {
 		if expression_contains_attributes(&dependency) {
@@ -740,23 +741,29 @@ fn convert_column_definition(expression: &ExprStruct) -> Result<TokenStream> {
 		.unwrap_or_else(|| syn::parse_quote!(false));
 	let auto_increment = optional_field_expression(expression, "auto_increment")
 		.unwrap_or_else(|| syn::parse_quote!(false));
-	let default =
-		optional_field_expression(expression, "default").unwrap_or_else(|| syn::parse_quote!(None));
-	let generated = optional_field_expression(expression, "generated")
-		.unwrap_or_else(|| syn::parse_quote!(None));
-	let domain =
-		optional_field_expression(expression, "domain").unwrap_or_else(|| syn::parse_quote!(None));
+	let default = optional_field_expression(expression, "default")
+		.and_then(option_inner)
+		.map(normalize_builder_string);
+	let generated = optional_field_expression(expression, "generated").and_then(option_inner);
+	let domain = optional_field_expression(expression, "domain").and_then(option_inner);
 	let path = &expression.path;
-	Ok(quote! {
+	let mut builder = quote! {
 		#path :: new(#name, #type_definition)
 			.with_not_null(#not_null)
 			.with_unique(#unique)
 			.with_primary_key(#primary_key)
 			.with_auto_increment(#auto_increment)
-			.with_default(#default)
-			.with_generated(#generated)
-			.with_domain_option(#domain)
-	})
+	};
+	if let Some(default) = default {
+		builder.extend(quote! { .with_default(#default) });
+	}
+	if let Some(generated) = generated {
+		builder.extend(quote! { .with_generated(#generated) });
+	}
+	if let Some(domain) = domain {
+		builder.extend(quote! { .with_domain(#domain) });
+	}
+	Ok(builder)
 }
 
 fn convert_generated_column(expression: &ExprStruct) -> Result<TokenStream> {
@@ -777,13 +784,8 @@ fn convert_generated_column(expression: &ExprStruct) -> Result<TokenStream> {
 	}
 	if let Some(expr) = expr.and_then(option_inner) {
 		let expr = unwrap_box_new(expr.clone()).unwrap_or(expr);
-		let Some(expr_tokens) = expr_tokens.and_then(option_inner) else {
-			return Err(invalid_shape(
-				"typed GeneratedColumnDefinition is missing expr_tokens",
-			));
-		};
 		return Ok(quote! {
-			#path :: typed(#expr, #expr_tokens, #storage)
+			#path :: typed(#expr, #storage)
 		});
 	}
 	if let Some(raw_sql) = raw_sql.and_then(option_inner) {
@@ -812,37 +814,49 @@ fn convert_bulk_load_options(expression: &ExprStruct) -> Result<TokenStream> {
 			"encoding",
 		],
 	)?;
-	let delimiter = optional_field_expression(expression, "delimiter")
-		.unwrap_or_else(|| syn::parse_quote!(None));
+	let delimiter = optional_field_expression(expression, "delimiter").and_then(option_inner);
 	let null_string = optional_field_expression(expression, "null_string")
-		.unwrap_or_else(|| syn::parse_quote!(None));
+		.and_then(option_inner)
+		.map(normalize_builder_string);
 	let header =
 		optional_field_expression(expression, "header").unwrap_or_else(|| syn::parse_quote!(false));
-	let columns =
-		optional_field_expression(expression, "columns").unwrap_or_else(|| syn::parse_quote!(None));
+	let columns = optional_field_expression(expression, "columns").and_then(option_inner);
 	let local =
 		optional_field_expression(expression, "local").unwrap_or_else(|| syn::parse_quote!(false));
-	let quote_character =
-		optional_field_expression(expression, "quote").unwrap_or_else(|| syn::parse_quote!(None));
-	let escape =
-		optional_field_expression(expression, "escape").unwrap_or_else(|| syn::parse_quote!(None));
+	let quote_character = optional_field_expression(expression, "quote").and_then(option_inner);
+	let escape = optional_field_expression(expression, "escape").and_then(option_inner);
 	let line_terminator = optional_field_expression(expression, "line_terminator")
-		.unwrap_or_else(|| syn::parse_quote!(None));
+		.and_then(option_inner)
+		.map(normalize_builder_string);
 	let encoding = optional_field_expression(expression, "encoding")
-		.unwrap_or_else(|| syn::parse_quote!(None));
+		.and_then(option_inner)
+		.map(normalize_builder_string);
 	let path = &expression.path;
-	Ok(quote! {
-		#path :: new()
-			.with_delimiter_option(#delimiter)
-			.with_null_string_option(#null_string)
-			.with_header(#header)
-			.with_columns_option(#columns)
-			.with_local(#local)
-			.with_quote_option(#quote_character)
-			.with_escape_option(#escape)
-			.with_line_terminator_option(#line_terminator)
-			.with_encoding_option(#encoding)
-	})
+	let mut builder = quote! { #path :: new() };
+	if let Some(delimiter) = delimiter {
+		builder.extend(quote! { .with_delimiter(#delimiter) });
+	}
+	if let Some(null_string) = null_string {
+		builder.extend(quote! { .with_null_string(#null_string) });
+	}
+	builder.extend(quote! { .with_header(#header) });
+	if let Some(columns) = columns {
+		builder.extend(quote! { .with_columns(#columns) });
+	}
+	builder.extend(quote! { .with_local(#local) });
+	if let Some(quote_character) = quote_character {
+		builder.extend(quote! { .with_quote(#quote_character) });
+	}
+	if let Some(escape) = escape {
+		builder.extend(quote! { .with_escape(#escape) });
+	}
+	if let Some(line_terminator) = line_terminator {
+		builder.extend(quote! { .with_line_terminator(#line_terminator) });
+	}
+	if let Some(encoding) = encoding {
+		builder.extend(quote! { .with_encoding(#encoding) });
+	}
+	Ok(builder)
 }
 
 fn validate_fields(expression: &ExprStruct, allowed: &[&str]) -> Result<()> {

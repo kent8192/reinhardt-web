@@ -1844,7 +1844,7 @@ mod tests {
 		assert!(
 			error
 				.to_string()
-				.contains("CreateExtension::new(\"vector\")")
+				.contains("Operation::create_extension(\"vector\")")
 		);
 		assert!(
 			error
@@ -1882,7 +1882,7 @@ mod tests {
 			error.database_error().and_then(|error| error.code()),
 			Some("42704")
 		);
-		assert!(!error.to_string().contains("CreateExtension::new"));
+		assert!(!error.to_string().contains("Operation::create_extension"));
 		assert!(
 			error
 				.database_error()
@@ -1926,7 +1926,7 @@ mod tests {
 		assert!(
 			error
 				.to_string()
-				.contains("CreateExtension::new(\"vector\")")
+				.contains("Operation::create_extension(\"vector\")")
 		);
 		assert!(
 			error
@@ -2036,7 +2036,7 @@ mod tests {
 		assert!(
 			error
 				.to_string()
-				.contains("CreateExtension::new(\"vector\")")
+				.contains("Operation::create_extension(\"vector\")")
 		);
 		assert!(
 			error
@@ -2074,7 +2074,7 @@ mod tests {
 		assert!(
 			error
 				.to_string()
-				.contains("CreateExtension::new(\"vector\")")
+				.contains("Operation::create_extension(\"vector\")")
 		);
 	}
 
@@ -2105,7 +2105,7 @@ mod tests {
 			error.database_error().and_then(|error| error.code()),
 			Some("42883")
 		);
-		assert!(!error.to_string().contains("CreateExtension::new"));
+		assert!(!error.to_string().contains("Operation::create_extension"));
 	}
 
 	#[cfg(feature = "pgvector")]
@@ -2134,7 +2134,7 @@ mod tests {
 			error.database_error().and_then(|error| error.code()),
 			Some("42883")
 		);
-		assert!(!error.to_string().contains("CreateExtension::new"));
+		assert!(!error.to_string().contains("Operation::create_extension"));
 	}
 
 	#[test]

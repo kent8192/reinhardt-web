@@ -379,7 +379,7 @@ fn models_to_migration(models: &[ModelSchemaInfo]) -> Result<Vec<Migration>, Tes
 				Migration::new("0001_test_database_schema", "test_database"),
 				|migration, operation| migration.add_operation(operation),
 			)
-			.with_initial(Some(true)),
+			.with_initial(true),
 	])
 }
 
@@ -740,7 +740,7 @@ mod tests {
 
 	impl reinhardt_db::migrations::MigrationProvider for EmptyProvider {
 		fn migrations() -> Vec<Migration> {
-			vec![Migration::new("0001_empty", "empty_provider").with_initial(Some(true))]
+			vec![Migration::new("0001_empty", "empty_provider").with_initial(true)]
 		}
 	}
 
@@ -936,7 +936,7 @@ mod tests {
 	#[rstest]
 	fn provider_source_resolves_provider_migrations() {
 		fn provider_migrations() -> Vec<Migration> {
-			vec![Migration::new("0001_initial", "provider_app").with_initial(Some(true))]
+			vec![Migration::new("0001_initial", "provider_app").with_initial(true)]
 		}
 
 		let builder = TestDatabase::builder().migrations_from_provider(provider_migrations);

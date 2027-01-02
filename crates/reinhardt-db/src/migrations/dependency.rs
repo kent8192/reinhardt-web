@@ -209,6 +209,24 @@ pub enum DependencyCondition {
 }
 
 impl DependencyCondition {
+	/// Constructs an [`Self::AppInstalled`] condition.
+	#[must_use]
+	pub fn app_installed(app: impl Into<String>) -> Self {
+		Self::AppInstalled(app.into())
+	}
+
+	/// Constructs a [`Self::SettingEnabled`] condition.
+	#[must_use]
+	pub fn setting_enabled(key: impl Into<String>) -> Self {
+		Self::SettingEnabled(key.into())
+	}
+
+	/// Constructs a [`Self::FeatureEnabled`] condition.
+	#[must_use]
+	pub fn feature_enabled(feature: impl Into<String>) -> Self {
+		Self::FeatureEnabled(feature.into())
+	}
+
 	/// Check if the condition is satisfied.
 	///
 	/// # Arguments

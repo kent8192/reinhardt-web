@@ -1070,7 +1070,7 @@ reinhardt = { package = "reinhardt-web", version = "0.4.0-alpha.24", features = 
 ```
 
 Reinhardt never installs the PostgreSQL extension automatically. Add
-`CreateExtension::new("vector")` explicitly before the generated vector model
+`Operation::create_extension("vector")` explicitly before the generated vector model
 operations in the migration sequence.
 
 The following model declares both supported approximate index methods and
@@ -1081,7 +1081,6 @@ use reinhardt_core::macros::model;
 use reinhardt_db::{
     migrations::{
         MigrationAutodetector, Operation, ProjectState, model_registry::global_registry,
-        operations::postgres::CreateExtension,
     },
     orm::{Model, QuerySet, Vector},
 };
@@ -1120,7 +1119,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut migration = generated.pop().ok_or("Document migration was not generated")?;
     migration.operations.insert(
         0,
-        CreateExtension::new("vector").into_operation(),
+        Operation::create_extension("vector").into(),
     );
     assert!(matches!(
         migration.operations.first(),
@@ -1204,7 +1203,7 @@ If PostgreSQL reports a missing vector type, distance operator, or vector
 operator class for an operation that structurally uses pgvector, Reinhardt
 preserves the database error kind, SQLSTATE, and original SQLx source while
 adding a hint to install the extension explicitly with
-`CreateExtension::new("vector")`.
+`Operation::create_extension("vector")`.
 
 The Rust `pgvector` dependency is optional, has its default features disabled,
 and does not enable its SQLx feature. Reinhardt owns the native binary codec
@@ -1924,8 +1923,7 @@ executor.apply_migrations(&[migration]).await?;
 
 ### PostgreSQL Extension Reversal
 
-Use `Operation::CreateExtension { if_not_exists: false, .. }` or
-`CreateExtension::new("hstore").with_if_not_exists(false).into_operation()` for
+Use `Operation::create_extension("hstore").with_if_not_exists(false)` for
 an extension owned by a migration. Automatic reversal emits the typed
 `Operation::DropExtension` without `CASCADE`, after reversing later operations.
 Dependent objects therefore block removal rather than being deleted implicitly.
@@ -2584,11 +2582,14 @@ MySQL pools.
   - Special operations: `RunSQL`. There is no `RunPython` equivalent: migration
     files are parsed, not compiled, so custom Rust callbacks cannot run during
     migration execution
-  - PostgreSQL extensions: `CreateExtension` and `DropExtension` convert into
-    `Operation::CreateExtension` and `Operation::DropExtension`
-  - `CreateModel`, `AddField`, and the other Django-vocabulary types under
-    `operations::models` and `operations::fields` carry data only; they do not
-    apply state changes or render SQL
+  - PostgreSQL extensions: `Operation::create_extension(...)` and
+    `Operation::drop_extension(...)` (or `Operation::CreateExtension` /
+    `Operation::DropExtension`)
+  - Dedicated `*Builder` types (returned by `Operation::*`, `Constraint::*`,
+    `FieldType::*`, `FieldDomain::*`, `SequenceOperation::*`,
+    `RowSecurityOperation::*`, `PrivilegeOperation::*`, and `IndexType::*`
+    constructors) convert directly into their target enum via `From` / `Into`
+    so adding optional fields remains additive
 
 - **State Management**: Track schema state across migrations
   - `ProjectState`: Maintains complete database schema state

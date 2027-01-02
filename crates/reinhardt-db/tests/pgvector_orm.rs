@@ -9,7 +9,7 @@ use reinhardt_db::{
 	backends::{DatabaseConnection as BackendsConnection, error::DatabaseErrorKind},
 	migrations::{
 		DatabaseMigrationExecutor, Migration, MigrationAutodetector, MigrationError, ProjectState,
-		model_registry::global_registry, operations::postgres::CreateExtension,
+		model_registry::global_registry,
 	},
 	orm::{
 		DatabaseConnectionLease, Model, QueryValue, Vector,
@@ -85,9 +85,10 @@ async fn create_model_schema(owner: BackendsConnection) {
 	let mut migration = migrations
 		.pop()
 		.expect("the pgvector model should produce one migration");
-	migration
-		.operations
-		.insert(0, CreateExtension::new("vector").into_operation());
+	migration.operations.insert(
+		0,
+		reinhardt_db::migrations::Operation::create_extension("vector").into(),
+	);
 	assert!(matches!(
 		migration.operations.first(),
 		Some(reinhardt_db::migrations::Operation::CreateExtension { name, .. })
@@ -496,7 +497,7 @@ async fn native_pgvector_workflow_round_trips_models_and_typed_distance_queries(
 	assert_eq!(
 		database_error.message(),
 		"type \"vector\" does not exist. Install the pgvector extension explicitly with \
-		 CreateExtension::new(\"vector\") before this operation"
+		 Operation::create_extension(\"vector\") before this operation"
 	);
 	assert!(
 		error

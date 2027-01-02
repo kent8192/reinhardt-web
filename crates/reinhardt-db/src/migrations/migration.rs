@@ -4,6 +4,10 @@ use super::Operation;
 use super::dependency::{OptionalDependency, SwappableDependency};
 use serde::{Deserialize, Serialize};
 
+const fn default_true() -> bool {
+	true
+}
+
 /// A database migration
 #[non_exhaustive]
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -15,21 +19,26 @@ pub struct Migration {
 	pub app_label: String,
 
 	/// Operations to apply
+	#[serde(default)]
 	pub operations: Vec<Operation>,
 
 	/// Dependencies (app_label, migration_name)
+	#[serde(default)]
 	pub dependencies: Vec<(String, String)>,
 
 	/// Migrations this replaces
+	#[serde(default)]
 	pub replaces: Vec<(String, String)>,
 
 	/// Whether this is wrapped in a transaction
+	#[serde(default = "default_true")]
 	pub atomic: bool,
 
 	/// Whether this is an initial migration (explicit or inferred from dependencies)
 	/// - `Some(true)`: Explicitly marked as initial
 	/// - `Some(false)`: Explicitly marked as non-initial
 	/// - `None`: Auto-infer from `dependencies.is_empty()`
+	#[serde(default)]
 	pub initial: Option<bool>,
 
 	/// Whether to update only ProjectState without executing database operations
@@ -154,8 +163,8 @@ impl Migration {
 	///
 	/// assert_eq!(migration.operations.len(), 1);
 	/// ```
-	pub fn add_operation(mut self, operation: Operation) -> Self {
-		self.operations.push(operation);
+	pub fn add_operation(mut self, operation: impl Into<Operation>) -> Self {
+		self.operations.push(operation.into());
 		self
 	}
 	/// Add a dependency to this migration
@@ -246,14 +255,15 @@ impl Migration {
 	/// use reinhardt_db::migrations::Migration;
 	///
 	/// let migration = Migration::new("0001_initial", "myapp")
-	///     .atomic(false);
+	///     .with_atomic(false);
 	///
 	/// assert!(!migration.atomic);
 	/// ```
-	pub fn atomic(mut self, atomic: bool) -> Self {
+	pub fn with_atomic(mut self, atomic: bool) -> Self {
 		self.atomic = atomic;
 		self
 	}
+
 	/// Get full migration identifier
 	///
 	/// # Examples
@@ -276,18 +286,12 @@ impl Migration {
 	/// use reinhardt_db::migrations::Migration;
 	///
 	/// let migration = Migration::new("0001_initial", "myapp")
-	///     .initial(true);
+	///     .with_initial(true);
 	///
 	/// assert!(migration.is_initial());
 	/// ```
-	pub fn initial(mut self, initial: bool) -> Self {
+	pub fn with_initial(mut self, initial: bool) -> Self {
 		self.initial = Some(initial);
-		self
-	}
-
-	/// Set the optional initial flag, preserving an explicit `None`.
-	pub fn with_initial(mut self, initial: Option<bool>) -> Self {
-		self.initial = initial;
 		self
 	}
 
@@ -299,12 +303,12 @@ impl Migration {
 	/// use reinhardt_db::migrations::Migration;
 	///
 	/// let migration = Migration::new("0001_state_sync", "myapp")
-	///     .state_only(true);
+	///     .with_state_only(true);
 	///
 	/// assert!(migration.state_only);
 	/// assert!(!migration.database_only);
 	/// ```
-	pub fn state_only(mut self, value: bool) -> Self {
+	pub fn with_state_only(mut self, value: bool) -> Self {
 		self.state_only = value;
 		self
 	}
@@ -317,12 +321,12 @@ impl Migration {
 	/// use reinhardt_db::migrations::Migration;
 	///
 	/// let migration = Migration::new("0001_db_only", "myapp")
-	///     .database_only(true);
+	///     .with_database_only(true);
 	///
 	/// assert!(migration.database_only);
 	/// assert!(!migration.state_only);
 	/// ```
-	pub fn database_only(mut self, value: bool) -> Self {
+	pub fn with_database_only(mut self, value: bool) -> Self {
 		self.database_only = value;
 		self
 	}
@@ -340,7 +344,7 @@ impl Migration {
 	///
 	/// // Explicitly marked as initial
 	/// let migration1 = Migration::new("0001_initial", "myapp")
-	///     .initial(true);
+	///     .with_initial(true);
 	/// assert!(migration1.is_initial());
 	///
 	/// // Auto-inferred from empty dependencies
@@ -354,7 +358,7 @@ impl Migration {
 	///
 	/// // Explicitly marked as non-initial
 	/// let migration4 = Migration::new("0001_custom", "myapp")
-	///     .initial(false);
+	///     .with_initial(false);
 	/// assert!(!migration4.is_initial());
 	/// ```
 	pub fn is_initial(&self) -> bool {

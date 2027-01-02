@@ -2295,11 +2295,9 @@ fn generated_column_registration(
 	};
 
 	if let Some(generated_expr) = &config.generated {
-		let expr_tokens = quote! { #generated_expr }.to_string();
 		quote! {
 			.with_generated(#migrations_crate::GeneratedColumnDefinition::typed(
 				#generated_expr,
-				#expr_tokens,
 				#storage,
 			))
 		}

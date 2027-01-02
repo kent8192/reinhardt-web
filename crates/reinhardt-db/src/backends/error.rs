@@ -317,7 +317,7 @@ fn pgvector_hint_applies(
 fn decorate_database_error(database_error: DatabaseError) -> DatabaseError {
 	let message = format!(
 		"{}. Install the pgvector extension explicitly with \
-		 CreateExtension::new(\"vector\") before this operation",
+		 Operation::create_extension(\"vector\") before this operation",
 		database_error.message()
 	);
 	database_error.with_message(message)
@@ -724,7 +724,7 @@ mod tests {
 		assert!(
 			error
 				.to_string()
-				.contains("CreateExtension::new(\"vector\")")
+				.contains("Operation::create_extension(\"vector\")")
 		);
 		assert!(
 			error
@@ -777,7 +777,7 @@ mod tests {
 		assert!(
 			error
 				.to_string()
-				.contains("CreateExtension::new(\"vector\")")
+				.contains("Operation::create_extension(\"vector\")")
 		);
 		let sqlx_source = error
 			.source()
@@ -809,7 +809,7 @@ mod tests {
 			error.database_error().and_then(DatabaseError::code),
 			Some("42704")
 		);
-		assert!(!error.to_string().contains("CreateExtension::new"));
+		assert!(!error.to_string().contains("Operation::create_extension"));
 	}
 
 	#[test]
@@ -833,7 +833,7 @@ mod tests {
 			error.database_error().and_then(DatabaseError::code),
 			Some("23505")
 		);
-		assert!(!error.to_string().contains("CreateExtension::new"));
+		assert!(!error.to_string().contains("Operation::create_extension"));
 	}
 
 	#[rstest]
@@ -856,7 +856,7 @@ mod tests {
 			error.database_error().map(DatabaseError::kind),
 			Some(DatabaseErrorKind::Query)
 		);
-		assert!(!error.to_string().contains("CreateExtension::new"));
+		assert!(!error.to_string().contains("Operation::create_extension"));
 	}
 
 	#[rstest]
@@ -902,7 +902,7 @@ mod tests {
 			error.database_error().map(DatabaseError::kind),
 			Some(DatabaseErrorKind::Query)
 		);
-		assert!(!error.to_string().contains("CreateExtension::new"));
+		assert!(!error.to_string().contains("Operation::create_extension"));
 	}
 
 	#[rstest]
@@ -942,7 +942,7 @@ mod tests {
 		assert!(
 			error
 				.to_string()
-				.contains("CreateExtension::new(\"vector\")")
+				.contains("Operation::create_extension(\"vector\")")
 		);
 		assert!(
 			error
@@ -980,7 +980,7 @@ mod tests {
 		assert!(
 			error
 				.to_string()
-				.contains("CreateExtension::new(\"vector\")")
+				.contains("Operation::create_extension(\"vector\")")
 		);
 		assert!(
 			error
@@ -1019,7 +1019,7 @@ mod tests {
 			error.database_error().map(DatabaseError::kind),
 			Some(DatabaseErrorKind::Query)
 		);
-		assert!(!error.to_string().contains("CreateExtension::new"));
+		assert!(!error.to_string().contains("Operation::create_extension"));
 		assert!(
 			error
 				.source()
@@ -1052,7 +1052,7 @@ mod tests {
 			error.database_error().map(DatabaseError::kind),
 			Some(DatabaseErrorKind::Query)
 		);
-		assert!(!error.to_string().contains("CreateExtension::new"));
+		assert!(!error.to_string().contains("Operation::create_extension"));
 		assert!(
 			error
 				.source()
@@ -1110,7 +1110,7 @@ mod tests {
 		assert!(
 			error
 				.to_string()
-				.contains("CreateExtension::new(\"vector\")")
+				.contains("Operation::create_extension(\"vector\")")
 		);
 		assert!(
 			error
@@ -1186,7 +1186,7 @@ mod tests {
 			error.database_error().map(DatabaseError::kind),
 			Some(DatabaseErrorKind::Query)
 		);
-		assert!(!error.to_string().contains("CreateExtension::new"));
+		assert!(!error.to_string().contains("Operation::create_extension"));
 		assert!(
 			error
 				.source()
@@ -1219,7 +1219,7 @@ mod tests {
 			error.database_error().map(DatabaseError::kind),
 			Some(DatabaseErrorKind::Query)
 		);
-		assert!(!error.to_string().contains("CreateExtension::new"));
+		assert!(!error.to_string().contains("Operation::create_extension"));
 		assert!(
 			error
 				.source()
@@ -1272,7 +1272,7 @@ mod tests {
 			error.database_error().map(DatabaseError::kind),
 			Some(DatabaseErrorKind::Query)
 		);
-		assert!(!error.to_string().contains("CreateExtension::new"));
+		assert!(!error.to_string().contains("Operation::create_extension"));
 		assert!(
 			error
 				.source()

@@ -364,27 +364,27 @@ fn invalid_message(result: Result<()>) -> String {
 
 #[rstest]
 #[case::empty_target(
-	ObjectPrivileges::new(PrivilegeTarget::table(""), vec![PrivilegeKind::Select.into()], vec![PrivilegeGrantee::Public]),
+	ObjectPrivileges::new(PrivilegeTarget::table(""), vec![PrivilegeKind::Select], vec![PrivilegeGrantee::Public]),
 	"privilege target name must be nonempty and contain no NUL"
 )]
 #[case::no_privileges(
-	ObjectPrivileges::new(PrivilegeTarget::table("agents"), Vec::new(), vec![PrivilegeGrantee::Public]),
+	ObjectPrivileges::new(PrivilegeTarget::table("agents"), Vec::<PrivilegeEntry>::new(), vec![PrivilegeGrantee::Public]),
 	"a privilege operation must list at least one privilege"
 )]
 #[case::duplicate_privilege(
 	ObjectPrivileges::new(
 		PrivilegeTarget::table("agents"),
-		vec![PrivilegeKind::Select.into(), PrivilegeEntry::new(PrivilegeKind::Select).with_columns(vec!["label"])],
+		vec![PrivilegeEntry::new(PrivilegeKind::Select), PrivilegeEntry::new(PrivilegeKind::Select).with_columns(vec!["label"])],
 		vec![PrivilegeGrantee::Public],
 	),
 	"privilege SELECT is listed more than once"
 )]
 #[case::privilege_invalid_on_target(
-	ObjectPrivileges::new(PrivilegeTarget::table("agents"), vec![PrivilegeKind::Usage.into()], vec![PrivilegeGrantee::Public]),
+	ObjectPrivileges::new(PrivilegeTarget::table("agents"), vec![PrivilegeKind::Usage], vec![PrivilegeGrantee::Public]),
 	"privilege USAGE is not valid on a table"
 )]
 #[case::execute_on_object(
-	ObjectPrivileges::new(PrivilegeTarget::schema("app"), vec![PrivilegeKind::Execute.into()], vec![PrivilegeGrantee::Public]),
+	ObjectPrivileges::new(PrivilegeTarget::schema("app"), vec![PrivilegeKind::Execute], vec![PrivilegeGrantee::Public]),
 	"privilege EXECUTE is not valid on a schema"
 )]
 #[case::columns_on_sequence(
@@ -420,28 +420,28 @@ fn invalid_message(result: Result<()>) -> String {
 	"column \"label\" is listed more than once"
 )]
 #[case::no_grantees(
-	ObjectPrivileges::new(PrivilegeTarget::table("agents"), vec![PrivilegeKind::Select.into()], Vec::new()),
+	ObjectPrivileges::new(PrivilegeTarget::table("agents"), vec![PrivilegeKind::Select], Vec::new()),
 	"a privilege operation must list at least one grantee"
 )]
 #[case::role_named_public(
-	ObjectPrivileges::new(PrivilegeTarget::table("agents"), vec![PrivilegeKind::Select.into()], vec![PrivilegeGrantee::role("public")]),
+	ObjectPrivileges::new(PrivilegeTarget::table("agents"), vec![PrivilegeKind::Select], vec![PrivilegeGrantee::role("public")]),
 	"use PrivilegeGrantee::Public instead of a role named \"public\""
 )]
 #[case::duplicate_grantee(
 	ObjectPrivileges::new(
 		PrivilegeTarget::table("agents"),
-		vec![PrivilegeKind::Select.into()],
+		vec![PrivilegeKind::Select],
 		vec![PrivilegeGrantee::role("app_server"), PrivilegeGrantee::role("app_server")],
 	),
 	"role \"app_server\" is listed more than once"
 )]
 #[case::grant_option_to_public(
-	ObjectPrivileges::new(PrivilegeTarget::table("agents"), vec![PrivilegeKind::Select.into()], vec![PrivilegeGrantee::Public])
+	ObjectPrivileges::new(PrivilegeTarget::table("agents"), vec![PrivilegeKind::Select], vec![PrivilegeGrantee::Public])
 		.with_grant_option(true),
 	"the grant option can only be granted to roles, not PUBLIC"
 )]
 #[case::option_only_without_grant_option(
-	ObjectPrivileges::new(PrivilegeTarget::table("agents"), vec![PrivilegeKind::Select.into()], vec![PrivilegeGrantee::role("app_server")])
+	ObjectPrivileges::new(PrivilegeTarget::table("agents"), vec![PrivilegeKind::Select], vec![PrivilegeGrantee::role("app_server")])
 		.with_option_only(true),
 	"option_only requires grant_option"
 )]

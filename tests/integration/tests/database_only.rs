@@ -3,8 +3,8 @@ use reinhardt::db::{
 	associations::ForeignKeyField,
 	backends::DatabaseConnection,
 	migrations::{
-		DatabaseMigrationExecutor, MigrationAutodetector, ProjectState,
-		model_registry::global_registry, operations::postgres::CreateExtension,
+		DatabaseMigrationExecutor, MigrationAutodetector, Operation, ProjectState,
+		model_registry::global_registry,
 	},
 	orm::{DatabaseConnectionLease, Model, Vector},
 };
@@ -63,7 +63,7 @@ async fn migrate(db: DatabaseConnection, child: &str) -> DatabaseConnectionLease
 	if child == "Embedding" {
 		migrations[0]
 			.operations
-			.insert(0, CreateExtension::new("vector").into_operation());
+			.insert(0, Operation::create_extension("vector").into());
 	}
 	let lease = DatabaseConnectionLease::register(db.clone()).unwrap();
 	DatabaseMigrationExecutor::new(db)

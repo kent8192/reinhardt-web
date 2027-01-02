@@ -1068,56 +1068,12 @@ impl ToTokens for Operation {
 					super::BulkLoadFormat::Binary => quote! { BulkLoadFormat::Binary },
 				};
 
-				// Manually construct tokens for BulkLoadOptions
-				let delimiter_token = match &options.delimiter {
-					Some(d) => quote! { Some(#d) },
-					None => quote! { None },
-				};
-				let null_string_token = match &options.null_string {
-					Some(s) => quote! { Some(#s.to_string()) },
-					None => quote! { None },
-				};
-				let header = options.header;
-				let columns_token = match &options.columns {
-					Some(cols) => {
-						let cols_iter = cols.iter();
-						quote! { Some(vec![#(#cols_iter.to_string()),*]) }
-					}
-					None => quote! { None },
-				};
-				let local = options.local;
-				let quote_token = match &options.quote {
-					Some(q) => quote! { Some(#q) },
-					None => quote! { None },
-				};
-				let escape_token = match &options.escape {
-					Some(e) => quote! { Some(#e) },
-					None => quote! { None },
-				};
-				let line_terminator_token = match &options.line_terminator {
-					Some(lt) => quote! { Some(#lt.to_string()) },
-					None => quote! { None },
-				};
-				let encoding_token = match &options.encoding {
-					Some(e) => quote! { Some(#e.to_string()) },
-					None => quote! { None },
-				};
-
 				tokens.extend(quote! {
 					Operation::BulkLoad {
 						table: #table.to_string(),
 						source: #source_tokens,
 						format: #format_tokens,
-						options: BulkLoadOptions::new()
-							.with_delimiter_option(#delimiter_token)
-							.with_null_string_option(#null_string_token)
-							.with_header(#header)
-							.with_columns_option(#columns_token)
-							.with_local(#local)
-							.with_quote_option(#quote_token)
-							.with_escape_option(#escape_token)
-							.with_line_terminator_option(#line_terminator_token)
-							.with_encoding_option(#encoding_token),
+						options: #options,
 					}
 				});
 			}
@@ -1164,27 +1120,26 @@ impl ToTokens for ColumnDefinition {
 		let primary_key = self.primary_key;
 		let auto_increment = self.auto_increment;
 
-		let default_token = match &self.default {
-			Some(s) => quote! { Some(#s.to_string()) },
-			None => quote! { None },
-		};
-		let generated_token = match &self.generated {
-			Some(generated) => quote! { Some(#generated) },
-			None => quote! { None },
-		};
-		let domain_token = match &self.domain {
-			Some(domain) => quote! { Some(#domain) },
-			None => quote! { None },
-		};
-
+		let default_token = self
+			.default
+			.as_ref()
+			.map(|value| quote! { .with_default(#value) });
+		let generated_token = self
+			.generated
+			.as_ref()
+			.map(|value| quote! { .with_generated(#value) });
+		let domain_token = self
+			.domain
+			.as_ref()
+			.map(|value| quote! { .with_domain(#value) });
 		let identity_token = self
 			.identity
 			.as_ref()
-			.map(|value| quote! { .with_identity(Some(#value)) });
+			.map(|value| quote! { .with_identity(#value) });
 		let sequence_default_token = self
 			.sequence_default
 			.as_ref()
-			.map(|value| quote! { .with_sequence_default(Some(#value)) });
+			.map(|value| quote! { .with_sequence_default(#value) });
 		// Generate FieldType token based on the actual type
 		let field_type_token = match &self.type_definition {
 			// Integer types
@@ -1316,9 +1271,9 @@ impl ToTokens for ColumnDefinition {
 				.with_unique(#unique)
 				.with_primary_key(#primary_key)
 				.with_auto_increment(#auto_increment)
-				.with_default(#default_token)
-				.with_generated(#generated_token)
-				.with_domain_option(#domain_token)
+				#default_token
+				#generated_token
+				#domain_token
 				#identity_token
 				#sequence_default_token
 		});
@@ -1336,11 +1291,9 @@ impl ToTokens for GeneratedColumnDefinition {
 		let canonical_expr = self.typed_expr();
 		let canonical_expr_tokens = canonical_expr.as_ref().map(schema_expr_to_tokens);
 		if let Some(expr_stream) = canonical_expr_tokens {
-			let expr_tokens = expr_stream.to_string();
 			tokens.extend(quote! {
 				GeneratedColumnDefinition::typed(
 					#expr_stream,
-					#expr_tokens,
 					#storage_token,
 				)
 			});
@@ -1358,128 +1311,140 @@ impl ToTokens for GeneratedColumnDefinition {
 	}
 }
 
-fn schema_expr_to_tokens(expr: &SchemaExpr) -> TokenStream {
+pub(super) fn try_schema_expr_to_tokens(expr: &SchemaExpr) -> Option<TokenStream> {
 	match expr {
 		SchemaExpr::Column(iden) => {
 			let name = iden.to_string();
-			quote! { SchemaExpr::col(#name) }
+			Some(quote! { SchemaExpr::col(#name) })
 		}
 		SchemaExpr::Value(value) => {
-			let value = schema_value_to_tokens(value);
-			quote! { SchemaExpr::val(#value) }
+			let value = try_schema_value_to_tokens(value)?;
+			Some(quote! { SchemaExpr::val(#value) })
 		}
 		SchemaExpr::Binary { left, op, right } => {
-			let left = schema_expr_to_tokens(left);
-			let op = schema_bin_oper_to_tokens(*op);
-			let right = schema_expr_to_tokens(right);
-			quote! { #left.binary(#op, #right) }
+			let left = try_schema_expr_to_tokens(left)?;
+			let op = try_schema_bin_oper_to_tokens(*op)?;
+			let right = try_schema_expr_to_tokens(right)?;
+			Some(quote! { #left.binary(#op, #right) })
 		}
 		SchemaExpr::Function { func, args } => {
-			let args = args.iter().map(schema_expr_to_tokens);
+			let args = args
+				.iter()
+				.map(try_schema_expr_to_tokens)
+				.collect::<Option<Vec<_>>>()?;
 			match func {
-				SchemaFunc::Concat => quote! { SchemaExpr::concat([#(#args),*]) },
-				SchemaFunc::Coalesce => quote! { SchemaExpr::coalesce([#(#args),*]) },
-				_ => panic!("unsupported generated-column schema function: {:?}", func),
+				SchemaFunc::Concat => Some(quote! { SchemaExpr::concat([#(#args),*]) }),
+				SchemaFunc::Coalesce if !args.is_empty() => {
+					Some(quote! { SchemaExpr::coalesce([#(#args),*]) })
+				}
+				_ => None,
 			}
 		}
 		SchemaExpr::Cast { expr, ty } => {
-			let expr = schema_expr_to_tokens(expr);
-			let ty = query_column_type_to_tokens(ty);
-			quote! { #expr.cast(#ty) }
+			let expr = try_schema_expr_to_tokens(expr)?;
+			let ty = try_query_column_type_to_tokens(ty)?;
+			Some(quote! { #expr.cast(#ty) })
 		}
-		_ => panic!("unsupported generated-column schema expression: {:?}", expr),
+		_ => None,
 	}
 }
 
-fn schema_bin_oper_to_tokens(op: SchemaBinOper) -> TokenStream {
+fn schema_expr_to_tokens(expr: &SchemaExpr) -> TokenStream {
+	try_schema_expr_to_tokens(expr)
+		.unwrap_or_else(|| panic!("unsupported generated-column schema expression: {:?}", expr))
+}
+
+fn try_schema_bin_oper_to_tokens(op: SchemaBinOper) -> Option<TokenStream> {
 	match op {
-		SchemaBinOper::Add => quote! { SchemaBinOper::Add },
-		SchemaBinOper::Sub => quote! { SchemaBinOper::Sub },
-		SchemaBinOper::Mul => quote! { SchemaBinOper::Mul },
-		SchemaBinOper::Div => quote! { SchemaBinOper::Div },
-		_ => panic!("unsupported generated-column binary operator: {:?}", op),
+		SchemaBinOper::Add => Some(quote! { SchemaBinOper::Add }),
+		SchemaBinOper::Sub => Some(quote! { SchemaBinOper::Sub }),
+		SchemaBinOper::Mul => Some(quote! { SchemaBinOper::Mul }),
+		SchemaBinOper::Div => Some(quote! { SchemaBinOper::Div }),
+		_ => None,
 	}
 }
 
-fn schema_value_to_tokens(value: &Value) -> TokenStream {
+fn try_schema_value_to_tokens(value: &Value) -> Option<TokenStream> {
 	match value {
-		Value::Bool(Some(value)) => quote! { #value },
-		Value::Bool(None) => quote! { Option::<bool>::None },
-		Value::TinyInt(Some(value)) => quote! { #value },
-		Value::TinyInt(None) => quote! { Option::<i8>::None },
-		Value::SmallInt(Some(value)) => quote! { #value },
-		Value::SmallInt(None) => quote! { Option::<i16>::None },
-		Value::Int(Some(value)) => quote! { #value },
-		Value::Int(None) => quote! { Option::<i32>::None },
-		Value::BigInt(Some(value)) => quote! { #value },
-		Value::BigInt(None) => quote! { Option::<i64>::None },
-		Value::TinyUnsigned(Some(value)) => quote! { #value },
-		Value::TinyUnsigned(None) => quote! { Option::<u8>::None },
-		Value::SmallUnsigned(Some(value)) => quote! { #value },
-		Value::SmallUnsigned(None) => quote! { Option::<u16>::None },
-		Value::Unsigned(Some(value)) => quote! { #value },
-		Value::Unsigned(None) => quote! { Option::<u32>::None },
-		Value::BigUnsigned(Some(value)) => quote! { #value },
-		Value::BigUnsigned(None) => quote! { Option::<u64>::None },
-		Value::Float(Some(value)) => quote! { #value },
-		Value::Float(None) => quote! { Option::<f32>::None },
-		Value::Double(Some(value)) => quote! { #value },
-		Value::Double(None) => quote! { Option::<f64>::None },
-		Value::Char(Some(value)) => quote! { #value },
-		Value::Char(None) => quote! { Option::<char>::None },
+		Value::Bool(Some(value)) => Some(quote! { #value }),
+		Value::Bool(None) => Some(quote! { Option::<bool>::None }),
+		Value::TinyInt(Some(value)) => Some(quote! { #value }),
+		Value::TinyInt(None) => Some(quote! { Option::<i8>::None }),
+		Value::SmallInt(Some(value)) => Some(quote! { #value }),
+		Value::SmallInt(None) => Some(quote! { Option::<i16>::None }),
+		Value::Int(Some(value)) => Some(quote! { #value }),
+		Value::Int(None) => Some(quote! { Option::<i32>::None }),
+		Value::BigInt(Some(value)) => Some(quote! { #value }),
+		Value::BigInt(None) => Some(quote! { Option::<i64>::None }),
+		Value::TinyUnsigned(Some(value)) => Some(quote! { #value }),
+		Value::TinyUnsigned(None) => Some(quote! { Option::<u8>::None }),
+		Value::SmallUnsigned(Some(value)) => Some(quote! { #value }),
+		Value::SmallUnsigned(None) => Some(quote! { Option::<u16>::None }),
+		Value::Unsigned(Some(value)) => Some(quote! { #value }),
+		Value::Unsigned(None) => Some(quote! { Option::<u32>::None }),
+		Value::BigUnsigned(Some(value)) => Some(quote! { #value }),
+		Value::BigUnsigned(None) => Some(quote! { Option::<u64>::None }),
+		Value::Float(Some(value)) if value.is_finite() => Some(quote! { #value }),
+		Value::Float(None) => Some(quote! { Option::<f32>::None }),
+		Value::Double(Some(value)) if value.is_finite() => Some(quote! { #value }),
+		Value::Double(None) => Some(quote! { Option::<f64>::None }),
+		Value::Char(Some(value)) => Some(quote! { #value }),
+		Value::Char(None) => Some(quote! { Option::<char>::None }),
 		Value::String(Some(value)) => {
 			let value = value.as_str();
-			quote! { #value }
+			Some(quote! { #value })
 		}
-		Value::String(None) => quote! { Option::<String>::None },
-		_ => panic!("unsupported generated-column literal value: {:?}", value),
+		Value::String(None) => Some(quote! { Option::<String>::None }),
+		_ => None,
 	}
 }
 
-fn query_column_type_to_tokens(ty: &QueryColumnType) -> TokenStream {
+fn try_query_column_type_to_tokens(ty: &QueryColumnType) -> Option<TokenStream> {
 	match ty {
 		QueryColumnType::Char(len) => {
 			let len = optional_u32_to_tokens(*len);
-			quote! { ColumnType::Char(#len) }
+			Some(quote! { ColumnType::Char(#len) })
 		}
 		QueryColumnType::String(len) => {
 			let len = optional_u32_to_tokens(*len);
-			quote! { ColumnType::String(#len) }
+			Some(quote! { ColumnType::String(#len) })
 		}
-		QueryColumnType::Text => quote! { ColumnType::Text },
-		QueryColumnType::TinyInteger => quote! { ColumnType::TinyInteger },
-		QueryColumnType::SmallInteger => quote! { ColumnType::SmallInteger },
-		QueryColumnType::Integer => quote! { ColumnType::Integer },
-		QueryColumnType::BigInteger => quote! { ColumnType::BigInteger },
-		QueryColumnType::Float => quote! { ColumnType::Float },
-		QueryColumnType::Double => quote! { ColumnType::Double },
+		QueryColumnType::Text => Some(quote! { ColumnType::Text }),
+		QueryColumnType::TinyInteger => Some(quote! { ColumnType::TinyInteger }),
+		QueryColumnType::SmallInteger => Some(quote! { ColumnType::SmallInteger }),
+		QueryColumnType::Integer => Some(quote! { ColumnType::Integer }),
+		QueryColumnType::BigInteger => Some(quote! { ColumnType::BigInteger }),
+		QueryColumnType::Float => Some(quote! { ColumnType::Float }),
+		QueryColumnType::Double => Some(quote! { ColumnType::Double }),
 		QueryColumnType::Decimal(Some((precision, scale))) => {
-			quote! { ColumnType::Decimal(Some((#precision, #scale))) }
+			Some(quote! { ColumnType::Decimal(Some((#precision, #scale))) })
 		}
-		QueryColumnType::Decimal(None) => quote! { ColumnType::Decimal(None) },
-		QueryColumnType::Boolean => quote! { ColumnType::Boolean },
-		QueryColumnType::Date => quote! { ColumnType::Date },
-		QueryColumnType::Time => quote! { ColumnType::Time },
-		QueryColumnType::DateTime => quote! { ColumnType::DateTime },
-		QueryColumnType::Timestamp => quote! { ColumnType::Timestamp },
-		QueryColumnType::TimestampWithTimeZone => quote! { ColumnType::TimestampWithTimeZone },
+		QueryColumnType::Decimal(None) => Some(quote! { ColumnType::Decimal(None) }),
+		QueryColumnType::Boolean => Some(quote! { ColumnType::Boolean }),
+		QueryColumnType::Date => Some(quote! { ColumnType::Date }),
+		QueryColumnType::Time => Some(quote! { ColumnType::Time }),
+		QueryColumnType::DateTime => Some(quote! { ColumnType::DateTime }),
+		QueryColumnType::Timestamp => Some(quote! { ColumnType::Timestamp }),
+		QueryColumnType::TimestampWithTimeZone => {
+			Some(quote! { ColumnType::TimestampWithTimeZone })
+		}
 		QueryColumnType::Binary(len) => {
 			let len = optional_u32_to_tokens(*len);
-			quote! { ColumnType::Binary(#len) }
+			Some(quote! { ColumnType::Binary(#len) })
 		}
-		QueryColumnType::VarBinary(len) => quote! { ColumnType::VarBinary(#len) },
-		QueryColumnType::Blob => quote! { ColumnType::Blob },
-		QueryColumnType::Uuid => quote! { ColumnType::Uuid },
-		QueryColumnType::Json => quote! { ColumnType::Json },
-		QueryColumnType::Jsonb => quote! { ColumnType::Jsonb },
+		QueryColumnType::VarBinary(len) => Some(quote! { ColumnType::VarBinary(#len) }),
+		QueryColumnType::Blob => Some(quote! { ColumnType::Blob }),
+		QueryColumnType::Uuid => Some(quote! { ColumnType::Uuid }),
+		QueryColumnType::Json => Some(quote! { ColumnType::Json }),
+		QueryColumnType::Jsonb => Some(quote! { ColumnType::Jsonb }),
 		QueryColumnType::Array(inner) => {
-			let inner = query_column_type_to_tokens(inner);
-			quote! { ColumnType::Array(Box::new(#inner)) }
+			let inner = try_query_column_type_to_tokens(inner)?;
+			Some(quote! { ColumnType::Array(Box::new(#inner)) })
 		}
 		#[cfg(feature = "pgvector")]
-		QueryColumnType::Vector(dimensions) => quote! { ColumnType::Vector(#dimensions) },
-		QueryColumnType::Custom(name) => quote! { ColumnType::Custom(#name.to_string()) },
-		_ => panic!("unsupported generated-column cast type: {:?}", ty),
+		QueryColumnType::Vector(dimensions) => Some(quote! { ColumnType::Vector(#dimensions) }),
+		QueryColumnType::Custom(name) => Some(quote! { ColumnType::Custom(#name.to_string()) }),
+		_ => None,
 	}
 }
 
@@ -1528,56 +1493,39 @@ impl ToTokens for super::BulkLoadFormat {
 
 impl ToTokens for super::BulkLoadOptions {
 	fn to_tokens(&self, tokens: &mut TokenStream) {
-		let delimiter = match self.delimiter {
-			Some(c) => quote! { Some(#c) },
-			None => quote! { None },
-		};
-
-		let null_string = match &self.null_string {
-			Some(s) => quote! { Some(#s.to_string()) },
-			None => quote! { None },
-		};
-
+		let delimiter = self.delimiter.map(|c| quote! { .with_delimiter(#c) });
+		let null_string = self
+			.null_string
+			.as_ref()
+			.map(|s| quote! { .with_null_string(#s) });
 		let header = self.header;
-
-		let columns = match &self.columns {
-			Some(cols) => quote! { Some(vec![#(#cols.to_string()),*]) },
-			None => quote! { None },
-		};
-
+		let columns = self
+			.columns
+			.as_ref()
+			.map(|cols| quote! { .with_columns(vec![#(#cols.to_string()),*]) });
 		let local = self.local;
-
-		let quote_char = match self.quote {
-			Some(c) => quote! { Some(#c) },
-			None => quote! { None },
-		};
-
-		let escape = match self.escape {
-			Some(c) => quote! { Some(#c) },
-			None => quote! { None },
-		};
-
-		let line_terminator = match &self.line_terminator {
-			Some(s) => quote! { Some(#s.to_string()) },
-			None => quote! { None },
-		};
-
-		let encoding = match &self.encoding {
-			Some(s) => quote! { Some(#s.to_string()) },
-			None => quote! { None },
-		};
+		let quote_char = self.quote.map(|c| quote! { .with_quote(#c) });
+		let escape = self.escape.map(|c| quote! { .with_escape(#c) });
+		let line_terminator = self
+			.line_terminator
+			.as_ref()
+			.map(|s| quote! { .with_line_terminator(#s) });
+		let encoding = self
+			.encoding
+			.as_ref()
+			.map(|s| quote! { .with_encoding(#s) });
 
 		tokens.extend(quote! {
 			BulkLoadOptions::new()
-				.with_delimiter_option(#delimiter)
-				.with_null_string_option(#null_string)
+				#delimiter
+				#null_string
 				.with_header(#header)
-				.with_columns_option(#columns)
+				#columns
 				.with_local(#local)
-				.with_quote_option(#quote_char)
-				.with_escape_option(#escape)
-				.with_line_terminator_option(#line_terminator)
-				.with_encoding_option(#encoding)
+				#quote_char
+				#escape
+				#line_terminator
+				#encoding
 		});
 	}
 }
@@ -1625,7 +1573,7 @@ mod tests {
 
 		let tokens = column.to_token_stream().to_string();
 
-		assert!(tokens.contains("with_domain_option (Some (FieldDomain :: Enum"));
+		assert!(tokens.contains("with_domain (FieldDomain :: Enum"));
 		assert!(tokens.contains("ModelEnumRepr :: String"));
 		assert!(tokens.contains("ModelEnumValue :: String (\"queued\" . to_string ())"));
 	}
@@ -1943,10 +1891,7 @@ mod tests {
 				.with_not_null(false)
 				.with_unique(false)
 				.with_primary_key(false)
-				.with_auto_increment(false)
-				.with_default(None)
-				.with_generated(None)
-				.with_domain_option(None)),
+				.with_auto_increment(false)),
 		);
 	}
 
@@ -2132,9 +2077,7 @@ mod tests {
 					.with_unique(true)
 					.with_primary_key(true)
 					.with_auto_increment(true)
-					.with_default(Some("42".to_string()))
-					.with_generated(None)
-					.with_domain_option(None)
+					.with_default("42")
 			),
 		);
 
@@ -2147,9 +2090,6 @@ mod tests {
 					.with_unique(false)
 					.with_primary_key(false)
 					.with_auto_increment(false)
-					.with_default(None)
-					.with_generated(None)
-					.with_domain_option(None)
 			),
 		);
 	}
@@ -2347,9 +2287,7 @@ mod tests {
 						.with_unique(true)
 						.with_primary_key(true)
 						.with_auto_increment(true)
-						.with_default(Some("1".to_string()))
-						.with_generated(None)
-						.with_domain_option(None)
+						.with_default("1")
 				],
 				constraints: vec![Constraint::PrimaryKey {
 					name: "pk_bookings".to_string(),
@@ -2428,9 +2366,7 @@ mod tests {
 					.with_unique(true)
 					.with_primary_key(true)
 					.with_auto_increment(true)
-					.with_default(Some("1".to_string()))
-					.with_generated(None)
-					.with_domain_option(None),
+					.with_default("1"),
 				mysql_options: Some(
 					AlterTableOptions::new()
 						.with_algorithm(MySqlAlgorithm::Instant)
@@ -2450,10 +2386,7 @@ mod tests {
 					.with_not_null(false)
 					.with_unique(false)
 					.with_primary_key(false)
-					.with_auto_increment(false)
-					.with_default(None)
-					.with_generated(None)
-					.with_domain_option(None),
+					.with_auto_increment(false),
 				mysql_options: None,
 			}),
 		);
@@ -2495,18 +2428,12 @@ mod tests {
 						.with_unique(false)
 						.with_primary_key(false)
 						.with_auto_increment(false)
-						.with_default(None)
-						.with_generated(None)
-						.with_domain_option(None)
 				),
 				new_definition: ColumnDefinition::new("status", FieldType::VarChar(32u32))
 					.with_not_null(false)
 					.with_unique(false)
 					.with_primary_key(false)
-					.with_auto_increment(false)
-					.with_default(None)
-					.with_generated(None)
-					.with_domain_option(None),
+					.with_auto_increment(false),
 				mysql_options: Some(AlterTableOptions::new().with_algorithm(MySqlAlgorithm::Copy)),
 			}),
 		);
@@ -2526,10 +2453,7 @@ mod tests {
 					.with_not_null(false)
 					.with_unique(false)
 					.with_primary_key(false)
-					.with_auto_increment(false)
-					.with_default(None)
-					.with_generated(None)
-					.with_domain_option(None),
+					.with_auto_increment(false),
 				mysql_options: None,
 			}),
 		);
@@ -2728,9 +2652,6 @@ mod tests {
 						.with_unique(false)
 						.with_primary_key(false)
 						.with_auto_increment(false)
-						.with_default(None)
-						.with_generated(None)
-						.with_domain_option(None)
 				],
 				base_table: "bookings".to_string(),
 				join_column: "booking_id".to_string(),
@@ -2859,15 +2780,15 @@ mod tests {
 				source: BulkLoadSource::File("/tmp/events.csv".to_string()),
 				format: BulkLoadFormat::Csv,
 				options: BulkLoadOptions::new()
-					.with_delimiter_option(Some(','))
-					.with_null_string_option(Some("NULL".to_string()))
+					.with_delimiter(',')
+					.with_null_string("NULL")
 					.with_header(true)
-					.with_columns_option(Some(vec!["id".to_string(), "name".to_string()]))
+					.with_columns(vec!["id".to_string(), "name".to_string()])
 					.with_local(false)
-					.with_quote_option(Some('"'))
-					.with_escape_option(Some('\\'))
-					.with_line_terminator_option(Some("\n".to_string()))
-					.with_encoding_option(Some("UTF-8".to_string())),
+					.with_quote('"')
+					.with_escape('\\')
+					.with_line_terminator("\n")
+					.with_encoding("UTF-8"),
 			}),
 		);
 
@@ -2910,18 +2831,7 @@ mod tests {
 		};
 		assert_tokens(
 			&no_option_values,
-			quote!(
-				BulkLoadOptions::new()
-					.with_delimiter_option(None)
-					.with_null_string_option(None)
-					.with_header(false)
-					.with_columns_option(None)
-					.with_local(true)
-					.with_quote_option(None)
-					.with_escape_option(None)
-					.with_line_terminator_option(None)
-					.with_encoding_option(None)
-			),
+			quote!(BulkLoadOptions::new().with_header(false).with_local(true)),
 		);
 		assert_tokens(
 			&Operation::SetAutoIncrementValue {

@@ -59,6 +59,20 @@ pub enum ModelEnumValue {
 	I32(i32),
 }
 
+impl ModelEnumValue {
+	/// Constructs a string-backed enum value.
+	#[must_use]
+	pub fn string(value: impl Into<String>) -> Self {
+		Self::String(value.into())
+	}
+
+	/// Constructs a 32-bit signed integer enum value.
+	#[must_use]
+	pub fn i32(value: i32) -> Self {
+		Self::I32(value)
+	}
+}
+
 /// Additional value constraints associated with a model field.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
 pub enum FieldDomain {
@@ -71,7 +85,35 @@ pub enum FieldDomain {
 	},
 }
 
+/// Builder for [`FieldDomain::Enum`].
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct EnumFieldDomainBuilder {
+	repr: ModelEnumRepr,
+	values: Vec<ModelEnumValue>,
+}
+
+impl From<EnumFieldDomainBuilder> for FieldDomain {
+	fn from(builder: EnumFieldDomainBuilder) -> Self {
+		Self::Enum {
+			repr: builder.repr,
+			values: builder.values,
+		}
+	}
+}
+
 impl FieldDomain {
+	/// Starts building a [`FieldDomain::Enum`] constraint.
+	#[must_use]
+	pub fn enum_domain(
+		repr: ModelEnumRepr,
+		values: impl IntoIterator<Item = ModelEnumValue>,
+	) -> EnumFieldDomainBuilder {
+		EnumFieldDomainBuilder {
+			repr,
+			values: values.into_iter().collect(),
+		}
+	}
+
 	/// Returns schema metadata in a declaration-order-independent form.
 	#[must_use]
 	pub fn canonicalized(mut self) -> Self {

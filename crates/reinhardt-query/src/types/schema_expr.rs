@@ -170,33 +170,46 @@ impl SchemaExpr {
 		}
 	}
 
+	/// Create a backend-rendered function call expression.
+	///
+	/// # Panics
+	///
+	/// Panics if `func` is [`SchemaFunc::Coalesce`] and `args` is empty.
+	#[must_use]
+	pub fn function<I>(func: SchemaFunc, args: I) -> Self
+	where
+		I: IntoIterator<Item = SchemaExpr>,
+	{
+		let args = args.into_iter().collect::<Vec<_>>();
+		if func == SchemaFunc::Coalesce {
+			assert!(
+				!args.is_empty(),
+				"SchemaExpr::coalesce requires at least one argument"
+			);
+		}
+		Self::Function { func, args }
+	}
+
 	/// Create a backend-rendered concat expression.
 	#[must_use]
 	pub fn concat<I>(items: I) -> Self
 	where
 		I: IntoIterator<Item = SchemaExpr>,
 	{
-		Self::Function {
-			func: SchemaFunc::Concat,
-			args: items.into_iter().collect(),
-		}
+		Self::function(SchemaFunc::Concat, items)
 	}
 
 	/// Create a COALESCE expression.
+	///
+	/// # Panics
+	///
+	/// Panics if `items` is empty.
 	#[must_use]
 	pub fn coalesce<I>(items: I) -> Self
 	where
 		I: IntoIterator<Item = SchemaExpr>,
 	{
-		let args = items.into_iter().collect::<Vec<_>>();
-		assert!(
-			!args.is_empty(),
-			"SchemaExpr::coalesce requires at least one argument"
-		);
-		Self::Function {
-			func: SchemaFunc::Coalesce,
-			args,
-		}
+		Self::function(SchemaFunc::Coalesce, items)
 	}
 
 	/// Create a CAST expression.
@@ -206,6 +219,84 @@ impl SchemaExpr {
 			expr: Box::new(self),
 			ty,
 		}
+	}
+
+	/// Create a typed null boolean literal (`Value::Bool(None)`).
+	#[must_use]
+	pub fn null_bool() -> Self {
+		Self::Value(Value::Bool(None))
+	}
+
+	/// Create a typed null 8-bit signed integer literal (`Value::TinyInt(None)`).
+	#[must_use]
+	pub fn null_i8() -> Self {
+		Self::Value(Value::TinyInt(None))
+	}
+
+	/// Create a typed null 16-bit signed integer literal (`Value::SmallInt(None)`).
+	#[must_use]
+	pub fn null_i16() -> Self {
+		Self::Value(Value::SmallInt(None))
+	}
+
+	/// Create a typed null 32-bit signed integer literal (`Value::Int(None)`).
+	#[must_use]
+	pub fn null_i32() -> Self {
+		Self::Value(Value::Int(None))
+	}
+
+	/// Create a typed null 64-bit signed integer literal (`Value::BigInt(None)`).
+	#[must_use]
+	pub fn null_i64() -> Self {
+		Self::Value(Value::BigInt(None))
+	}
+
+	/// Create a typed null 8-bit unsigned integer literal (`Value::TinyUnsigned(None)`).
+	#[must_use]
+	pub fn null_u8() -> Self {
+		Self::Value(Value::TinyUnsigned(None))
+	}
+
+	/// Create a typed null 16-bit unsigned integer literal (`Value::SmallUnsigned(None)`).
+	#[must_use]
+	pub fn null_u16() -> Self {
+		Self::Value(Value::SmallUnsigned(None))
+	}
+
+	/// Create a typed null 32-bit unsigned integer literal (`Value::Unsigned(None)`).
+	#[must_use]
+	pub fn null_u32() -> Self {
+		Self::Value(Value::Unsigned(None))
+	}
+
+	/// Create a typed null 64-bit unsigned integer literal (`Value::BigUnsigned(None)`).
+	#[must_use]
+	pub fn null_u64() -> Self {
+		Self::Value(Value::BigUnsigned(None))
+	}
+
+	/// Create a typed null 32-bit floating-point literal (`Value::Float(None)`).
+	#[must_use]
+	pub fn null_f32() -> Self {
+		Self::Value(Value::Float(None))
+	}
+
+	/// Create a typed null 64-bit floating-point literal (`Value::Double(None)`).
+	#[must_use]
+	pub fn null_f64() -> Self {
+		Self::Value(Value::Double(None))
+	}
+
+	/// Create a typed null single-character literal (`Value::Char(None)`).
+	#[must_use]
+	pub fn null_char() -> Self {
+		Self::Value(Value::Char(None))
+	}
+
+	/// Create a typed null string literal (`Value::String(None)`).
+	#[must_use]
+	pub fn null_string() -> Self {
+		Self::Value(Value::String(None))
 	}
 }
 
@@ -242,6 +333,7 @@ impl GeneratedColumn {
 #[cfg(test)]
 mod tests {
 	use super::*;
+	use rstest::rstest;
 
 	#[test]
 	fn concat_stores_ordered_arguments() {
@@ -267,6 +359,70 @@ mod tests {
 	#[should_panic(expected = "SchemaExpr::coalesce requires at least one argument")]
 	fn coalesce_rejects_empty_arguments() {
 		let _ = SchemaExpr::coalesce(std::iter::empty::<SchemaExpr>());
+	}
+
+	#[rstest]
+	#[case(
+		SchemaFunc::Concat,
+		vec![SchemaExpr::col("first_name"), SchemaExpr::val(" ")],
+	)]
+	#[case(
+		SchemaFunc::Coalesce,
+		vec![SchemaExpr::col("nickname"), SchemaExpr::val("anonymous")],
+	)]
+	fn function_constructs_expected_variant(
+		#[case] func: SchemaFunc,
+		#[case] args: Vec<SchemaExpr>,
+	) {
+		// Arrange & Act
+		let expr = SchemaExpr::function(func, args.clone());
+
+		// Assert
+		assert_eq!(expr, SchemaExpr::Function { func, args });
+	}
+
+	#[rstest]
+	fn function_allows_empty_concat_arguments() {
+		// Arrange & Act
+		let expr = SchemaExpr::function(SchemaFunc::Concat, std::iter::empty::<SchemaExpr>());
+
+		// Assert
+		assert_eq!(
+			expr,
+			SchemaExpr::Function {
+				func: SchemaFunc::Concat,
+				args: Vec::new(),
+			}
+		);
+	}
+
+	#[rstest]
+	#[should_panic(expected = "SchemaExpr::coalesce requires at least one argument")]
+	fn function_coalesce_rejects_empty_arguments() {
+		// Arrange & Act
+		let _ = SchemaExpr::function(SchemaFunc::Coalesce, std::iter::empty::<SchemaExpr>());
+	}
+
+	#[rstest]
+	#[case(SchemaExpr::null_bool(), Value::Bool(None))]
+	#[case(SchemaExpr::null_i8(), Value::TinyInt(None))]
+	#[case(SchemaExpr::null_i16(), Value::SmallInt(None))]
+	#[case(SchemaExpr::null_i32(), Value::Int(None))]
+	#[case(SchemaExpr::null_i64(), Value::BigInt(None))]
+	#[case(SchemaExpr::null_u8(), Value::TinyUnsigned(None))]
+	#[case(SchemaExpr::null_u16(), Value::SmallUnsigned(None))]
+	#[case(SchemaExpr::null_u32(), Value::Unsigned(None))]
+	#[case(SchemaExpr::null_u64(), Value::BigUnsigned(None))]
+	#[case(SchemaExpr::null_f32(), Value::Float(None))]
+	#[case(SchemaExpr::null_f64(), Value::Double(None))]
+	#[case(SchemaExpr::null_char(), Value::Char(None))]
+	#[case(SchemaExpr::null_string(), Value::String(None))]
+	fn typed_null_constructors_produce_expected_value_variant(
+		#[case] expr: SchemaExpr,
+		#[case] expected: Value,
+	) {
+		// Assert
+		assert_eq!(expr, SchemaExpr::Value(expected));
 	}
 
 	#[test]

@@ -229,7 +229,7 @@ async fn non_atomic_plan_never_renders_transaction_wrappers() {
 		.await
 		.unwrap();
 	let migration = Migration::new("0001_non_atomic", "catalog")
-		.atomic(false)
+		.with_atomic(false)
 		.add_operation(Operation::RunSQL {
 			sql: "SELECT 1".to_string(),
 			reverse_sql: Some("SELECT 2".to_string()),

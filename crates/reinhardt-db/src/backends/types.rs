@@ -1416,7 +1416,7 @@ mod tests {
 			error.database_error().and_then(|error| error.code()),
 			Some("42883")
 		);
-		assert!(!error.to_string().contains("CreateExtension::new"));
+		assert!(!error.to_string().contains("Operation::create_extension"));
 	}
 
 	#[rstest]
@@ -1444,7 +1444,7 @@ mod tests {
 			error.database_error().and_then(|error| error.code()),
 			Some("42883")
 		);
-		assert!(!error.to_string().contains("CreateExtension::new"));
+		assert!(!error.to_string().contains("Operation::create_extension"));
 	}
 
 	// ==================== Savepoint name validation tests ====================

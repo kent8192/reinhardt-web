@@ -10,34 +10,22 @@ pub(super) fn migration() -> Migration {
 					.with_not_null(true)
 					.with_unique(false)
 					.with_primary_key(false)
-					.with_auto_increment(false)
-					.with_default(None)
-					.with_generated(None)
-					.with_domain_option(None),
+					.with_auto_increment(false),
 				ColumnDefinition::new("codename".to_string(), FieldType::VarChar(100u32))
 					.with_not_null(true)
 					.with_unique(false)
 					.with_primary_key(false)
-					.with_auto_increment(false)
-					.with_default(None)
-					.with_generated(None)
-					.with_domain_option(None),
+					.with_auto_increment(false),
 				ColumnDefinition::new("id".to_string(), FieldType::Uuid)
 					.with_not_null(true)
 					.with_unique(false)
 					.with_primary_key(true)
-					.with_auto_increment(false)
-					.with_default(None)
-					.with_generated(None)
-					.with_domain_option(None),
+					.with_auto_increment(false),
 				ColumnDefinition::new("name".to_string(), FieldType::VarChar(255u32))
 					.with_not_null(true)
 					.with_unique(false)
 					.with_primary_key(false)
-					.with_auto_increment(false)
-					.with_default(None)
-					.with_generated(None)
-					.with_domain_option(None),
+					.with_auto_increment(false),
 			],
 			constraints: vec![],
 			without_rowid: None,
@@ -51,26 +39,17 @@ pub(super) fn migration() -> Migration {
 					.with_not_null(false)
 					.with_unique(false)
 					.with_primary_key(false)
-					.with_auto_increment(false)
-					.with_default(None)
-					.with_generated(None)
-					.with_domain_option(None),
+					.with_auto_increment(false),
 				ColumnDefinition::new("id".to_string(), FieldType::Uuid)
 					.with_not_null(true)
 					.with_unique(false)
 					.with_primary_key(true)
-					.with_auto_increment(false)
-					.with_default(None)
-					.with_generated(None)
-					.with_domain_option(None),
+					.with_auto_increment(false),
 				ColumnDefinition::new("name".to_string(), FieldType::VarChar(150u32))
 					.with_not_null(true)
 					.with_unique(true)
 					.with_primary_key(false)
-					.with_auto_increment(false)
-					.with_default(None)
-					.with_generated(None)
-					.with_domain_option(None),
+					.with_auto_increment(false),
 			],
 			constraints: vec![Constraint::Unique {
 				name: "auth_group_name_uniq".to_string(),
@@ -80,8 +59,8 @@ pub(super) fn migration() -> Migration {
 			interleave_in_parent: None,
 			partition: None,
 		})
-		.atomic(true)
-		.with_initial(Some(true))
-		.state_only(false)
-		.database_only(false)
+		.with_atomic(true)
+		.with_initial(true)
+		.with_state_only(false)
+		.with_database_only(false)
 }
