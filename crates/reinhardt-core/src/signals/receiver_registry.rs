@@ -84,6 +84,12 @@ inventory::collect!(ReceiverRegistryEntry);
 /// This function should be called during application initialization to connect
 /// all receivers that were registered via the `#[receiver]` macro.
 ///
+/// Calling this function multiple times is idempotent: each registered entry
+/// is deduplicated via its explicit `dispatch_uid` or an internal deterministic
+/// UID derived from the static entry. If a signal's receivers are cleared (for
+/// example with [`Signal::disconnect_all`](super::Signal::disconnect_all)),
+/// calling this function again reconnects the registered entries.
+///
 /// # Examples
 ///
 /// ```rust,no_run
@@ -107,11 +113,33 @@ pub fn auto_connect_receivers() {
 	}
 }
 
+/// Resolve the dispatch UID for a registered receiver entry.
+///
+/// Explicit `dispatch_uid` values are preserved so callers can still disconnect
+/// them by UID. Entries without an explicit UID receive a deterministic UID
+/// tied to their static inventory address so repeated calls to
+/// [`auto_connect_receivers`] deduplicate cleanly without preventing
+/// reconnection after [`Signal::disconnect_all`](super::Signal::disconnect_all).
+fn resolve_dispatch_uid(entry: &'static ReceiverRegistryEntry) -> String {
+	match entry.dispatch_uid {
+		Some(uid) => uid.to_string(),
+		None => format!(
+			"__reinhardt_auto_receiver:{}:{}:{:p}",
+			entry.signal_name,
+			entry.receiver_name,
+			std::ptr::from_ref(entry)
+		),
+	}
+}
+
 /// Connect a receiver to its signal using dynamic dispatch
 ///
 /// This function uses type erasure to connect receivers to signals at runtime,
 /// since we don't know the concrete signal data type at compile time.
-fn connect_receiver_to_signal(entry: &ReceiverRegistryEntry, receiver: Arc<ReceiverFunction>) {
+fn connect_receiver_to_signal(
+	entry: &'static ReceiverRegistryEntry,
+	receiver: Arc<ReceiverFunction>,
+) {
 	use super::registry::get_signal_with_string;
 
 	// Use type-erased data type (Arc<dyn Any + Send + Sync>)
@@ -134,7 +162,203 @@ fn connect_receiver_to_signal(entry: &ReceiverRegistryEntry, receiver: Arc<Recei
 	signal.connect_with_options(
 		receiver_wrapper,
 		sender_type_id,
-		entry.dispatch_uid.map(|s| s.to_string()),
+		Some(resolve_dispatch_uid(entry)),
 		entry.priority,
 	);
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+	use crate::signals::get_signal_with_string;
+	use rstest::rstest;
+	use serial_test::serial;
+	use std::any::Any;
+	use std::sync::atomic::{AtomicUsize, Ordering};
+
+	type AnyData = Arc<dyn Any + Send + Sync>;
+
+	struct SignalCleanupGuard {
+		signal_name: &'static str,
+	}
+
+	impl SignalCleanupGuard {
+		fn new(signal_name: &'static str) -> Self {
+			get_signal_with_string::<AnyData>(signal_name).disconnect_all();
+			Self { signal_name }
+		}
+	}
+
+	impl Drop for SignalCleanupGuard {
+		fn drop(&mut self) {
+			get_signal_with_string::<AnyData>(self.signal_name).disconnect_all();
+		}
+	}
+
+	static IDEMPOTENT_SIGNAL: &str = "__test_issue_7017_idempotent_auto_connect";
+	static IDEMPOTENT_CALLS: AtomicUsize = AtomicUsize::new(0);
+
+	fn idempotent_receiver_factory() -> Arc<ReceiverFunction> {
+		Arc::new(|_data| {
+			Box::pin(async move {
+				IDEMPOTENT_CALLS.fetch_add(1, Ordering::SeqCst);
+				Ok(())
+			})
+		})
+	}
+
+	inventory::submit! {
+		ReceiverRegistryEntry::new(
+			IDEMPOTENT_SIGNAL,
+			"on_idempotent_event",
+			idempotent_receiver_factory,
+		)
+	}
+
+	static DISTINCT_SIGNAL: &str = "__test_issue_7017_distinct_entries";
+	static DISTINCT_CALLS_A: AtomicUsize = AtomicUsize::new(0);
+	static DISTINCT_CALLS_B: AtomicUsize = AtomicUsize::new(0);
+
+	fn distinct_receiver_a_factory() -> Arc<ReceiverFunction> {
+		Arc::new(|_data| {
+			Box::pin(async move {
+				DISTINCT_CALLS_A.fetch_add(1, Ordering::SeqCst);
+				Ok(())
+			})
+		})
+	}
+
+	fn distinct_receiver_b_factory() -> Arc<ReceiverFunction> {
+		Arc::new(|_data| {
+			Box::pin(async move {
+				DISTINCT_CALLS_B.fetch_add(1, Ordering::SeqCst);
+				Ok(())
+			})
+		})
+	}
+
+	inventory::submit! {
+		ReceiverRegistryEntry::new(
+			DISTINCT_SIGNAL,
+			"shared_receiver_name",
+			distinct_receiver_a_factory,
+		)
+	}
+
+	inventory::submit! {
+		ReceiverRegistryEntry::new(
+			DISTINCT_SIGNAL,
+			"shared_receiver_name",
+			distinct_receiver_b_factory,
+		)
+	}
+
+	static EXPLICIT_UID_SIGNAL: &str = "__test_issue_7017_explicit_uid";
+	static EXPLICIT_UID_CALLS: AtomicUsize = AtomicUsize::new(0);
+
+	fn explicit_uid_receiver_factory() -> Arc<ReceiverFunction> {
+		Arc::new(|_data| {
+			Box::pin(async move {
+				EXPLICIT_UID_CALLS.fetch_add(1, Ordering::SeqCst);
+				Ok(())
+			})
+		})
+	}
+
+	inventory::submit! {
+		ReceiverRegistryEntry::new(
+			EXPLICIT_UID_SIGNAL,
+			"on_explicit_uid_event",
+			explicit_uid_receiver_factory,
+		)
+		.with_dispatch_uid("explicit_uid_issue_7017")
+	}
+
+	#[rstest]
+	#[tokio::test]
+	#[serial(receiver_registry)]
+	async fn test_auto_connect_receivers_is_idempotent_and_reconnects_after_disconnect_all() {
+		// Arrange
+		let _guard = SignalCleanupGuard::new(IDEMPOTENT_SIGNAL);
+		IDEMPOTENT_CALLS.store(0, Ordering::SeqCst);
+		let signal = get_signal_with_string::<AnyData>(IDEMPOTENT_SIGNAL);
+
+		// Act: connect twice without disconnecting in between
+		auto_connect_receivers();
+		auto_connect_receivers();
+		let payload: AnyData = Arc::new(String::from("first"));
+		signal.send(payload).await.unwrap();
+
+		// Assert: receiver ran once, not twice
+		assert_eq!(signal.receiver_count(), 1);
+		assert_eq!(IDEMPOTENT_CALLS.load(Ordering::SeqCst), 1);
+
+		// Act: clear all receivers, then reconnect and send again
+		signal.disconnect_all();
+		assert_eq!(signal.receiver_count(), 0);
+		auto_connect_receivers();
+		let payload2: AnyData = Arc::new(String::from("second"));
+		signal.send(payload2).await.unwrap();
+
+		// Assert: receiver reconnected and ran once more
+		assert_eq!(signal.receiver_count(), 1);
+		assert_eq!(IDEMPOTENT_CALLS.load(Ordering::SeqCst), 2);
+	}
+
+	#[rstest]
+	#[tokio::test]
+	#[serial(receiver_registry)]
+	async fn test_auto_connect_receivers_keeps_distinct_entries_with_same_name() {
+		// Arrange
+		let _guard = SignalCleanupGuard::new(DISTINCT_SIGNAL);
+		DISTINCT_CALLS_A.store(0, Ordering::SeqCst);
+		DISTINCT_CALLS_B.store(0, Ordering::SeqCst);
+		let signal = get_signal_with_string::<AnyData>(DISTINCT_SIGNAL);
+
+		// Act: connect twice
+		auto_connect_receivers();
+		auto_connect_receivers();
+		let payload: AnyData = Arc::new(String::from("event"));
+		signal.send(payload).await.unwrap();
+
+		// Assert: both distinct receivers remain connected and each runs exactly once
+		assert_eq!(signal.receiver_count(), 2);
+		assert_eq!(DISTINCT_CALLS_A.load(Ordering::SeqCst), 1);
+		assert_eq!(DISTINCT_CALLS_B.load(Ordering::SeqCst), 1);
+	}
+
+	#[rstest]
+	#[tokio::test]
+	#[serial(receiver_registry)]
+	async fn test_auto_connect_receivers_preserves_explicit_dispatch_uid() {
+		// Arrange
+		let _guard = SignalCleanupGuard::new(EXPLICIT_UID_SIGNAL);
+		EXPLICIT_UID_CALLS.store(0, Ordering::SeqCst);
+		let signal = get_signal_with_string::<AnyData>(EXPLICIT_UID_SIGNAL);
+
+		// Act: connect twice, then send
+		auto_connect_receivers();
+		auto_connect_receivers();
+		let payload: AnyData = Arc::new(String::from("event_1"));
+		signal.send(payload).await.unwrap();
+
+		// Assert: connected once and removable via explicit dispatch_uid
+		assert_eq!(signal.receiver_count(), 1);
+		assert_eq!(EXPLICIT_UID_CALLS.load(Ordering::SeqCst), 1);
+		assert!(signal.disconnect("explicit_uid_issue_7017"));
+		assert_eq!(signal.receiver_count(), 0);
+
+		// Act: sending while disconnected does not invoke receiver; reconnecting restores it
+		let payload2: AnyData = Arc::new(String::from("event_2"));
+		signal.send(payload2).await.unwrap();
+		assert_eq!(EXPLICIT_UID_CALLS.load(Ordering::SeqCst), 1);
+
+		auto_connect_receivers();
+		let payload3: AnyData = Arc::new(String::from("event_3"));
+		signal.send(payload3).await.unwrap();
+
+		// Assert
+		assert_eq!(signal.receiver_count(), 1);
+		assert_eq!(EXPLICIT_UID_CALLS.load(Ordering::SeqCst), 2);
+	}
 }
