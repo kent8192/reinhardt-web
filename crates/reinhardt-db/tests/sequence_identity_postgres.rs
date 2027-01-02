@@ -253,11 +253,10 @@ async fn sequence_alter_rename_and_reverse_preserve_allocation() {
 		QualifiedName::new("counter.a\"b"),
 	);
 	let before = ProjectState::new();
-	let initial = Migration::new("0001", "runs").add_operation(Operation::Sequence {
-		operation: SequenceOperation::Create {
-			definition: definition.clone(),
-		},
-	});
+	let initial =
+		Migration::new("0001", "runs").add_operation(Operation::from(Operation::sequence(
+			SequenceOperation::from(SequenceOperation::create(definition.clone())),
+		)));
 	let original = replay(&before, &initial);
 	execute(
 		&fixture,
@@ -278,16 +277,16 @@ async fn sequence_alter_rename_and_reverse_preserve_allocation() {
 		.clone()
 		.with_options(SequenceOptions::new().with_increment(2).with_cache(1));
 	let change = Migration::new("0002", "runs")
-		.add_operation(Operation::Sequence {
-			operation: SequenceOperation::Rename {
-				key: definition.key,
-				old: definition.name,
-				new: renamed,
-			},
-		})
-		.add_operation(Operation::Sequence {
-			operation: SequenceOperation::Alter { old, new },
-		});
+		.add_operation(Operation::from(Operation::sequence(
+			SequenceOperation::from(SequenceOperation::rename(
+				definition.key,
+				definition.name,
+				renamed,
+			)),
+		)))
+		.add_operation(Operation::from(Operation::sequence(
+			SequenceOperation::from(SequenceOperation::alter(old, new)),
+		)));
 	let changed = replay(&original, &change);
 	// Act
 	execute(
@@ -325,18 +324,13 @@ async fn identity_mode_and_options_change_without_replacing_the_sequence() {
 	let fixture = postgres("16-alpine").await;
 	let old = IdentityDefinition::new(IdentityGeneration::Always)
 		.with_sequence_name(QualifiedName::new("identity_counter"));
-	let initial = Migration::new("0001", "runs").add_operation(Operation::CreateTable {
-		name: "identity_values".into(),
-		columns: vec![
+	let initial = Migration::new("0001", "runs").add_operation(Operation::from(
+		Operation::create_table("identity_values").with_columns(vec![
 			ColumnDefinition::new("number", FieldType::BigInteger)
 				.with_not_null(true)
 				.with_identity(old.clone()),
-		],
-		constraints: Vec::new(),
-		without_rowid: None,
-		interleave_in_parent: None,
-		partition: None,
-	});
+		]),
+	));
 	let original = replay(&ProjectState::new(), &initial);
 	execute(
 		&fixture,
@@ -358,15 +352,16 @@ async fn identity_mode_and_options_change_without_replacing_the_sequence() {
 	let new = IdentityDefinition::new(IdentityGeneration::ByDefault)
 		.with_sequence_name(QualifiedName::new("identity_counter"))
 		.with_options(SequenceOptions::new().with_increment(3));
-	let migration = Migration::new("0002", "runs").add_operation(Operation::Identity {
-		operation: IdentityOperation::new(
-			QualifiedName::new("identity_values"),
-			"number",
-			FieldType::BigInteger,
-		)
-		.with_old(old)
-		.with_new(new),
-	});
+	let migration =
+		Migration::new("0002", "runs").add_operation(Operation::from(Operation::identity(
+			IdentityOperation::new(
+				QualifiedName::new("identity_values"),
+				"number",
+				FieldType::BigInteger,
+			)
+			.with_old(old)
+			.with_new(new),
+		)));
 	let changed = replay(&original, &migration);
 	// Act
 	execute(
@@ -463,7 +458,8 @@ async fn owned_sequence_implicit_deletion_and_schema_rollback(#[case] drop_table
 	assert!(!operations.iter().any(|operation| matches!(
 		operation,
 		Operation::Sequence {
-			operation: SequenceOperation::Drop { .. }
+			operation: SequenceOperation::Drop { .. },
+			..
 		}
 	)));
 	let deletion = operations.into_iter().fold(
@@ -544,9 +540,8 @@ async fn unknown_sequence_dependency_rejects_whole_plan_before_ddl() {
 		.execute(&fixture.pool)
 		.await
 		.unwrap();
-	let deletion = Migration::new("0002_delete", "runs").add_operation(Operation::DropTable {
-		name: "run_inputs".into(),
-	});
+	let deletion = Migration::new("0002_delete", "runs")
+		.add_operation(Operation::from(Operation::drop_table("run_inputs")));
 	let after = replay(&before, &deletion);
 	// Act
 	let result = plan_migration_sql_with_states(
@@ -592,27 +587,26 @@ async fn executor_restores_owned_sequence_from_complete_history_with_one_connect
 	let before = replay(&ProjectState::new(), &initial);
 	let deletion = Migration::new("0002_delete", "runs")
 		.add_dependency("runs", "0001_initial")
-		.add_operation(Operation::DropColumn {
-			table: "run_inputs".into(),
-			column: "seq".into(),
-			old_definition: Some(ColumnDefinition::from_field_state(
-				"seq",
-				&before.models[&("runs".into(), "run_inputs".into())].fields["seq"],
-			)),
-		});
+		.add_operation(Operation::from(
+			Operation::drop_column("run_inputs", "seq").with_old_definition(
+				ColumnDefinition::from_field_state(
+					"seq",
+					&before.models[&("runs".into(), "run_inputs".into())].fields["seq"],
+				),
+			),
+		));
 	let mut squash = initial.clone();
 	squash.name = "0001_squashed".into();
 	squash.replaces = vec![("runs".into(), "0001_initial".into())];
-	let mut pending =
-		Migration::new("0001_pending", "pending").add_operation(Operation::Sequence {
-			operation: SequenceOperation::Create {
-				definition: SequenceDefinition::new(
-					SequenceKey::new("pending", "ghost"),
-					QualifiedName::new("ghost"),
-				)
-				.with_owned_by(SequenceOwner::new(QualifiedName::new("run_inputs"), "seq")),
-			},
-		});
+	let mut pending = Migration::new("0001_pending", "pending").add_operation(Operation::from(
+		Operation::sequence(SequenceOperation::from(SequenceOperation::create(
+			SequenceDefinition::new(
+				SequenceKey::new("pending", "ghost"),
+				QualifiedName::new("ghost"),
+			)
+			.with_owned_by(SequenceOwner::new(QualifiedName::new("run_inputs"), "seq")),
+		))),
+	));
 	// Every known file is supplied, including a pending independent app and
 	// both sides of the replacement. Only recorded migrations may be replayed.
 	pending.dependencies = vec![("runs".into(), "0001_initial".into())];
@@ -671,18 +665,19 @@ async fn irreversible_restart_keeps_recorder_applied() {
 		SequenceKey::new("runs", "restart"),
 		QualifiedName::new("restart_counter"),
 	);
-	let initial = Migration::new("0001_sequence", "runs").add_operation(Operation::Sequence {
-		operation: SequenceOperation::Create { definition },
-	});
+	let initial = Migration::new("0001_sequence", "runs").add_operation(Operation::from(
+		Operation::sequence(SequenceOperation::from(SequenceOperation::create(
+			definition,
+		))),
+	));
 	let restart = Migration::new("0002_restart", "runs")
 		.add_dependency("runs", "0001_sequence")
-		.add_operation(Operation::Sequence {
-			operation: SequenceOperation::Restart {
-				name: QualifiedName::new("restart_counter"),
-				value: 99,
-				reverse_value: None,
-			},
-		});
+		.add_operation(Operation::from(Operation::sequence(
+			SequenceOperation::from(SequenceOperation::restart(
+				QualifiedName::new("restart_counter"),
+				99,
+			)),
+		)));
 	let mut executor =
 		reinhardt_db::migrations::DatabaseMigrationExecutor::new(fixture.connection.clone())
 			.with_migration_history(vec![initial.clone(), restart.clone()]);
@@ -797,17 +792,19 @@ async fn adding_identity_keeps_existing_rows_and_uses_explicit_start() {
 		.execute(&fixture.pool)
 		.await
 		.unwrap();
-	let migration = Migration::new("0002_identity", "runs").add_operation(Operation::Identity {
-		operation: IdentityOperation::new(
-			QualifiedName::new("populated_values"),
-			"n",
-			FieldType::BigInteger,
-		)
-		.with_new(
-			IdentityDefinition::new(IdentityGeneration::Always)
-				.with_options(SequenceOptions::new().with_start(5)),
+	let migration = Migration::new("0002_identity", "runs").add_operation(Operation::from(
+		Operation::identity(
+			IdentityOperation::new(
+				QualifiedName::new("populated_values"),
+				"n",
+				FieldType::BigInteger,
+			)
+			.with_new(
+				IdentityDefinition::new(IdentityGeneration::Always)
+					.with_options(SequenceOptions::new().with_start(5)),
+			),
 		),
-	});
+	));
 	let after = replay(&before, &migration);
 	// Act
 	execute(
@@ -841,21 +838,16 @@ async fn invalid_restart_rejects_before_any_ddl() {
 		.await
 		.unwrap();
 	let migration = Migration::new("0001_invalid_restart", "runs")
-		.add_operation(Operation::CreateTable {
-			name: "must_not_exist".into(),
-			columns: vec![ColumnDefinition::new("n", FieldType::BigInteger)],
-			constraints: Vec::new(),
-			without_rowid: None,
-			interleave_in_parent: None,
-			partition: None,
-		})
-		.add_operation(Operation::Sequence {
-			operation: SequenceOperation::Restart {
-				name: QualifiedName::new("bounded_seq"),
-				value: 11,
-				reverse_value: None,
-			},
-		});
+		.add_operation(Operation::from(
+			Operation::create_table("must_not_exist")
+				.with_columns(vec![ColumnDefinition::new("n", FieldType::BigInteger)]),
+		))
+		.add_operation(Operation::from(Operation::sequence(
+			SequenceOperation::from(SequenceOperation::restart(
+				QualifiedName::new("bounded_seq"),
+				11,
+			)),
+		)));
 	// Act
 	let result = plan_migration_sql_with_states(
 		&fixture.connection,
@@ -897,9 +889,9 @@ async fn independent_operations_reject_unsupported_catalog_sequences(
 		SequenceKey::new("runs", "managed"),
 		QualifiedName::new("unmanaged_seq"),
 	);
-	let migration = Migration::new("0001_drop", "runs").add_operation(Operation::Sequence {
-		operation: SequenceOperation::Drop { definition },
-	});
+	let migration = Migration::new("0001_drop", "runs").add_operation(Operation::from(
+		Operation::sequence(SequenceOperation::from(SequenceOperation::drop(definition))),
+	));
 	// Act
 	let result = plan_migration_sql_with_states(
 		&fixture.connection,
@@ -941,14 +933,12 @@ async fn ownership_rejects_different_catalog_roles() {
 	before
 		.add_sequence(SequenceDefinition::new(key.clone(), name.clone()))
 		.unwrap();
-	let migration = Migration::new("0002_ownership", "runs").add_operation(Operation::Sequence {
-		operation: SequenceOperation::Ownership {
-			key,
-			name,
-			old: None,
-			new: Some(SequenceOwner::new(QualifiedName::new("owned_values"), "n")),
-		},
-	});
+	let migration = Migration::new("0002_ownership", "runs").add_operation(Operation::from(
+		Operation::sequence(SequenceOperation::from(
+			SequenceOperation::ownership(key, name)
+				.with_new(SequenceOwner::new(QualifiedName::new("owned_values"), "n")),
+		)),
+	));
 	// Act
 	let result = plan_migration_sql_with_states(
 		&fixture.connection,
@@ -1077,22 +1067,11 @@ async fn renamed_owner_and_sequence_reverse_without_recreating_allocation(#[case
 		.unwrap();
 	let mut desired = before.clone();
 	for operation in [
-		Operation::Sequence {
-			operation: SequenceOperation::Rename {
-				key,
-				old: name,
-				new: QualifiedName::new("renamed_seq"),
-			},
-		},
-		Operation::RenameTable {
-			old_name: "original_values".into(),
-			new_name: "renamed_values".into(),
-		},
-		Operation::RenameColumn {
-			table: "renamed_values".into(),
-			old_name: "n".into(),
-			new_name: "value_no".into(),
-		},
+		Operation::from(Operation::sequence(SequenceOperation::from(
+			SequenceOperation::rename(key, name, QualifiedName::new("renamed_seq")),
+		))),
+		Operation::from(Operation::rename_table("original_values", "renamed_values")),
+		Operation::from(Operation::rename_column("renamed_values", "n", "value_no")),
 	] {
 		operation.state_forwards("runs", &mut desired);
 	}
@@ -1161,45 +1140,28 @@ async fn incremental_executor_applies_and_reverses_identity_lifecycle() {
 		.with_options(SequenceOptions::new().with_start(20));
 	let by_default = IdentityDefinition::new(IdentityGeneration::ByDefault)
 		.with_options(SequenceOptions::new().with_start(20).with_cache(3));
-	let initial = Migration::new("0001_initial", "events").add_operation(Operation::CreateTable {
-		name: "events".into(),
-		columns: vec![plain],
-		constraints: vec![],
-		without_rowid: None,
-		interleave_in_parent: None,
-		partition: None,
-	});
+	let initial = Migration::new("0001_initial", "events").add_operation(Operation::from(
+		Operation::create_table("events").with_columns(vec![plain]),
+	));
 	let add = Migration::new("0002_add", "events")
 		.add_dependency("events", "0001_initial")
-		.add_operation(Operation::Identity {
-			operation: IdentityOperation::new(
-				QualifiedName::new("events"),
-				"n",
-				FieldType::Integer,
-			)
-			.with_new(always.clone()),
-		});
+		.add_operation(Operation::from(Operation::identity(
+			IdentityOperation::new(QualifiedName::new("events"), "n", FieldType::Integer)
+				.with_new(always.clone()),
+		)));
 	let alter = Migration::new("0003_alter", "events")
 		.add_dependency("events", "0002_add")
-		.add_operation(Operation::Identity {
-			operation: IdentityOperation::new(
-				QualifiedName::new("events"),
-				"n",
-				FieldType::Integer,
-			)
-			.with_old(always)
-			.with_new(by_default.clone()),
-		});
+		.add_operation(Operation::from(Operation::identity(
+			IdentityOperation::new(QualifiedName::new("events"), "n", FieldType::Integer)
+				.with_old(always)
+				.with_new(by_default.clone()),
+		)));
 	let drop = Migration::new("0004_drop", "events")
 		.add_dependency("events", "0003_alter")
-		.add_operation(Operation::Identity {
-			operation: IdentityOperation::new(
-				QualifiedName::new("events"),
-				"n",
-				FieldType::Integer,
-			)
-			.with_old(by_default),
-		});
+		.add_operation(Operation::from(Operation::identity(
+			IdentityOperation::new(QualifiedName::new("events"), "n", FieldType::Integer)
+				.with_old(by_default),
+		)));
 	let mut executor =
 		reinhardt_db::migrations::DatabaseMigrationExecutor::new(fixture.connection.clone());
 	// Act
@@ -1346,12 +1308,12 @@ async fn executor_identity_width_change_restores_sequence_bounds(#[case] explici
 	assert_eq!(widened.column_type, FieldType::BigInteger);
 	assert_eq!(
 		widened.identity.unwrap().options.max_value,
-		Some(SequenceBound::Value(i64::MAX))
+		Some(SequenceBound::value(i64::MAX))
 	);
 	assert_eq!(restored.column_type, FieldType::Integer);
 	assert_eq!(
 		restored.identity.unwrap().options.max_value,
-		Some(SequenceBound::Value(i64::from(i32::MAX)))
+		Some(SequenceBound::value(i64::from(i32::MAX)))
 	);
 }
 
@@ -1418,15 +1380,9 @@ async fn catalog_identity_changes_keep_implicit_physical_names() {
 	{
 		col = col.with_identity(identity);
 	}
-	let mut history =
-		Migration::new("0001_initial", "events").add_operation(Operation::CreateTable {
-			name: "events".into(),
-			columns: vec![col],
-			constraints: vec![],
-			without_rowid: None,
-			interleave_in_parent: None,
-			partition: None,
-		});
+	let mut history = Migration::new("0001_initial", "events").add_operation(Operation::from(
+		Operation::create_table("events").with_columns(vec![col]),
+	));
 	history.state_only = true;
 	let mut executor =
 		reinhardt_db::migrations::DatabaseMigrationExecutor::new(fixture.connection.clone())
@@ -1544,26 +1500,21 @@ async fn embedded_sequence_ownership_matches_catalog_and_column_lifetime() {
 	)
 	.with_owned_by(SequenceOwner::new(QualifiedName::new("events"), "n"));
 	let initial = Migration::new("0001_initial", "events")
-		.add_operation(Operation::CreateTable {
-			name: "events".into(),
-			columns: vec![ColumnDefinition::new("n", FieldType::Integer).with_not_null(true)],
-			constraints: vec![],
-			without_rowid: None,
-			interleave_in_parent: None,
-			partition: None,
-		})
-		.add_operation(Operation::Sequence {
-			operation: SequenceOperation::Create { definition },
-		});
+		.add_operation(Operation::from(
+			Operation::create_table("events").with_columns(vec![
+				ColumnDefinition::new("n", FieldType::Integer).with_not_null(true),
+			]),
+		))
+		.add_operation(Operation::from(Operation::sequence(
+			SequenceOperation::from(SequenceOperation::create(definition)),
+		)));
 	let drop = Migration::new("0002_drop", "events")
 		.add_dependency("events", "0001_initial")
-		.add_operation(Operation::DropColumn {
-			table: "events".into(),
-			column: "n".into(),
-			old_definition: Some(
+		.add_operation(Operation::from(
+			Operation::drop_column("events", "n").with_old_definition(
 				ColumnDefinition::new("n", FieldType::Integer).with_not_null(true),
 			),
-		});
+		));
 	let mut executor =
 		reinhardt_db::migrations::DatabaseMigrationExecutor::new(fixture.connection.clone());
 	// Act
@@ -1599,21 +1550,16 @@ async fn schema_inspection_reads_the_sequence_catalog_once(#[case] selected: boo
 		.execute(&fixture.pool)
 		.await
 		.unwrap();
-	let columns = (0..16)
+	let columns: Vec<_> = (0..16)
 		.map(|n| {
 			ColumnDefinition::new(format!("n{n}"), FieldType::Integer)
 				.with_not_null(true)
 				.with_identity(IdentityDefinition::new(IdentityGeneration::Always))
 		})
 		.collect();
-	let initial = Migration::new("0001_initial", "events").add_operation(Operation::CreateTable {
-		name: "events".into(),
-		columns,
-		constraints: vec![],
-		without_rowid: None,
-		interleave_in_parent: None,
-		partition: None,
-	});
+	let initial = Migration::new("0001_initial", "events").add_operation(Operation::from(
+		Operation::create_table("events").with_columns(columns),
+	));
 	let mut executor =
 		reinhardt_db::migrations::DatabaseMigrationExecutor::new(fixture.connection.clone());
 	executor.apply_migrations(&[initial]).await.unwrap();
@@ -1683,21 +1629,23 @@ async fn qualified_identity_preflight_and_rollback_use_the_requested_schema() {
 		model.add_field(FieldState::new("n", FieldType::BigInteger, false).with_identity(identity));
 		before.add_model(model);
 	}
-	let migration = Migration::new("0002_generation", "beta").add_operation(Operation::Identity {
-		operation: IdentityOperation::new(
-			QualifiedName::new("events").with_schema("beta"),
-			"n",
-			FieldType::BigInteger,
-		)
-		.with_old(
-			IdentityDefinition::new(IdentityGeneration::Always)
-				.with_options(SequenceOptions::new().with_cache(4)),
-		)
-		.with_new(
-			IdentityDefinition::new(IdentityGeneration::ByDefault)
-				.with_options(SequenceOptions::new().with_cache(8)),
+	let migration = Migration::new("0002_generation", "beta").add_operation(Operation::from(
+		Operation::identity(
+			IdentityOperation::new(
+				QualifiedName::new("events").with_schema("beta"),
+				"n",
+				FieldType::BigInteger,
+			)
+			.with_old(
+				IdentityDefinition::new(IdentityGeneration::Always)
+					.with_options(SequenceOptions::new().with_cache(4)),
+			)
+			.with_new(
+				IdentityDefinition::new(IdentityGeneration::ByDefault)
+					.with_options(SequenceOptions::new().with_cache(8)),
+			),
 		),
-	});
+	));
 	let after = replay(&before, &migration);
 	let catalog_query = "SELECT n.nspname::text, a.attidentity::text, s.seqcache FROM pg_attribute a JOIN pg_class t ON t.oid=a.attrelid JOIN pg_namespace n ON n.oid=t.relnamespace JOIN pg_depend d ON d.refobjid=t.oid AND d.refobjsubid=a.attnum AND d.deptype='i' JOIN pg_sequence s ON s.seqrelid=d.objid WHERE n.nspname IN ('alpha', 'beta') AND t.relname='events' AND a.attname='n' ORDER BY n.nspname";
 	// Act

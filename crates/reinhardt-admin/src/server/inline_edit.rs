@@ -129,7 +129,8 @@ fn validate_value_shape(
 	is_parsed_json: bool,
 ) -> Option<InlineEditError> {
 	let is_json = matches!(database_field_type, DbFieldType::Json | DbFieldType::Jsonb);
-	let mut accepts_structured = is_json || matches!(database_field_type, DbFieldType::Array(_));
+	let mut accepts_structured =
+		is_json || matches!(database_field_type, DbFieldType::Array { .. });
 	#[cfg(feature = "pgvector")]
 	{
 		accepts_structured |= matches!(database_field_type, DbFieldType::Vector { .. });
@@ -169,7 +170,7 @@ fn validate_value_shape(
 			.is_some_and(|value| uuid::Uuid::parse_str(value).is_ok())
 	} else if matches!(
 		database_field_type,
-		DbFieldType::Json | DbFieldType::Jsonb | DbFieldType::Array(_)
+		DbFieldType::Json | DbFieldType::Jsonb | DbFieldType::Array { .. }
 	) {
 		true
 	} else {
@@ -469,7 +470,7 @@ pub async fn update_inline_edits(
 					get_field_metadata(&table_name, field).is_some_and(|metadata| {
 						matches!(
 							metadata.field_type,
-							DbFieldType::Json | DbFieldType::Jsonb | DbFieldType::Array(_)
+							DbFieldType::Json | DbFieldType::Jsonb | DbFieldType::Array { .. }
 						)
 					})
 				})
@@ -699,7 +700,7 @@ mod tests {
 			"scores",
 			&serde_json::json!([1, 2, 3]),
 			&FieldType::TextArea,
-			&DbFieldType::Array(Box::new(DbFieldType::Integer)),
+			&DbFieldType::from(DbFieldType::array(DbFieldType::Integer)),
 			false,
 			false,
 			true,
@@ -716,7 +717,7 @@ mod tests {
 			"embedding",
 			&serde_json::json!([1.0, 2.0, 3.0]),
 			&FieldType::TextArea,
-			&DbFieldType::Vector { dimensions: 3 },
+			&DbFieldType::from(DbFieldType::vector(3)),
 			false,
 			false,
 			true,

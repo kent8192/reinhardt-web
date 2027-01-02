@@ -85,7 +85,7 @@ fn create_users_schema() -> DatabaseSchema {
 		"name".to_string(),
 		ColumnSchema {
 			name: "name".to_string(),
-			data_type: FieldType::VarChar(255),
+			data_type: FieldType::from(FieldType::varchar(255)),
 			nullable: false,
 			default: None,
 			primary_key: false,
@@ -372,7 +372,7 @@ async fn test_semantic_duplicate_with_different_column_order() {
 		"name".to_string(),
 		ColumnSchema {
 			name: "name".to_string(),
-			data_type: FieldType::VarChar(255),
+			data_type: FieldType::from(FieldType::varchar(255)),
 			nullable: false,
 			default: None,
 			primary_key: false,
@@ -383,7 +383,7 @@ async fn test_semantic_duplicate_with_different_column_order() {
 		"email".to_string(),
 		ColumnSchema {
 			name: "email".to_string(),
-			data_type: FieldType::VarChar(255),
+			data_type: FieldType::from(FieldType::varchar(255)),
 			nullable: false,
 			default: None,
 			primary_key: false,
@@ -425,7 +425,7 @@ async fn test_semantic_duplicate_with_different_column_order() {
 		"email".to_string(),
 		ColumnSchema {
 			name: "email".to_string(),
-			data_type: FieldType::VarChar(255),
+			data_type: FieldType::from(FieldType::varchar(255)),
 			nullable: false,
 			default: None,
 			primary_key: false,
@@ -447,7 +447,7 @@ async fn test_semantic_duplicate_with_different_column_order() {
 		"name".to_string(),
 		ColumnSchema {
 			name: "name".to_string(),
-			data_type: FieldType::VarChar(255),
+			data_type: FieldType::from(FieldType::varchar(255)),
 			nullable: false,
 			default: None,
 			primary_key: false,

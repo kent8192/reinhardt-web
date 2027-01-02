@@ -2321,7 +2321,9 @@ fn map_type_to_field_type(ty: &Type, config: &FieldConfig) -> Result<TokenStream
 	if storage_field_kind(ty).is_some() {
 		let max_length =
 			file_field_max_length(config).expect("validated FileField max_length must fit in u32");
-		return Ok(quote! { #migrations_crate::FieldType::VarChar(#max_length) });
+		return Ok(quote! {
+			#migrations_crate::FieldType::from(#migrations_crate::FieldType::varchar(#max_length))
+		});
 	}
 
 	// Check explicit type metadata before Rust-type inference.
@@ -2332,9 +2334,7 @@ fn map_type_to_field_type(ty: &Type, config: &FieldConfig) -> Result<TokenStream
 
 	if let Some(dimensions) = vector_dimensions(ty)? {
 		return Ok(quote! {
-			#migrations_crate::FieldType::Vector {
-				dimensions: #dimensions,
-			}
+			#migrations_crate::FieldType::from(#migrations_crate::FieldType::vector(#dimensions))
 		});
 	}
 
@@ -2360,7 +2360,11 @@ fn map_type_to_field_type(ty: &Type, config: &FieldConfig) -> Result<TokenStream
 					let max_length = config.max_length.ok_or_else(|| {
 						syn::Error::new_spanned(ty, "String fields require max_length attribute")
 					})? as u32;
-					quote! { #migrations_crate::FieldType::VarChar(#max_length) }
+					quote! {
+						#migrations_crate::FieldType::from(
+							#migrations_crate::FieldType::varchar(#max_length)
+						)
+					}
 				}
 				"bool" => {
 					quote! { #migrations_crate::FieldType::Boolean }
@@ -2636,7 +2640,9 @@ fn map_explicit_field_type(
 		.and_then(|value| value.strip_suffix(')'))
 		.and_then(|value| value.parse::<u32>().ok())
 	{
-		return Ok(quote! { #migrations_crate::FieldType::Char(#length) });
+		return Ok(quote! {
+			#migrations_crate::FieldType::from(#migrations_crate::FieldType::char(#length))
+		});
 	}
 	let field_type = match normalized.as_str() {
 		"jsonb" => quote! { #migrations_crate::FieldType::Jsonb },
@@ -2706,7 +2712,7 @@ fn map_vec_to_array_type(
 		// Parse the base type string to FieldType
 		let inner_field_type = parse_base_type_string(base_type, migrations_crate)?;
 		return Ok(quote! {
-			#migrations_crate::FieldType::Array(Box::new(#inner_field_type))
+			#migrations_crate::FieldType::from(#migrations_crate::FieldType::array(#inner_field_type))
 		});
 	}
 
@@ -2723,7 +2729,9 @@ fn map_vec_to_array_type(
 				// For String arrays, check if max_length is provided
 				if let Some(max_length) = config.max_length {
 					let ml = max_length as u32;
-					quote! { #migrations_crate::FieldType::VarChar(#ml) }
+					quote! {
+						#migrations_crate::FieldType::from(#migrations_crate::FieldType::varchar(#ml))
+					}
 				} else {
 					// Default to TEXT for string arrays without max_length
 					quote! { #migrations_crate::FieldType::Text }
@@ -2748,7 +2756,7 @@ fn map_vec_to_array_type(
 		};
 
 		return Ok(quote! {
-			#migrations_crate::FieldType::Array(Box::new(#inner_field_type))
+			#migrations_crate::FieldType::from(#migrations_crate::FieldType::array(#inner_field_type))
 		});
 	}
 
@@ -2770,7 +2778,9 @@ fn parse_base_type_string(
 	if upper.starts_with("VARCHAR(") && upper.ends_with(')') {
 		let len_str = &upper[8..upper.len() - 1];
 		if let Ok(length) = len_str.parse::<u32>() {
-			return Ok(quote! { #migrations_crate::FieldType::VarChar(#length) });
+			return Ok(quote! {
+				#migrations_crate::FieldType::from(#migrations_crate::FieldType::varchar(#length))
+			});
 		}
 	}
 
@@ -2778,7 +2788,9 @@ fn parse_base_type_string(
 	if upper.starts_with("CHAR(") && upper.ends_with(')') {
 		let len_str = &upper[5..upper.len() - 1];
 		if let Ok(length) = len_str.parse::<u32>() {
-			return Ok(quote! { #migrations_crate::FieldType::Char(#length) });
+			return Ok(quote! {
+				#migrations_crate::FieldType::from(#migrations_crate::FieldType::char(#length))
+			});
 		}
 	}
 
@@ -10684,21 +10696,25 @@ fn generate_registration_code(input: RegistrationCodeInput<'_>) -> Result<TokenS
 			let opclass = &config.opclass;
 			let index_type = match config.method {
 				StructuredIndexMethod::Hnsw => {
-					let m = optional_u16_tokens(config.m);
-					let ef_construction = optional_u16_tokens(config.ef_construction);
+					let m_setter = config.m.map(|value| quote! { .with_m(#value) });
+					let ef_setter = config
+						.ef_construction
+						.map(|value| quote! { .with_ef_construction(#value) });
 					quote! {
-						#migrations_crate::operations::IndexType::Hnsw {
-							m: #m,
-							ef_construction: #ef_construction,
-						}
+						#migrations_crate::operations::IndexType::from(
+							#migrations_crate::operations::IndexType::hnsw()
+								#m_setter
+								#ef_setter
+						)
 					}
 				}
 				StructuredIndexMethod::Ivfflat => {
-					let lists = optional_u32_tokens(config.lists);
+					let lists_setter = config.lists.map(|value| quote! { .with_lists(#value) });
 					quote! {
-						#migrations_crate::operations::IndexType::Ivfflat {
-							lists: #lists,
-						}
+						#migrations_crate::operations::IndexType::from(
+							#migrations_crate::operations::IndexType::ivfflat()
+								#lists_setter
+						)
 					}
 				}
 			};
@@ -13289,7 +13305,7 @@ mod tests {
 
 		assert_eq!(
 			field_type.to_string(),
-			"reinhardt_db :: migrations :: FieldType :: Char (2u32)"
+			"reinhardt_db :: migrations :: FieldType :: from (reinhardt_db :: migrations :: FieldType :: char (2u32))"
 		);
 	}
 

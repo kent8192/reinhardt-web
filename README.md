@@ -110,7 +110,10 @@ move through the documented alpha and RC lifecycle before stable publication.
 For per-release detail (changelog summary, upgrade notes, known issues),
 see the [Release category in GitHub Discussions](https://github.com/kent8192/reinhardt-web/discussions/categories/release).
 For 0.2.x applications moving to 0.3.0, use the
-[0.3 migration guide](instructions/MIGRATION_0.3.md).
+[0.3 migration guide](instructions/MIGRATION_0.3.md); for 0.3.x applications
+moving to 0.4.0 (including Format-2 migration builders and `#[non_exhaustive]`
+migration enum variants), use the
+[0.4 migration guide](instructions/MIGRATION_0.4.md).
 The full lifecycle policy lives in
 [Stability Policy](instructions/STABILITY_POLICY.md).
 
@@ -118,8 +121,8 @@ The full lifecycle policy lives in
 
 | Layer | Responsibility | Source of truth |
 | --- | --- | --- |
-| `reinhardt-db` | Marker, parser, span-preserving conversion, and builder output | Migration AST and semantic metadata |
-| `reinhardt-admin` | Offline directory traversal, preflight, and atomic writes | Requested `migrations/` path |
+| `reinhardt-db` | Format-2 marker (`// reinhardt-migration-source: 2`), parser, span-preserving conversion, and builder/`#[non_exhaustive]` variant API | Migration AST and semantic metadata |
+| `reinhardt-admin` | Offline directory traversal (`reinhardt-admin migrations upgrade-source`), preflight, and atomic writes | Requested `migrations/` path |
 | `makemigrations --check` | Detect model drift without writing migration files | Current model and migration state |
 
 ## Installation

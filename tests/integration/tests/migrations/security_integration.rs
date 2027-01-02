@@ -116,14 +116,11 @@ async fn test_least_privilege_principle_adherence(
 	let create_table_migration = create_test_migration(
 		"auth",
 		"0001_create_users",
-		vec![Operation::CreateTable {
-			name: leak_str("users").to_string(),
-			columns: vec![
-				ColumnDefinition::from_parts("id".to_string(), FieldType::Custom("SERIAL PRIMARY KEY".to_string()), true, false, true, true, None, None, None),
-				create_basic_column("username", FieldType::VarChar(Some(100))),
-				create_basic_column("email", FieldType::VarChar(Some(255))),
-			],
-		}],
+		vec![Operation::from(Operation::create_table(leak_str("users").to_string()).with_columns(vec![
+				ColumnDefinition::from_parts("id".to_string(), FieldType::from(FieldType::custom("SERIAL PRIMARY KEY".to_string())), true, false, true, true, None, None, None),
+				create_basic_column("username", FieldType::from(FieldType::varchar(Some(100)))),
+				create_basic_column("email", FieldType::from(FieldType::varchar(Some(255)))),
+			]))],
 	);
 
 	let create_result = restricted_executor
@@ -158,11 +155,7 @@ async fn test_least_privilege_principle_adherence(
 	let add_column_migration = create_test_migration(
 		"auth",
 		"0002_add_status",
-		vec![Operation::AddColumn {
-			table: leak_str("users").to_string(),
-			column: create_basic_column("status", FieldType::VarChar(Some(20))),
-			mysql_options: None,
-		}],
+		vec![Operation::from(Operation::add_column(leak_str("users").to_string(), create_basic_column("status", FieldType::from(FieldType::varchar(Some(20))))))],
 	);
 
 	let alter_result = restricted_executor
@@ -297,15 +290,12 @@ async fn test_sensitive_data_handling(
 	let create_users_migration = create_test_migration(
 		"auth",
 		"0001_create_users",
-		vec![Operation::CreateTable {
-			name: leak_str("users").to_string(),
-			columns: vec![
-				ColumnDefinition::from_parts("id".to_string(), FieldType::Custom("SERIAL PRIMARY KEY".to_string()), true, false, true, true, None, None, None),
-				create_basic_column("username", FieldType::VarChar(Some(100))),
-				create_basic_column("password_hash", FieldType::VarChar(Some(255))),
-				create_basic_column("api_token", FieldType::VarChar(Some(255))),
-			],
-		}],
+		vec![Operation::from(Operation::create_table(leak_str("users").to_string()).with_columns(vec![
+				ColumnDefinition::from_parts("id".to_string(), FieldType::from(FieldType::custom("SERIAL PRIMARY KEY".to_string())), true, false, true, true, None, None, None),
+				create_basic_column("username", FieldType::from(FieldType::varchar(Some(100)))),
+				create_basic_column("password_hash", FieldType::from(FieldType::varchar(Some(255)))),
+				create_basic_column("api_token", FieldType::from(FieldType::varchar(Some(255)))),
+			]))],
 	);
 
 	executor
@@ -348,11 +338,7 @@ async fn test_sensitive_data_handling(
 	let add_bcrypt_migration = create_test_migration(
 		"auth",
 		"0002_add_bcrypt",
-		vec![Operation::AddColumn {
-			table: leak_str("users").to_string(),
-			column: create_basic_column("bcrypt_hash", FieldType::VarChar(Some(60))),
-			mysql_options: None,
-		}],
+		vec![Operation::from(Operation::add_column(leak_str("users").to_string(), create_basic_column("bcrypt_hash", FieldType::from(FieldType::varchar(Some(60))))))],
 	);
 
 	executor
@@ -379,11 +365,7 @@ async fn test_sensitive_data_handling(
 	let add_token_v2_migration = create_test_migration(
 		"auth",
 		"0003_add_token_v2",
-		vec![Operation::AddColumn {
-			table: leak_str("users").to_string(),
-			column: create_basic_column("api_token_v2", FieldType::VarChar(Some(255))),
-			mysql_options: None,
-		}],
+		vec![Operation::from(Operation::add_column(leak_str("users").to_string(), create_basic_column("api_token_v2", FieldType::from(FieldType::varchar(Some(255))))))],
 	);
 
 	executor
@@ -520,20 +502,17 @@ async fn test_audit_logging_completeness(
 	let create_audit_log_migration = create_test_migration(
 		"system",
 		"0001_create_audit_log",
-		vec![Operation::CreateTable {
-			name: leak_str("migration_audit_log").to_string(),
-			columns: vec![
-				ColumnDefinition::from_parts("id".to_string(), FieldType::Custom("SERIAL PRIMARY KEY".to_string()), true, false, true, true, None, None, None),
-				create_basic_column("migration_app", FieldType::VarChar(Some(100))),
-				create_basic_column("migration_name", FieldType::VarChar(Some(255))),
-				create_basic_column("operation_type", FieldType::VarChar(Some(50))),
-				create_basic_column("table_name", FieldType::VarChar(Some(100))),
+		vec![Operation::from(Operation::create_table(leak_str("migration_audit_log").to_string()).with_columns(vec![
+				ColumnDefinition::from_parts("id".to_string(), FieldType::from(FieldType::custom("SERIAL PRIMARY KEY".to_string())), true, false, true, true, None, None, None),
+				create_basic_column("migration_app", FieldType::from(FieldType::varchar(Some(100)))),
+				create_basic_column("migration_name", FieldType::from(FieldType::varchar(Some(255)))),
+				create_basic_column("operation_type", FieldType::from(FieldType::varchar(Some(50)))),
+				create_basic_column("table_name", FieldType::from(FieldType::varchar(Some(100)))),
 				create_basic_column("success", FieldType::Boolean),
 				create_basic_column("error_message", FieldType::Text),
 				ColumnDefinition::from_parts("executed_at".to_string(), FieldType::Timestamp, true, false, false, false, Some("CURRENT_TIMESTAMP".to_string()), None, None),
-				create_basic_column("executed_by", FieldType::VarChar(Some(100))),
-			],
-		}],
+				create_basic_column("executed_by", FieldType::from(FieldType::varchar(Some(100)))),
+			]))],
 	);
 
 	executor
@@ -549,14 +528,11 @@ async fn test_audit_logging_completeness(
 	let create_products_migration = create_test_migration(
 		"shop",
 		"0001_create_products",
-		vec![Operation::CreateTable {
-			name: leak_str("products").to_string(),
-			columns: vec![
-				ColumnDefinition::from_parts("id".to_string(), FieldType::Custom("SERIAL PRIMARY KEY".to_string()), true, false, true, true, None, None, None),
-				create_basic_column("name", FieldType::VarChar(Some(200))),
-				create_basic_column("price", FieldType::Custom("DECIMAL(10, 2)".to_string())),
-			],
-		}],
+		vec![Operation::from(Operation::create_table(leak_str("products").to_string()).with_columns(vec![
+				ColumnDefinition::from_parts("id".to_string(), FieldType::from(FieldType::custom("SERIAL PRIMARY KEY".to_string())), true, false, true, true, None, None, None),
+				create_basic_column("name", FieldType::from(FieldType::varchar(Some(200)))),
+				create_basic_column("price", FieldType::from(FieldType::custom("DECIMAL(10, 2)".to_string()))),
+			]))],
 	);
 
 	executor
@@ -583,11 +559,7 @@ async fn test_audit_logging_completeness(
 	let add_category_migration = create_test_migration(
 		"shop",
 		"0002_add_category",
-		vec![Operation::AddColumn {
-			table: leak_str("products").to_string(),
-			column: create_basic_column("category", FieldType::VarChar(Some(50))),
-			mysql_options: None,
-		}],
+		vec![Operation::from(Operation::add_column(leak_str("products").to_string(), create_basic_column("category", FieldType::from(FieldType::varchar(Some(50))))))],
 	);
 
 	executor
@@ -962,14 +934,11 @@ async fn test_sql_injection_prevention(
 	let create_users_migration = create_test_migration(
 		"auth",
 		"0001_create_users",
-		vec![Operation::CreateTable {
-			name: leak_str("users").to_string(),
-			columns: vec![
-				ColumnDefinition::from_parts("id".to_string(), FieldType::Custom("SERIAL PRIMARY KEY".to_string()), true, false, true, true, None, None, None),
-				create_basic_column("username", FieldType::VarChar(Some(100))),
-				create_basic_column("email", FieldType::VarChar(Some(255))),
-			],
-		}],
+		vec![Operation::from(Operation::create_table(leak_str("users").to_string()).with_columns(vec![
+				ColumnDefinition::from_parts("id".to_string(), FieldType::from(FieldType::custom("SERIAL PRIMARY KEY".to_string())), true, false, true, true, None, None, None),
+				create_basic_column("username", FieldType::from(FieldType::varchar(Some(100)))),
+				create_basic_column("email", FieldType::from(FieldType::varchar(Some(255)))),
+			]))],
 	);
 
 	executor

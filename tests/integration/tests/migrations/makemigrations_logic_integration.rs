@@ -109,7 +109,7 @@ fn create_todos_schema() -> DatabaseSchema {
 		"title".to_string(),
 		ColumnSchema {
 			name: "title".to_string(),
-			data_type: FieldType::VarChar(255),
+			data_type: FieldType::from(FieldType::varchar(255)),
 			nullable: false,
 			default: None,
 			primary_key: false,
@@ -286,7 +286,7 @@ fn create_users_schema() -> DatabaseSchema {
 		"name".to_string(),
 		ColumnSchema {
 			name: "name".to_string(),
-			data_type: FieldType::VarChar(255),
+			data_type: FieldType::from(FieldType::varchar(255)),
 			nullable: false,
 			default: None,
 			primary_key: false,
@@ -370,7 +370,7 @@ async fn nc_02_field_addition_creates_add_column_migration() {
 			op,
 			Operation::AddColumn {
 				table,
-				column
+				column, ..
 			} if table == &"todos" && column.name == "description"
 		)
 	});
@@ -411,7 +411,7 @@ async fn nc_03_field_deletion_creates_drop_column_migration() {
 			op,
 			Operation::DropColumn {
 				table,
-				column
+				column, ..
 			} if table == &"todos" && column == "completed"
 		)
 	});
@@ -515,7 +515,7 @@ async fn nc_05_field_rename_creates_rename_column_migration() {
 	let has_drop_and_add = result.operations.iter().any(|op| {
 		matches!(op, Operation::DropColumn { table, column, .. } if table == &"todos" && column == "completed")
 	}) && result.operations.iter().any(|op| {
-		matches!(op, Operation::AddColumn { table, column } if table == &"todos" && column.name == "is_done")
+		matches!(op, Operation::AddColumn { table, column, .. } if table == &"todos" && column.name == "is_done")
 	});
 
 	assert!(
@@ -560,7 +560,7 @@ async fn nc_06_index_addition_creates_create_index_migration() {
 	let has_create_index = result.operations.iter().any(|op| {
 		matches!(
 			op,
-			Operation::CreateIndex { table, columns, unique }
+			Operation::CreateIndex { table, columns, unique, .. }
 			if table == &"todos" && columns.contains(&"title".to_string()) && !unique
 		)
 	});
@@ -618,7 +618,7 @@ async fn nc_07_foreign_key_addition_creates_add_column_and_constraint() {
 	let has_add_column = result.operations.iter().any(|op| {
 		matches!(
 			op,
-			Operation::AddColumn { table, column }
+			Operation::AddColumn { table, column, .. }
 			if table == &"todos" && column.name == "user_id"
 		)
 	});
@@ -664,7 +664,7 @@ async fn nc_08_many_to_many_creates_junction_table() {
 		"name".to_string(),
 		ColumnSchema {
 			name: "name".to_string(),
-			data_type: FieldType::VarChar(50),
+			data_type: FieldType::from(FieldType::varchar(50)),
 			nullable: false,
 			default: None,
 			primary_key: false,
@@ -783,7 +783,7 @@ async fn nc_09_initial_migration_correctness() {
 		"name".to_string(),
 		ColumnSchema {
 			name: "name".to_string(),
-			data_type: FieldType::VarChar(255),
+			data_type: FieldType::from(FieldType::varchar(255)),
 			nullable: false,
 			default: None,
 			primary_key: false,
@@ -979,7 +979,7 @@ async fn nc_12_one_to_one_creates_unique_foreign_key() {
 	let has_add_column = result.operations.iter().any(|op| {
 		matches!(
 			op,
-			Operation::AddColumn { table, column }
+			Operation::AddColumn { table, column, .. }
 			if table == &"todos" && column.name == "profile_id"
 		)
 	});
@@ -988,7 +988,7 @@ async fn nc_12_one_to_one_creates_unique_foreign_key() {
 	let has_unique_index = result.operations.iter().any(|op| {
 		matches!(
 			op,
-			Operation::CreateIndex { table, columns, unique }
+			Operation::CreateIndex { table, columns, unique, .. }
 			if table == &"todos" && columns.contains(&"profile_id".to_string()) && *unique
 		)
 	});
@@ -1027,7 +1027,7 @@ async fn nc_13_default_value_addition_creates_alter_column() {
 
 	// Verify: AddColumn with default value
 	let has_add_column_with_default = result.operations.iter().any(|op| {
-		if let Operation::AddColumn { table, column } = op {
+		if let Operation::AddColumn { table, column, .. } = op {
 			table == &"todos" && column.name == "priority" && column.default.is_some()
 		} else {
 			false
@@ -1133,7 +1133,7 @@ async fn nc_15_unique_constraint_addition_creates_add_constraint() {
 	let has_unique_index = result.operations.iter().any(|op| {
 		matches!(
 			op,
-			Operation::CreateIndex { table, columns, unique }
+			Operation::CreateIndex { table, columns, unique, .. }
 			if table == &"todos" && columns.contains(&"title".to_string()) && *unique
 		)
 	});
@@ -1187,7 +1187,7 @@ async fn nc_16_index_deletion_creates_drop_index() {
 	let has_drop_index = result.operations.iter().any(|op| {
 		matches!(
 			op,
-			Operation::DropIndex { table, columns }
+			Operation::DropIndex { table, columns, .. }
 			if table == &"todos" && columns.contains(&"title".to_string())
 		)
 	});
@@ -1304,7 +1304,7 @@ async fn nc_18_multiple_changes_in_single_migration() {
 			op,
 			Operation::AddColumn {
 				table,
-				column
+				column, ..
 			} if table == &"todos" && column.name == "description"
 		)
 	});
@@ -1315,7 +1315,7 @@ async fn nc_18_multiple_changes_in_single_migration() {
 			op,
 			Operation::DropColumn {
 				table,
-				column
+				column, ..
 			} if table == &"todos" && column == "completed"
 		)
 	});
@@ -1414,7 +1414,7 @@ async fn nc_20_data_preservation_verification() {
 
 	// Verify: AddColumn with nullable=true (data-safe)
 	let has_safe_add_column = result.operations.iter().any(|op| {
-		if let Operation::AddColumn { table, column } = op {
+		if let Operation::AddColumn { table, column, .. } = op {
 			table == &"todos"
 				&& column.name == "description"
 				&& (column.nullable || column.default.is_some())
@@ -1751,7 +1751,7 @@ async fn edg_08_long_model_field_names() {
 		long_field_name.clone(),
 		ColumnSchema {
 			name: &long_field_name,
-			data_type: FieldType::VarChar(255),
+			data_type: FieldType::from(FieldType::varchar(255)),
 			nullable: false,
 			default: None,
 			primary_key: false,
@@ -1821,7 +1821,7 @@ async fn edg_09_large_number_of_fields() {
 			field_name.clone(),
 			ColumnSchema {
 				name: &field_name,
-				data_type: FieldType::VarChar(100),
+				data_type: FieldType::from(FieldType::varchar(100)),
 				nullable: true,
 				default: None,
 				primary_key: false,
@@ -1894,7 +1894,7 @@ async fn edg_10_deep_dependency_chain() {
 			"name".to_string(),
 			ColumnSchema {
 				name: "name".to_string(),
-				data_type: FieldType::VarChar(100),
+				data_type: FieldType::from(FieldType::varchar(100)),
 				nullable: false,
 				default: None,
 				primary_key: false,
@@ -1972,7 +1972,7 @@ async fn edg_11_unicode_in_names() {
 		"名前".to_string(),
 		ColumnSchema {
 			name: "名前".to_string(),
-			data_type: FieldType::VarChar(255),
+			data_type: FieldType::from(FieldType::varchar(255)),
 			nullable: false,
 			default: None,
 			primary_key: false,
@@ -2063,7 +2063,7 @@ async fn edg_12_sql_reserved_words() {
 		"from".to_string(),
 		ColumnSchema {
 			name: "from".to_string(),
-			data_type: FieldType::VarChar(255),
+			data_type: FieldType::from(FieldType::varchar(255)),
 			nullable: false,
 			default: None,
 			primary_key: false,
@@ -2075,7 +2075,7 @@ async fn edg_12_sql_reserved_words() {
 		"where".to_string(),
 		ColumnSchema {
 			name: "where".to_string(),
-			data_type: FieldType::VarChar(255),
+			data_type: FieldType::from(FieldType::varchar(255)),
 			nullable: true,
 			default: None,
 			primary_key: false,
@@ -2160,7 +2160,7 @@ async fn edg_13_same_name_different_apps() {
 		"name".to_string(),
 		ColumnSchema {
 			name: "name".to_string(),
-			data_type: FieldType::VarChar(255),
+			data_type: FieldType::from(FieldType::varchar(255)),
 			nullable: false,
 			default: None,
 			primary_key: false,
@@ -2259,7 +2259,7 @@ async fn edg_14_cross_app_dependencies() {
 		"name".to_string(),
 		ColumnSchema {
 			name: "name".to_string(),
-			data_type: FieldType::VarChar(255),
+			data_type: FieldType::from(FieldType::varchar(255)),
 			nullable: false,
 			default: None,
 			primary_key: false,
@@ -2314,7 +2314,7 @@ async fn edg_14_cross_app_dependencies() {
 		"title".to_string(),
 		ColumnSchema {
 			name: "title".to_string(),
-			data_type: FieldType::VarChar(255),
+			data_type: FieldType::from(FieldType::varchar(255)),
 			nullable: false,
 			default: None,
 			primary_key: false,

@@ -15,10 +15,7 @@ async fn accepted(db: &DatabaseConnection, parents: &str, references: &[&str]) -
 		statements
 			.into_iter()
 			.fold(Migration::new(name, "app"), |migration, sql| {
-				migration.add_operation(Operation::RunSQL {
-					sql,
-					reverse_sql: None,
-				})
+				migration.add_operation(Operation::from(Operation::run_sql(sql)))
 			})
 	};
 	let table = format!("CREATE TABLE {parents} (ID BIGINT PRIMARY KEY)");

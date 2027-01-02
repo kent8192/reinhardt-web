@@ -105,7 +105,7 @@ serde_json = "1"
 		let vector_assertion = if let Some(vector_type) = vector_type {
 			format!(
 				r#"
-    let field = DbFieldType::Vector {{ dimensions: 1536 }};
+    let field = DbFieldType::from(DbFieldType::vector(1536));
     assert_eq!(infer_admin_field_type(&field), AdminFieldType::{vector_type});
     struct RegisteredModel;
     impl Drop for RegisteredModel {{
@@ -145,7 +145,7 @@ use reinhardt_db::migrations::FieldType as DbFieldType;
 
 fn main() {{
     assert_eq!(infer_admin_field_type(&DbFieldType::Integer), AdminFieldType::Number);
-    assert_eq!(infer_admin_field_type(&DbFieldType::Custom("geometry".into())), AdminFieldType::Text);
+    assert_eq!(infer_admin_field_type(&DbFieldType::from(DbFieldType::custom("geometry"))), AdminFieldType::Text);
 {vector_assertion}}}
 "#,
 			),

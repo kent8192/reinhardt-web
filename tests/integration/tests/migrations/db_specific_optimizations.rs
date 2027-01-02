@@ -131,17 +131,12 @@ async fn test_postgres_create_index_concurrently(
 	let create_table = create_test_migration(
 		"testapp",
 		"0001_create_users",
-		vec![Operation::CreateTable {
-			name: leak_str("concurrent_users").to_string(),
-			columns: vec![
+		vec![Operation::from(
+			Operation::create_table(leak_str("concurrent_users").to_string()).with_columns(vec![
 				create_auto_pk_column("id", FieldType::Integer),
-				create_basic_column("email", FieldType::VarChar(255)),
-			],
-			constraints: vec![],
-			without_rowid: None,
-			interleave_in_parent: None,
-			partition: None,
-		}],
+				create_basic_column("email", FieldType::from(FieldType::varchar(255))),
+			]),
+		)],
 	);
 
 	executor
@@ -154,17 +149,11 @@ async fn test_postgres_create_index_concurrently(
 	let create_index = Migration::from_parts(
 		"0002_create_email_index_concurrent".to_string(),
 		"testapp".to_string(),
-		vec![Operation::CreateIndex {
-			table: leak_str("concurrent_users").to_string(),
-			columns: vec![leak_str("email").to_string()],
-			unique: false,
-			index_type: None,
-			where_clause: None,
-			concurrently: true, // Enable CONCURRENTLY
-			expressions: None,
-			mysql_options: None,
-			operator_class: None,
-		}],
+		vec![Operation::from(
+			Operation::create_index(leak_str("concurrent_users").to_string())
+				.with_columns(vec![leak_str("email").to_string()])
+				.with_concurrently(true),
+		)],
 		vec![],
 		vec![],
 		false,
@@ -214,14 +203,10 @@ async fn test_postgres_deferrable_constraint(
 	let create_parent = create_test_migration(
 		"testapp",
 		"0001_create_parent",
-		vec![Operation::CreateTable {
-			name: leak_str("deferrable_parent").to_string(),
-			columns: vec![create_auto_pk_column("id", FieldType::Integer)],
-			constraints: vec![],
-			without_rowid: None,
-			interleave_in_parent: None,
-			partition: None,
-		}],
+		vec![Operation::from(
+			Operation::create_table(leak_str("deferrable_parent").to_string())
+				.with_columns(vec![create_auto_pk_column("id", FieldType::Integer)]),
+		)],
 	);
 
 	// Create child table with DEFERRABLE FK
@@ -229,25 +214,24 @@ async fn test_postgres_deferrable_constraint(
 	let create_child = create_test_migration_with_deps(
 		"testapp",
 		"0002_create_child_with_deferrable_fk",
-		vec![Operation::CreateTable {
-			name: leak_str("deferrable_child").to_string(),
-			columns: vec![
-				create_auto_pk_column("id", FieldType::Integer),
-				create_basic_column("parent_id", FieldType::Integer),
-			],
-			constraints: vec![Constraint::ForeignKey {
-				name: "fk_child_parent_deferrable".to_string(),
-				columns: vec!["parent_id".to_string()],
-				referenced_table: "deferrable_parent".to_string(),
-				referenced_columns: vec!["id".to_string()],
-				on_delete: ForeignKeyAction::NoAction,
-				on_update: ForeignKeyAction::NoAction,
-				deferrable: Some(DeferrableOption::Deferred),
-			}],
-			without_rowid: None,
-			interleave_in_parent: None,
-			partition: None,
-		}],
+		vec![Operation::from(
+			Operation::create_table(leak_str("deferrable_child").to_string())
+				.with_columns(vec![
+					create_auto_pk_column("id", FieldType::Integer),
+					create_basic_column("parent_id", FieldType::Integer),
+				])
+				.with_constraints(vec![Constraint::from(
+					Constraint::foreign_key(
+						"fk_child_parent_deferrable".to_string(),
+						vec!["parent_id".to_string()],
+						"deferrable_parent".to_string(),
+						vec!["id".to_string()],
+						ForeignKeyAction::NoAction,
+						ForeignKeyAction::NoAction,
+					)
+					.with_deferrable(DeferrableOption::Deferred),
+				)]),
+		)],
 		vec![("testapp".to_string(), "0001_create_parent".to_string())],
 	);
 
@@ -294,17 +278,12 @@ async fn test_postgres_partial_index(
 	let create_table = create_test_migration(
 		"testapp",
 		"0001_create_orders",
-		vec![Operation::CreateTable {
-			name: leak_str("partial_orders").to_string(),
-			columns: vec![
+		vec![Operation::from(
+			Operation::create_table(leak_str("partial_orders").to_string()).with_columns(vec![
 				create_auto_pk_column("id", FieldType::Integer),
-				create_basic_column("status", FieldType::VarChar(20)),
-			],
-			constraints: vec![],
-			without_rowid: None,
-			interleave_in_parent: None,
-			partition: None,
-		}],
+				create_basic_column("status", FieldType::from(FieldType::varchar(20))),
+			]),
+		)],
 	);
 
 	executor
@@ -316,17 +295,11 @@ async fn test_postgres_partial_index(
 	let create_partial_index = create_test_migration(
 		"testapp",
 		"0002_create_partial_index",
-		vec![Operation::CreateIndex {
-			table: leak_str("partial_orders").to_string(),
-			columns: vec![leak_str("status").to_string()],
-			unique: false,
-			index_type: None,
-			where_clause: Some(leak_str("status = 'active'").to_string()), // Partial index condition
-			concurrently: false,
-			expressions: None,
-			mysql_options: None,
-			operator_class: None,
-		}],
+		vec![Operation::from(
+			Operation::create_index(leak_str("partial_orders").to_string())
+				.with_columns(vec![leak_str("status").to_string()])
+				.with_where_clause(leak_str("status = 'active'").to_string()),
+		)],
 	);
 
 	executor
@@ -368,17 +341,12 @@ async fn test_postgres_expression_index(
 	let create_table = create_test_migration(
 		"testapp",
 		"0001_create_users",
-		vec![Operation::CreateTable {
-			name: leak_str("expr_users").to_string(),
-			columns: vec![
+		vec![Operation::from(
+			Operation::create_table(leak_str("expr_users").to_string()).with_columns(vec![
 				create_auto_pk_column("id", FieldType::Integer),
-				create_basic_column("email", FieldType::VarChar(255)),
-			],
-			constraints: vec![],
-			without_rowid: None,
-			interleave_in_parent: None,
-			partition: None,
-		}],
+				create_basic_column("email", FieldType::from(FieldType::varchar(255))),
+			]),
+		)],
 	);
 
 	executor
@@ -390,17 +358,10 @@ async fn test_postgres_expression_index(
 	let create_expr_index = create_test_migration(
 		"testapp",
 		"0002_create_expression_index",
-		vec![Operation::CreateIndex {
-			table: leak_str("expr_users").to_string(),
-			columns: vec![], // Ignored when expressions is set
-			unique: false,
-			index_type: None,
-			where_clause: None,
-			concurrently: false,
-			expressions: Some(vec![leak_str("LOWER(email)").to_string()]), // Expression index
-			mysql_options: None,
-			operator_class: None,
-		}],
+		vec![Operation::from(
+			Operation::create_index(leak_str("expr_users").to_string())
+				.with_expressions(vec![leak_str("LOWER(email)").to_string()]),
+		)],
 	);
 
 	executor
@@ -445,17 +406,12 @@ async fn test_postgres_gist_index(
 	let create_table = create_test_migration(
 		"testapp",
 		"0001_create_locations",
-		vec![Operation::CreateTable {
-			name: leak_str("gist_locations").to_string(),
-			columns: vec![
+		vec![Operation::from(
+			Operation::create_table(leak_str("gist_locations").to_string()).with_columns(vec![
 				create_auto_pk_column("id", FieldType::Integer),
-				create_basic_column("name", FieldType::VarChar(100)),
-			],
-			constraints: vec![],
-			without_rowid: None,
-			interleave_in_parent: None,
-			partition: None,
-		}],
+				create_basic_column("name", FieldType::from(FieldType::varchar(100))),
+			]),
+		)],
 	);
 
 	executor
@@ -467,17 +423,11 @@ async fn test_postgres_gist_index(
 	let create_index = Migration::from_parts(
 		"0002_create_gist_index".to_string(),
 		"testapp".to_string(),
-		vec![Operation::CreateIndex {
-			table: leak_str("gist_locations").to_string(),
-			columns: vec![leak_str("name").to_string()],
-			unique: false,
-			index_type: Some(IndexType::Gist),
-			where_clause: None,
-			concurrently: false,
-			expressions: None,
-			mysql_options: None,
-			operator_class: None,
-		}],
+		vec![Operation::from(
+			Operation::create_index(leak_str("gist_locations").to_string())
+				.with_columns(vec![leak_str("name").to_string()])
+				.with_index_type(IndexType::Gist),
+		)],
 		vec![],
 		vec![],
 		true,
@@ -521,17 +471,12 @@ async fn test_postgres_gin_index(
 	let create_table = create_test_migration(
 		"testapp",
 		"0001_create_articles",
-		vec![Operation::CreateTable {
-			name: leak_str("gin_articles").to_string(),
-			columns: vec![
+		vec![Operation::from(
+			Operation::create_table(leak_str("gin_articles").to_string()).with_columns(vec![
 				create_auto_pk_column("id", FieldType::Integer),
 				create_basic_column("content", FieldType::Text),
-			],
-			constraints: vec![],
-			without_rowid: None,
-			interleave_in_parent: None,
-			partition: None,
-		}],
+			]),
+		)],
 	);
 
 	executor
@@ -543,19 +488,13 @@ async fn test_postgres_gin_index(
 	let create_index = Migration::from_parts(
 		"0002_create_gin_index".to_string(),
 		"testapp".to_string(),
-		vec![Operation::CreateIndex {
-			table: leak_str("gin_articles").to_string(),
-			columns: vec![],
-			unique: false,
-			index_type: Some(IndexType::Gin),
-			where_clause: None,
-			concurrently: false,
-			expressions: Some(vec![
-				leak_str("to_tsvector('english', content)").to_string(),
-			]),
-			mysql_options: None,
-			operator_class: None,
-		}],
+		vec![Operation::from(
+			Operation::create_index(leak_str("gin_articles").to_string())
+				.with_index_type(IndexType::Gin)
+				.with_expressions(vec![
+					leak_str("to_tsvector('english', content)").to_string(),
+				]),
+		)],
 		vec![],
 		vec![],
 		true,
@@ -605,10 +544,10 @@ async fn test_postgres_exclude_constraint(
 	let create_extension = create_test_migration(
 		"testapp",
 		"0001_create_btree_gist_extension",
-		vec![Operation::RunSQL {
-			sql: leak_str("CREATE EXTENSION IF NOT EXISTS btree_gist").to_string(),
-			reverse_sql: Some(leak_str("DROP EXTENSION IF EXISTS btree_gist").to_string()),
-		}],
+		vec![Operation::from(
+			Operation::run_sql(leak_str("CREATE EXTENSION IF NOT EXISTS btree_gist").to_string())
+				.with_reverse_sql(leak_str("DROP EXTENSION IF EXISTS btree_gist").to_string()),
+		)],
 	);
 
 	executor
@@ -620,9 +559,8 @@ async fn test_postgres_exclude_constraint(
 	let create_table = create_test_migration(
 		"testapp",
 		"0002_create_bookings",
-		vec![Operation::CreateTable {
-			name: leak_str("bookings").to_string(),
-			columns: vec![
+		vec![Operation::from(
+			Operation::create_table(leak_str("bookings").to_string()).with_columns(vec![
 				create_auto_pk_column("id", FieldType::Integer),
 				ColumnDefinition::from_parts(
 					"room_id".to_string(),
@@ -637,12 +575,8 @@ async fn test_postgres_exclude_constraint(
 				),
 				create_basic_column("start_date", FieldType::Date),
 				create_basic_column("end_date", FieldType::Date),
-			],
-			constraints: vec![],
-			without_rowid: None,
-			interleave_in_parent: None,
-			partition: None,
-		}],
+			]),
+		)],
 	);
 
 	executor
@@ -654,14 +588,14 @@ async fn test_postgres_exclude_constraint(
 	let add_exclude = create_test_migration(
 		"testapp",
 		"0003_add_exclude_constraint",
-		vec![Operation::AddConstraint {
-			table: leak_str("bookings").to_string(),
-			constraint_sql: leak_str(
+		vec![Operation::from(Operation::add_constraint(
+			leak_str("bookings").to_string(),
+			leak_str(
 				"CONSTRAINT exclude_overlapping_bookings EXCLUDE USING GIST \
 				(room_id WITH =, daterange(start_date, end_date) WITH &&)",
 			)
 			.to_string(),
-		}],
+		))],
 	);
 
 	executor
@@ -707,10 +641,10 @@ async fn test_postgres_trigram_index(
 	let create_extension = create_test_migration(
 		"testapp",
 		"0001_create_pg_trgm_extension",
-		vec![Operation::RunSQL {
-			sql: leak_str("CREATE EXTENSION IF NOT EXISTS pg_trgm").to_string(),
-			reverse_sql: Some(leak_str("DROP EXTENSION IF EXISTS pg_trgm").to_string()),
-		}],
+		vec![Operation::from(
+			Operation::run_sql(leak_str("CREATE EXTENSION IF NOT EXISTS pg_trgm").to_string())
+				.with_reverse_sql(leak_str("DROP EXTENSION IF EXISTS pg_trgm").to_string()),
+		)],
 	);
 
 	executor
@@ -722,17 +656,12 @@ async fn test_postgres_trigram_index(
 	let create_table = create_test_migration(
 		"testapp",
 		"0002_create_products",
-		vec![Operation::CreateTable {
-			name: leak_str("products").to_string(),
-			columns: vec![
+		vec![Operation::from(
+			Operation::create_table(leak_str("products").to_string()).with_columns(vec![
 				create_auto_pk_column("id", FieldType::Integer),
-				create_basic_column("name", FieldType::VarChar(255)),
-			],
-			constraints: vec![],
-			without_rowid: None,
-			interleave_in_parent: None,
-			partition: None,
-		}],
+				create_basic_column("name", FieldType::from(FieldType::varchar(255))),
+			]),
+		)],
 	);
 
 	executor
@@ -744,17 +673,12 @@ async fn test_postgres_trigram_index(
 	let create_trgm_index = create_test_migration(
 		"testapp",
 		"0003_create_trgm_index",
-		vec![Operation::CreateIndex {
-			table: leak_str("products").to_string(),
-			columns: vec![leak_str("name").to_string()],
-			unique: false,
-			index_type: Some(IndexType::Gin),
-			where_clause: None,
-			concurrently: false,
-			expressions: None,
-			mysql_options: None,
-			operator_class: Some("gin_trgm_ops".to_string()),
-		}],
+		vec![Operation::from(
+			Operation::create_index(leak_str("products").to_string())
+				.with_columns(vec![leak_str("name").to_string()])
+				.with_index_type(IndexType::Gin)
+				.with_operator_class("gin_trgm_ops".to_string()),
+		)],
 	);
 
 	executor
@@ -807,17 +731,12 @@ async fn test_mysql_algorithm_instant(
 	let create_table = create_test_migration(
 		"testapp",
 		"0001_create_users",
-		vec![Operation::CreateTable {
-			name: leak_str("algo_instant_users").to_string(),
-			columns: vec![
+		vec![Operation::from(
+			Operation::create_table(leak_str("algo_instant_users").to_string()).with_columns(vec![
 				create_auto_pk_column("id", FieldType::Integer),
-				create_basic_column("username", FieldType::VarChar(100)),
-			],
-			constraints: vec![],
-			without_rowid: None,
-			interleave_in_parent: None,
-			partition: None,
-		}],
+				create_basic_column("username", FieldType::from(FieldType::varchar(100))),
+			]),
+		)],
 	);
 
 	executor
@@ -829,17 +748,13 @@ async fn test_mysql_algorithm_instant(
 	let create_index = Migration::from_parts(
 		"0002_create_index_instant".to_string(),
 		"testapp".to_string(),
-		vec![Operation::CreateIndex {
-			table: leak_str("algo_instant_users").to_string(),
-			columns: vec![leak_str("username").to_string()],
-			unique: false,
-			index_type: None,
-			where_clause: None,
-			concurrently: false,
-			expressions: None,
-			mysql_options: Some(AlterTableOptions::new().with_algorithm(MySqlAlgorithm::Instant)),
-			operator_class: None,
-		}],
+		vec![Operation::from(
+			Operation::create_index(leak_str("algo_instant_users").to_string())
+				.with_columns(vec![leak_str("username").to_string()])
+				.with_mysql_options(
+					AlterTableOptions::new().with_algorithm(MySqlAlgorithm::Instant),
+				),
+		)],
 		vec![],
 		vec![],
 		true,
@@ -885,17 +800,14 @@ async fn test_mysql_algorithm_inplace(
 	let create_table = create_test_migration(
 		"testapp",
 		"0001_create_products",
-		vec![Operation::CreateTable {
-			name: leak_str("algo_inplace_products").to_string(),
-			columns: vec![
-				create_auto_pk_column("id", FieldType::Integer),
-				create_basic_column("category", FieldType::VarChar(50)),
-			],
-			constraints: vec![],
-			without_rowid: None,
-			interleave_in_parent: None,
-			partition: None,
-		}],
+		vec![Operation::from(
+			Operation::create_table(leak_str("algo_inplace_products").to_string()).with_columns(
+				vec![
+					create_auto_pk_column("id", FieldType::Integer),
+					create_basic_column("category", FieldType::from(FieldType::varchar(50))),
+				],
+			),
+		)],
 	);
 
 	executor
@@ -907,17 +819,13 @@ async fn test_mysql_algorithm_inplace(
 	let create_index = Migration::from_parts(
 		"0002_create_index_inplace".to_string(),
 		"testapp".to_string(),
-		vec![Operation::CreateIndex {
-			table: leak_str("algo_inplace_products").to_string(),
-			columns: vec![leak_str("category").to_string()],
-			unique: false,
-			index_type: None,
-			where_clause: None,
-			concurrently: false,
-			expressions: None,
-			mysql_options: Some(AlterTableOptions::new().with_algorithm(MySqlAlgorithm::Inplace)),
-			operator_class: None,
-		}],
+		vec![Operation::from(
+			Operation::create_index(leak_str("algo_inplace_products").to_string())
+				.with_columns(vec![leak_str("category").to_string()])
+				.with_mysql_options(
+					AlterTableOptions::new().with_algorithm(MySqlAlgorithm::Inplace),
+				),
+		)],
 		vec![],
 		vec![],
 		true,
@@ -960,17 +868,12 @@ async fn test_mysql_lock_none(
 	let create_table = create_test_migration(
 		"testapp",
 		"0001_create_orders",
-		vec![Operation::CreateTable {
-			name: leak_str("lock_none_orders").to_string(),
-			columns: vec![
+		vec![Operation::from(
+			Operation::create_table(leak_str("lock_none_orders").to_string()).with_columns(vec![
 				create_auto_pk_column("id", FieldType::Integer),
-				create_basic_column("status", FieldType::VarChar(50)),
-			],
-			constraints: vec![],
-			without_rowid: None,
-			interleave_in_parent: None,
-			partition: None,
-		}],
+				create_basic_column("status", FieldType::from(FieldType::varchar(50))),
+			]),
+		)],
 	);
 
 	executor
@@ -982,17 +885,11 @@ async fn test_mysql_lock_none(
 	let create_index = Migration::from_parts(
 		"0002_create_index_lock_none".to_string(),
 		"testapp".to_string(),
-		vec![Operation::CreateIndex {
-			table: leak_str("lock_none_orders").to_string(),
-			columns: vec![leak_str("status").to_string()],
-			unique: false,
-			index_type: None,
-			where_clause: None,
-			concurrently: false,
-			expressions: None,
-			mysql_options: Some(AlterTableOptions::new().with_lock(MySqlLock::None)),
-			operator_class: None,
-		}],
+		vec![Operation::from(
+			Operation::create_index(leak_str("lock_none_orders").to_string())
+				.with_columns(vec![leak_str("status").to_string()])
+				.with_mysql_options(AlterTableOptions::new().with_lock(MySqlLock::None)),
+		)],
 		vec![],
 		vec![],
 		true,
@@ -1034,18 +931,13 @@ async fn test_mysql_fulltext_index(
 	let create_table = create_test_migration(
 		"testapp",
 		"0001_create_articles",
-		vec![Operation::CreateTable {
-			name: leak_str("ft_articles").to_string(),
-			columns: vec![
+		vec![Operation::from(
+			Operation::create_table(leak_str("ft_articles").to_string()).with_columns(vec![
 				create_auto_pk_column("id", FieldType::Integer),
-				create_basic_column("title", FieldType::VarChar(255)),
+				create_basic_column("title", FieldType::from(FieldType::varchar(255))),
 				create_basic_column("body", FieldType::Text),
-			],
-			constraints: vec![],
-			without_rowid: None,
-			interleave_in_parent: None,
-			partition: None,
-		}],
+			]),
+		)],
 	);
 
 	executor
@@ -1057,17 +949,14 @@ async fn test_mysql_fulltext_index(
 	let create_index = Migration::from_parts(
 		"0002_create_fulltext_index".to_string(),
 		"testapp".to_string(),
-		vec![Operation::CreateIndex {
-			table: leak_str("ft_articles").to_string(),
-			columns: vec![leak_str("title").to_string(), leak_str("body").to_string()],
-			unique: false,
-			index_type: Some(IndexType::Fulltext),
-			where_clause: None,
-			concurrently: false,
-			expressions: None,
-			mysql_options: None,
-			operator_class: None,
-		}],
+		vec![Operation::from(
+			Operation::create_index(leak_str("ft_articles").to_string())
+				.with_columns(vec![
+					leak_str("title").to_string(),
+					leak_str("body").to_string(),
+				])
+				.with_index_type(IndexType::Fulltext),
+		)],
 		vec![],
 		vec![],
 		true,
@@ -1114,17 +1003,11 @@ async fn test_mysql_spatial_index(
 	let _executor = DatabaseMigrationExecutor::new(connection.clone());
 
 	// Verify that IndexType::Spatial exists and can be used
-	let create_index_op = Operation::CreateIndex {
-		table: leak_str("spatial_locations").to_string(),
-		columns: vec![leak_str("coordinates").to_string()],
-		unique: false,
-		index_type: Some(IndexType::Spatial),
-		where_clause: None,
-		concurrently: false,
-		expressions: None,
-		mysql_options: None,
-		operator_class: None,
-	};
+	let create_index_op = Operation::from(
+		Operation::create_index(leak_str("spatial_locations").to_string())
+			.with_columns(vec![leak_str("coordinates").to_string()])
+			.with_index_type(IndexType::Spatial),
+	);
 
 	// Verify the operation has SPATIAL index type
 	if let Operation::CreateIndex { index_type, .. } = &create_index_op {
@@ -1157,34 +1040,31 @@ async fn test_mysql_partition_by_range(
 	let _executor = DatabaseMigrationExecutor::new(connection.clone());
 
 	// Create table with RANGE partition
-	let create_table_op = Operation::CreateTable {
-		name: leak_str("range_sales").to_string(),
-		columns: vec![
-			create_auto_pk_column("id", FieldType::Integer),
-			create_basic_column("amount", FieldType::Integer),
-		],
-		constraints: vec![],
-		without_rowid: None,
-		interleave_in_parent: None,
-		partition: Some(PartitionOptions::new(
-			reinhardt_db::migrations::operations::PartitionType::Range,
-			"id",
-			vec![
-				PartitionDef::new(
-					"p0",
-					reinhardt_db::migrations::operations::PartitionValues::LessThan(
-						"1000".to_string(),
+	let create_table_op = Operation::from(
+		Operation::create_table(leak_str("range_sales").to_string())
+			.with_columns(vec![
+				create_auto_pk_column("id", FieldType::Integer),
+				create_basic_column("amount", FieldType::Integer),
+			])
+			.with_partition(PartitionOptions::new(
+				reinhardt_db::migrations::operations::PartitionType::Range,
+				"id",
+				vec![
+					PartitionDef::new(
+						"p0",
+						reinhardt_db::migrations::operations::PartitionValues::less_than(
+							"1000".to_string(),
+						),
 					),
-				),
-				PartitionDef::new(
-					"p1",
-					reinhardt_db::migrations::operations::PartitionValues::LessThan(
-						"2000".to_string(),
+					PartitionDef::new(
+						"p1",
+						reinhardt_db::migrations::operations::PartitionValues::less_than(
+							"2000".to_string(),
+						),
 					),
-				),
-			],
-		)),
-	};
+				],
+			)),
+	);
 
 	// Verify partition options are set correctly
 	if let Operation::CreateTable { partition, .. } = &create_table_op {
@@ -1220,35 +1100,32 @@ async fn test_mysql_partition_by_hash(
 	let _executor = DatabaseMigrationExecutor::new(connection.clone());
 
 	// Create table with HASH partition
-	let create_table_op = Operation::CreateTable {
-		name: leak_str("hash_users").to_string(),
-		columns: vec![create_auto_pk_column("id", FieldType::Integer)],
-		constraints: vec![],
-		without_rowid: None,
-		interleave_in_parent: None,
-		partition: Some(PartitionOptions::new(
-			reinhardt_db::migrations::operations::PartitionType::Hash,
-			"id",
-			vec![
-				PartitionDef::new(
-					"p0",
-					reinhardt_db::migrations::operations::PartitionValues::ModuloCount(4),
-				),
-				PartitionDef::new(
-					"p1",
-					reinhardt_db::migrations::operations::PartitionValues::ModuloCount(4),
-				),
-				PartitionDef::new(
-					"p2",
-					reinhardt_db::migrations::operations::PartitionValues::ModuloCount(4),
-				),
-				PartitionDef::new(
-					"p3",
-					reinhardt_db::migrations::operations::PartitionValues::ModuloCount(4),
-				),
-			],
-		)),
-	};
+	let create_table_op = Operation::from(
+		Operation::create_table(leak_str("hash_users").to_string())
+			.with_columns(vec![create_auto_pk_column("id", FieldType::Integer)])
+			.with_partition(PartitionOptions::new(
+				reinhardt_db::migrations::operations::PartitionType::Hash,
+				"id",
+				vec![
+					PartitionDef::new(
+						"p0",
+						reinhardt_db::migrations::operations::PartitionValues::modulo_count(4),
+					),
+					PartitionDef::new(
+						"p1",
+						reinhardt_db::migrations::operations::PartitionValues::modulo_count(4),
+					),
+					PartitionDef::new(
+						"p2",
+						reinhardt_db::migrations::operations::PartitionValues::modulo_count(4),
+					),
+					PartitionDef::new(
+						"p3",
+						reinhardt_db::migrations::operations::PartitionValues::modulo_count(4),
+					),
+				],
+			)),
+	);
 
 	// Verify partition options are set correctly
 	if let Operation::CreateTable { partition, .. } = &create_table_op {
@@ -1287,14 +1164,10 @@ async fn test_mysql_auto_increment_initial_value(
 	let migration = create_test_migration(
 		"testapp",
 		"0001_create_users",
-		vec![Operation::CreateTable {
-			name: leak_str("users").to_string(),
-			columns: vec![create_auto_pk_column("id", FieldType::Integer)],
-			constraints: vec![],
-			without_rowid: None,
-			interleave_in_parent: None,
-			partition: None,
-		}],
+		vec![Operation::from(
+			Operation::create_table(leak_str("users").to_string())
+				.with_columns(vec![create_auto_pk_column("id", FieldType::Integer)]),
+		)],
 	);
 
 	executor
@@ -1305,11 +1178,11 @@ async fn test_mysql_auto_increment_initial_value(
 	let set_auto_increment = create_test_migration(
 		"testapp",
 		"0002_set_auto_increment",
-		vec![Operation::SetAutoIncrementValue {
-			table: "users".to_string(),
-			column: "id".to_string(),
-			value: 1000,
-		}],
+		vec![Operation::from(Operation::set_auto_increment_value(
+			"users".to_string(),
+			"id".to_string(),
+			1000,
+		))],
 	);
 
 	executor
@@ -1378,27 +1251,24 @@ async fn test_sqlite_alter_table_via_recreation() {
 #[tokio::test]
 async fn test_sqlite_without_rowid() {
 	// Create table with WITHOUT ROWID option
-	let create_table_op = Operation::CreateTable {
-		name: leak_str("settings").to_string(),
-		columns: vec![
-			ColumnDefinition::from_parts(
-				"key".to_string(),
-				FieldType::VarChar(50),
-				true,
-				false,
-				true,
-				false,
-				None,
-				None,
-				None,
-			),
-			create_basic_column("value", FieldType::Text),
-		],
-		constraints: vec![],
-		without_rowid: Some(true),
-		interleave_in_parent: None,
-		partition: None,
-	};
+	let create_table_op = Operation::from(
+		Operation::create_table(leak_str("settings").to_string())
+			.with_columns(vec![
+				ColumnDefinition::from_parts(
+					"key".to_string(),
+					FieldType::from(FieldType::varchar(50)),
+					true,
+					false,
+					true,
+					false,
+					None,
+					None,
+					None,
+				),
+				create_basic_column("value", FieldType::Text),
+			])
+			.with_without_rowid(true),
+	);
 
 	// Verify without_rowid is set correctly
 	if let Operation::CreateTable { without_rowid, .. } = &create_table_op {
@@ -1425,50 +1295,43 @@ async fn test_sqlite_without_rowid() {
 #[tokio::test]
 async fn test_cockroachdb_interleave_table() {
 	// Create parent table first
-	let _create_users = Operation::CreateTable {
-		name: leak_str("users").to_string(),
-		columns: vec![create_auto_pk_column("id", FieldType::Integer)],
-		constraints: vec![],
-		without_rowid: None,
-		interleave_in_parent: None,
-		partition: None,
-	};
+	let _create_users = Operation::from(
+		Operation::create_table(leak_str("users").to_string())
+			.with_columns(vec![create_auto_pk_column("id", FieldType::Integer)]),
+	);
 
 	// Create child table with INTERLEAVE IN PARENT
-	let create_orders = Operation::CreateTable {
-		name: leak_str("orders").to_string(),
-		columns: vec![
-			ColumnDefinition::from_parts(
-				"user_id".to_string(),
-				FieldType::Integer,
-				true,
-				false,
-				true,
-				false,
-				None,
-				None,
-				None,
-			),
-			ColumnDefinition::from_parts(
-				"order_id".to_string(),
-				FieldType::Integer,
-				true,
-				false,
-				true,
-				true,
-				None,
-				None,
-				None,
-			),
-		],
-		constraints: vec![],
-		without_rowid: None,
-		interleave_in_parent: Some(InterleaveSpec::new(
-			leak_str("users").to_string(),
-			vec![leak_str("user_id").to_string()],
-		)),
-		partition: None,
-	};
+	let create_orders = Operation::from(
+		Operation::create_table(leak_str("orders").to_string())
+			.with_columns(vec![
+				ColumnDefinition::from_parts(
+					"user_id".to_string(),
+					FieldType::Integer,
+					true,
+					false,
+					true,
+					false,
+					None,
+					None,
+					None,
+				),
+				ColumnDefinition::from_parts(
+					"order_id".to_string(),
+					FieldType::Integer,
+					true,
+					false,
+					true,
+					true,
+					None,
+					None,
+					None,
+				),
+			])
+			.with_interleave_in_parent(InterleaveSpec::new(
+				leak_str("users").to_string(),
+				vec![leak_str("user_id").to_string()],
+			)),
+	);
 
 	// Verify interleave_in_parent is set correctly
 	if let Operation::CreateTable {

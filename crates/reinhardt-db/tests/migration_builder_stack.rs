@@ -79,10 +79,7 @@ fn filesystem_source_loads_long_builder_chains_on_normal_stack(
 	assert_eq!(migration.app_label, "example");
 	assert_eq!(migration.name, "0001_initial");
 	let expected_operations: Vec<_> = (0..operation_count)
-		.map(|index| Operation::RunSQL {
-			sql: format!("SELECT {index}"),
-			reverse_sql: None,
-		})
+		.map(|index| Operation::from(Operation::run_sql(format!("SELECT {index}"))))
 		.collect();
 	assert_eq!(migration.operations, expected_operations);
 	assert_eq!(

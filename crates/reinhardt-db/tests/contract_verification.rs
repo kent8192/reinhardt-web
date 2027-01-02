@@ -18,14 +18,10 @@ impl MigrationSource for TestSource {
 }
 
 fn create_table(app: &str, name: &str, table: &str) -> Migration {
-	Migration::new(name, app).add_operation(Operation::CreateTable {
-		name: table.to_string(),
-		columns: vec![ColumnDefinition::new("id", FieldType::Integer)],
-		constraints: Vec::new(),
-		without_rowid: None,
-		interleave_in_parent: None,
-		partition: None,
-	})
+	Migration::new(name, app).add_operation(Operation::from(
+		Operation::create_table(table.to_string())
+			.with_columns(vec![ColumnDefinition::new("id", FieldType::Integer)]),
+	))
 }
 
 async fn strict_catalog(migrations: Vec<Migration>) -> MigrationCatalog {
@@ -85,10 +81,9 @@ async fn resolved_project_state_replays_state_only_migrations() {
 
 #[tokio::test]
 async fn resolved_project_state_preserves_opaque_schema_operations() {
-	let opaque = Migration::new("0001_opaque", "catalog").add_operation(Operation::RunSQL {
-		sql: "CREATE INDEX books_title_idx ON books (title)".to_string(),
-		reverse_sql: None,
-	});
+	let opaque = Migration::new("0001_opaque", "catalog").add_operation(Operation::from(
+		Operation::run_sql("CREATE INDEX books_title_idx ON books (title)".to_string()),
+	));
 	let catalog = strict_catalog(vec![opaque]).await;
 
 	let resolved = catalog
@@ -183,8 +178,12 @@ fn schema_contract_reports_autodetector_ambiguity_without_guessing_drift() {
 		"projects",
 		"Project",
 		vec![
-			FieldState::new("old_code", FieldType::VarChar(255), false),
-			FieldState::new("legacy_code", FieldType::VarChar(255), false),
+			FieldState::new("old_code", FieldType::from(FieldType::varchar(255)), false),
+			FieldState::new(
+				"legacy_code",
+				FieldType::from(FieldType::varchar(255)),
+				false,
+			),
 		],
 	);
 	let model_state = state_with_model(
@@ -192,7 +191,7 @@ fn schema_contract_reports_autodetector_ambiguity_without_guessing_drift() {
 		"Project",
 		vec![FieldState::new(
 			"project_code",
-			FieldType::VarChar(255),
+			FieldType::from(FieldType::varchar(255)),
 			false,
 		)],
 	);

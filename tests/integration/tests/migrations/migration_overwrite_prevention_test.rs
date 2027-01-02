@@ -290,9 +290,11 @@ fn test_large_number_handling() {
 /// Helper function to create a migration with operations for duplicate check tests
 fn create_migration_with_operations(app_label: &str, name: &str) -> Migration {
 	let mut migration = Migration::new(name, app_label);
-	migration.operations.push(Operation::DropTable {
-		name: "test_table".to_string(),
-	});
+	migration
+		.operations
+		.push(Operation::from(Operation::drop_table(
+			"test_table".to_string(),
+		)));
 	migration
 }
 
@@ -612,7 +614,10 @@ async fn test_merge_migration_generated_code_contains_dependencies() {
 	// Merge migration should have empty operations
 	// (no CreateTable, AddColumn, etc. in the generated code)
 	assert!(
-		!content.contains("CreateTable") && !content.contains("AddColumn"),
+		!content.contains("Operation::create_table")
+			&& !content.contains("Operation::add_column")
+			&& !content.contains("CreateTable")
+			&& !content.contains("AddColumn"),
 		"merge migration should not contain table/column operations"
 	);
 }

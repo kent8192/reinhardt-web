@@ -588,33 +588,27 @@ async fn a_rejected_commit_keeps_the_lock(#[future] postgres_container: Postgres
 
 	// Arrange: a deferred foreign key is checked only at COMMIT.
 	let (_container, observer, _port, url) = postgres_container.await;
-	let parents = Operation::CreateTable {
-		name: "parents".to_string(),
-		columns: vec![ColumnDefinition::new("id", FieldType::Integer).with_primary_key(true)],
-		constraints: Vec::new(),
-		without_rowid: None,
-		interleave_in_parent: None,
-		partition: None,
-	};
-	let children = Operation::CreateTable {
-		name: "children".to_string(),
-		columns: vec![
-			ColumnDefinition::new("id", FieldType::Integer).with_primary_key(true),
-			ColumnDefinition::new("parent_id", FieldType::Integer).with_not_null(true),
-		],
-		constraints: vec![Constraint::ForeignKey {
-			name: "children_parent_fk".to_string(),
-			columns: vec!["parent_id".to_string()],
-			referenced_table: "parents".to_string(),
-			referenced_columns: vec!["id".to_string()],
-			on_delete: ForeignKeyAction::NoAction,
-			on_update: ForeignKeyAction::NoAction,
-			deferrable: Some(DeferrableOption::Deferred),
-		}],
-		without_rowid: None,
-		interleave_in_parent: None,
-		partition: None,
-	};
+	let parents = Operation::from(Operation::create_table("parents".to_string()).with_columns(
+		vec![ColumnDefinition::new("id", FieldType::Integer).with_primary_key(true)],
+	));
+	let children = Operation::from(
+		Operation::create_table("children".to_string())
+			.with_columns(vec![
+				ColumnDefinition::new("id", FieldType::Integer).with_primary_key(true),
+				ColumnDefinition::new("parent_id", FieldType::Integer).with_not_null(true),
+			])
+			.with_constraints(vec![Constraint::from(
+				Constraint::foreign_key(
+					"children_parent_fk".to_string(),
+					vec!["parent_id".to_string()],
+					"parents".to_string(),
+					vec!["id".to_string()],
+					ForeignKeyAction::NoAction,
+					ForeignKeyAction::NoAction,
+				)
+				.with_deferrable(DeferrableOption::Deferred),
+			)]),
+	);
 	for operation in [parents, children] {
 		let sql = operation
 			.try_to_sql(&SqlDialect::Postgres)

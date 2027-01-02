@@ -259,7 +259,11 @@ fn migrations_follow_references_to_the_declared_storage() {
 				.map(|definition| &definition.type_definition),
 			_ => None,
 		});
-		assert_eq!(storage, Some(&FieldType::VarChar(32)), "{table}.{column}");
+		assert_eq!(
+			storage,
+			Some(&FieldType::from(FieldType::varchar(32))),
+			"{table}.{column}"
+		);
 	}
 }
 

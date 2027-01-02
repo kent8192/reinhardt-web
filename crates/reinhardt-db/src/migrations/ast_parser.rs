@@ -4711,7 +4711,7 @@ fn parse_schema_expr(expr: &Expr) -> Option<super::SchemaExpr> {
 				}
 				"val" if expr_call.args.len() == 1 => {
 					let value = parse_schema_value(&expr_call.args[0])?;
-					Some(super::SchemaExpr::Value(value))
+					Some(super::SchemaExpr::val(value))
 				}
 				"concat" if expr_call.args.len() == 1 => {
 					let args = parse_schema_expr_items(&expr_call.args[0])?;

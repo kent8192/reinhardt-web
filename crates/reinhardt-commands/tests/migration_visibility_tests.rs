@@ -115,14 +115,10 @@ fn plan_output_uses_complete_dependency_order() {
 }
 
 fn create_books_migration() -> Migration {
-	Migration::new("0001_initial", "catalog").add_operation(Operation::CreateTable {
-		name: "books".to_string(),
-		columns: vec![ColumnDefinition::new("id", FieldType::Integer)],
-		constraints: Vec::new(),
-		without_rowid: None,
-		interleave_in_parent: None,
-		partition: None,
-	})
+	Migration::new("0001_initial", "catalog").add_operation(Operation::from(
+		Operation::create_table("books".to_string())
+			.with_columns(vec![ColumnDefinition::new("id", FieldType::Integer)]),
+	))
 }
 
 #[tokio::test]

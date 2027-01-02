@@ -54,19 +54,17 @@ fn create_migration_tree() -> (TempDir, std::path::PathBuf) {
 	let repository = FilesystemRepository::new(&root);
 
 	let mut first = Migration::new("0001_initial", "polls");
-	first.operations.push(Operation::CreateTable {
-		name: "entries".to_string(),
-		columns: vec![ColumnDefinition::new("id", FieldType::Integer)],
-		constraints: vec![],
-		without_rowid: None,
-		interleave_in_parent: None,
-		partition: None,
-	});
+	first.operations.push(Operation::from(
+		Operation::create_table("entries".to_string())
+			.with_columns(vec![ColumnDefinition::new("id", FieldType::Integer)]),
+	));
 	let mut second = Migration::new("0002_remove_entries", "polls");
 	second.dependencies = vec![("polls".to_string(), "0001_initial".to_string())];
-	second.operations.push(Operation::DropTable {
-		name: "entries".to_string(),
-	});
+	second
+		.operations
+		.push(Operation::from(Operation::drop_table(
+			"entries".to_string(),
+		)));
 
 	for migration in [&first, &second] {
 		let source = repository
@@ -369,17 +367,11 @@ async fn no_optimize_preserves_operation_order_and_no_header_omits_header() {
 	assert_eq!(
 		loaded.operations,
 		vec![
-			Operation::CreateTable {
-				name: "entries".to_string(),
-				columns: vec![ColumnDefinition::new("id", FieldType::Integer)],
-				constraints: vec![],
-				without_rowid: None,
-				interleave_in_parent: None,
-				partition: None,
-			},
-			Operation::DropTable {
-				name: "entries".to_string(),
-			},
+			Operation::from(
+				Operation::create_table("entries".to_string())
+					.with_columns(vec![ColumnDefinition::new("id", FieldType::Integer)])
+			),
+			Operation::from(Operation::drop_table("entries".to_string())),
 		]
 	);
 }

@@ -45,8 +45,6 @@ fn describe(operation: &Operation) -> &'static str {
 }
 
 fn main() {
-	let operation = Operation::DropTable {
-		name: "legacy".to_string(),
-	};
+	let operation: Operation = Operation::drop_table("legacy").into();
 	let _ = describe(&operation);
 }

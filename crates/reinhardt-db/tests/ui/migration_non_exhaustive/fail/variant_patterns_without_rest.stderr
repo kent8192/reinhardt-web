@@ -1,0 +1,60 @@
+error[E0603]: tuple variant `VarChar` is private
+  --> tests/ui/migration_non_exhaustive/fail/variant_patterns_without_rest.rs:21:14
+   |
+21 |         FieldType::VarChar(len) => Some(*len),
+   |                    ^^^^^^^ private tuple variant
+   |
+note: the tuple variant `VarChar` is defined here
+  --> src/migrations/fields.rs
+   |
+   |     #[non_exhaustive]
+   |     ----------------- cannot be constructed because it is `#[non_exhaustive]`
+   |     VarChar(u32),
+   |     ^^^^^^^
+
+error[E0603]: tuple variant `Column` is private
+  --> tests/ui/migration_non_exhaustive/fail/variant_patterns_without_rest.rs:28:15
+   |
+28 |         SchemaExpr::Column(name) => !name.to_string().is_empty(),
+   |                     ^^^^^^ private tuple variant
+   |
+note: the tuple variant `Column` is defined here
+  --> $WORKSPACE/crates/reinhardt-query/src/types/schema_expr.rs
+   |
+   |     #[non_exhaustive]
+   |     ----------------- cannot be constructed because it is `#[non_exhaustive]`
+   |     Column(DynIden),
+   |     ^^^^^^
+
+error[E0638]: `..` required with variant marked as non-exhaustive
+ --> tests/ui/migration_non_exhaustive/fail/variant_patterns_without_rest.rs:7:3
+  |
+7 |         Operation::DropTable { name } => Some(name.as_str()),
+  |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  |
+help: add `..` at the end of the field list to ignore all other fields
+  |
+7 |         Operation::DropTable { name , .. } => Some(name.as_str()),
+  |                                     ++++
+
+error[E0638]: `..` required with variant marked as non-exhaustive
+  --> tests/ui/migration_non_exhaustive/fail/variant_patterns_without_rest.rs:14:3
+   |
+14 |         Constraint::Check { name, expression } => Some(if expression.is_empty() { name } else { expression }),
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+help: add `..` at the end of the field list to ignore all other fields
+   |
+14 |         Constraint::Check { name, expression , .. } => Some(if expression.is_empty() { name } else { expression }),
+   |                                              ++++
+
+error[E0638]: `..` required with variant marked as non-exhaustive
+  --> tests/ui/migration_non_exhaustive/fail/variant_patterns_without_rest.rs:29:3
+   |
+29 |         SchemaExpr::Binary { left, op: _, right } => {
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+help: add `..` at the end of the field list to ignore all other fields
+   |
+29 |         SchemaExpr::Binary { left, op: _, right , .. } => {
+   |                                                 ++++

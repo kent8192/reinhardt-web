@@ -113,18 +113,17 @@ fn a_typed_constraint_recorded_in_migration_state_satisfies_the_model(model_stat
 		.unwrap()
 		.constraints
 		.retain(|constraint| constraint.name != CONSTRAINT);
-	let operation = Operation::AddConstraintDefinition {
-		table: "shared_fk_artifacts".to_string(),
-		constraint: Constraint::ForeignKey {
-			name: CONSTRAINT.to_string(),
-			columns: vec!["owner_tenant".to_string(), "task_id".to_string()],
-			referenced_table: "shared_fk_tasks".to_string(),
-			referenced_columns: vec!["tenant_name".to_string(), "id".to_string()],
-			on_delete: ForeignKeyAction::Cascade,
-			on_update: ForeignKeyAction::Restrict,
-			deferrable: None,
-		},
-	};
+	let operation = Operation::from(Operation::add_constraint_definition(
+		"shared_fk_artifacts".to_string(),
+		Constraint::from(Constraint::foreign_key(
+			CONSTRAINT.to_string(),
+			vec!["owner_tenant".to_string(), "task_id".to_string()],
+			"shared_fk_tasks".to_string(),
+			vec!["tenant_name".to_string(), "id".to_string()],
+			ForeignKeyAction::Cascade,
+			ForeignKeyAction::Restrict,
+		)),
+	));
 
 	// Act
 	operation.state_forwards(APP, &mut recorded);

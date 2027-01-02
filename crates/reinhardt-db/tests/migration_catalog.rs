@@ -58,15 +58,10 @@ async fn catalog(migrations: Vec<Migration>) -> MigrationCatalog {
 #[tokio::test]
 async fn catalog_resolves_swappable_dependencies_with_the_provided_context() {
 	// Arrange
-	let custom_user =
-		Migration::new("0001_initial", "custom_auth").add_operation(Operation::CreateTable {
-			name: "custom_auth_user".to_string(),
-			columns: vec![ColumnDefinition::new("id", FieldType::Integer)],
-			constraints: Vec::new(),
-			without_rowid: None,
-			interleave_in_parent: None,
-			partition: None,
-		});
+	let custom_user = Migration::new("0001_initial", "custom_auth").add_operation(Operation::from(
+		Operation::create_table("custom_auth_user".to_string())
+			.with_columns(vec![ColumnDefinition::new("id", FieldType::Integer)]),
+	));
 	let profile = Migration::new("0001_initial", "profiles").add_swappable_dependency(
 		SwappableDependency::new("AUTH_USER_MODEL", "auth", "User", "0001_initial"),
 	);
@@ -149,7 +144,7 @@ async fn raw_order_resolves_optional_dependency() {
 	blog.optional_dependencies.push(OptionalDependency::new(
 		"geo",
 		"0001_initial",
-		DependencyCondition::AppInstalled("geo".to_string()),
+		DependencyCondition::app_installed("geo".to_string()),
 	));
 	let context = DependencyResolutionContext::new().with_app("geo");
 	let catalog = MigrationCatalog::load_strict_with_context(
@@ -246,28 +241,18 @@ async fn state_before_original_migration_uses_original_history_not_its_replaceme
 	// Arrange - a squash replaces the original create/drop sequence with an
 	// unrelated table. Historical state for the original destructive migration
 	// must still replay the original sequence.
-	let initial = Migration::new("0001_initial", "catalog").add_operation(Operation::CreateTable {
-		name: "books".to_string(),
-		columns: vec![ColumnDefinition::new("id", FieldType::Integer)],
-		constraints: Vec::new(),
-		without_rowid: None,
-		interleave_in_parent: None,
-		partition: None,
-	});
+	let initial = Migration::new("0001_initial", "catalog").add_operation(Operation::from(
+		Operation::create_table("books".to_string())
+			.with_columns(vec![ColumnDefinition::new("id", FieldType::Integer)]),
+	));
 	let destructive = Migration::new("0002_drop_books", "catalog")
 		.add_dependency("catalog", "0001_initial")
-		.add_operation(Operation::DropTable {
-			name: "books".to_string(),
-		});
+		.add_operation(Operation::from(Operation::drop_table("books".to_string())));
 	let mut replacement =
-		Migration::new("0001_squashed_0002", "catalog").add_operation(Operation::CreateTable {
-			name: "archived_books".to_string(),
-			columns: vec![ColumnDefinition::new("id", FieldType::Integer)],
-			constraints: Vec::new(),
-			without_rowid: None,
-			interleave_in_parent: None,
-			partition: None,
-		});
+		Migration::new("0001_squashed_0002", "catalog").add_operation(Operation::from(
+			Operation::create_table("archived_books".to_string())
+				.with_columns(vec![ColumnDefinition::new("id", FieldType::Integer)]),
+		));
 	replacement.replaces = vec![
 		("catalog".to_string(), "0001_initial".to_string()),
 		("catalog".to_string(), "0002_drop_books".to_string()),
@@ -1177,7 +1162,7 @@ async fn squash_range_rejects_conditional_dependency_cycles() {
 	second.optional_dependencies.push(OptionalDependency::new(
 		"app_b",
 		"0001_requires_a",
-		DependencyCondition::AppInstalled("app_b".to_string()),
+		DependencyCondition::app_installed("app_b".to_string()),
 	));
 	let external = migration("app_b", "0001_requires_a", &[("app_a", "0001_initial")]);
 	let catalog = catalog(vec![first, second, external]).await;

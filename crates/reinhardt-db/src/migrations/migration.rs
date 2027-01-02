@@ -72,7 +72,7 @@ pub struct Migration {
 	///     OptionalDependency::new(
 	///         "gis_extension",
 	///         "0001_enable_postgis",
-	///         DependencyCondition::AppInstalled("gis_extension".to_string())
+	///         DependencyCondition::app_installed("gis_extension")
 	///     )
 	/// ]
 	/// ```
@@ -152,14 +152,10 @@ impl Migration {
 	/// use reinhardt_db::migrations::{Migration, Operation, ColumnDefinition, FieldType};
 	///
 	/// let migration = Migration::new("0001_initial", "myapp")
-	///     .add_operation(Operation::CreateTable {
-	///         name: "users".to_string(),
-	///         columns: vec![ColumnDefinition::new("id", FieldType::Custom("INTEGER PRIMARY KEY".to_string()))],
-	///         constraints: vec![],
-	///         without_rowid: None,
-	///         interleave_in_parent: None,
-	///         partition: None,
-	///     });
+	///     .add_operation(
+	///         Operation::create_table("users")
+	///             .with_columns(vec![ColumnDefinition::new("id", FieldType::custom("INTEGER PRIMARY KEY"))]),
+	///     );
 	///
 	/// assert_eq!(migration.operations.len(), 1);
 	/// ```
@@ -237,7 +233,7 @@ impl Migration {
 	///     .add_optional_dependency(OptionalDependency::new(
 	///         "gis_extension",
 	///         "0001_enable_postgis",
-	///         DependencyCondition::AppInstalled("gis_extension".to_string()),
+	///         DependencyCondition::app_installed("gis_extension"),
 	///     ));
 	///
 	/// assert_eq!(migration.optional_dependencies.len(), 1);

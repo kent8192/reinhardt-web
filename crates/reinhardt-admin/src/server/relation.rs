@@ -252,7 +252,7 @@ mod many_to_many_tests {
 		let mut source = ModelMetadata::new("blog", "Article", "blog_articles");
 		source.add_field(
 			"title".to_string(),
-			FieldMetadata::new(FieldType::VarChar(200)),
+			FieldMetadata::new(FieldType::from(FieldType::varchar(200))),
 		);
 		source.add_many_to_many(ManyToManyMetadata::new("tags", target_reference));
 		registry.register_model(source);
@@ -260,7 +260,7 @@ mod many_to_many_tests {
 		let mut target = ModelMetadata::new(target_app, "Tag", "taxonomy_tags");
 		target.add_field(
 			"name".to_string(),
-			FieldMetadata::new(FieldType::VarChar(100)),
+			FieldMetadata::new(FieldType::from(FieldType::varchar(100))),
 		);
 		registry.register_model(target);
 		registry
@@ -285,7 +285,7 @@ mod many_to_many_tests {
 		let mut source = ModelMetadata::new("blog", "Article", "blog_articles");
 		source.add_field(
 			"title".to_string(),
-			FieldMetadata::new(FieldType::VarChar(200)),
+			FieldMetadata::new(FieldType::from(FieldType::varchar(200))),
 		);
 		source.add_many_to_many(ManyToManyMetadata::new("tags", "Tag"));
 		registry.register_model(source);
@@ -299,7 +299,7 @@ mod many_to_many_tests {
 		);
 		target.add_field(
 			"display_name".to_string(),
-			FieldMetadata::new(FieldType::VarChar(100))
+			FieldMetadata::new(FieldType::from(FieldType::varchar(100)))
 				.with_param("logical_name", "name")
 				.with_param("db_column", "display_name"),
 		);
@@ -395,7 +395,7 @@ mod many_to_many_tests {
 		let mut metadata = ModelMetadata::new("taxonomy", "Tag", "taxonomy_tags");
 		metadata.add_field(
 			"object_id".to_string(),
-			FieldMetadata::new(FieldType::Custom("u64".to_string()))
+			FieldMetadata::new(FieldType::from(FieldType::custom("u64".to_string())))
 				.with_param("logical_name", "id")
 				.with_param("db_column", "object_id"),
 		);
@@ -432,10 +432,7 @@ mod many_to_many_tests {
 		metadata.add_field("active".to_string(), FieldMetadata::new(FieldType::Boolean));
 		metadata.add_field(
 			"amount".to_string(),
-			FieldMetadata::new(FieldType::Decimal {
-				precision: 10,
-				scale: 2,
-			}),
+			FieldMetadata::new(FieldType::from(FieldType::decimal(10, 2))),
 		);
 		metadata.add_field("ratio".to_string(), FieldMetadata::new(FieldType::Double));
 		metadata.add_field("day".to_string(), FieldMetadata::new(FieldType::Date));
@@ -470,9 +467,10 @@ mod many_to_many_tests {
 	fn normalize_relation_ids_preserves_whitespace_for_text_keys() {
 		// Arrange
 		let mut descriptor = normalization_descriptor();
-		descriptor
-			.target_metadata
-			.add_field("id".to_string(), FieldMetadata::new(FieldType::VarChar(32)));
+		descriptor.target_metadata.add_field(
+			"id".to_string(),
+			FieldMetadata::new(FieldType::from(FieldType::varchar(32))),
+		);
 		let data = HashMap::from([("tags".to_string(), serde_json::json!([" 001 "]))]);
 
 		// Act
@@ -654,7 +652,7 @@ mod many_to_many_tests {
 		let mut source = ModelMetadata::new("blog", "Article", "blog_articles");
 		source.add_field(
 			"tags".to_string(),
-			FieldMetadata::new(FieldType::VarChar(100)),
+			FieldMetadata::new(FieldType::from(FieldType::varchar(100))),
 		);
 		registry.register_model(source);
 		let site = AdminSite::new("Test");
@@ -847,9 +845,10 @@ mod many_to_many_tests {
 			.fields
 			.get_mut("display_name")
 			.unwrap()
-			.field_type = FieldType::Enum {
-			values: vec!["active".to_string(), "inactive".to_string()],
-		};
+			.field_type = FieldType::from(FieldType::enum_values(vec![
+			"active".to_string(),
+			"inactive".to_string(),
+		]));
 
 		// Act
 		let statement =
@@ -1181,8 +1180,8 @@ fn physical_column(metadata: &ModelMetadata, field: &str) -> String {
 fn supports_text_search(field_type: &DatabaseFieldType) -> bool {
 	matches!(
 		field_type,
-		DatabaseFieldType::Char(_)
-			| DatabaseFieldType::VarChar(_)
+		DatabaseFieldType::Char { .. }
+			| DatabaseFieldType::VarChar { .. }
 			| DatabaseFieldType::Text
 			| DatabaseFieldType::TinyText
 			| DatabaseFieldType::MediumText
@@ -1377,19 +1376,19 @@ pub(crate) fn relation_value(
 		.is_some_and(|value| value == "true");
 
 	match (&field.field_type, unsigned) {
-		(DatabaseFieldType::Custom(kind), _) if kind.eq_ignore_ascii_case("u64") => input
+		(DatabaseFieldType::Custom { 0: kind, .. }, _) if kind.eq_ignore_ascii_case("u64") => input
 			.parse::<u64>()
 			.map(Value::from)
 			.map_err(|_| validation_error("relation identifier has an invalid type")),
-		(DatabaseFieldType::Custom(kind), _) if kind.eq_ignore_ascii_case("u32") => input
+		(DatabaseFieldType::Custom { 0: kind, .. }, _) if kind.eq_ignore_ascii_case("u32") => input
 			.parse::<u32>()
 			.map(Value::from)
 			.map_err(|_| validation_error("relation identifier has an invalid type")),
-		(DatabaseFieldType::Custom(kind), _) if kind.eq_ignore_ascii_case("u16") => input
+		(DatabaseFieldType::Custom { 0: kind, .. }, _) if kind.eq_ignore_ascii_case("u16") => input
 			.parse::<u16>()
 			.map(Value::from)
 			.map_err(|_| validation_error("relation identifier has an invalid type")),
-		(DatabaseFieldType::Custom(kind), _) if kind.eq_ignore_ascii_case("u8") => input
+		(DatabaseFieldType::Custom { 0: kind, .. }, _) if kind.eq_ignore_ascii_case("u8") => input
 			.parse::<u8>()
 			.map(Value::from)
 			.map_err(|_| validation_error("relation identifier has an invalid type")),
@@ -2129,8 +2128,10 @@ fn relation_id_limit(relation: &ResolvedRelationField) -> usize {
 	let configured_limit =
 		target_field_metadata(&relation.foreign_key.target_model, &relation.target_field).and_then(
 			|field| match global_registry().stored_field(field).field_type {
-				reinhardt_db::migrations::FieldType::Char(length)
-				| reinhardt_db::migrations::FieldType::VarChar(length) => usize::try_from(length).ok(),
+				reinhardt_db::migrations::FieldType::Char { 0: length, .. }
+				| reinhardt_db::migrations::FieldType::VarChar { 0: length, .. } => {
+					usize::try_from(length).ok()
+				}
 				_ => None,
 			},
 		);
@@ -2650,7 +2651,7 @@ mod tests {
 		);
 		target.add_field(
 			"target_external_key".to_string(),
-			FieldMetadata::new(FieldType::VarChar(32))
+			FieldMetadata::new(FieldType::from(FieldType::varchar(32)))
 				.with_param("rust_field_name", "external_key")
 				.with_param("db_column", "target_external_key"),
 		);
@@ -2683,7 +2684,7 @@ mod tests {
 		);
 		target.add_field(
 			"display_name".to_string(),
-			FieldMetadata::new(FieldType::VarChar(100))
+			FieldMetadata::new(FieldType::from(FieldType::varchar(100)))
 				.with_param("rust_field_name", "name")
 				.with_param("db_column", "display_name"),
 		);
@@ -2708,7 +2709,7 @@ mod tests {
 			let mut asset = ModelMetadata::new(Self::APP, "Asset", "assets");
 			asset.add_field(
 				"code".to_string(),
-				FieldMetadata::new(FieldType::VarChar(4)),
+				FieldMetadata::new(FieldType::from(FieldType::varchar(4))),
 			);
 			global_registry().register_model(asset);
 			Self
@@ -2766,7 +2767,7 @@ mod tests {
 		let mut target_model = ModelMetadata::new("relation_test", "Target", "targets");
 		target_model.add_field(
 			"external_key".to_string(),
-			FieldMetadata::new(FieldType::VarChar(4)),
+			FieldMetadata::new(FieldType::from(FieldType::varchar(4))),
 		);
 		let target_admin: Arc<dyn ModelAdmin> = Arc::new(
 			ModelAdminConfig::builder()
@@ -2780,7 +2781,7 @@ mod tests {
 				logical_name: "target".to_string(),
 				column_name: "target_id".to_string(),
 				target_field: Some("external_key".to_string()),
-				field_metadata: FieldMetadata::new(FieldType::VarChar(4)),
+				field_metadata: FieldMetadata::new(FieldType::from(FieldType::varchar(4))),
 				target_model,
 			},
 			widget: RelationWidget::RawId,
@@ -2806,7 +2807,7 @@ mod tests {
 
 		relation.foreign_key.target_model.fields.insert(
 			"external_key".to_string(),
-			FieldMetadata::new(FieldType::VarChar(255)),
+			FieldMetadata::new(FieldType::from(FieldType::varchar(255))),
 		);
 		validate_relation_id(&relation, &"x".repeat(255))
 			.expect("relation IDs use their field limit rather than the search-query limit");

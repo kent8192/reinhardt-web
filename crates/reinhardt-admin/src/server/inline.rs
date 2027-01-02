@@ -1378,7 +1378,7 @@ mod tests {
 		"550E8400-E29B-41D4-A716-446655440000",
 		"550e8400-e29b-41d4-a716-446655440000"
 	)]
-	#[case::decimal(FieldType::Decimal { precision: 10, scale: 2 }, "1.00", "1")]
+	#[case::decimal(FieldType::from(FieldType::decimal(10, 2)), "1.00", "1")]
 	#[serial(admin_inline_identity_registry)]
 	fn created_parent_identity_canonicalizes_registered_string_keys(
 		#[case] field_type: FieldType,

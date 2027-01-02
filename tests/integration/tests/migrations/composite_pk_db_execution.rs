@@ -25,21 +25,18 @@ async fn test_composite_pk_create_table_execution_postgresql(
 	let (_container, pool, _port, _url) = postgres_container.await;
 
 	// Arrange
-	let create_table = Operation::CreateTable {
-		name: "post_tags".to_string(),
-		columns: vec![
-			ColumnDefinition::new("post_id", FieldType::BigInteger).with_not_null(true),
-			ColumnDefinition::new("tag_id", FieldType::BigInteger).with_not_null(true),
-			ColumnDefinition::new("description", FieldType::VarChar(200)),
-		],
-		constraints: vec![Constraint::PrimaryKey {
-			name: "post_tags_pkey".to_string(),
-			columns: vec!["post_id".to_string(), "tag_id".to_string()],
-		}],
-		without_rowid: None,
-		interleave_in_parent: None,
-		partition: None,
-	};
+	let create_table = Operation::from(
+		Operation::create_table("post_tags".to_string())
+			.with_columns(vec![
+				ColumnDefinition::new("post_id", FieldType::BigInteger).with_not_null(true),
+				ColumnDefinition::new("tag_id", FieldType::BigInteger).with_not_null(true),
+				ColumnDefinition::new("description", FieldType::from(FieldType::varchar(200))),
+			])
+			.with_constraints(vec![Constraint::from(Constraint::primary_key(
+				"post_tags_pkey".to_string(),
+				vec!["post_id".to_string(), "tag_id".to_string()],
+			))]),
+	);
 	let create_table_sql = create_table
 		.try_to_sql(&SqlDialect::Postgres)
 		.expect("PostgreSQL supports CREATE TABLE");

@@ -221,10 +221,10 @@ fn field_check_reaches_initial_migration_and_stabilizes() {
 		.expect("initial migration should create the Account table");
 	assert_eq!(
 		constraints,
-		&vec![Constraint::Check {
-			name: "role_check".to_string(),
-			expression: "role IN ('admin', 'member')".to_string(),
-		}],
+		&vec![Constraint::from(Constraint::check(
+			"role_check".to_string(),
+			"role IN ('admin', 'member')".to_string()
+		))],
 		"field-level CHECK metadata must be included in CreateTable"
 	);
 

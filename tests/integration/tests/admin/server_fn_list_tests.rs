@@ -1150,7 +1150,7 @@ async fn test_get_list_configuration_errors_perform_zero_database_queries() {
 	.await;
 	register_date_hierarchy_metadata(
 		"admin_invalid_hierarchy_type_5993",
-		reinhardt_db::migrations::FieldType::VarChar(50),
+		reinhardt_db::migrations::FieldType::from(reinhardt_db::migrations::FieldType::varchar(50)),
 	);
 	site.unregister("TestModel")
 		.expect("Failed to unregister computed sort admin");

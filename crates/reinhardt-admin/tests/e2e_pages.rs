@@ -344,11 +344,11 @@ where
 	let mut metadata = ModelMetadata::new("admin_e2e", "TestModel", "test_models");
 	metadata.add_field(
 		"name".to_string(),
-		FieldMetadata::new(DbFieldType::VarChar(255)),
+		FieldMetadata::new(DbFieldType::from(DbFieldType::varchar(255))),
 	);
 	metadata.add_field(
 		"status".to_string(),
-		FieldMetadata::new(DbFieldType::VarChar(50)).with_nullable(true),
+		FieldMetadata::new(DbFieldType::from(DbFieldType::varchar(50))).with_nullable(true),
 	);
 	metadata.add_field(
 		"description".to_string(),

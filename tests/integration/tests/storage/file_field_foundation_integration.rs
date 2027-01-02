@@ -62,7 +62,7 @@ fn local_storage_settings(directory: &TempDir) -> StorageSettings {
 fn missing_alias_model_registry() -> reinhardt::db::migrations::ModelRegistry {
 	let registry = reinhardt::db::migrations::ModelRegistry::new();
 	let mut model = ModelMetadata::new("file_field_tests", "MissingAlias", "missing_alias");
-	let field = FieldMetadata::new(FieldType::VarChar(255))
+	let field = FieldMetadata::new(FieldType::from(FieldType::varchar(255)))
 		.with_param("model_field_type", "file")
 		.with_param("file_storage", "missing_alias");
 	model.add_field("avatar".to_owned(), field);

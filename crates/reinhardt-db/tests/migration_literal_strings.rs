@@ -50,35 +50,24 @@ pub fn migration() -> Migration {
 
 fn expected_operations() -> Vec<Operation> {
 	vec![
-		Operation::RunSQL {
-			sql: "SELECT '🦀'".into(),
-			reverse_sql: Some("SELECT 'line\nbreak'".into()),
-		},
-		Operation::CreateTable {
-			name: "probe_records".into(),
-			columns: vec![
-				ColumnDefinition::new("id", FieldType::Integer),
-				ColumnDefinition::new("label", FieldType::VarChar(64)),
-			],
-			constraints: vec![Constraint::Unique {
-				name: "probe_records_label_key".into(),
-				columns: vec!["id".into(), "label".into()],
-			}],
-			without_rowid: None,
-			interleave_in_parent: None,
-			partition: None,
-		},
-		Operation::CreateIndex {
-			table: "probe_records".into(),
-			columns: vec!["label".into()],
-			unique: false,
-			index_type: None,
-			where_clause: Some("label IS NOT NULL".into()),
-			concurrently: false,
-			expressions: Some(vec!["LOWER(label)".into()]),
-			mysql_options: None,
-			operator_class: None,
-		},
+		Operation::from(Operation::run_sql("SELECT '🦀'").with_reverse_sql("SELECT 'line\nbreak'")),
+		Operation::from(
+			Operation::create_table("probe_records")
+				.with_columns(vec![
+					ColumnDefinition::new("id", FieldType::Integer),
+					ColumnDefinition::new("label", FieldType::from(FieldType::varchar(64))),
+				])
+				.with_constraints(vec![Constraint::from(Constraint::unique(
+					"probe_records_label_key",
+					["id", "label"],
+				))]),
+		),
+		Operation::from(
+			Operation::create_index("probe_records")
+				.with_columns(["label"])
+				.with_where_clause("label IS NOT NULL")
+				.with_expressions(["LOWER(label)"]),
+		),
 	]
 }
 

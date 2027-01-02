@@ -89,16 +89,13 @@ async fn test_connection_timeout_rolls_back_transaction(
 	let slow_migration = create_test_migration(
 		"testapp",
 		"0001_slow_migration",
-		vec![Operation::RunSQL {
-			sql: leak_str(
+		vec![Operation::from(Operation::run_sql(leak_str(
 				"CREATE TABLE timeout_test_table (
 					id SERIAL PRIMARY KEY,
 					name VARCHAR(255) NOT NULL
 				)".to_string(),
 			)
-			.to_string(),
-			reverse_sql: Some(leak_str("DROP TABLE timeout_test_table".to_string())),
-		}],
+			.to_string()).with_reverse_sql(leak_str("DROP TABLE timeout_test_table".to_string())))],
 	);
 
 	// NOTE: We previously constructed a `long_running_migration` using
@@ -206,45 +203,24 @@ async fn test_transaction_rollback_on_migration_failure(
 		"testapp",
 		"0001_failing",
 		vec![
-			Operation::CreateTable {
-				name: leak_str("rollback_test_table1").to_string(),
-				columns: vec![create_column_with_constraints(
+			Operation::from(Operation::create_table(leak_str("rollback_test_table1").to_string()).with_columns(vec![create_column_with_constraints(
 					"id",
-					FieldType::Custom("SERIAL".to_string()),
+					FieldType::from(FieldType::custom("SERIAL".to_string())),
 					true,
 					true,
-				)],
-				constraints: vec![],
-				without_rowid: None,
-				interleave_in_parent: None,
-				partition: None,
-			},
-			Operation::CreateTable {
-				name: leak_str("rollback_test_table2").to_string(),
-				columns: vec![
+				)])),
+			Operation::from(Operation::create_table(leak_str("rollback_test_table2").to_string()).with_columns(vec![
 					create_column_with_constraints(
 						"id",
-						FieldType::Custom("SERIAL".to_string()),
+						FieldType::from(FieldType::custom("SERIAL".to_string())),
 						true,
 						true,
 					),
 					create_basic_column("table1_id", FieldType::Integer),
-				],
-				constraints: vec![],
-				without_rowid: None,
-				interleave_in_parent: None,
-				partition: None,
-			},
-			Operation::RunSQL {
-				sql: leak_str("INSERT INTO rollback_test_table2 DEFAULT VALUES".to_string()),
-				reverse_sql: None,
-			},
+				])),
+			Operation::from(Operation::run_sql(leak_str("INSERT INTO rollback_test_table2 DEFAULT VALUES".to_string()))),
 			// This will fail due to NOT NULL constraint on table1_id
-			Operation::AddColumn {
-				table: "rollback_test_table1".to_string(),
-				column: ColumnDefinition::from_parts("table2_id".to_string(), FieldType::Integer, true, false, false, false, None, None, None),
-				mysql_options: None,
-			},
+			Operation::from(Operation::add_column("rollback_test_table1".to_string(), ColumnDefinition::from_parts("table2_id".to_string(), FieldType::Integer, true, false, false, false, None, None, None))),
 		],
 	);
 
@@ -314,10 +290,7 @@ async fn test_clear_error_message_on_timeout(
 	let timeout_migration = create_test_migration(
 		"testapp",
 		"0001_error_test",
-		vec![Operation::RunSQL {
-			sql: leak_str("SELECT * FROM nonexistent_table_xyz".to_string()),
-			reverse_sql: Some(leak_str("SELECT 1".to_string())),
-		}],
+		vec![Operation::from(Operation::run_sql(leak_str("SELECT * FROM nonexistent_table_xyz".to_string())).with_reverse_sql(leak_str("SELECT 1".to_string())))],
 	);
 
 	// Act
@@ -370,19 +343,12 @@ async fn test_connection_pool_exhaustion(
 	let migration1 = create_test_migration(
 		"testapp",
 		"0001_first",
-		vec![Operation::CreateTable {
-			name: leak_str("pool_test_table1").to_string(),
-			columns: vec![create_column_with_constraints(
+		vec![Operation::from(Operation::create_table(leak_str("pool_test_table1").to_string()).with_columns(vec![create_column_with_constraints(
 				"id",
-				FieldType::Custom("SERIAL".to_string()),
+				FieldType::from(FieldType::custom("SERIAL".to_string())),
 				true,
 				true,
-			)],
-			constraints: vec![],
-			without_rowid: None,
-			interleave_in_parent: None,
-			partition: None,
-		}],
+			)]))],
 	);
 
 	// Act
@@ -399,19 +365,12 @@ async fn test_connection_pool_exhaustion(
 	let migration2 = create_test_migration(
 		"testapp",
 		"0002_second",
-		vec![Operation::CreateTable {
-			name: leak_str("pool_test_table2").to_string(),
-			columns: vec![create_column_with_constraints(
+		vec![Operation::from(Operation::create_table(leak_str("pool_test_table2").to_string()).with_columns(vec![create_column_with_constraints(
 				"id",
-				FieldType::Custom("SERIAL".to_string()),
+				FieldType::from(FieldType::custom("SERIAL".to_string())),
 				true,
 				true,
-			)],
-			constraints: vec![],
-			without_rowid: None,
-			interleave_in_parent: None,
-			partition: None,
-		}],
+			)]))],
 	);
 
 	let result2 = executor.apply_migrations(&[migration2]).await;
@@ -473,45 +432,28 @@ async fn test_long_migration_within_timeout_succeeds(
 		"testapp",
 		"0001_multi_operation",
 		vec![
-			Operation::CreateTable {
-				name: leak_str("timeout_success_table1").to_string(),
-				columns: vec![
+			Operation::from(Operation::create_table(leak_str("timeout_success_table1").to_string()).with_columns(vec![
 					create_column_with_constraints(
 						"id",
-						FieldType::Custom("SERIAL".to_string()),
+						FieldType::from(FieldType::custom("SERIAL".to_string())),
 						true,
 						true,
 					),
 					create_basic_column("data", FieldType::Text),
-				],
-				constraints: vec![],
-				without_rowid: None,
-				interleave_in_parent: None,
-				partition: None,
-			},
-			Operation::CreateTable {
-				name: leak_str("timeout_success_table2").to_string(),
-				columns: vec![
+				])),
+			Operation::from(Operation::create_table(leak_str("timeout_success_table2").to_string()).with_columns(vec![
 					create_column_with_constraints(
 						"id",
-						FieldType::Custom("SERIAL".to_string()),
+						FieldType::from(FieldType::custom("SERIAL".to_string())),
 						true,
 						true,
 					),
 					create_basic_column("table1_id", FieldType::Integer),
-					create_basic_column("name", FieldType::VarChar(255)),
-				],
-				constraints: vec![],
-				without_rowid: None,
-				interleave_in_parent: None,
-				partition: None,
-			},
-			Operation::RunSQL {
-				sql: leak_str(
+					create_basic_column("name", FieldType::from(FieldType::varchar(255))),
+				])),
+			Operation::from(Operation::run_sql(leak_str(
 					"INSERT INTO timeout_success_table1 (data) VALUES ('test')".to_string(),
-				),
-				reverse_sql: Some(leak_str("DELETE FROM timeout_success_table1".to_string())),
-			},
+				)).with_reverse_sql(leak_str("DELETE FROM timeout_success_table1".to_string()))),
 		],
 	);
 

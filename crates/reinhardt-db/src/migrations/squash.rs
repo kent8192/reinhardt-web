@@ -407,18 +407,11 @@ impl MigrationSquasher {
 	/// let squasher = MigrationSquasher::new();
 	///
 	/// // Create table then drop it - both can be removed
-	/// let ops = vec![
-	///     Operation::CreateTable {
-	///         name: "temp".to_string(),
-	///         columns: vec![ColumnDefinition::new("id", FieldType::Integer)],
-	///         constraints: vec![],
-	///         without_rowid: None,
-	///         interleave_in_parent: None,
-	///         partition: None,
-	///     },
-	///     Operation::DropTable {
-	///         name: "temp".to_string(),
-	///     },
+	/// let ops: Vec<Operation> = vec![
+	///     Operation::create_table("temp")
+	///         .with_columns(vec![ColumnDefinition::new("id", FieldType::Integer)])
+	///         .into(),
+	///     Operation::drop_table("temp").into(),
 	/// ];
 	///
 	/// let optimized = squasher.optimize_operations(ops);
@@ -734,8 +727,8 @@ impl MigrationSquasher {
 
 	fn schema_expr_references_column(expression: &SchemaExpr, column: &str) -> bool {
 		match expression {
-			SchemaExpr::Column(identifier) => identifier.to_string() == column,
-			SchemaExpr::Value(_) => false,
+			SchemaExpr::Column { 0: identifier, .. } => identifier.to_string() == column,
+			SchemaExpr::Value { .. } => false,
 			SchemaExpr::Binary { left, right, .. } => {
 				Self::schema_expr_references_column(left, column)
 					|| Self::schema_expr_references_column(right, column)

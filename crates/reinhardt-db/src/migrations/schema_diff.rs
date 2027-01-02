@@ -602,8 +602,8 @@ impl SchemaDiff {
 
 	fn schema_expr_references_column(expr: &super::SchemaExpr, column: &str) -> bool {
 		match expr {
-			super::SchemaExpr::Column(identifier) => identifier.to_string() == column,
-			super::SchemaExpr::Value(_) => false,
+			super::SchemaExpr::Column { 0: identifier, .. } => identifier.to_string() == column,
+			super::SchemaExpr::Value { .. } => false,
 			super::SchemaExpr::Binary { left, right, .. } => {
 				Self::schema_expr_references_column(left, column)
 					|| Self::schema_expr_references_column(right, column)

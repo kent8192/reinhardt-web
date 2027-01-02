@@ -526,17 +526,12 @@ async fn test_create_table_rollback(#[case] backend: DatabaseType) {
 	let migration = create_test_migration(
 		"testapp",
 		"0001_create_users",
-		vec![Operation::CreateTable {
-			name: leak_str("users").to_string(),
-			columns: vec![
+		vec![Operation::from(
+			Operation::create_table(leak_str("users").to_string()).with_columns(vec![
 				create_auto_pk_column("id", FieldType::Integer),
-				create_not_null_column("name", FieldType::VarChar(100)),
-			],
-			constraints: vec![],
-			without_rowid: None,
-			interleave_in_parent: None,
-			partition: None,
-		}],
+				create_not_null_column("name", FieldType::from(FieldType::varchar(100))),
+			]),
+		)],
 	);
 
 	// Act: forward
@@ -581,17 +576,12 @@ async fn test_add_column_rollback(#[case] backend: DatabaseType) {
 	let create_table_migration = create_test_migration(
 		"testapp",
 		"0001_create_users",
-		vec![Operation::CreateTable {
-			name: leak_str("users").to_string(),
-			columns: vec![
+		vec![Operation::from(
+			Operation::create_table(leak_str("users").to_string()).with_columns(vec![
 				create_auto_pk_column("id", FieldType::Integer),
-				create_not_null_column("name", FieldType::VarChar(100)),
-			],
-			constraints: vec![],
-			without_rowid: None,
-			interleave_in_parent: None,
-			partition: None,
-		}],
+				create_not_null_column("name", FieldType::from(FieldType::varchar(100))),
+			]),
+		)],
 	);
 	executor
 		.apply_migrations(&[create_table_migration])
@@ -601,11 +591,10 @@ async fn test_add_column_rollback(#[case] backend: DatabaseType) {
 	let add_column_migration = create_test_migration(
 		"testapp",
 		"0002_add_email",
-		vec![Operation::AddColumn {
-			table: leak_str("users").to_string(),
-			column: create_basic_column("email", FieldType::VarChar(255)),
-			mysql_options: None,
-		}],
+		vec![Operation::from(Operation::add_column(
+			leak_str("users").to_string(),
+			create_basic_column("email", FieldType::from(FieldType::varchar(255))),
+		))],
 	);
 
 	// Act: forward
@@ -664,17 +653,12 @@ async fn test_alter_column_type_rollback(#[case] backend: DatabaseType) {
 	let create_table_migration = create_test_migration(
 		"testapp",
 		"0001_create_products",
-		vec![Operation::CreateTable {
-			name: leak_str("products").to_string(),
-			columns: vec![
+		vec![Operation::from(
+			Operation::create_table(leak_str("products").to_string()).with_columns(vec![
 				create_auto_pk_column("id", FieldType::Integer),
-				create_not_null_column("name", FieldType::VarChar(50)),
-			],
-			constraints: vec![],
-			without_rowid: None,
-			interleave_in_parent: None,
-			partition: None,
-		}],
+				create_not_null_column("name", FieldType::from(FieldType::varchar(50))),
+			]),
+		)],
 	);
 	executor
 		.apply_migrations(&[create_table_migration])
@@ -687,13 +671,17 @@ async fn test_alter_column_type_rollback(#[case] backend: DatabaseType) {
 	let alter_column_migration = create_test_migration(
 		"testapp",
 		"0002_alter_name_type",
-		vec![Operation::AlterColumn {
-			table: leak_str("products").to_string(),
-			column: leak_str("name").to_string(),
-			old_definition: Some(create_not_null_column("name", FieldType::VarChar(50))),
-			new_definition: create_basic_column("name", FieldType::Text),
-			mysql_options: None,
-		}],
+		vec![Operation::from(
+			Operation::alter_column(
+				leak_str("products").to_string(),
+				leak_str("name").to_string(),
+				create_basic_column("name", FieldType::Text),
+			)
+			.with_old_definition(create_not_null_column(
+				"name",
+				FieldType::from(FieldType::varchar(50)),
+			)),
+		)],
 	);
 
 	// Act: forward
@@ -812,10 +800,9 @@ async fn test_run_sql_with_reverse_rollback(
 	let migration = create_test_migration(
 		"testapp",
 		"0001_create_custom_table",
-		vec![Operation::RunSQL {
-			sql: forward_sql.to_string(),
-			reverse_sql: Some(reverse_sql.to_string()),
-		}],
+		vec![Operation::from(
+			Operation::run_sql(forward_sql.to_string()).with_reverse_sql(reverse_sql.to_string()),
+		)],
 	);
 
 	// Act: forward
@@ -870,30 +857,18 @@ async fn test_atomic_multi_operation_rollback(#[case] backend: DatabaseType) {
 		"0001_multi_ops".to_string(),
 		"testapp".to_string(),
 		vec![
-			Operation::CreateTable {
-				name: leak_str("table1").to_string(),
-				columns: vec![create_auto_pk_column("id", FieldType::Integer)],
-				constraints: vec![],
-				without_rowid: None,
-				interleave_in_parent: None,
-				partition: None,
-			},
-			Operation::CreateTable {
-				name: leak_str("table2").to_string(),
-				columns: vec![create_auto_pk_column("id", FieldType::Integer)],
-				constraints: vec![],
-				without_rowid: None,
-				interleave_in_parent: None,
-				partition: None,
-			},
-			Operation::CreateTable {
-				name: leak_str("table3").to_string(),
-				columns: vec![create_auto_pk_column("id", FieldType::Integer)],
-				constraints: vec![],
-				without_rowid: None,
-				interleave_in_parent: None,
-				partition: None,
-			},
+			Operation::from(
+				Operation::create_table(leak_str("table1").to_string())
+					.with_columns(vec![create_auto_pk_column("id", FieldType::Integer)]),
+			),
+			Operation::from(
+				Operation::create_table(leak_str("table2").to_string())
+					.with_columns(vec![create_auto_pk_column("id", FieldType::Integer)]),
+			),
+			Operation::from(
+				Operation::create_table(leak_str("table3").to_string())
+					.with_columns(vec![create_auto_pk_column("id", FieldType::Integer)]),
+			),
 		],
 		vec![],
 		vec![],
@@ -961,17 +936,12 @@ async fn test_rollback_with_data(#[case] backend: DatabaseType) {
 	let migration = create_test_migration(
 		"testapp",
 		"0001_create_users",
-		vec![Operation::CreateTable {
-			name: leak_str("users").to_string(),
-			columns: vec![
+		vec![Operation::from(
+			Operation::create_table(leak_str("users").to_string()).with_columns(vec![
 				create_auto_pk_column("id", FieldType::Integer),
-				create_not_null_column("name", FieldType::VarChar(100)),
-			],
-			constraints: vec![],
-			without_rowid: None,
-			interleave_in_parent: None,
-			partition: None,
-		}],
+				create_not_null_column("name", FieldType::from(FieldType::varchar(100))),
+			]),
+		)],
 	);
 	executor
 		.apply_migrations(std::slice::from_ref(&migration))
@@ -1059,17 +1029,12 @@ async fn test_index_rollback(#[case] backend: DatabaseType) {
 	let create_table = create_test_migration(
 		"testapp",
 		"0001_create_users",
-		vec![Operation::CreateTable {
-			name: leak_str("users").to_string(),
-			columns: vec![
+		vec![Operation::from(
+			Operation::create_table(leak_str("users").to_string()).with_columns(vec![
 				create_auto_pk_column("id", FieldType::Integer),
-				create_basic_column("email", FieldType::VarChar(255)),
-			],
-			constraints: vec![],
-			without_rowid: None,
-			interleave_in_parent: None,
-			partition: None,
-		}],
+				create_basic_column("email", FieldType::from(FieldType::varchar(255))),
+			]),
+		)],
 	);
 	executor
 		.apply_migrations(&[create_table])
@@ -1079,17 +1044,10 @@ async fn test_index_rollback(#[case] backend: DatabaseType) {
 	let create_index = create_test_migration(
 		"testapp",
 		"0002_create_email_index",
-		vec![Operation::CreateIndex {
-			table: leak_str("users").to_string(),
-			columns: vec![leak_str("email").to_string()],
-			unique: false,
-			index_type: None,
-			where_clause: None,
-			concurrently: false,
-			expressions: None,
-			mysql_options: None,
-			operator_class: None,
-		}],
+		vec![Operation::from(
+			Operation::create_index(leak_str("users").to_string())
+				.with_columns(vec![leak_str("email").to_string()]),
+		)],
 	);
 
 	// Act: forward
@@ -1151,10 +1109,7 @@ async fn test_rollback_fail_without_reverse_sql(
 	let migration = create_test_migration(
 		"testapp",
 		"0001_irreversible",
-		vec![Operation::RunSQL {
-			sql: forward_sql.to_string(),
-			reverse_sql: None,
-		}],
+		vec![Operation::from(Operation::run_sql(forward_sql.to_string()))],
 	);
 	executor
 		.apply_migrations(std::slice::from_ref(&migration))
@@ -1213,14 +1168,10 @@ async fn test_partial_rollback_non_atomic(#[case] backend: DatabaseType) {
 	let migration = Migration::from_parts(
 		"0001_non_atomic".to_string(),
 		"testapp".to_string(),
-		vec![Operation::CreateTable {
-			name: leak_str("non_atomic_table").to_string(),
-			columns: vec![create_auto_pk_column("id", FieldType::Integer)],
-			constraints: vec![],
-			without_rowid: None,
-			interleave_in_parent: None,
-			partition: None,
-		}],
+		vec![Operation::from(
+			Operation::create_table(leak_str("non_atomic_table").to_string())
+				.with_columns(vec![create_auto_pk_column("id", FieldType::Integer)]),
+		)],
 		vec![],
 		vec![],
 		false,
@@ -1301,14 +1252,10 @@ async fn test_rollback_fail_with_foreign_key_reference(
 	let parent_migration = create_test_migration(
 		"testapp",
 		"0001_create_users",
-		vec![Operation::CreateTable {
-			name: leak_str("users").to_string(),
-			columns: vec![create_auto_pk_column("id", FieldType::Integer)],
-			constraints: vec![],
-			without_rowid: None,
-			interleave_in_parent: None,
-			partition: None,
-		}],
+		vec![Operation::from(
+			Operation::create_table(leak_str("users").to_string())
+				.with_columns(vec![create_auto_pk_column("id", FieldType::Integer)]),
+		)],
 	);
 	executor
 		.apply_migrations(std::slice::from_ref(&parent_migration))
@@ -1454,35 +1401,26 @@ async fn test_rollback_with_dependencies(
 	let migration_a = create_test_migration(
 		"testapp",
 		"0001_create_users",
-		vec![Operation::CreateTable {
-			name: leak_str("users").to_string(),
-			columns: vec![create_auto_pk_column("id", FieldType::Integer)],
-			constraints: vec![],
-			without_rowid: None,
-			interleave_in_parent: None,
-			partition: None,
-		}],
+		vec![Operation::from(
+			Operation::create_table(leak_str("users").to_string())
+				.with_columns(vec![create_auto_pk_column("id", FieldType::Integer)]),
+		)],
 	);
 
 	let migration_b = Migration::from_parts(
 		"0002_create_orders".to_string(),
 		"testapp".to_string(),
 		vec![
-			Operation::CreateTable {
-				name: leak_str("orders").to_string(),
-				columns: vec![
+			Operation::from(
+				Operation::create_table(leak_str("orders").to_string()).with_columns(vec![
 					create_auto_pk_column("id", FieldType::Integer),
 					create_not_null_column("user_id", FieldType::Integer),
-				],
-				constraints: vec![],
-				without_rowid: None,
-				interleave_in_parent: None,
-				partition: None,
-			},
-			Operation::AddConstraint {
-				table: leak_str("orders").to_string(),
-				constraint_sql: fk_constraint_sql.to_string(),
-			},
+				]),
+			),
+			Operation::from(Operation::add_constraint(
+				leak_str("orders").to_string(),
+				fk_constraint_sql.to_string(),
+			)),
 		],
 		vec![("testapp".to_string(), "0001_create_users".to_string())],
 		vec![],
@@ -1565,14 +1503,10 @@ async fn test_circular_dependency_rollback(#[case] backend: DatabaseType) {
 	let migration_a = Migration::from_parts(
 		"0001_migration_a".to_string(),
 		"testapp".to_string(),
-		vec![Operation::CreateTable {
-			name: leak_str("table_a").to_string(),
-			columns: vec![create_auto_pk_column("id", FieldType::Integer)],
-			constraints: vec![],
-			without_rowid: None,
-			interleave_in_parent: None,
-			partition: None,
-		}],
+		vec![Operation::from(
+			Operation::create_table(leak_str("table_a").to_string())
+				.with_columns(vec![create_auto_pk_column("id", FieldType::Integer)]),
+		)],
 		vec![("testapp".to_string(), "0002_migration_b".to_string())],
 		vec![],
 		true,
@@ -1586,14 +1520,10 @@ async fn test_circular_dependency_rollback(#[case] backend: DatabaseType) {
 	let migration_b = Migration::from_parts(
 		"0002_migration_b".to_string(),
 		"testapp".to_string(),
-		vec![Operation::CreateTable {
-			name: leak_str("table_b").to_string(),
-			columns: vec![create_auto_pk_column("id", FieldType::Integer)],
-			constraints: vec![],
-			without_rowid: None,
-			interleave_in_parent: None,
-			partition: None,
-		}],
+		vec![Operation::from(
+			Operation::create_table(leak_str("table_b").to_string())
+				.with_columns(vec![create_auto_pk_column("id", FieldType::Integer)]),
+		)],
 		vec![("testapp".to_string(), "0001_migration_a".to_string())],
 		vec![],
 		true,

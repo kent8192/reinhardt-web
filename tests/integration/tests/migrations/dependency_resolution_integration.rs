@@ -136,14 +136,10 @@ async fn test_linear_dependency_resolution(
 	let migration_a = create_migration_with_deps(
 		"app",
 		"0001_create_users",
-		vec![Operation::CreateTable {
-			name: leak_str("users").to_string(),
-			columns: vec![create_auto_pk_column("id", FieldType::Integer)],
-			constraints: vec![],
-			without_rowid: None,
-			interleave_in_parent: None,
-			partition: None,
-		}],
+		vec![Operation::from(
+			Operation::create_table(leak_str("users").to_string())
+				.with_columns(vec![create_auto_pk_column("id", FieldType::Integer)]),
+		)],
 		vec![], // No dependencies
 	);
 
@@ -151,11 +147,10 @@ async fn test_linear_dependency_resolution(
 	let migration_b = create_migration_with_deps(
 		"app",
 		"0002_add_name",
-		vec![Operation::AddColumn {
-			table: leak_str("users").to_string(),
-			column: create_basic_column("name", FieldType::VarChar(100)),
-			mysql_options: None,
-		}],
+		vec![Operation::from(Operation::add_column(
+			leak_str("users").to_string(),
+			create_basic_column("name", FieldType::from(FieldType::varchar(100))),
+		))],
 		vec![("app", "0001_create_users")],
 	);
 
@@ -163,11 +158,10 @@ async fn test_linear_dependency_resolution(
 	let migration_c = create_migration_with_deps(
 		"app",
 		"0003_add_email",
-		vec![Operation::AddColumn {
-			table: leak_str("users").to_string(),
-			column: create_basic_column("email", FieldType::VarChar(255)),
-			mysql_options: None,
-		}],
+		vec![Operation::from(Operation::add_column(
+			leak_str("users").to_string(),
+			create_basic_column("email", FieldType::from(FieldType::varchar(255))),
+		))],
 		vec![("app", "0002_add_name")],
 	);
 
@@ -217,14 +211,10 @@ async fn test_multi_app_dependency_resolution(
 	let app1_m1 = create_migration_with_deps(
 		"app1",
 		"0001_create_users",
-		vec![Operation::CreateTable {
-			name: leak_str("users").to_string(),
-			columns: vec![create_auto_pk_column("id", FieldType::Integer)],
-			constraints: vec![],
-			without_rowid: None,
-			interleave_in_parent: None,
-			partition: None,
-		}],
+		vec![Operation::from(
+			Operation::create_table(leak_str("users").to_string())
+				.with_columns(vec![create_auto_pk_column("id", FieldType::Integer)]),
+		)],
 		vec![],
 	);
 
@@ -232,17 +222,12 @@ async fn test_multi_app_dependency_resolution(
 	let app2_m1 = create_migration_with_deps(
 		"app2",
 		"0001_create_posts",
-		vec![Operation::CreateTable {
-			name: leak_str("posts").to_string(),
-			columns: vec![
+		vec![Operation::from(
+			Operation::create_table(leak_str("posts").to_string()).with_columns(vec![
 				create_auto_pk_column("id", FieldType::Integer),
 				create_basic_column("user_id", FieldType::Integer),
-			],
-			constraints: vec![],
-			without_rowid: None,
-			interleave_in_parent: None,
-			partition: None,
-		}],
+			]),
+		)],
 		vec![("app1", "0001_create_users")],
 	);
 
@@ -250,11 +235,10 @@ async fn test_multi_app_dependency_resolution(
 	let app1_m2 = create_migration_with_deps(
 		"app1",
 		"0002_add_username",
-		vec![Operation::AddColumn {
-			table: leak_str("users").to_string(),
-			column: create_basic_column("username", FieldType::VarChar(50)),
-			mysql_options: None,
-		}],
+		vec![Operation::from(Operation::add_column(
+			leak_str("users").to_string(),
+			create_basic_column("username", FieldType::from(FieldType::varchar(50))),
+		))],
 		vec![("app2", "0001_create_posts")],
 	);
 
@@ -295,14 +279,10 @@ async fn test_diamond_dependency_resolution(
 	let migration_a = create_migration_with_deps(
 		"app",
 		"0001_create_base",
-		vec![Operation::CreateTable {
-			name: leak_str("base").to_string(),
-			columns: vec![create_auto_pk_column("id", FieldType::Integer)],
-			constraints: vec![],
-			without_rowid: None,
-			interleave_in_parent: None,
-			partition: None,
-		}],
+		vec![Operation::from(
+			Operation::create_table(leak_str("base").to_string())
+				.with_columns(vec![create_auto_pk_column("id", FieldType::Integer)]),
+		)],
 		vec![],
 	);
 
@@ -310,11 +290,10 @@ async fn test_diamond_dependency_resolution(
 	let migration_b = create_migration_with_deps(
 		"app",
 		"0002_add_column_b",
-		vec![Operation::AddColumn {
-			table: leak_str("base").to_string(),
-			column: create_basic_column("column_b", FieldType::VarChar(50)),
-			mysql_options: None,
-		}],
+		vec![Operation::from(Operation::add_column(
+			leak_str("base").to_string(),
+			create_basic_column("column_b", FieldType::from(FieldType::varchar(50))),
+		))],
 		vec![("app", "0001_create_base")],
 	);
 
@@ -322,11 +301,10 @@ async fn test_diamond_dependency_resolution(
 	let migration_c = create_migration_with_deps(
 		"app",
 		"0003_add_column_c",
-		vec![Operation::AddColumn {
-			table: leak_str("base").to_string(),
-			column: create_basic_column("column_c", FieldType::VarChar(50)),
-			mysql_options: None,
-		}],
+		vec![Operation::from(Operation::add_column(
+			leak_str("base").to_string(),
+			create_basic_column("column_c", FieldType::from(FieldType::varchar(50))),
+		))],
 		vec![("app", "0001_create_base")],
 	);
 
@@ -334,11 +312,10 @@ async fn test_diamond_dependency_resolution(
 	let migration_d = create_migration_with_deps(
 		"app",
 		"0004_add_column_d",
-		vec![Operation::AddColumn {
-			table: leak_str("base").to_string(),
-			column: create_basic_column("column_d", FieldType::VarChar(50)),
-			mysql_options: None,
-		}],
+		vec![Operation::from(Operation::add_column(
+			leak_str("base").to_string(),
+			create_basic_column("column_d", FieldType::from(FieldType::varchar(50))),
+		))],
 		vec![("app", "0002_add_column_b"), ("app", "0003_add_column_c")],
 	);
 
@@ -383,14 +360,10 @@ async fn test_swappable_model_dependency(
 	let migration_auth = Migration::from_parts(
 		"0001_initial".to_string(),
 		"auth".to_string(),
-		vec![Operation::CreateTable {
-			name: leak_str("auth_users").to_string(),
-			columns: vec![create_auto_pk_column("id", FieldType::Integer)],
-			constraints: vec![],
-			without_rowid: None,
-			interleave_in_parent: None,
-			partition: None,
-		}],
+		vec![Operation::from(
+			Operation::create_table(leak_str("auth_users").to_string())
+				.with_columns(vec![create_auto_pk_column("id", FieldType::Integer)]),
+		)],
 		vec![],
 		vec![],
 		true,
@@ -405,17 +378,12 @@ async fn test_swappable_model_dependency(
 	let migration_custom_auth = Migration::from_parts(
 		"0001_initial".to_string(),
 		"custom_auth".to_string(),
-		vec![Operation::CreateTable {
-			name: leak_str("custom_auth_users").to_string(),
-			columns: vec![
+		vec![Operation::from(
+			Operation::create_table(leak_str("custom_auth_users").to_string()).with_columns(vec![
 				create_auto_pk_column("id", FieldType::Integer),
-				create_basic_column("username", FieldType::VarChar(100)),
-			],
-			constraints: vec![],
-			without_rowid: None,
-			interleave_in_parent: None,
-			partition: None,
-		}],
+				create_basic_column("username", FieldType::from(FieldType::varchar(100))),
+			]),
+		)],
 		vec![],
 		vec![],
 		true,
@@ -430,17 +398,12 @@ async fn test_swappable_model_dependency(
 	let migration_profile = Migration::from_parts(
 		"0001_create_profile".to_string(),
 		"profiles".to_string(),
-		vec![Operation::CreateTable {
-			name: leak_str("profiles").to_string(),
-			columns: vec![
+		vec![Operation::from(
+			Operation::create_table(leak_str("profiles").to_string()).with_columns(vec![
 				create_auto_pk_column("id", FieldType::Integer),
 				create_basic_column("user_id", FieldType::Integer),
-			],
-			constraints: vec![],
-			without_rowid: None,
-			interleave_in_parent: None,
-			partition: None,
-		}],
+			]),
+		)],
 		vec![],
 		vec![],
 		true,
@@ -522,10 +485,9 @@ async fn test_conditional_dependencies(
 	let migration_gis = Migration::from_parts(
 		"0001_enable_postgis".to_string(),
 		"gis_extension".to_string(),
-		vec![Operation::RunSQL {
-			sql: leak_str("SELECT 1").to_string(), // Placeholder for CREATE EXTENSION postgis
-			reverse_sql: None,
-		}],
+		vec![Operation::from(Operation::run_sql(
+			leak_str("SELECT 1").to_string(),
+		))],
 		vec![],
 		vec![],
 		true,
@@ -540,17 +502,12 @@ async fn test_conditional_dependencies(
 	let migration_geo = Migration::from_parts(
 		"0001_create_locations".to_string(),
 		"geo_app".to_string(),
-		vec![Operation::CreateTable {
-			name: leak_str("locations").to_string(),
-			columns: vec![
+		vec![Operation::from(
+			Operation::create_table(leak_str("locations").to_string()).with_columns(vec![
 				create_auto_pk_column("id", FieldType::Integer),
-				create_basic_column("name", FieldType::VarChar(100)),
-			],
-			constraints: vec![],
-			without_rowid: None,
-			interleave_in_parent: None,
-			partition: None,
-		}],
+				create_basic_column("name", FieldType::from(FieldType::varchar(100))),
+			]),
+		)],
 		vec![],
 		vec![],
 		true,
@@ -561,7 +518,7 @@ async fn test_conditional_dependencies(
 		vec![OptionalDependency {
 			app_label: "gis_extension".to_string(),
 			migration_name: "0001_enable_postgis".to_string(),
-			condition: DependencyCondition::AppInstalled("gis_extension".to_string()),
+			condition: DependencyCondition::app_installed("gis_extension".to_string()),
 		}],
 	);
 
@@ -652,14 +609,10 @@ async fn test_circular_dependency_detection(
 	let migration_a = create_migration_with_deps(
 		"app",
 		"0001_migration_a",
-		vec![Operation::CreateTable {
-			name: leak_str("table_a").to_string(),
-			columns: vec![create_auto_pk_column("id", FieldType::Integer)],
-			constraints: vec![],
-			without_rowid: None,
-			interleave_in_parent: None,
-			partition: None,
-		}],
+		vec![Operation::from(
+			Operation::create_table(leak_str("table_a").to_string())
+				.with_columns(vec![create_auto_pk_column("id", FieldType::Integer)]),
+		)],
 		vec![("app", "0002_migration_b")], // Depends on B
 	);
 
@@ -667,14 +620,10 @@ async fn test_circular_dependency_detection(
 	let migration_b = create_migration_with_deps(
 		"app",
 		"0002_migration_b",
-		vec![Operation::CreateTable {
-			name: leak_str("table_b").to_string(),
-			columns: vec![create_auto_pk_column("id", FieldType::Integer)],
-			constraints: vec![],
-			without_rowid: None,
-			interleave_in_parent: None,
-			partition: None,
-		}],
+		vec![Operation::from(
+			Operation::create_table(leak_str("table_b").to_string())
+				.with_columns(vec![create_auto_pk_column("id", FieldType::Integer)]),
+		)],
 		vec![("app", "0001_migration_a")], // Depends on A
 	);
 
@@ -707,11 +656,10 @@ async fn test_missing_dependency_detection(
 	let migration = create_migration_with_deps(
 		"app",
 		"0002_add_column",
-		vec![Operation::AddColumn {
-			table: leak_str("users").to_string(),
-			column: create_basic_column("name", FieldType::VarChar(100)),
-			mysql_options: None,
-		}],
+		vec![Operation::from(Operation::add_column(
+			leak_str("users").to_string(),
+			create_basic_column("name", FieldType::from(FieldType::varchar(100))),
+		))],
 		vec![("app", "0001_nonexistent")], // Depends on migration that doesn't exist
 	);
 
@@ -747,28 +695,20 @@ async fn test_conflicting_dependency_order(
 	let migration_a = create_migration_with_deps(
 		"app",
 		"0001_migration_a",
-		vec![Operation::CreateTable {
-			name: leak_str("table_a").to_string(),
-			columns: vec![create_auto_pk_column("id", FieldType::Integer)],
-			constraints: vec![],
-			without_rowid: None,
-			interleave_in_parent: None,
-			partition: None,
-		}],
+		vec![Operation::from(
+			Operation::create_table(leak_str("table_a").to_string())
+				.with_columns(vec![create_auto_pk_column("id", FieldType::Integer)]),
+		)],
 		vec![("app", "0002_migration_b")],
 	);
 
 	let migration_b = create_migration_with_deps(
 		"app",
 		"0002_migration_b",
-		vec![Operation::CreateTable {
-			name: leak_str("table_b").to_string(),
-			columns: vec![create_auto_pk_column("id", FieldType::Integer)],
-			constraints: vec![],
-			without_rowid: None,
-			interleave_in_parent: None,
-			partition: None,
-		}],
+		vec![Operation::from(
+			Operation::create_table(leak_str("table_b").to_string())
+				.with_columns(vec![create_auto_pk_column("id", FieldType::Integer)]),
+		)],
 		vec![("app", "0001_migration_a")],
 	);
 
@@ -814,10 +754,9 @@ async fn test_deep_dependency_chain(
 		let migration = create_migration_with_deps(
 			"app",
 			name,
-			vec![Operation::RunSQL {
-				sql: leak_str(format!("SELECT {}", i + 1)).to_string(),
-				reverse_sql: None,
-			}],
+			vec![Operation::from(Operation::run_sql(
+				leak_str(format!("SELECT {}", i + 1)).to_string(),
+			))],
 			dependencies,
 		);
 
@@ -865,42 +804,30 @@ async fn test_independent_migrations(
 	let migration_1 = create_migration_with_deps(
 		"app",
 		"0001_create_users",
-		vec![Operation::CreateTable {
-			name: leak_str("users").to_string(),
-			columns: vec![create_auto_pk_column("id", FieldType::Integer)],
-			constraints: vec![],
-			without_rowid: None,
-			interleave_in_parent: None,
-			partition: None,
-		}],
+		vec![Operation::from(
+			Operation::create_table(leak_str("users").to_string())
+				.with_columns(vec![create_auto_pk_column("id", FieldType::Integer)]),
+		)],
 		vec![],
 	);
 
 	let migration_2 = create_migration_with_deps(
 		"app",
 		"0002_create_posts",
-		vec![Operation::CreateTable {
-			name: leak_str("posts").to_string(),
-			columns: vec![create_auto_pk_column("id", FieldType::Integer)],
-			constraints: vec![],
-			without_rowid: None,
-			interleave_in_parent: None,
-			partition: None,
-		}],
+		vec![Operation::from(
+			Operation::create_table(leak_str("posts").to_string())
+				.with_columns(vec![create_auto_pk_column("id", FieldType::Integer)]),
+		)],
 		vec![],
 	);
 
 	let migration_3 = create_migration_with_deps(
 		"app",
 		"0003_create_comments",
-		vec![Operation::CreateTable {
-			name: leak_str("comments").to_string(),
-			columns: vec![create_auto_pk_column("id", FieldType::Integer)],
-			constraints: vec![],
-			without_rowid: None,
-			interleave_in_parent: None,
-			partition: None,
-		}],
+		vec![Operation::from(
+			Operation::create_table(leak_str("comments").to_string())
+				.with_columns(vec![create_auto_pk_column("id", FieldType::Integer)]),
+		)],
 		vec![],
 	);
 

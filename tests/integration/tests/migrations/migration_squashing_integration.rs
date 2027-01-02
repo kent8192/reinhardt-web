@@ -127,31 +127,24 @@ async fn test_squash_three_migrations(
 	let mut executor = DatabaseMigrationExecutor::new(connection.clone());
 
 	// Create original migrations
-	let migration_1 =
-		Migration::new("0001_create_users", "app").add_operation(Operation::CreateTable {
-			name: leak_str("users").to_string(),
-			columns: vec![create_auto_pk_column("id", FieldType::Integer)],
-			constraints: vec![],
-			without_rowid: None,
-			interleave_in_parent: None,
-			partition: None,
-		});
+	let migration_1 = Migration::new("0001_create_users", "app").add_operation(Operation::from(
+		Operation::create_table(leak_str("users").to_string())
+			.with_columns(vec![create_auto_pk_column("id", FieldType::Integer)]),
+	));
 
 	let migration_2 = Migration::new("0002_add_name", "app")
 		.add_dependency("app", "0001_create_users")
-		.add_operation(Operation::AddColumn {
-			table: leak_str("users").to_string(),
-			column: create_basic_column("name", FieldType::VarChar(100)),
-			mysql_options: None,
-		});
+		.add_operation(Operation::from(Operation::add_column(
+			leak_str("users").to_string(),
+			create_basic_column("name", FieldType::from(FieldType::varchar(100))),
+		)));
 
 	let migration_3 = Migration::new("0003_add_email", "app")
 		.add_dependency("app", "0002_add_name")
-		.add_operation(Operation::AddColumn {
-			table: leak_str("users").to_string(),
-			column: create_basic_column("email", FieldType::VarChar(255)),
-			mysql_options: None,
-		});
+		.add_operation(Operation::from(Operation::add_column(
+			leak_str("users").to_string(),
+			create_basic_column("email", FieldType::from(FieldType::varchar(255))),
+		)));
 
 	let migrations = vec![migration_1, migration_2, migration_3];
 
@@ -205,32 +198,26 @@ async fn test_squashing_preserves_external_dependencies(
 	// Migration 1: depends on external app
 	let migration_1 = Migration::new("0001_initial", "app")
 		.add_dependency("other_app", "0001_initial")
-		.add_operation(Operation::CreateTable {
-			name: leak_str("posts").to_string(),
-			columns: vec![create_auto_pk_column("id", FieldType::Integer)],
-			constraints: vec![],
-			without_rowid: None,
-			interleave_in_parent: None,
-			partition: None,
-		});
+		.add_operation(Operation::from(
+			Operation::create_table(leak_str("posts").to_string())
+				.with_columns(vec![create_auto_pk_column("id", FieldType::Integer)]),
+		));
 
 	// Migration 2: depends on migration 1 (internal dependency)
 	let migration_2 = Migration::new("0002_add_title", "app")
 		.add_dependency("app", "0001_initial")
-		.add_operation(Operation::AddColumn {
-			table: leak_str("posts").to_string(),
-			column: create_basic_column("title", FieldType::VarChar(200)),
-			mysql_options: None,
-		});
+		.add_operation(Operation::from(Operation::add_column(
+			leak_str("posts").to_string(),
+			create_basic_column("title", FieldType::from(FieldType::varchar(200))),
+		)));
 
 	// Migration 3: depends on migration 2 (internal dependency)
 	let migration_3 = Migration::new("0003_add_content", "app")
 		.add_dependency("app", "0002_add_title")
-		.add_operation(Operation::AddColumn {
-			table: leak_str("posts").to_string(),
-			column: create_basic_column("content", FieldType::Text),
-			mysql_options: None,
-		});
+		.add_operation(Operation::from(Operation::add_column(
+			leak_str("posts").to_string(),
+			create_basic_column("content", FieldType::Text),
+		)));
 
 	let migrations = vec![migration_1, migration_2, migration_3];
 
@@ -268,10 +255,9 @@ async fn test_replaces_attribute_verification(
 				let prev_name = leak_str(format!("{:04}_migration", i - 1));
 				migration = migration.add_dependency("app", prev_name);
 			}
-			migration.add_operation(Operation::RunSQL {
-				sql: leak_str(format!("SELECT {}", i)).to_string(),
-				reverse_sql: None,
-			})
+			migration.add_operation(Operation::from(Operation::run_sql(
+				leak_str(format!("SELECT {}", i)).to_string(),
+			)))
 		})
 		.collect();
 
@@ -330,17 +316,12 @@ async fn test_fake_initial_skip_existing_tables(
 	let migration = create_migration_with_deps(
 		"app",
 		"0001_initial",
-		vec![Operation::CreateTable {
-			name: leak_str("users").to_string(),
-			columns: vec![
+		vec![Operation::from(
+			Operation::create_table(leak_str("users").to_string()).with_columns(vec![
 				create_auto_pk_column("id", FieldType::Integer),
-				create_basic_column("name", FieldType::VarChar(100)),
-			],
-			constraints: vec![],
-			without_rowid: None,
-			interleave_in_parent: None,
-			partition: None,
-		}],
+				create_basic_column("name", FieldType::from(FieldType::varchar(100))),
+			]),
+		)],
 		vec![],
 		vec![],
 	);
@@ -374,32 +355,25 @@ async fn test_detect_non_squashable_operations(
 	let _ = postgres_container.await; // Consume the fixture
 
 	// Migration 1: CreateTable (optimizable)
-	let migration_1 =
-		Migration::new("0001_create_users", "app").add_operation(Operation::CreateTable {
-			name: leak_str("users").to_string(),
-			columns: vec![create_auto_pk_column("id", FieldType::Integer)],
-			constraints: vec![],
-			without_rowid: None,
-			interleave_in_parent: None,
-			partition: None,
-		});
+	let migration_1 = Migration::new("0001_create_users", "app").add_operation(Operation::from(
+		Operation::create_table(leak_str("users").to_string())
+			.with_columns(vec![create_auto_pk_column("id", FieldType::Integer)]),
+	));
 
 	// Migration 2: RunSQL with data insertion (non-optimizable, should be preserved)
 	let migration_2 = Migration::new("0002_populate_data", "app")
 		.add_dependency("app", "0001_create_users")
-		.add_operation(Operation::RunSQL {
-			sql: leak_str("INSERT INTO users (id) VALUES (1)").to_string(),
-			reverse_sql: None,
-		});
+		.add_operation(Operation::from(Operation::run_sql(
+			leak_str("INSERT INTO users (id) VALUES (1)").to_string(),
+		)));
 
 	// Migration 3: AddColumn (optimizable)
 	let migration_3 = Migration::new("0003_add_email", "app")
 		.add_dependency("app", "0002_populate_data")
-		.add_operation(Operation::AddColumn {
-			table: leak_str("users").to_string(),
-			column: create_basic_column("email", FieldType::VarChar(255)),
-			mysql_options: None,
-		});
+		.add_operation(Operation::from(Operation::add_column(
+			leak_str("users").to_string(),
+			create_basic_column("email", FieldType::from(FieldType::varchar(255))),
+		)));
 
 	let migrations = vec![migration_1, migration_2, migration_3];
 

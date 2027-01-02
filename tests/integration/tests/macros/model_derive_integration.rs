@@ -672,7 +672,7 @@ fn test_typed_generated_column_registration() {
 		generated.expr_tokens
 	);
 	match generated.expr.as_deref() {
-		Some(SchemaExpr::Function { func, args }) => {
+		Some(SchemaExpr::Function { func, args, .. }) => {
 			assert_eq!(*func, SchemaFunc::Concat);
 			assert_eq!(args.len(), 3);
 			assert_eq!(args[0], SchemaExpr::col("first_name"));

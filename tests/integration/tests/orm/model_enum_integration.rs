@@ -384,7 +384,7 @@ async fn assert_cross_backend_model_enum_behavior(url: &str, dialect: SqlDialect
 		FieldCodecError::InvalidEnumValue {
 			context,
 			repr: ModelEnumRepr::String,
-			value: ModelEnumValue::String(value),
+			value: ModelEnumValue::String { 0: value, .. },
 		} if context.model == "CrossBackendEnumJob"
 			&& context.field == "status"
 			&& context.column == "job_status"

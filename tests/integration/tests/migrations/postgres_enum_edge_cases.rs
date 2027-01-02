@@ -121,13 +121,13 @@ async fn test_create_enum_type(
 	let migration = create_test_migration(
 		"testapp",
 		"0001_create_enum",
-		vec![Operation::RunSQL {
-			sql: format!(
+		vec![Operation::from(
+			Operation::run_sql(format!(
 				"CREATE TYPE {} AS ENUM ('pending', 'processing', 'shipped', 'delivered');",
 				enum_name
-			),
-			reverse_sql: Some(format!("DROP TYPE {};", enum_name)),
-		}],
+			))
+			.with_reverse_sql(format!("DROP TYPE {};", enum_name)),
+		)],
 	);
 
 	// Act
@@ -199,30 +199,28 @@ async fn test_create_table_with_enum_column(
 	let create_enum_migration = create_test_migration(
 		"testapp",
 		"0001_create_enum",
-		vec![Operation::RunSQL {
-			sql: format!(
+		vec![Operation::from(
+			Operation::run_sql(format!(
 				"CREATE TYPE {} AS ENUM ('low', 'medium', 'high', 'urgent');",
 				enum_name
-			),
-			reverse_sql: Some(format!("DROP TYPE {};", enum_name)),
-		}],
+			))
+			.with_reverse_sql(format!("DROP TYPE {};", enum_name)),
+		)],
 	);
 
 	let create_table_migration = create_test_migration(
 		"testapp",
 		"0002_create_table",
-		vec![Operation::CreateTable {
-			name: table_name.to_string(),
-			columns: vec![
+		vec![Operation::from(
+			Operation::create_table(table_name.to_string()).with_columns(vec![
 				create_column_with_constraints("id", FieldType::Integer, true, true),
-				create_basic_column("title", FieldType::VarChar(255)),
-				create_basic_column("priority", FieldType::Custom(enum_name.to_string())),
-			],
-			constraints: vec![],
-			without_rowid: None,
-			interleave_in_parent: None,
-			partition: None,
-		}],
+				create_basic_column("title", FieldType::from(FieldType::varchar(255))),
+				create_basic_column(
+					"priority",
+					FieldType::from(FieldType::custom(enum_name.to_string())),
+				),
+			]),
+		)],
 	);
 
 	// Act
@@ -298,10 +296,13 @@ async fn test_add_enum_value(
 	let create_migration = create_test_migration(
 		"testapp",
 		"0001_create_enum",
-		vec![Operation::RunSQL {
-			sql: format!("CREATE TYPE {} AS ENUM ('active', 'inactive');", enum_name),
-			reverse_sql: Some(format!("DROP TYPE {};", enum_name)),
-		}],
+		vec![Operation::from(
+			Operation::run_sql(format!(
+				"CREATE TYPE {} AS ENUM ('active', 'inactive');",
+				enum_name
+			))
+			.with_reverse_sql(format!("DROP TYPE {};", enum_name)),
+		)],
 	);
 
 	executor
@@ -313,10 +314,10 @@ async fn test_add_enum_value(
 	let add_value_migration = create_test_migration(
 		"testapp",
 		"0002_add_enum_value",
-		vec![Operation::RunSQL {
-			sql: format!("ALTER TYPE {} ADD VALUE 'suspended';", enum_name),
-			reverse_sql: None, // Cannot easily reverse adding ENUM values
-		}],
+		vec![Operation::from(Operation::run_sql(format!(
+			"ALTER TYPE {} ADD VALUE 'suspended';",
+			enum_name
+		)))],
 	);
 
 	let result = executor
@@ -385,26 +386,26 @@ async fn test_remove_enum_value_type_recreation(
 	let create_enum_migration = create_test_migration(
 		"testapp",
 		"0001_create_enum",
-		vec![Operation::RunSQL {
-			sql: format!(
+		vec![Operation::from(
+			Operation::run_sql(format!(
 				"CREATE TYPE {} AS ENUM ('pending', 'active', 'suspended', 'deleted');",
 				enum_name
-			),
-			reverse_sql: Some(format!("DROP TYPE {};", enum_name)),
-		}],
+			))
+			.with_reverse_sql(format!("DROP TYPE {};", enum_name)),
+		)],
 	);
 
 	// Create table with ENUM column
 	let create_table_migration = create_test_migration(
 		"testapp",
 		"0002_create_table",
-		vec![Operation::RunSQL {
-			sql: format!(
+		vec![Operation::from(
+			Operation::run_sql(format!(
 				"CREATE TABLE {} (id SERIAL PRIMARY KEY, name VARCHAR(255), status {} NOT NULL);",
 				table_name, enum_name
-			),
-			reverse_sql: Some(format!("DROP TABLE {};", table_name)),
-		}],
+			))
+			.with_reverse_sql(format!("DROP TABLE {};", table_name)),
+		)],
 	);
 
 	executor
@@ -430,29 +431,26 @@ async fn test_remove_enum_value_type_recreation(
 		"0003_remove_enum_value",
 		vec![
 			// Step 1: Create new ENUM type without 'deleted'
-			Operation::RunSQL {
-				sql: format!(
+			Operation::from(
+				Operation::run_sql(format!(
 					"CREATE TYPE {} AS ENUM ('pending', 'active', 'suspended');",
 					temp_enum_name
-				),
-				reverse_sql: Some(format!("DROP TYPE {};", temp_enum_name)),
-			},
+				))
+				.with_reverse_sql(format!("DROP TYPE {};", temp_enum_name)),
+			),
 			// Step 2: Alter column to use new ENUM type (casting existing values)
-			Operation::RunSQL {
-				sql: format!(
+			Operation::from(
+				Operation::run_sql(format!(
 					"ALTER TABLE {} ALTER COLUMN status TYPE {} USING status::text::{};",
 					table_name, temp_enum_name, temp_enum_name
-				),
-				reverse_sql: Some(format!(
+				))
+				.with_reverse_sql(format!(
 					"ALTER TABLE {} ALTER COLUMN status TYPE {} USING status::text::{};",
 					table_name, enum_name, enum_name
 				)),
-			},
+			),
 			// Step 3: Drop old ENUM type
-			Operation::RunSQL {
-				sql: format!("DROP TYPE {};", enum_name),
-				reverse_sql: None,
-			},
+			Operation::from(Operation::run_sql(format!("DROP TYPE {};", enum_name))),
 		],
 	);
 
@@ -527,20 +525,20 @@ async fn test_rename_enum_type(
 		"testapp",
 		"0001_create",
 		vec![
-			Operation::RunSQL {
-				sql: format!(
+			Operation::from(
+				Operation::run_sql(format!(
 					"CREATE TYPE {} AS ENUM ('draft', 'published', 'archived');",
 					old_enum_name
-				),
-				reverse_sql: Some(format!("DROP TYPE {};", old_enum_name)),
-			},
-			Operation::RunSQL {
-				sql: format!(
+				))
+				.with_reverse_sql(format!("DROP TYPE {};", old_enum_name)),
+			),
+			Operation::from(
+				Operation::run_sql(format!(
 					"CREATE TABLE {} (id SERIAL PRIMARY KEY, title VARCHAR(255), status {});",
 					table_name, old_enum_name
-				),
-				reverse_sql: Some(format!("DROP TABLE {};", table_name)),
-			},
+				))
+				.with_reverse_sql(format!("DROP TABLE {};", table_name)),
+			),
 		],
 	);
 
@@ -553,13 +551,16 @@ async fn test_rename_enum_type(
 	let rename_migration = create_test_migration(
 		"testapp",
 		"0002_rename_enum",
-		vec![Operation::RunSQL {
-			sql: format!("ALTER TYPE {} RENAME TO {};", old_enum_name, new_enum_name),
-			reverse_sql: Some(format!(
+		vec![Operation::from(
+			Operation::run_sql(format!(
+				"ALTER TYPE {} RENAME TO {};",
+				old_enum_name, new_enum_name
+			))
+			.with_reverse_sql(format!(
 				"ALTER TYPE {} RENAME TO {};",
 				new_enum_name, old_enum_name
 			)),
-		}],
+		)],
 	);
 
 	let result = executor.apply_migrations(&[rename_migration.clone()]).await;
@@ -642,32 +643,27 @@ async fn test_enum_type_multiple_columns(
 		"testapp",
 		"0001_create",
 		vec![
-			Operation::RunSQL {
-				sql: format!(
+			Operation::from(
+				Operation::run_sql(format!(
 					"CREATE TYPE {} AS ENUM ('low', 'medium', 'high');",
 					enum_name
-				),
-				reverse_sql: Some(format!("DROP TYPE {};", enum_name)),
-			},
-			Operation::CreateTable {
-				name: "projects".to_string(),
-				columns: vec![
+				))
+				.with_reverse_sql(format!("DROP TYPE {};", enum_name)),
+			),
+			Operation::from(
+				Operation::create_table("projects".to_string()).with_columns(vec![
 					create_column_with_constraints("id", FieldType::Integer, true, true),
-					create_basic_column("name", FieldType::VarChar(255)),
+					create_basic_column("name", FieldType::from(FieldType::varchar(255))),
 					create_basic_column(
 						"initial_priority",
-						FieldType::Custom(enum_name.to_string()),
+						FieldType::from(FieldType::custom(enum_name.to_string())),
 					),
 					create_basic_column(
 						"current_priority",
-						FieldType::Custom(enum_name.to_string()),
+						FieldType::from(FieldType::custom(enum_name.to_string())),
 					),
-				],
-				constraints: vec![],
-				without_rowid: None,
-				interleave_in_parent: None,
-				partition: None,
-			},
+				]),
+			),
 		],
 	);
 

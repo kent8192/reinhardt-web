@@ -20,14 +20,10 @@ impl MigrationSource for TestSource {
 }
 
 fn create_table(app: &str, name: &str, table: &str) -> Migration {
-	Migration::new(name, app).add_operation(Operation::CreateTable {
-		name: table.to_string(),
-		columns: vec![ColumnDefinition::new("id", FieldType::Integer)],
-		constraints: Vec::new(),
-		without_rowid: None,
-		interleave_in_parent: None,
-		partition: None,
-	})
+	Migration::new(name, app).add_operation(Operation::from(
+		Operation::create_table(table.to_string())
+			.with_columns(vec![ColumnDefinition::new("id", FieldType::Integer)]),
+	))
 }
 
 fn add_column(
@@ -37,11 +33,11 @@ fn add_column(
 	table: &str,
 	column: &str,
 ) -> Migration {
-	let mut migration = Migration::new(name, app).add_operation(Operation::AddColumn {
-		table: table.to_string(),
-		column: ColumnDefinition::new(column, FieldType::Text),
-		mysql_options: None,
-	});
+	let mut migration =
+		Migration::new(name, app).add_operation(Operation::from(Operation::add_column(
+			table.to_string(),
+			ColumnDefinition::new(column, FieldType::Text),
+		)));
 	migration.dependencies = dependencies
 		.iter()
 		.map(|(dependency_app, dependency_name)| {
@@ -191,14 +187,14 @@ async fn rendered_sql_uses_effective_atomic_ddl_and_consistent_terminators() {
 		.unwrap();
 	let mut migration = Migration::new("0001_initial", "catalog");
 	migration.operations = vec![
-		Operation::RunSQL {
-			sql: "CREATE TABLE books (id INTEGER);".to_string(),
-			reverse_sql: Some("DROP TABLE books;".to_string()),
-		},
-		Operation::RunSQL {
-			sql: "INSERT INTO books (id) VALUES (1)".to_string(),
-			reverse_sql: Some("DELETE FROM books WHERE id = 1".to_string()),
-		},
+		Operation::from(
+			Operation::run_sql("CREATE TABLE books (id INTEGER);".to_string())
+				.with_reverse_sql("DROP TABLE books;".to_string()),
+		),
+		Operation::from(
+			Operation::run_sql("INSERT INTO books (id) VALUES (1)".to_string())
+				.with_reverse_sql("DELETE FROM books WHERE id = 1".to_string()),
+		),
 	];
 	let plan = plan_migration_sql(
 		&connection,
@@ -230,10 +226,9 @@ async fn non_atomic_plan_never_renders_transaction_wrappers() {
 		.unwrap();
 	let migration = Migration::new("0001_non_atomic", "catalog")
 		.with_atomic(false)
-		.add_operation(Operation::RunSQL {
-			sql: "SELECT 1".to_string(),
-			reverse_sql: Some("SELECT 2".to_string()),
-		});
+		.add_operation(Operation::from(
+			Operation::run_sql("SELECT 1".to_string()).with_reverse_sql("SELECT 2".to_string()),
+		));
 	let plan = plan_migration_sql(
 		&connection,
 		&migration,
@@ -250,18 +245,11 @@ async fn non_atomic_plan_never_renders_transaction_wrappers() {
 async fn backward_drop_table_uses_the_catalog_target_state() {
 	let mut id = ColumnDefinition::new("id", FieldType::Integer);
 	id.not_null = true;
-	let initial = Migration::new("0001_initial", "catalog").add_operation(Operation::CreateTable {
-		name: "books".to_string(),
-		columns: vec![id],
-		constraints: Vec::new(),
-		without_rowid: None,
-		interleave_in_parent: None,
-		partition: None,
-	});
-	let mut drop_books =
-		Migration::new("0002_drop_books", "catalog").add_operation(Operation::DropTable {
-			name: "books".to_string(),
-		});
+	let initial = Migration::new("0001_initial", "catalog").add_operation(Operation::from(
+		Operation::create_table("books".to_string()).with_columns(vec![id]),
+	));
+	let mut drop_books = Migration::new("0002_drop_books", "catalog")
+		.add_operation(Operation::from(Operation::drop_table("books".to_string())));
 	drop_books.dependencies = vec![("catalog".to_string(), "0001_initial".to_string())];
 	let catalog = MigrationCatalog::load_strict(&TestSource {
 		migrations: vec![drop_books.clone(), initial],
@@ -298,10 +286,8 @@ async fn backward_drop_table_uses_the_catalog_target_state() {
 #[tokio::test]
 async fn state_after_only_drop_table_error_points_to_the_two_state_api() {
 	let initial = create_table("catalog", "0001_initial", "books");
-	let mut drop_books =
-		Migration::new("0002_drop_books", "catalog").add_operation(Operation::DropTable {
-			name: "books".to_string(),
-		});
+	let mut drop_books = Migration::new("0002_drop_books", "catalog")
+		.add_operation(Operation::from(Operation::drop_table("books".to_string())));
 	drop_books.dependencies = vec![("catalog".to_string(), "0001_initial".to_string())];
 	let catalog = MigrationCatalog::load_strict(&TestSource {
 		migrations: vec![drop_books.clone(), initial],
@@ -334,23 +320,16 @@ async fn state_after_only_drop_table_error_points_to_the_two_state_api() {
 #[tokio::test]
 async fn backward_legacy_drop_column_uses_its_pre_operation_definition() {
 	let mut initial = create_table("catalog", "0001_initial", "books");
-	initial.operations = vec![Operation::CreateTable {
-		name: "books".to_string(),
-		columns: vec![
+	initial.operations = vec![Operation::from(
+		Operation::create_table("books".to_string()).with_columns(vec![
 			ColumnDefinition::new("id", FieldType::Integer),
 			ColumnDefinition::new("title", FieldType::Text),
-		],
-		constraints: Vec::new(),
-		without_rowid: None,
-		interleave_in_parent: None,
-		partition: None,
-	}];
+		]),
+	)];
 	let mut drop_title =
-		Migration::new("0002_drop_title", "catalog").add_operation(Operation::DropColumn {
-			table: "books".to_string(),
-			column: "title".to_string(),
-			old_definition: None,
-		});
+		Migration::new("0002_drop_title", "catalog").add_operation(Operation::from(
+			Operation::drop_column("books".to_string(), "title".to_string()),
+		));
 	drop_title.dependencies = vec![("catalog".to_string(), "0001_initial".to_string())];
 	let catalog = MigrationCatalog::load_strict(&TestSource {
 		migrations: vec![drop_title.clone(), initial],
@@ -385,14 +364,13 @@ async fn backward_legacy_drop_column_uses_its_pre_operation_definition() {
 #[tokio::test]
 async fn backward_legacy_alter_column_uses_its_pre_operation_definition() {
 	let initial = create_table("catalog", "0001_initial", "books");
-	let mut alter_id =
-		Migration::new("0002_alter_id", "catalog").add_operation(Operation::AlterColumn {
-			table: "books".to_string(),
-			column: "id".to_string(),
-			old_definition: None,
-			new_definition: ColumnDefinition::new("id", FieldType::Text),
-			mysql_options: None,
-		});
+	let mut alter_id = Migration::new("0002_alter_id", "catalog").add_operation(Operation::from(
+		Operation::alter_column(
+			"books".to_string(),
+			"id".to_string(),
+			ColumnDefinition::new("id", FieldType::Text),
+		),
+	));
 	alter_id.dependencies = vec![("catalog".to_string(), "0001_initial".to_string())];
 	let catalog = MigrationCatalog::load_strict(&TestSource {
 		migrations: vec![alter_id.clone(), initial],
@@ -473,14 +451,11 @@ async fn late_irreversible_rollback_returns_no_partial_plan_to_render() {
 		.unwrap();
 	let mut migration = Migration::new("0002_rollback", "catalog");
 	migration.operations = vec![
-		Operation::RunSQL {
-			sql: "DELETE FROM books".to_string(),
-			reverse_sql: None,
-		},
-		Operation::RunSQL {
-			sql: "UPDATE books SET title = 'new'".to_string(),
-			reverse_sql: Some("UPDATE books SET title = 'old'".to_string()),
-		},
+		Operation::from(Operation::run_sql("DELETE FROM books".to_string())),
+		Operation::from(
+			Operation::run_sql("UPDATE books SET title = 'new'".to_string())
+				.with_reverse_sql("UPDATE books SET title = 'old'".to_string()),
+		),
 	];
 
 	let error = plan_migration_sql(

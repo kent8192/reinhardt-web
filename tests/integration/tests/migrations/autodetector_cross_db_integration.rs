@@ -72,15 +72,15 @@ fn test_postgres_mysql_detection_consistency() {
 	// from_state: User model with basic fields
 	let mut from_state = ProjectState::new();
 	let mut user_model = create_basic_model("testapp", "User", "testapp_user");
-	add_field(&mut user_model, "username", FieldType::VarChar(100));
-	add_field(&mut user_model, "email", FieldType::VarChar(255));
+	add_field(&mut user_model, "username", FieldType::from(FieldType::varchar(100)));
+	add_field(&mut user_model, "email", FieldType::from(FieldType::varchar(255)));
 	from_state.add_model(user_model);
 
 	// to_state: User model with additional field
 	let mut to_state = ProjectState::new();
 	let mut user_model = create_basic_model("testapp", "User", "testapp_user");
-	add_field(&mut user_model, "username", FieldType::VarChar(100));
-	add_field(&mut user_model, "email", FieldType::VarChar(255));
+	add_field(&mut user_model, "username", FieldType::from(FieldType::varchar(100)));
+	add_field(&mut user_model, "email", FieldType::from(FieldType::varchar(255)));
 	add_field(&mut user_model, "created_at", FieldType::DateTime);
 	to_state.add_model(user_model);
 
@@ -388,7 +388,7 @@ fn test_composite_pk_with_other_constraints() {
 	order_item_model.fields.remove("id");
 	add_field(&mut order_item_model, "order_id", FieldType::Integer);
 	add_field(&mut order_item_model, "product_id", FieldType::Integer);
-	add_field(&mut order_item_model, "sku", FieldType::VarChar(100));
+	add_field(&mut order_item_model, "sku", FieldType::from(FieldType::varchar(100)));
 
 	// Composite PK constraint
 	order_item_model.constraints.push(ConstraintDefinition {

@@ -80,7 +80,7 @@ async fn column_privilege(pool: &PgPool, role: &str, column: &str, privilege: &s
 }
 
 fn migration(name: &str, operation: PrivilegeOperation) -> Migration {
-	Migration::new(name, "agents").add_operation(Operation::Privilege { operation })
+	Migration::new(name, "agents").add_operation(Operation::from(Operation::privilege(operation)))
 }
 
 fn select_for(grantee: PrivilegeGrantee) -> ObjectPrivileges {
@@ -98,16 +98,14 @@ async fn grant_and_rollback_change_only_the_migration_privileges() {
 	let fixture = postgres().await;
 	let grant = migration(
 		"0001_privileges",
-		PrivilegeOperation::Grant {
-			definition: ObjectPrivileges::new(
-				PrivilegeTarget::table("agents"),
-				vec![
-					PrivilegeEntry::new(PrivilegeKind::Select),
-					PrivilegeEntry::new(PrivilegeKind::Update).with_columns(vec!["label"]),
-				],
-				vec![PrivilegeGrantee::role("app_server")],
-			),
-		},
+		PrivilegeOperation::from(PrivilegeOperation::grant(ObjectPrivileges::new(
+			PrivilegeTarget::table("agents"),
+			vec![
+				PrivilegeEntry::new(PrivilegeKind::Select),
+				PrivilegeEntry::new(PrivilegeKind::Update).with_columns(vec!["label"]),
+			],
+			vec![PrivilegeGrantee::role("app_server")],
+		))),
 	);
 	let mut executor = DatabaseMigrationExecutor::new(fixture.connection.clone())
 		.with_migration_history(vec![grant.clone()]);
@@ -141,9 +139,9 @@ async fn grant_fails_when_the_grantee_already_holds_the_privilege_directly() {
 	execute(&fixture.pool, "GRANT SELECT ON agents TO app_server").await;
 	let grant = migration(
 		"0001_privileges",
-		PrivilegeOperation::Grant {
-			definition: select_for(PrivilegeGrantee::role("app_server")),
-		},
+		PrivilegeOperation::from(PrivilegeOperation::grant(select_for(
+			PrivilegeGrantee::role("app_server"),
+		))),
 	);
 	let mut executor = DatabaseMigrationExecutor::new(fixture.connection.clone());
 
@@ -170,9 +168,9 @@ async fn rollback_keeps_a_privilege_held_through_public() {
 	execute(&fixture.pool, "GRANT SELECT ON agents TO PUBLIC").await;
 	let grant = migration(
 		"0001_privileges",
-		PrivilegeOperation::Grant {
-			definition: select_for(PrivilegeGrantee::role("app_server")),
-		},
+		PrivilegeOperation::from(PrivilegeOperation::grant(select_for(
+			PrivilegeGrantee::role("app_server"),
+		))),
 	);
 	let mut executor = DatabaseMigrationExecutor::new(fixture.connection.clone())
 		.with_migration_history(vec![grant.clone()]);
@@ -208,10 +206,9 @@ async fn revoke_fails_when_the_grant_option_differs_from_the_recorded_one() {
 	.await;
 	let revoke = migration(
 		"0001_privileges",
-		PrivilegeOperation::Revoke {
-			definition: select_for(PrivilegeGrantee::role("app_server")),
-			cascade: false,
-		},
+		PrivilegeOperation::from(PrivilegeOperation::revoke(select_for(
+			PrivilegeGrantee::role("app_server"),
+		))),
 	);
 	let mut executor = DatabaseMigrationExecutor::new(fixture.connection.clone());
 
@@ -244,12 +241,11 @@ async fn grant_option_revoke_and_rollback_restore_the_option() {
 	.await;
 	let revoke = migration(
 		"0001_privileges",
-		PrivilegeOperation::Revoke {
-			definition: select_for(PrivilegeGrantee::role("app_server"))
+		PrivilegeOperation::from(PrivilegeOperation::revoke(
+			select_for(PrivilegeGrantee::role("app_server"))
 				.with_grant_option(true)
 				.with_option_only(true),
-			cascade: false,
-		},
+		)),
 	);
 	let mut executor = DatabaseMigrationExecutor::new(fixture.connection.clone())
 		.with_migration_history(vec![revoke.clone()]);
@@ -285,10 +281,9 @@ async fn table_revoke_fails_when_it_would_also_remove_column_privileges() {
 	.await;
 	let revoke = migration(
 		"0001_privileges",
-		PrivilegeOperation::Revoke {
-			definition: select_for(PrivilegeGrantee::role("app_server")),
-			cascade: false,
-		},
+		PrivilegeOperation::from(PrivilegeOperation::revoke(select_for(
+			PrivilegeGrantee::role("app_server"),
+		))),
 	);
 	let mut executor = DatabaseMigrationExecutor::new(fixture.connection.clone());
 
@@ -325,15 +320,11 @@ async fn default_privileges_apply_roll_back_and_refuse_existing_defaults() {
 	.with_schemas(vec!["public"]);
 	let grant = migration(
 		"0001_privileges",
-		PrivilegeOperation::GrantDefault {
-			definition: defaults.clone(),
-		},
+		PrivilegeOperation::from(PrivilegeOperation::grant_default(defaults.clone())),
 	);
 	let repeated = migration(
 		"0002_privileges",
-		PrivilegeOperation::GrantDefault {
-			definition: defaults,
-		},
+		PrivilegeOperation::from(PrivilegeOperation::grant_default(defaults)),
 	);
 	let mut executor = DatabaseMigrationExecutor::new(fixture.connection.clone())
 		.with_migration_history(vec![grant.clone()]);
@@ -389,9 +380,9 @@ async fn table_grant_fails_when_owner_column_privilege_already_exists() {
 	.await;
 	let grant = migration(
 		"0001_privileges",
-		PrivilegeOperation::Grant {
-			definition: select_for(PrivilegeGrantee::role("app_server")),
-		},
+		PrivilegeOperation::from(PrivilegeOperation::grant(select_for(
+			PrivilegeGrantee::role("app_server"),
+		))),
 	);
 	let mut executor = DatabaseMigrationExecutor::new(fixture.connection.clone());
 
@@ -441,9 +432,9 @@ async fn member_of_owner_with_direct_grant_option_uses_owner_as_grantor() {
 		.expect("connect as migrator");
 	let grant = migration(
 		"0001_privileges",
-		PrivilegeOperation::Grant {
-			definition: select_for(PrivilegeGrantee::role("app_server")),
-		},
+		PrivilegeOperation::from(PrivilegeOperation::grant(select_for(
+			PrivilegeGrantee::role("app_server"),
+		))),
 	);
 	let mut executor = DatabaseMigrationExecutor::new(migrator_conn);
 

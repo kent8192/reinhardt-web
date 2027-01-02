@@ -1113,7 +1113,7 @@ mod tests {
 		);
 		model.add_field(
 			"title".to_owned(),
-			FieldMetadata::new(DatabaseFieldType::VarChar(200)),
+			FieldMetadata::new(DatabaseFieldType::from(DatabaseFieldType::varchar(200))),
 		);
 		model.add_field(
 			"body".to_owned(),
@@ -1121,7 +1121,8 @@ mod tests {
 		);
 		model.add_field(
 			"summary".to_owned(),
-			FieldMetadata::new(DatabaseFieldType::VarChar(200)).with_nullable(true),
+			FieldMetadata::new(DatabaseFieldType::from(DatabaseFieldType::varchar(200)))
+				.with_nullable(true),
 		);
 		model.add_field(
 			"rank".to_owned(),
@@ -1133,23 +1134,25 @@ mod tests {
 		);
 		model.add_field(
 			"with_default".to_owned(),
-			FieldMetadata::new(DatabaseFieldType::VarChar(200)).with_param("default", "draft"),
+			FieldMetadata::new(DatabaseFieldType::from(DatabaseFieldType::varchar(200)))
+				.with_param("default", "draft"),
 		);
 		model.add_field(
 			"blank_title".to_owned(),
-			FieldMetadata::new(DatabaseFieldType::VarChar(200)).with_param("blank", "true"),
+			FieldMetadata::new(DatabaseFieldType::from(DatabaseFieldType::varchar(200)))
+				.with_param("blank", "true"),
 		);
 		model.add_field(
 			"slug".to_owned(),
-			FieldMetadata::new(DatabaseFieldType::VarChar(200)),
+			FieldMetadata::new(DatabaseFieldType::from(DatabaseFieldType::varchar(200))),
 		);
 		model.add_field(
 			"seo_slug".to_owned(),
-			FieldMetadata::new(DatabaseFieldType::VarChar(200)),
+			FieldMetadata::new(DatabaseFieldType::from(DatabaseFieldType::varchar(200))),
 		);
 		model.add_field(
 			"headline_col".to_owned(),
-			FieldMetadata::new(DatabaseFieldType::VarChar(200))
+			FieldMetadata::new(DatabaseFieldType::from(DatabaseFieldType::varchar(200)))
 				.with_param("rust_field_name", "headline")
 				.with_param("db_column", "headline_col"),
 		);

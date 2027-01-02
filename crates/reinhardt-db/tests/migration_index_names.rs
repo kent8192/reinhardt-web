@@ -9,22 +9,14 @@ use reinhardt_db::migrations::{
 use rstest::*;
 
 fn create_index(expressions: &[&str], predicate: Option<&str>) -> Operation {
-	Operation::CreateIndex {
-		table: "events".to_owned(),
-		columns: vec!["sequence".to_owned()],
-		unique: false,
-		index_type: None,
-		where_clause: predicate.map(str::to_owned),
-		concurrently: false,
-		expressions: (!expressions.is_empty()).then(|| {
-			expressions
-				.iter()
-				.map(|expression| (*expression).to_owned())
-				.collect()
-		}),
-		mysql_options: None,
-		operator_class: None,
+	let mut builder = Operation::create_index("events").with_columns(["sequence"]);
+	if let Some(predicate) = predicate {
+		builder = builder.with_where_clause(predicate);
 	}
+	if !expressions.is_empty() {
+		builder = builder.with_expressions(expressions.iter().copied());
+	}
+	Operation::from(builder)
 }
 
 fn index_name(operation: &Operation) -> String {
@@ -53,21 +45,35 @@ fn repair_index(
 		expressions,
 		mysql_options,
 		operator_class,
+		..
 	} = create_index(expressions, predicate)
 	else {
 		panic!("create_index must return CreateIndex");
 	};
-	Operation::CreateIndexRepair {
-		table,
-		name: explicit_name.map(str::to_owned),
-		columns,
-		unique,
-		index_type,
-		where_clause,
-		concurrently,
-		expressions,
-		mysql_options,
-		operator_class,
+	{
+		let mut __builder = Operation::create_index_repair(table)
+			.with_columns(columns)
+			.with_unique(unique)
+			.with_concurrently(concurrently);
+		if let Some(__val) = explicit_name.map(str::to_owned) {
+			__builder = __builder.with_name(__val);
+		}
+		if let Some(__val) = index_type {
+			__builder = __builder.with_index_type(__val);
+		}
+		if let Some(__val) = where_clause {
+			__builder = __builder.with_where_clause(__val);
+		}
+		if let Some(__val) = expressions {
+			__builder = __builder.with_expressions(__val);
+		}
+		if let Some(__val) = mysql_options {
+			__builder = __builder.with_mysql_options(__val);
+		}
+		if let Some(__val) = operator_class {
+			__builder = __builder.with_operator_class(__val);
+		}
+		Operation::from(__builder)
 	}
 }
 
@@ -588,17 +594,12 @@ mod postgres {
 	) {
 		// Arrange
 		let (_container, connection) = database.await;
-		let table = Operation::CreateTable {
-			name: "events".to_owned(),
-			columns: vec![
+		let table = Operation::from(Operation::create_table("events".to_owned()).with_columns(
+			vec![
 				ColumnDefinition::new("data", FieldType::Jsonb),
 				ColumnDefinition::new("sequence", FieldType::BigInteger),
 			],
-			constraints: Vec::new(),
-			without_rowid: None,
-			partition: None,
-			interleave_in_parent: None,
-		};
+		));
 		connection
 			.execute(&table.to_sql(&SqlDialect::Postgres), Vec::new())
 			.await
@@ -621,13 +622,10 @@ mod postgres {
 			.execute(&legacy_index.to_sql(&SqlDialect::Postgres), Vec::new())
 			.await
 			.unwrap();
-		let rename = Operation::RunSQL {
-			sql: format!(
-				"ALTER INDEX idx_events_expr RENAME TO {};",
-				index_name(&indexes[0])
-			),
-			reverse_sql: None,
-		};
+		let rename = Operation::from(Operation::run_sql(format!(
+			"ALTER INDEX idx_events_expr RENAME TO {};",
+			index_name(&indexes[0])
+		)));
 		connection
 			.execute(&rename.to_sql(&SqlDialect::Postgres), Vec::new())
 			.await

@@ -75,13 +75,13 @@ fn test_detect_add_single_column_index() {
 	// from_state: User without index on email
 	let mut from_state = ProjectState::new();
 	let mut user_model = create_basic_model("testapp", "User", "testapp_user");
-	add_field(&mut user_model, "email", FieldType::VarChar(255), false);
+	add_field(&mut user_model, "email", FieldType::from(FieldType::varchar(255)), false);
 	from_state.add_model(user_model);
 
 	// to_state: User with index on email
 	let mut to_state = ProjectState::new();
 	let mut user_model = create_basic_model("testapp", "User", "testapp_user");
-	add_field(&mut user_model, "email", FieldType::VarChar(255), false);
+	add_field(&mut user_model, "email", FieldType::from(FieldType::varchar(255)), false);
 	user_model.indexes.push(IndexDefinition {
 		name: "idx_user_email".to_string(),
 		fields: vec!["email".to_string()],
@@ -123,10 +123,10 @@ fn test_detect_add_composite_index() {
 	add_field(
 		&mut user_model,
 		"first_name",
-		FieldType::VarChar(100),
+		FieldType::from(FieldType::varchar(100)),
 		false,
 	);
-	add_field(&mut user_model, "last_name", FieldType::VarChar(100), false);
+	add_field(&mut user_model, "last_name", FieldType::from(FieldType::varchar(100)), false);
 	from_state.add_model(user_model);
 
 	// to_state: User with composite index on (first_name, last_name)
@@ -135,10 +135,10 @@ fn test_detect_add_composite_index() {
 	add_field(
 		&mut user_model,
 		"first_name",
-		FieldType::VarChar(100),
+		FieldType::from(FieldType::varchar(100)),
 		false,
 	);
-	add_field(&mut user_model, "last_name", FieldType::VarChar(100), false);
+	add_field(&mut user_model, "last_name", FieldType::from(FieldType::varchar(100)), false);
 	user_model.indexes.push(IndexDefinition {
 		name: "idx_user_name".to_string(),
 		fields: vec!["first_name".to_string(), "last_name".to_string()],
@@ -180,7 +180,7 @@ fn test_detect_remove_index() {
 	// from_state: User with index on email
 	let mut from_state = ProjectState::new();
 	let mut user_model = create_basic_model("testapp", "User", "testapp_user");
-	add_field(&mut user_model, "email", FieldType::VarChar(255), false);
+	add_field(&mut user_model, "email", FieldType::from(FieldType::varchar(255)), false);
 	user_model.indexes.push(IndexDefinition {
 		name: "idx_user_email".to_string(),
 		fields: vec!["email".to_string()],
@@ -191,7 +191,7 @@ fn test_detect_remove_index() {
 	// to_state: User without index
 	let mut to_state = ProjectState::new();
 	let mut user_model = create_basic_model("testapp", "User", "testapp_user");
-	add_field(&mut user_model, "email", FieldType::VarChar(255), false);
+	add_field(&mut user_model, "email", FieldType::from(FieldType::varchar(255)), false);
 	to_state.add_model(user_model);
 
 	// Execute Autodetector
@@ -283,14 +283,14 @@ fn test_detect_add_partial_index_postgres() {
 	// from_state: User without partial index
 	let mut from_state = ProjectState::new();
 	let mut user_model = create_basic_model("testapp", "User", "testapp_user");
-	add_field(&mut user_model, "email", FieldType::VarChar(255), true);
+	add_field(&mut user_model, "email", FieldType::from(FieldType::varchar(255)), true);
 	add_field(&mut user_model, "is_active", FieldType::Boolean, false);
 	from_state.add_model(user_model);
 
 	// to_state: User with partial index (WHERE is_active = true)
 	let mut to_state = ProjectState::new();
 	let mut user_model = create_basic_model("testapp", "User", "testapp_user");
-	add_field(&mut user_model, "email", FieldType::VarChar(255), true);
+	add_field(&mut user_model, "email", FieldType::from(FieldType::varchar(255)), true);
 	add_field(&mut user_model, "is_active", FieldType::Boolean, false);
 	// Represent partial index (WHERE is_active = true)
 	// Note: If IndexDefinition doesn't have condition field, represent it via comment
@@ -338,7 +338,7 @@ fn test_detect_add_enum_field_postgres() {
 	add_field(
 		&mut user_model,
 		"status",
-		FieldType::Custom("user_status_enum".to_string()),
+		FieldType::from(FieldType::custom("user_status_enum".to_string())),
 		false,
 	);
 	to_state.add_model(user_model);
@@ -381,7 +381,7 @@ fn test_detect_add_array_field_postgres() {
 	add_field(
 		&mut post_model,
 		"tags",
-		FieldType::Custom("text[]".to_string()),
+		FieldType::from(FieldType::custom("text[]".to_string())),
 		true,
 	);
 	to_state.add_model(post_model);
@@ -424,7 +424,7 @@ fn test_detect_add_jsonb_field_postgres() {
 	add_field(
 		&mut product_model,
 		"metadata",
-		FieldType::Custom("jsonb".to_string()),
+		FieldType::from(FieldType::custom("jsonb".to_string())),
 		true,
 	);
 	to_state.add_model(product_model);
@@ -462,13 +462,13 @@ fn test_detect_index_with_expression() {
 	// from_state: User without expression index
 	let mut from_state = ProjectState::new();
 	let mut user_model = create_basic_model("testapp", "User", "testapp_user");
-	add_field(&mut user_model, "email", FieldType::VarChar(255), false);
+	add_field(&mut user_model, "email", FieldType::from(FieldType::varchar(255)), false);
 	from_state.add_model(user_model);
 
 	// to_state: User with index on LOWER(email)
 	let mut to_state = ProjectState::new();
 	let mut user_model = create_basic_model("testapp", "User", "testapp_user");
-	add_field(&mut user_model, "email", FieldType::VarChar(255), false);
+	add_field(&mut user_model, "email", FieldType::from(FieldType::varchar(255)), false);
 	// Expression-based index: CREATE INDEX idx_email_lower ON users(LOWER(email))
 	// Current IndexDefinition only supports column names, so simplified
 	user_model.indexes.push(IndexDefinition {

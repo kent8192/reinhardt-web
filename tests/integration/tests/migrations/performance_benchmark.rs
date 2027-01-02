@@ -254,11 +254,7 @@ fn test_deep_dependency_chain_100_levels() {
 		if i > 0 {
 			let fk_field = FieldState::new(
 				&format!("parent_{}", i - 1),
-				FieldType::ForeignKey {
-					to_table: format!("testapp_model{}", i - 1),
-					to_field: "id".to_string(),
-					on_delete: reinhardt_db::migrations::ForeignKeyAction::Cascade,
-				},
+				FieldType::from(FieldType::foreign_key(format!("testapp_model{}", i - 1), "id".to_string(), reinhardt_db::migrations::ForeignKeyAction::Cascade)),
 				true,
 			);
 			model.add_field(fk_field);
@@ -321,11 +317,7 @@ fn test_wide_dependency_graph() {
 
 		let fk_field = FieldState::new(
 			"central",
-			FieldType::ForeignKey {
-				to_table: "testapp_centralmodel".to_string(),
-				to_field: "id".to_string(),
-				on_delete: reinhardt_db::migrations::ForeignKeyAction::Cascade,
-			},
+			FieldType::from(FieldType::foreign_key("testapp_centralmodel".to_string(), "id".to_string(), reinhardt_db::migrations::ForeignKeyAction::Cascade)),
 			false,
 		);
 		model.add_field(fk_field);

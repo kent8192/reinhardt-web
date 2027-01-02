@@ -117,15 +117,17 @@ async fn forward_plan_preserves_operation_and_statement_order() {
 	let connection = sqlite_connection().await;
 	let mut migration = Migration::new("0001_initial", "catalog");
 	migration.operations = vec![
-		Operation::RunSQL {
-			sql: "CREATE TABLE \"events\" (\"id\" INTEGER); INSERT INTO \"events\" VALUES (1);"
-				.to_string(),
-			reverse_sql: Some("DROP TABLE \"events\";".to_string()),
-		},
-		Operation::RenameTable {
-			old_name: "event log".to_string(),
-			new_name: "audit log".to_string(),
-		},
+		Operation::from(
+			Operation::run_sql(
+				"CREATE TABLE \"events\" (\"id\" INTEGER); INSERT INTO \"events\" VALUES (1);"
+					.to_string(),
+			)
+			.with_reverse_sql("DROP TABLE \"events\";".to_string()),
+		),
+		Operation::from(Operation::rename_table(
+			"event log".to_string(),
+			"audit log".to_string(),
+		)),
 	];
 
 	let plan = plan_migration_sql(
@@ -151,14 +153,10 @@ async fn forward_plan_preserves_operation_and_statement_order() {
 #[tokio::test]
 async fn planner_uses_backend_specific_identifier_quoting() {
 	let mut migration = Migration::new("0001_quoted", "catalog");
-	migration.operations.push(Operation::CreateTable {
-		name: "order history".to_string(),
-		columns: vec![ColumnDefinition::new("select", FieldType::Integer)],
-		constraints: Vec::new(),
-		without_rowid: None,
-		interleave_in_parent: None,
-		partition: None,
-	});
+	migration.operations.push(Operation::from(
+		Operation::create_table("order history".to_string())
+			.with_columns(vec![ColumnDefinition::new("select", FieldType::Integer)]),
+	));
 
 	let postgres = plan_migration_sql(
 		&DatabaseConnection::new(Arc::new(PlanningBackend(DatabaseType::Postgres))),
@@ -192,14 +190,14 @@ async fn backward_plan_reverses_operation_order_and_each_statement_is_separate()
 	let connection = sqlite_connection().await;
 	let mut migration = Migration::new("0002_change_name", "catalog");
 	migration.operations = vec![
-		Operation::RunSQL {
-			sql: "SELECT 1".to_string(),
-			reverse_sql: Some("SELECT 2; SELECT 3;".to_string()),
-		},
-		Operation::RenameTable {
-			old_name: "books".to_string(),
-			new_name: "catalog_books".to_string(),
-		},
+		Operation::from(
+			Operation::run_sql("SELECT 1".to_string())
+				.with_reverse_sql("SELECT 2; SELECT 3;".to_string()),
+		),
+		Operation::from(Operation::rename_table(
+			"books".to_string(),
+			"catalog_books".to_string(),
+		)),
 	];
 
 	let plan = plan_migration_sql(
@@ -225,10 +223,11 @@ async fn backward_plan_reverses_operation_order_and_each_statement_is_separate()
 async fn backward_plan_rejects_irreversible_operation() {
 	let connection = sqlite_connection().await;
 	let mut migration = Migration::new("0004_irreversible", "catalog");
-	migration.operations.push(Operation::RunSQL {
-		sql: "DELETE FROM \"events\"".to_string(),
-		reverse_sql: None,
-	});
+	migration
+		.operations
+		.push(Operation::from(Operation::run_sql(
+			"DELETE FROM \"events\"".to_string(),
+		)));
 
 	let error = plan_migration_sql(
 		&connection,
@@ -257,11 +256,10 @@ async fn sqlite_recreation_is_planned_without_executing_ddl() {
 		.await
 		.unwrap();
 	let mut migration = Migration::new("0005_drop_obsolete", "catalog");
-	migration.operations.push(Operation::DropColumn {
-		table: "books".to_string(),
-		column: "obsolete".to_string(),
-		old_definition: Some(ColumnDefinition::new("obsolete", FieldType::Text)),
-	});
+	migration.operations.push(Operation::from(
+		Operation::drop_column("books".to_string(), "obsolete".to_string())
+			.with_old_definition(ColumnDefinition::new("obsolete", FieldType::Text)),
+	));
 
 	let plan = plan_migration_sql(
 		&connection,
@@ -304,16 +302,14 @@ async fn sqlite_recreation_includes_schema_changes_planned_earlier_in_the_migrat
 		.unwrap();
 	let mut migration = Migration::new("0006_add_and_drop", "catalog");
 	migration.operations = vec![
-		Operation::AddColumn {
-			table: "books".to_string(),
-			column: ColumnDefinition::new("title", FieldType::Text),
-			mysql_options: None,
-		},
-		Operation::DropColumn {
-			table: "books".to_string(),
-			column: "obsolete".to_string(),
-			old_definition: Some(ColumnDefinition::new("obsolete", FieldType::Text)),
-		},
+		Operation::from(Operation::add_column(
+			"books".to_string(),
+			ColumnDefinition::new("title", FieldType::Text),
+		)),
+		Operation::from(
+			Operation::drop_column("books".to_string(), "obsolete".to_string())
+				.with_old_definition(ColumnDefinition::new("obsolete", FieldType::Text)),
+		),
 	];
 
 	let plan = plan_migration_sql(
@@ -364,15 +360,14 @@ async fn sqlite_recreation_follows_a_renamed_table_in_the_same_migration() {
 		.unwrap();
 	let mut migration = Migration::new("0007_rename_and_drop", "catalog");
 	migration.operations = vec![
-		Operation::RenameTable {
-			old_name: "books".to_string(),
-			new_name: "library_books".to_string(),
-		},
-		Operation::DropColumn {
-			table: "library_books".to_string(),
-			column: "obsolete".to_string(),
-			old_definition: Some(ColumnDefinition::new("obsolete", FieldType::Text)),
-		},
+		Operation::from(Operation::rename_table(
+			"books".to_string(),
+			"library_books".to_string(),
+		)),
+		Operation::from(
+			Operation::drop_column("library_books".to_string(), "obsolete".to_string())
+				.with_old_definition(ColumnDefinition::new("obsolete", FieldType::Text)),
+		),
 	];
 
 	let plan = plan_migration_sql(
@@ -419,22 +414,16 @@ async fn sqlite_existing_create_table_policy_drives_later_recreation() {
 		.unwrap();
 	let mut migration = Migration::new("0008_existing_create", "catalog");
 	migration.operations = vec![
-		Operation::CreateTable {
-			name: "books".to_string(),
-			columns: vec![
+		Operation::from(
+			Operation::create_table("books".to_string()).with_columns(vec![
 				ColumnDefinition::new("id", FieldType::Integer),
 				ColumnDefinition::new("planned_only", FieldType::Text),
-			],
-			constraints: Vec::new(),
-			without_rowid: None,
-			interleave_in_parent: None,
-			partition: None,
-		},
-		Operation::DropColumn {
-			table: "books".to_string(),
-			column: "legacy".to_string(),
-			old_definition: Some(ColumnDefinition::new("legacy", FieldType::Text)),
-		},
+			]),
+		),
+		Operation::from(
+			Operation::drop_column("books".to_string(), "legacy".to_string())
+				.with_old_definition(ColumnDefinition::new("legacy", FieldType::Text)),
+		),
 	];
 
 	let plan = plan_migration_sql(
@@ -480,22 +469,13 @@ async fn sqlite_recreation_preserves_an_index_created_earlier_in_the_migration()
 		.unwrap();
 	let mut migration = Migration::new("0009_index_and_drop", "catalog");
 	migration.operations = vec![
-		Operation::CreateIndex {
-			table: "books".to_string(),
-			columns: vec!["title".to_string()],
-			unique: false,
-			index_type: None,
-			where_clause: None,
-			concurrently: false,
-			expressions: None,
-			mysql_options: None,
-			operator_class: None,
-		},
-		Operation::DropColumn {
-			table: "books".to_string(),
-			column: "obsolete".to_string(),
-			old_definition: Some(ColumnDefinition::new("obsolete", FieldType::Text)),
-		},
+		Operation::from(
+			Operation::create_index("books".to_string()).with_columns(vec!["title".to_string()]),
+		),
+		Operation::from(
+			Operation::drop_column("books".to_string(), "obsolete".to_string())
+				.with_old_definition(ColumnDefinition::new("obsolete", FieldType::Text)),
+		),
 	];
 
 	let mut executor = DatabaseMigrationExecutor::new(connection.clone());
@@ -526,15 +506,14 @@ async fn sqlite_recreation_rejects_prior_opaque_run_sql() {
 		.unwrap();
 	let mut migration = Migration::new("0010_opaque_schema", "catalog");
 	migration.operations = vec![
-		Operation::RunSQL {
-			sql: "ALTER TABLE \"books\" ADD COLUMN \"opaque\" TEXT".to_string(),
-			reverse_sql: Some("ALTER TABLE \"books\" DROP COLUMN \"opaque\"".to_string()),
-		},
-		Operation::DropColumn {
-			table: "books".to_string(),
-			column: "obsolete".to_string(),
-			old_definition: Some(ColumnDefinition::new("obsolete", FieldType::Text)),
-		},
+		Operation::from(
+			Operation::run_sql("ALTER TABLE \"books\" ADD COLUMN \"opaque\" TEXT".to_string())
+				.with_reverse_sql("ALTER TABLE \"books\" DROP COLUMN \"opaque\"".to_string()),
+		),
+		Operation::from(
+			Operation::drop_column("books".to_string(), "obsolete".to_string())
+				.with_old_definition(ColumnDefinition::new("obsolete", FieldType::Text)),
+		),
 	];
 
 	let error = plan_migration_sql(
@@ -571,21 +550,19 @@ async fn sqlite_backward_recreation_uses_prior_add_and_rename_state() {
 		.unwrap();
 	let mut migration = Migration::new("0011_backward_chain", "catalog");
 	migration.operations = vec![
-		Operation::AddColumn {
-			table: "books".to_string(),
-			column: ColumnDefinition::new("added", FieldType::Text),
-			mysql_options: None,
-		},
-		Operation::RenameColumn {
-			table: "books".to_string(),
-			old_name: "old_title".to_string(),
-			new_name: "new_title".to_string(),
-		},
-		Operation::DropColumn {
-			table: "books".to_string(),
-			column: "obsolete".to_string(),
-			old_definition: Some(ColumnDefinition::new("obsolete", FieldType::Text)),
-		},
+		Operation::from(Operation::add_column(
+			"books".to_string(),
+			ColumnDefinition::new("added", FieldType::Text),
+		)),
+		Operation::from(Operation::rename_column(
+			"books".to_string(),
+			"old_title".to_string(),
+			"new_title".to_string(),
+		)),
+		Operation::from(
+			Operation::drop_column("books".to_string(), "obsolete".to_string())
+				.with_old_definition(ColumnDefinition::new("obsolete", FieldType::Text)),
+		),
 	];
 
 	let plan = plan_migration_sql(
@@ -624,15 +601,14 @@ async fn sqlite_backward_recreation_rejects_prior_reverse_run_sql() {
 		.unwrap();
 	let mut migration = Migration::new("0012_backward_opaque", "catalog");
 	migration.operations = vec![
-		Operation::AddColumn {
-			table: "books".to_string(),
-			column: ColumnDefinition::new("added", FieldType::Text),
-			mysql_options: None,
-		},
-		Operation::RunSQL {
-			sql: "ALTER TABLE \"books\" ADD COLUMN \"opaque\" TEXT".to_string(),
-			reverse_sql: Some("ALTER TABLE \"books\" DROP COLUMN \"opaque\"".to_string()),
-		},
+		Operation::from(Operation::add_column(
+			"books".to_string(),
+			ColumnDefinition::new("added", FieldType::Text),
+		)),
+		Operation::from(
+			Operation::run_sql("ALTER TABLE \"books\" ADD COLUMN \"opaque\" TEXT".to_string())
+				.with_reverse_sql("ALTER TABLE \"books\" DROP COLUMN \"opaque\"".to_string()),
+		),
 	];
 
 	let error = plan_migration_sql(
@@ -669,15 +645,14 @@ async fn sqlite_table_rename_updates_plain_index_and_self_foreign_key() {
 		.unwrap();
 	let mut migration = Migration::new("0013_rename_dependencies", "catalog");
 	migration.operations = vec![
-		Operation::RenameTable {
-			old_name: "nodes".to_string(),
-			new_name: "tree_nodes".to_string(),
-		},
-		Operation::DropColumn {
-			table: "tree_nodes".to_string(),
-			column: "obsolete".to_string(),
-			old_definition: Some(ColumnDefinition::new("obsolete", FieldType::Text)),
-		},
+		Operation::from(Operation::rename_table(
+			"nodes".to_string(),
+			"tree_nodes".to_string(),
+		)),
+		Operation::from(
+			Operation::drop_column("tree_nodes".to_string(), "obsolete".to_string())
+				.with_old_definition(ColumnDefinition::new("obsolete", FieldType::Text)),
+		),
 	];
 
 	let plan = plan_migration_sql(
@@ -746,16 +721,15 @@ async fn sqlite_column_rename_rejects_partial_index_metadata() {
 		.unwrap();
 	let mut migration = Migration::new("0014_partial_rename", "catalog");
 	migration.operations = vec![
-		Operation::RenameColumn {
-			table: "books".to_string(),
-			old_name: "title".to_string(),
-			new_name: "name".to_string(),
-		},
-		Operation::DropColumn {
-			table: "books".to_string(),
-			column: "obsolete".to_string(),
-			old_definition: Some(ColumnDefinition::new("obsolete", FieldType::Text)),
-		},
+		Operation::from(Operation::rename_column(
+			"books".to_string(),
+			"title".to_string(),
+			"name".to_string(),
+		)),
+		Operation::from(
+			Operation::drop_column("books".to_string(), "obsolete".to_string())
+				.with_old_definition(ColumnDefinition::new("obsolete", FieldType::Text)),
+		),
 	];
 
 	let error = plan_migration_sql(
@@ -790,16 +764,15 @@ async fn sqlite_column_rename_rejects_expression_index_metadata() {
 		.unwrap();
 	let mut migration = Migration::new("0015_expression_rename", "catalog");
 	migration.operations = vec![
-		Operation::RenameColumn {
-			table: "books".to_string(),
-			old_name: "title".to_string(),
-			new_name: "name".to_string(),
-		},
-		Operation::DropColumn {
-			table: "books".to_string(),
-			column: "obsolete".to_string(),
-			old_definition: Some(ColumnDefinition::new("obsolete", FieldType::Text)),
-		},
+		Operation::from(Operation::rename_column(
+			"books".to_string(),
+			"title".to_string(),
+			"name".to_string(),
+		)),
+		Operation::from(
+			Operation::drop_column("books".to_string(), "obsolete".to_string())
+				.with_old_definition(ColumnDefinition::new("obsolete", FieldType::Text)),
+		),
 	];
 
 	let error = plan_migration_sql(
@@ -827,16 +800,15 @@ async fn sqlite_discriminator_column_is_visible_to_later_recreation() {
 		.unwrap();
 	let mut migration = Migration::new("0016_discriminator", "catalog");
 	migration.operations = vec![
-		Operation::AddDiscriminatorColumn {
-			table: "animals".to_string(),
-			column_name: "kind".to_string(),
-			default_value: "animal".to_string(),
-		},
-		Operation::DropColumn {
-			table: "animals".to_string(),
-			column: "obsolete".to_string(),
-			old_definition: Some(ColumnDefinition::new("obsolete", FieldType::Text)),
-		},
+		Operation::from(Operation::add_discriminator_column(
+			"animals".to_string(),
+			"kind".to_string(),
+			"animal".to_string(),
+		)),
+		Operation::from(
+			Operation::drop_column("animals".to_string(), "obsolete".to_string())
+				.with_old_definition(ColumnDefinition::new("obsolete", FieldType::Text)),
+		),
 	];
 
 	let plan = plan_migration_sql(
@@ -884,15 +856,14 @@ async fn sqlite_parent_table_rename_updates_lazily_loaded_child_foreign_key() {
 		.unwrap();
 	let mut migration = Migration::new("0017_external_table_fk", "catalog");
 	migration.operations = vec![
-		Operation::RenameTable {
-			old_name: "parents".to_string(),
-			new_name: "guardians".to_string(),
-		},
-		Operation::DropColumn {
-			table: "children".to_string(),
-			column: "obsolete".to_string(),
-			old_definition: Some(ColumnDefinition::new("obsolete", FieldType::Text)),
-		},
+		Operation::from(Operation::rename_table(
+			"parents".to_string(),
+			"guardians".to_string(),
+		)),
+		Operation::from(
+			Operation::drop_column("children".to_string(), "obsolete".to_string())
+				.with_old_definition(ColumnDefinition::new("obsolete", FieldType::Text)),
+		),
 	];
 
 	let plan = plan_migration_sql(
@@ -947,15 +918,14 @@ async fn sqlite_parent_table_rename_rejects_lazily_loaded_child_trigger() {
 		.unwrap();
 	let mut migration = Migration::new("0018_external_trigger", "catalog");
 	migration.operations = vec![
-		Operation::RenameTable {
-			old_name: "parents".to_string(),
-			new_name: "guardians".to_string(),
-		},
-		Operation::DropColumn {
-			table: "children".to_string(),
-			column: "obsolete".to_string(),
-			old_definition: Some(ColumnDefinition::new("obsolete", FieldType::Text)),
-		},
+		Operation::from(Operation::rename_table(
+			"parents".to_string(),
+			"guardians".to_string(),
+		)),
+		Operation::from(
+			Operation::drop_column("children".to_string(), "obsolete".to_string())
+				.with_old_definition(ColumnDefinition::new("obsolete", FieldType::Text)),
+		),
 	];
 
 	let error = plan_migration_sql(
@@ -1009,15 +979,14 @@ async fn sqlite_parent_table_rename_ignores_unrelated_trigger_identifier() {
 		.unwrap();
 	let mut migration = Migration::new("0019_unrelated_external_trigger", "catalog");
 	migration.operations = vec![
-		Operation::RenameTable {
-			old_name: "parents".to_string(),
-			new_name: "guardians".to_string(),
-		},
-		Operation::DropColumn {
-			table: "children".to_string(),
-			column: "obsolete".to_string(),
-			old_definition: Some(ColumnDefinition::new("obsolete", FieldType::Text)),
-		},
+		Operation::from(Operation::rename_table(
+			"parents".to_string(),
+			"guardians".to_string(),
+		)),
+		Operation::from(
+			Operation::drop_column("children".to_string(), "obsolete".to_string())
+				.with_old_definition(ColumnDefinition::new("obsolete", FieldType::Text)),
+		),
 	];
 
 	let plan = plan_migration_sql(
@@ -1057,16 +1026,15 @@ async fn sqlite_parent_column_rename_updates_lazily_loaded_child_foreign_key() {
 		.unwrap();
 	let mut migration = Migration::new("0018_external_column_fk", "catalog");
 	migration.operations = vec![
-		Operation::RenameColumn {
-			table: "parents".to_string(),
-			old_name: "code".to_string(),
-			new_name: "slug".to_string(),
-		},
-		Operation::DropColumn {
-			table: "children".to_string(),
-			column: "obsolete".to_string(),
-			old_definition: Some(ColumnDefinition::new("obsolete", FieldType::Text)),
-		},
+		Operation::from(Operation::rename_column(
+			"parents".to_string(),
+			"code".to_string(),
+			"slug".to_string(),
+		)),
+		Operation::from(
+			Operation::drop_column("children".to_string(), "obsolete".to_string())
+				.with_old_definition(ColumnDefinition::new("obsolete", FieldType::Text)),
+		),
 	];
 
 	let plan = plan_migration_sql(
@@ -1114,24 +1082,23 @@ async fn sqlite_chained_parent_renames_update_lazily_loaded_child_foreign_key() 
 		.unwrap();
 	let mut migration = Migration::new("0019_external_fk_chain", "catalog");
 	migration.operations = vec![
-		Operation::RenameTable {
-			old_name: "parents".to_string(),
-			new_name: "guardians".to_string(),
-		},
-		Operation::RenameColumn {
-			table: "guardians".to_string(),
-			old_name: "code".to_string(),
-			new_name: "slug".to_string(),
-		},
-		Operation::RenameTable {
-			old_name: "guardians".to_string(),
-			new_name: "caretakers".to_string(),
-		},
-		Operation::DropColumn {
-			table: "children".to_string(),
-			column: "obsolete".to_string(),
-			old_definition: Some(ColumnDefinition::new("obsolete", FieldType::Text)),
-		},
+		Operation::from(Operation::rename_table(
+			"parents".to_string(),
+			"guardians".to_string(),
+		)),
+		Operation::from(Operation::rename_column(
+			"guardians".to_string(),
+			"code".to_string(),
+			"slug".to_string(),
+		)),
+		Operation::from(Operation::rename_table(
+			"guardians".to_string(),
+			"caretakers".to_string(),
+		)),
+		Operation::from(
+			Operation::drop_column("children".to_string(), "obsolete".to_string())
+				.with_old_definition(ColumnDefinition::new("obsolete", FieldType::Text)),
+		),
 	];
 
 	let plan = plan_migration_sql(
@@ -1169,16 +1136,15 @@ async fn sqlite_column_rename_rejects_multiline_partial_index_metadata() {
 		.unwrap();
 	let mut migration = Migration::new("0020_multiline_partial", "catalog");
 	migration.operations = vec![
-		Operation::RenameColumn {
-			table: "books".to_string(),
-			old_name: "title".to_string(),
-			new_name: "name".to_string(),
-		},
-		Operation::DropColumn {
-			table: "books".to_string(),
-			column: "obsolete".to_string(),
-			old_definition: Some(ColumnDefinition::new("obsolete", FieldType::Text)),
-		},
+		Operation::from(Operation::rename_column(
+			"books".to_string(),
+			"title".to_string(),
+			"name".to_string(),
+		)),
+		Operation::from(
+			Operation::drop_column("books".to_string(), "obsolete".to_string())
+				.with_old_definition(ColumnDefinition::new("obsolete", FieldType::Text)),
+		),
 	];
 
 	let error = plan_migration_sql(
@@ -1210,27 +1176,20 @@ async fn sqlite_column_rename_rejects_typed_expression_index_with_columns() {
 		.unwrap();
 	let mut migration = Migration::new("0021_typed_expression", "catalog");
 	migration.operations = vec![
-		Operation::CreateIndex {
-			table: "books".to_string(),
-			columns: vec!["title".to_string()],
-			unique: false,
-			index_type: None,
-			where_clause: None,
-			concurrently: false,
-			expressions: Some(vec!["lower(\"title\")".to_string()]),
-			mysql_options: None,
-			operator_class: None,
-		},
-		Operation::RenameColumn {
-			table: "books".to_string(),
-			old_name: "title".to_string(),
-			new_name: "name".to_string(),
-		},
-		Operation::DropColumn {
-			table: "books".to_string(),
-			column: "obsolete".to_string(),
-			old_definition: Some(ColumnDefinition::new("obsolete", FieldType::Text)),
-		},
+		Operation::from(
+			Operation::create_index("books".to_string())
+				.with_columns(vec!["title".to_string()])
+				.with_expressions(vec!["lower(\"title\")".to_string()]),
+		),
+		Operation::from(Operation::rename_column(
+			"books".to_string(),
+			"title".to_string(),
+			"name".to_string(),
+		)),
+		Operation::from(
+			Operation::drop_column("books".to_string(), "obsolete".to_string())
+				.with_old_definition(ColumnDefinition::new("obsolete", FieldType::Text)),
+		),
 	];
 
 	let error = plan_migration_sql(

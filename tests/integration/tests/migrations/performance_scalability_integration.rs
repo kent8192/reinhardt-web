@@ -92,14 +92,11 @@ async fn test_incremental_migration_performance(
 	let initial_migration = create_test_migration(
 		"users",
 		"0001_initial",
-		vec![Operation::CreateTable {
-			name: leak_str("users").to_string(),
-			columns: vec![
-				ColumnDefinition::from_parts("id".to_string(), FieldType::Custom("SERIAL PRIMARY KEY".to_string()), true, false, true, true, None, None, None),
-				create_basic_column("username", FieldType::VarChar(Some(100))),
-				create_basic_column("email", FieldType::VarChar(Some(255))),
-			],
-		}],
+		vec![Operation::from(Operation::create_table(leak_str("users").to_string()).with_columns(vec![
+				ColumnDefinition::from_parts("id".to_string(), FieldType::from(FieldType::custom("SERIAL PRIMARY KEY".to_string())), true, false, true, true, None, None, None),
+				create_basic_column("username", FieldType::from(FieldType::varchar(Some(100)))),
+				create_basic_column("email", FieldType::from(FieldType::varchar(Some(255)))),
+			]))],
 	);
 
 	let conn = DatabaseConnection::connect(&url, DatabaseType::Postgres)
@@ -176,14 +173,11 @@ async fn test_incremental_migration_performance(
 	let add_column_migration = create_test_migration(
 		"users",
 		"0002_add_status",
-		vec![Operation::AddColumn {
-			table: leak_str("users").to_string(),
-			column: create_column_with_default(
+		vec![Operation::from(Operation::add_column(leak_str("users").to_string(), create_column_with_default(
 				"status",
-				FieldType::VarChar(Some(20)),
+				FieldType::from(FieldType::varchar(Some(20))),
 				"'active'".to_string(),
-			),
-		}],
+			)))],
 	);
 
 	// Measure migration execution time
@@ -331,24 +325,21 @@ async fn test_memory_usage_with_large_state(
 	for model_idx in 0..num_models {
 		let table_name = leak_str(format!("model_{}", model_idx));
 
-		let mut columns = vec![ColumnDefinition::from_parts("id".to_string(), FieldType::Custom("SERIAL PRIMARY KEY".to_string()), true, false, true, true, None, None, None)];
+		let mut columns = vec![ColumnDefinition::from_parts("id".to_string(), FieldType::from(FieldType::custom("SERIAL PRIMARY KEY".to_string())), true, false, true, true, None, None, None)];
 
 		// Add fields
 		for field_idx in 0..fields_per_model {
 			let field_name = leak_str(format!("field_{}", field_idx));
 			columns.push(create_basic_column(
 				field_name,
-				FieldType::VarChar(Some(100)),
+				FieldType::from(FieldType::varchar(Some(100))),
 			));
 		}
 
 		let migration = create_test_migration(
 			"testapp",
 			leak_str(format!("{:04}_create_model_{}", model_idx + 1, model_idx)),
-			vec![Operation::CreateTable {
-				name: table_name,
-				columns,
-			}],
+			vec![Operation::from(Operation::create_table(table_name).with_columns(columns))],
 		);
 
 		executor.apply_migration(&migration).await.expect(&format!(
@@ -412,10 +403,7 @@ async fn test_memory_usage_with_large_state(
 	let add_column_to_large_state = create_test_migration(
 		"testapp",
 		leak_str(format!("{:04}_add_common_field", num_models + 1)),
-		vec![Operation::AddColumn {
-			table: leak_str("model_0").to_string(),
-			column: create_basic_column("created_at", FieldType::Timestamp),
-		}],
+		vec![Operation::from(Operation::add_column(leak_str("model_0").to_string(), create_basic_column("created_at", FieldType::Timestamp)))],
 	);
 
 	let migration_start = Instant::now();
@@ -545,13 +533,10 @@ async fn test_concurrent_migration_throughput(
 					migration_idx + 1,
 					migration_idx
 				)),
-				vec![Operation::CreateTable {
-					name: table_name,
-					columns: vec![
-						ColumnDefinition::from_parts("id".to_string(), FieldType::Custom("SERIAL PRIMARY KEY".to_string()), true, false, true, true, None, None, None),
-						create_basic_column("data", FieldType::VarChar(Some(100))),
-					],
-				}],
+				vec![Operation::from(Operation::create_table(table_name).with_columns(vec![
+						ColumnDefinition::from_parts("id".to_string(), FieldType::from(FieldType::custom("SERIAL PRIMARY KEY".to_string())), true, false, true, true, None, None, None),
+						create_basic_column("data", FieldType::from(FieldType::varchar(Some(100)))),
+					]))],
 			);
 
 			sequential_executor
@@ -615,15 +600,10 @@ async fn test_concurrent_migration_throughput(
 						migration_idx + 1,
 						migration_idx
 					)),
-					vec![Operation::CreateTable {
-						name: table_name,
-						columns: vec![
-							ColumnDefinition::from_parts("id".to_string(), FieldType::Custom(
-									"SERIAL PRIMARY KEY".to_string(),
-								), true, false, true, true, None, None, None),
-							create_basic_column("data", FieldType::VarChar(Some(100))),
-						],
-					}],
+					vec![Operation::from(Operation::create_table(table_name).with_columns(vec![
+							ColumnDefinition::from_parts("id".to_string(), FieldType::from(FieldType::custom("SERIAL PRIMARY KEY".to_string())), true, false, true, true, None, None, None),
+							create_basic_column("data", FieldType::from(FieldType::varchar(Some(100)))),
+						]))],
 				);
 
 				executor.apply_migration(&migration).await.expect(&format!(
@@ -826,13 +806,10 @@ async fn test_migration_plan_generation_scalability(
 				dependencies.push((prev_app_name, leak_str(format!("{:04}_migration", mig_idx))));
 			}
 
-			let migration = Migration::from_parts(mig_name, app_name, vec![Operation::RunSQL {
-					sql: leak_str(format!(
+			let migration = Migration::from_parts(mig_name, app_name, vec![Operation::from(Operation::run_sql(leak_str(format!(
 						"CREATE TABLE {} (id SERIAL PRIMARY KEY, value INTEGER)",
 						table_name
-					)),
-					reverse_sql: Some(leak_str(format!("DROP TABLE {}", table_name))),
-				}], dependencies, vec![], true, None, false, false, Vec::new(), Vec::new());
+					))).with_reverse_sql(leak_str(format!("DROP TABLE {}", table_name))))], dependencies, vec![], true, None, false, false, Vec::new(), Vec::new());
 
 			all_migrations.push(migration);
 		}

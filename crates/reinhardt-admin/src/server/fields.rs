@@ -553,7 +553,7 @@ mod tests {
 		for field in ["title", "slug", "seo_slug"] {
 			model.fields.insert(
 				field.to_owned(),
-				FieldMetadata::new(DbFieldType::VarChar(200)),
+				FieldMetadata::new(DbFieldType::from(DbFieldType::varchar(200))),
 			);
 		}
 		global_registry().register_model(model);
@@ -608,7 +608,7 @@ mod tests {
 			.insert("id".to_owned(), FieldMetadata::new(DbFieldType::Integer));
 		source.fields.insert(
 			"title".to_owned(),
-			FieldMetadata::new(DbFieldType::VarChar(200)),
+			FieldMetadata::new(DbFieldType::from(DbFieldType::varchar(200))),
 		);
 		source.add_many_to_many(ManyToManyMetadata::new("tags", "FieldsM2mTarget"));
 		global_registry().register_model(source);
@@ -619,7 +619,7 @@ mod tests {
 			.insert("id".to_owned(), FieldMetadata::new(DbFieldType::Integer));
 		target.fields.insert(
 			"name".to_owned(),
-			FieldMetadata::new(DbFieldType::VarChar(100)),
+			FieldMetadata::new(DbFieldType::from(DbFieldType::varchar(100))),
 		);
 		global_registry().register_model(target);
 

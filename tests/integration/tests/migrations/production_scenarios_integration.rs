@@ -95,14 +95,11 @@ async fn test_zero_downtime_deployment_scenario(
 	let initial_migration = create_test_migration(
 		"auth",
 		"0001_initial",
-		vec![Operation::CreateTable {
-			name: leak_str("users").to_string(),
-			columns: vec![
-				ColumnDefinition::from_parts("id".to_string(), FieldType::Custom("SERIAL PRIMARY KEY".to_string()), true, false, true, true, None, None, None),
-				create_basic_column("name", FieldType::VarChar(Some(200))),
-				create_basic_column("email", FieldType::VarChar(Some(255))),
-			],
-		}],
+		vec![Operation::from(Operation::create_table(leak_str("users").to_string()).with_columns(vec![
+				ColumnDefinition::from_parts("id".to_string(), FieldType::from(FieldType::custom("SERIAL PRIMARY KEY".to_string())), true, false, true, true, None, None, None),
+				create_basic_column("name", FieldType::from(FieldType::varchar(Some(200)))),
+				create_basic_column("email", FieldType::from(FieldType::varchar(Some(255)))),
+			]))],
 	);
 
 	let conn = DatabaseConnection::connect(&url, DatabaseType::Postgres)
@@ -145,16 +142,8 @@ async fn test_zero_downtime_deployment_scenario(
 		"auth",
 		"0002_add_name_fields",
 		vec![
-			Operation::AddColumn {
-				table: leak_str("users").to_string(),
-				column: create_nullable_column("first_name", FieldType::VarChar(Some(100))),
-				mysql_options: None,
-			},
-			Operation::AddColumn {
-				table: leak_str("users").to_string(),
-				column: create_nullable_column("last_name", FieldType::VarChar(Some(100))),
-				mysql_options: None,
-			},
+			Operation::from(Operation::add_column(leak_str("users").to_string(), create_nullable_column("first_name", FieldType::from(FieldType::varchar(Some(100)))))),
+			Operation::from(Operation::add_column(leak_str("users").to_string(), create_nullable_column("last_name", FieldType::from(FieldType::varchar(Some(100)))))),
 		],
 	);
 
@@ -428,14 +417,11 @@ async fn test_backward_compatibility_preservation(
 	let v1_migration = create_test_migration(
 		"products",
 		"0001_initial",
-		vec![Operation::CreateTable {
-			name: leak_str("products").to_string(),
-			columns: vec![
-				ColumnDefinition::from_parts("id".to_string(), FieldType::Custom("SERIAL PRIMARY KEY".to_string()), true, false, true, true, None, None, None),
-				create_basic_column("name", FieldType::VarChar(Some(200))),
+		vec![Operation::from(Operation::create_table(leak_str("products").to_string()).with_columns(vec![
+				ColumnDefinition::from_parts("id".to_string(), FieldType::from(FieldType::custom("SERIAL PRIMARY KEY".to_string())), true, false, true, true, None, None, None),
+				create_basic_column("name", FieldType::from(FieldType::varchar(Some(200)))),
 				create_basic_column("price", FieldType::Decimal(Some((10, 2)))),
-			],
-		}],
+			]))],
 	);
 
 	let conn = DatabaseConnection::connect(&url, DatabaseType::Postgres)
@@ -477,16 +463,8 @@ async fn test_backward_compatibility_preservation(
 		"products",
 		"0002_add_metadata",
 		vec![
-			Operation::AddColumn {
-				table: leak_str("products").to_string(),
-				column: create_nullable_column("description", FieldType::Text),
-				mysql_options: None,
-			},
-			Operation::AddColumn {
-				table: leak_str("products").to_string(),
-				column: ColumnDefinition::from_parts("stock".to_string(), FieldType::Integer, false, false, false, false, Some("0".to_string()), None, None),
-				mysql_options: None,
-			},
+			Operation::from(Operation::add_column(leak_str("products").to_string(), create_nullable_column("description", FieldType::Text))),
+			Operation::from(Operation::add_column(leak_str("products").to_string(), ColumnDefinition::from_parts("stock".to_string(), FieldType::Integer, false, false, false, false, Some("0".to_string()), None, None))),
 		],
 	);
 
@@ -631,21 +609,15 @@ async fn test_migration_rollforward_on_failure(
 		"legacy",
 		"0001_initial",
 		vec![
-			Operation::CreateTable {
-				name: leak_str("old_users").to_string(),
-				columns: vec![
-					ColumnDefinition::from_parts("id".to_string(), FieldType::Custom("SERIAL PRIMARY KEY".to_string()), true, false, true, true, None, None, None),
-					create_basic_column("username", FieldType::VarChar(Some(100))),
-				],
-			},
-			Operation::CreateTable {
-				name: leak_str("new_users").to_string(),
-				columns: vec![
-					ColumnDefinition::from_parts("id".to_string(), FieldType::Custom("SERIAL PRIMARY KEY".to_string()), true, false, true, true, None, None, None),
-					create_basic_column("username", FieldType::VarChar(Some(100))),
-					create_basic_column("email", FieldType::VarChar(Some(255))),
-				],
-			},
+			Operation::from(Operation::create_table(leak_str("old_users").to_string()).with_columns(vec![
+					ColumnDefinition::from_parts("id".to_string(), FieldType::from(FieldType::custom("SERIAL PRIMARY KEY".to_string())), true, false, true, true, None, None, None),
+					create_basic_column("username", FieldType::from(FieldType::varchar(Some(100)))),
+				])),
+			Operation::from(Operation::create_table(leak_str("new_users").to_string()).with_columns(vec![
+					ColumnDefinition::from_parts("id".to_string(), FieldType::from(FieldType::custom("SERIAL PRIMARY KEY".to_string())), true, false, true, true, None, None, None),
+					create_basic_column("username", FieldType::from(FieldType::varchar(Some(100)))),
+					create_basic_column("email", FieldType::from(FieldType::varchar(Some(255)))),
+				])),
 		],
 	);
 
@@ -681,10 +653,7 @@ async fn test_migration_rollforward_on_failure(
 	let irreversible_migration = create_test_migration(
 		"legacy",
 		"0002_drop_old_table",
-		vec![Operation::RunSQL {
-			sql: leak_str("DROP TABLE old_users").to_string(),
-			reverse_sql: None, // No reverse SQL = irreversible!
-		}],
+		vec![Operation::from(Operation::run_sql(leak_str("DROP TABLE old_users").to_string()))],
 	);
 
 	executor
@@ -756,13 +725,10 @@ async fn test_migration_rollforward_on_failure(
 	let forward_fix_migration = create_test_migration(
 		"legacy",
 		"0003_restore_old_users",
-		vec![Operation::CreateTable {
-			name: leak_str("old_users").to_string(),
-			columns: vec![
-				ColumnDefinition::from_parts("id".to_string(), FieldType::Custom("SERIAL PRIMARY KEY".to_string()), true, false, true, true, None, None, None),
-				create_basic_column("username", FieldType::VarChar(Some(100))),
-			],
-		}],
+		vec![Operation::from(Operation::create_table(leak_str("old_users").to_string()).with_columns(vec![
+				ColumnDefinition::from_parts("id".to_string(), FieldType::from(FieldType::custom("SERIAL PRIMARY KEY".to_string())), true, false, true, true, None, None, None),
+				create_basic_column("username", FieldType::from(FieldType::varchar(Some(100)))),
+			]))],
 	);
 
 	executor
@@ -823,15 +789,12 @@ async fn test_hot_schema_changes(
 	let initial_migration = create_test_migration(
 		"analytics",
 		"0001_initial",
-		vec![Operation::CreateTable {
-			name: leak_str("events").to_string(),
-			columns: vec![
-				ColumnDefinition::from_parts("id".to_string(), FieldType::Custom("SERIAL PRIMARY KEY".to_string()), true, false, true, true, None, None, None),
+		vec![Operation::from(Operation::create_table(leak_str("events").to_string()).with_columns(vec![
+				ColumnDefinition::from_parts("id".to_string(), FieldType::from(FieldType::custom("SERIAL PRIMARY KEY".to_string())), true, false, true, true, None, None, None),
 				create_basic_column("user_id", FieldType::Integer),
-				create_basic_column("event_type", FieldType::VarChar(Some(50))),
-				ColumnDefinition::from_parts("created_at".to_string(), FieldType::Custom("TIMESTAMP".to_string()), false, false, false, false, Some("CURRENT_TIMESTAMP".to_string()), None, None),
-			],
-		}],
+				create_basic_column("event_type", FieldType::from(FieldType::varchar(Some(50)))),
+				ColumnDefinition::from_parts("created_at".to_string(), FieldType::from(FieldType::custom("TIMESTAMP".to_string())), false, false, false, false, Some("CURRENT_TIMESTAMP".to_string()), None, None),
+			]))],
 	);
 
 	let conn = DatabaseConnection::connect(&url, DatabaseType::Postgres)
@@ -990,14 +953,11 @@ async fn test_disaster_recovery_migration(
 	let week_ago_migration = create_test_migration(
 		"orders",
 		"0001_initial",
-		vec![Operation::CreateTable {
-			name: leak_str("orders").to_string(),
-			columns: vec![
-				ColumnDefinition::from_parts("id".to_string(), FieldType::Custom("SERIAL PRIMARY KEY".to_string()), true, false, true, true, None, None, None),
-				create_basic_column("customer_name", FieldType::VarChar(Some(200))),
+		vec![Operation::from(Operation::create_table(leak_str("orders").to_string()).with_columns(vec![
+				ColumnDefinition::from_parts("id".to_string(), FieldType::from(FieldType::custom("SERIAL PRIMARY KEY".to_string())), true, false, true, true, None, None, None),
+				create_basic_column("customer_name", FieldType::from(FieldType::varchar(Some(200)))),
 				create_basic_column("total", FieldType::Decimal(Some((10, 2)))),
-			],
-		}],
+			]))],
 	);
 
 	let conn = DatabaseConnection::connect(&url, DatabaseType::Postgres)
@@ -1038,26 +998,15 @@ async fn test_disaster_recovery_migration(
 	let new_migration_1 = create_test_migration(
 		"orders",
 		"0002_add_status",
-		vec![Operation::AddColumn {
-			table: leak_str("orders").to_string(),
-			column: ColumnDefinition::from_parts("status".to_string(), FieldType::VarChar(Some(50)), false, false, false, false, Some("'pending'".to_string()), None, None),
-		}],
+		vec![Operation::from(Operation::add_column(leak_str("orders").to_string(), ColumnDefinition::from_parts("status".to_string(), FieldType::from(FieldType::varchar(Some(50))), false, false, false, false, Some("'pending'".to_string()), None, None)))],
 	);
 
 	let new_migration_2 = create_test_migration(
 		"orders",
 		"0003_add_timestamps",
 		vec![
-			Operation::AddColumn {
-				table: leak_str("orders").to_string(),
-				column: ColumnDefinition::from_parts("created_at".to_string(), FieldType::Custom("TIMESTAMP".to_string()), false, false, false, false, Some("CURRENT_TIMESTAMP".to_string()), None, None),
-				mysql_options: None,
-			},
-			Operation::AddColumn {
-				table: leak_str("orders").to_string(),
-				column: ColumnDefinition::from_parts("updated_at".to_string(), FieldType::Custom("TIMESTAMP".to_string()), false, false, false, false, Some("CURRENT_TIMESTAMP".to_string()), None, None),
-				mysql_options: None,
-			},
+			Operation::from(Operation::add_column(leak_str("orders").to_string(), ColumnDefinition::from_parts("created_at".to_string(), FieldType::from(FieldType::custom("TIMESTAMP".to_string())), false, false, false, false, Some("CURRENT_TIMESTAMP".to_string()), None, None))),
+			Operation::from(Operation::add_column(leak_str("orders").to_string(), ColumnDefinition::from_parts("updated_at".to_string(), FieldType::from(FieldType::custom("TIMESTAMP".to_string())), false, false, false, false, Some("CURRENT_TIMESTAMP".to_string()), None, None))),
 		],
 	);
 

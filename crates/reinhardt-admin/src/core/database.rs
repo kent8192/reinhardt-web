@@ -146,8 +146,8 @@ fn json_to_set_value(field_name: &str, value: serde_json::Value) -> AdminResult<
 
 fn array_type_for_field(field_type: &DbFieldType) -> Option<ArrayType> {
 	Some(match field_type {
-		DbFieldType::Char(_)
-		| DbFieldType::VarChar(_)
+		DbFieldType::Char { .. }
+		| DbFieldType::VarChar { .. }
 		| DbFieldType::Text
 		| DbFieldType::TinyText
 		| DbFieldType::MediumText
@@ -157,7 +157,7 @@ fn array_type_for_field(field_type: &DbFieldType) -> Option<ArrayType> {
 		| DbFieldType::SmallInteger
 		| DbFieldType::TinyInt
 		| DbFieldType::MediumInt => ArrayType::Int,
-		DbFieldType::Custom(name) if matches!(name.as_str(), "u8" | "u16" | "u32") => {
+		DbFieldType::Custom { 0: name, .. } if matches!(name.as_str(), "u8" | "u16" | "u32") => {
 			ArrayType::Int
 		}
 		DbFieldType::BigInteger => ArrayType::BigInt,
@@ -184,8 +184,8 @@ fn json_to_array_element(
 		))
 	};
 	Ok(match field_type {
-		DbFieldType::Char(_)
-		| DbFieldType::VarChar(_)
+		DbFieldType::Char { .. }
+		| DbFieldType::VarChar { .. }
 		| DbFieldType::Text
 		| DbFieldType::TinyText
 		| DbFieldType::MediumText
@@ -203,7 +203,7 @@ fn json_to_array_element(
 				.ok_or_else(invalid)?;
 			Value::Int(Some(value))
 		}
-		DbFieldType::Custom(name) if matches!(name.as_str(), "u8" | "u16" | "u32") => {
+		DbFieldType::Custom { 0: name, .. } if matches!(name.as_str(), "u8" | "u16" | "u32") => {
 			let value = value
 				.as_i64()
 				.and_then(|value| i32::try_from(value).ok())
@@ -274,10 +274,12 @@ fn json_to_structured_value(
 				Ok(Value::Json(Some(Box::new(value))))
 			}
 		}
-		DbFieldType::Array(inner_type) => json_to_array_value(field_name, inner_type, value),
+		DbFieldType::Array { 0: inner_type, .. } => {
+			json_to_array_value(field_name, inner_type, value)
+		}
 		DbFieldType::Set { .. } => json_to_set_value(field_name, value),
-		DbFieldType::Char(_)
-		| DbFieldType::VarChar(_)
+		DbFieldType::Char { .. }
+		| DbFieldType::VarChar { .. }
 		| DbFieldType::Text
 		| DbFieldType::TinyText
 		| DbFieldType::MediumText
@@ -302,7 +304,9 @@ fn mysql_primary_key_value(table_name: &str, pk_field: &str) -> Option<serde_jso
 		.get("default")
 		.is_some_and(|default| is_uuid_default(default));
 	let can_store_uuid = match field.field_type {
-		DbFieldType::Char(length) | DbFieldType::VarChar(length) => length >= 36,
+		DbFieldType::Char { 0: length, .. } | DbFieldType::VarChar { 0: length, .. } => {
+			length >= 36
+		}
 		DbFieldType::Text
 		| DbFieldType::TinyText
 		| DbFieldType::MediumText
@@ -584,7 +588,7 @@ fn json_to_sea_value(
 	#[cfg(server)]
 	if let Some(field_meta) =
 		crate::server::type_inference::get_field_metadata(table_name, field_name)
-		&& let DbFieldType::Vector { dimensions } = &field_meta.field_type
+		&& let DbFieldType::Vector { dimensions, .. } = &field_meta.field_type
 	{
 		if field_meta.nullable && matches!(&value, serde_json::Value::Null) {
 			return Ok(Value::Vector(None));
@@ -753,7 +757,7 @@ pub(crate) fn canonicalize_admin_primary_key(
 				})?;
 				return Ok((number.to_string(), Value::BigInt(Some(number))));
 			}
-			DbFieldType::Custom(type_name) => {
+			DbFieldType::Custom { 0: type_name, .. } => {
 				let (canonical, value) = match type_name.as_str() {
 					"u8" => {
 						let value = id.parse::<u8>().map_err(|_| {
@@ -973,8 +977,8 @@ fn parse_pk_value(table_name: &str, pk_field: &str, id: &str) -> AdminResult<Val
 		};
 
 		return match &field_meta.field_type {
-			DbFieldType::Char(_)
-			| DbFieldType::VarChar(_)
+			DbFieldType::Char { .. }
+			| DbFieldType::VarChar { .. }
 			| DbFieldType::Text
 			| DbFieldType::TinyText
 			| DbFieldType::MediumText
@@ -3427,11 +3431,8 @@ mod tests {
 			("id", FieldMetadata::new(DbFieldType::Date)),
 			(
 				"amount",
-				FieldMetadata::new(DbFieldType::Decimal {
-					precision: 40,
-					scale: 9,
-				})
-				.with_nullable(true),
+				FieldMetadata::new(DbFieldType::from(DbFieldType::decimal(40, 9)))
+					.with_nullable(true),
 			),
 		]);
 		let decimal = "123456789012345678901234567890.123456789";
@@ -3563,13 +3564,14 @@ mod tests {
 			),
 			(
 				"numbers",
-				FieldMetadata::new(DbFieldType::Array(Box::new(DbFieldType::Integer))),
+				FieldMetadata::new(DbFieldType::from(DbFieldType::array(DbFieldType::Integer))),
 			),
 			(
 				"permissions",
-				FieldMetadata::new(DbFieldType::Set {
-					values: vec!["read".to_string(), "write".to_string()],
-				}),
+				FieldMetadata::new(DbFieldType::from(DbFieldType::set(vec![
+					"read".to_string(),
+					"write".to_string(),
+				]))),
 			),
 			("title", FieldMetadata::new(DbFieldType::Text)),
 		]);
@@ -3621,7 +3623,7 @@ mod tests {
 		let (table_name, _guard) = register_database_metadata([
 			(
 				"id",
-				FieldMetadata::new(DbFieldType::Custom("u64".to_string())),
+				FieldMetadata::new(DbFieldType::from(DbFieldType::custom("u64".to_string()))),
 			),
 			("title", FieldMetadata::new(DbFieldType::Text)),
 		]);
@@ -3673,10 +3675,7 @@ mod tests {
 				Value::Bool(Some(true)),
 			),
 			(
-				DbFieldType::Decimal {
-					precision: 40,
-					scale: 3,
-				},
+				DbFieldType::from(DbFieldType::decimal(40, 3)),
 				"123456789012345678901234567890.123000",
 				"123456789012345678901234567890.123".to_string(),
 				Value::BigDecimal(Some(Box::new(decimal))),
@@ -3730,11 +3729,11 @@ mod tests {
 				Value::Int(Some(2026)),
 			),
 			(
-				DbFieldType::ForeignKey {
-					to_table: "related".to_string(),
-					to_field: "id".to_string(),
-					on_delete: ForeignKeyAction::Cascade,
-				},
+				DbFieldType::from(DbFieldType::foreign_key(
+					"related".to_string(),
+					"id".to_string(),
+					ForeignKeyAction::Cascade,
+				)),
 				"00042",
 				"42".to_string(),
 				Value::BigInt(Some(42)),
@@ -4044,7 +4043,7 @@ mod tests {
 	async fn mysql_create_uses_literal_default_primary_key_without_insert_id() {
 		let (table_name, _guard) = register_database_metadata([(
 			"id",
-			FieldMetadata::new(DbFieldType::VarChar(36))
+			FieldMetadata::new(DbFieldType::from(DbFieldType::varchar(36)))
 				.with_param("primary_key", "true")
 				.with_param("default", "'generated-id'"),
 		)]);
@@ -6213,7 +6212,7 @@ mod tests {
 			"admin_pk_parser_text",
 			"AdminPkParserText",
 			"admin_pk_parser_text_records",
-			DbFieldType::VarChar(32),
+			DbFieldType::from(DbFieldType::varchar(32)),
 		);
 
 		// Act
@@ -6272,8 +6271,10 @@ mod tests {
 
 	#[rstest]
 	fn registered_text_values_do_not_use_date_or_uuid_heuristics() {
-		let date_like =
-			string_value_for_field("2026-01-01".to_string(), Some(&DbFieldType::VarChar(64)));
+		let date_like = string_value_for_field(
+			"2026-01-01".to_string(),
+			Some(&DbFieldType::from(DbFieldType::varchar(64))),
+		);
 		let uuid_like = string_value_for_field(
 			"550e8400-e29b-41d4-a716-446655440000".to_string(),
 			Some(&DbFieldType::Text),
@@ -6312,10 +6313,7 @@ mod tests {
 			"admin_pk_parser_decimal",
 			"AdminPkParserDecimal",
 			"admin_pk_parser_decimal_records",
-			DbFieldType::Decimal {
-				precision: 10,
-				scale: 2,
-			},
+			DbFieldType::from(DbFieldType::decimal(10, 2)),
 		);
 
 		// Act

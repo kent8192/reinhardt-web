@@ -94,20 +94,24 @@ struct CrossBackendMigrationJob {
 }
 
 fn string_domain(values: &[&str]) -> FieldDomain {
-	FieldDomain::Enum {
-		repr: ModelEnumRepr::String,
-		values: values
+	FieldDomain::from(FieldDomain::enum_domain(
+		ModelEnumRepr::String,
+		values
 			.iter()
-			.map(|value| ModelEnumValue::String((*value).to_string()))
-			.collect(),
-	}
+			.map(|value| ModelEnumValue::string((*value).to_string()))
+			.collect::<Vec<_>>(),
+	))
 }
 
 fn i32_domain(values: &[i32]) -> FieldDomain {
-	FieldDomain::Enum {
-		repr: ModelEnumRepr::I32,
-		values: values.iter().copied().map(ModelEnumValue::I32).collect(),
-	}
+	FieldDomain::from(FieldDomain::enum_domain(
+		ModelEnumRepr::I32,
+		values
+			.iter()
+			.copied()
+			.map(ModelEnumValue::i32)
+			.collect::<Vec<_>>(),
+	))
 }
 
 fn project_state_with_field(field_type: FieldType, domain: Option<FieldDomain>) -> ProjectState {
@@ -124,7 +128,10 @@ fn project_state_with_field(field_type: FieldType, domain: Option<FieldDomain>) 
 }
 
 fn project_state_with_domain(values: &[&str]) -> ProjectState {
-	project_state_with_field(FieldType::VarChar(32), Some(string_domain(values)))
+	project_state_with_field(
+		FieldType::from(FieldType::varchar(32)),
+		Some(string_domain(values)),
+	)
 }
 
 #[rstest]
@@ -172,13 +179,19 @@ fn model_enum_create_table_renders_string_i32_and_nullable_checks_for_each_backe
 	assert!(id.primary_key);
 	assert!(id.auto_increment);
 	let status = column("job_status");
-	assert_eq!(status.type_definition, FieldType::VarChar(32));
+	assert_eq!(
+		status.type_definition,
+		FieldType::from(FieldType::varchar(32))
+	);
 	assert!(status.not_null);
 	let priority = column("job_priority");
 	assert_eq!(priority.type_definition, FieldType::Integer);
 	assert!(priority.not_null);
 	let fallback = column("fallback_status");
-	assert_eq!(fallback.type_definition, FieldType::VarChar(32));
+	assert_eq!(
+		fallback.type_definition,
+		FieldType::from(FieldType::varchar(32))
+	);
 	assert!(!fallback.not_null);
 	assert_eq!(constraints.len(), 3);
 	for (name, column, domain) in [
@@ -204,7 +217,7 @@ fn model_enum_create_table_renders_string_i32_and_nullable_checks_for_each_backe
 				Constraint::EnumDomain {
 					name: actual_name,
 					column: actual_column,
-					domain: actual_domain,
+					domain: actual_domain, ..
 				} if actual_name == name && actual_column == column && actual_domain == &domain
 			)),
 			"missing {name} on {column} with {domain:?}: {constraints:?}"
@@ -290,7 +303,7 @@ fn enum_domain_value_replacement_recreates_the_constraint() {
 		&operations[0],
 		Operation::DropConstraintDefinition {
 			table,
-			constraint: Constraint::EnumDomain { name, .. },
+			constraint: Constraint::EnumDomain { name, .. }, ..
 		} if table == "model_enum_state_jobs"
 			&& name == "model_enum_state_jobs_job_status_model_enum_check"
 	));
@@ -302,8 +315,8 @@ fn enum_domain_value_replacement_recreates_the_constraint() {
 				constraint: reinhardt_db::migrations::Constraint::EnumDomain {
 					name,
 					column,
-					domain,
-				},
+					domain, ..
+				}, ..
 			} if table == "model_enum_state_jobs"
 				&& name == "model_enum_state_jobs_job_status_model_enum_check"
 				&& column == "job_status"
@@ -426,7 +439,7 @@ fn enum_storage_change_drops_alters_adds_and_warns_actionably() {
 #[test]
 fn enum_to_plain_string_drops_constraint_and_clears_state_domain() {
 	let from_state = project_state_with_domain(&["queued", "running"]);
-	let to_state = project_state_with_field(FieldType::VarChar(32), None);
+	let to_state = project_state_with_field(FieldType::from(FieldType::varchar(32)), None);
 	let detector = MigrationAutodetector::new(from_state.clone(), to_state);
 	let operations = detector.generate_operations();
 
@@ -463,45 +476,40 @@ fn enum_constraint_replacement_retains_old_typed_definition() {
 
 #[test]
 fn enum_bearing_create_table_quotes_every_constraint_identifier() {
-	let operation = Operation::CreateTable {
-		name: "order".to_string(),
-		columns: vec![
-			ColumnDefinition::new("select", FieldType::Integer),
-			ColumnDefinition::new("status", FieldType::VarChar(32)),
-		],
-		constraints: vec![
-			Constraint::EnumDomain {
-				name: "enum check".to_string(),
-				column: "status".to_string(),
-				domain: string_domain(&["queued"]),
-			},
-			Constraint::ForeignKey {
-				name: "foreign key".to_string(),
-				columns: vec!["select".to_string()],
-				referenced_table: "group".to_string(),
-				referenced_columns: vec!["primary".to_string()],
-				on_delete: ForeignKeyAction::Cascade,
-				on_update: ForeignKeyAction::Restrict,
-				deferrable: None,
-			},
-			Constraint::Unique {
-				name: "unique key".to_string(),
-				columns: vec!["select".to_string()],
-			},
-			Constraint::OneToOne {
-				name: "one key".to_string(),
-				column: "select".to_string(),
-				referenced_table: "group".to_string(),
-				referenced_column: "primary".to_string(),
-				on_delete: ForeignKeyAction::Cascade,
-				on_update: ForeignKeyAction::Restrict,
-				deferrable: None,
-			},
-		],
-		without_rowid: None,
-		interleave_in_parent: None,
-		partition: None,
-	};
+	let operation = Operation::from(
+		Operation::create_table("order".to_string())
+			.with_columns(vec![
+				ColumnDefinition::new("select", FieldType::Integer),
+				ColumnDefinition::new("status", FieldType::from(FieldType::varchar(32))),
+			])
+			.with_constraints(vec![
+				Constraint::from(Constraint::enum_domain(
+					"enum check".to_string(),
+					"status".to_string(),
+					string_domain(&["queued"]),
+				)),
+				Constraint::from(Constraint::foreign_key(
+					"foreign key".to_string(),
+					vec!["select".to_string()],
+					"group".to_string(),
+					vec!["primary".to_string()],
+					ForeignKeyAction::Cascade,
+					ForeignKeyAction::Restrict,
+				)),
+				Constraint::from(Constraint::unique(
+					"unique key".to_string(),
+					vec!["select".to_string()],
+				)),
+				Constraint::from(Constraint::one_to_one(
+					"one key".to_string(),
+					"select".to_string(),
+					"group".to_string(),
+					"primary".to_string(),
+					ForeignKeyAction::Cascade,
+					ForeignKeyAction::Restrict,
+				)),
+			]),
+	);
 
 	let sql = operation.to_sql(&SqlDialect::Mysql);
 
@@ -573,7 +581,7 @@ fn optional_model_enum_registers_the_inner_domain() {
 
 #[test]
 fn column_definition_domain_survives_serialization() {
-	let column = ColumnDefinition::new("job_status", FieldType::VarChar(32))
+	let column = ColumnDefinition::new("job_status", FieldType::from(FieldType::varchar(32)))
 		.with_domain(string_domain(&["queued", "running"]));
 
 	let serialized = serde_json::to_string(&column).expect("column should serialize");

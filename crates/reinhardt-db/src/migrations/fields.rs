@@ -6,11 +6,15 @@ use serde::{Deserialize, Serialize};
 ///
 /// # Extensibility
 ///
-/// This enum is `#[non_exhaustive]`: new database types may be added in a minor
-/// release. Existing variants remain directly constructible, but code outside
-/// `reinhardt-db` that matches on `FieldType` must include a wildcard arm.
-/// Interpreters should return an explicit unsupported-type error from that
-/// arm instead of silently ignoring the value.
+/// Both `FieldType` and every fielded variant are `#[non_exhaustive]`: new
+/// database types and per-variant fields may be added in a minor release. Unit
+/// variants remain directly constructible and exhaustively matchable, while
+/// fielded variants must be constructed through their `FieldType::*` builders
+/// (for example [`FieldType::varchar`], [`FieldType::decimal`], or
+/// [`FieldType::array`]) and destructured with `..` outside `reinhardt-db`.
+/// Code outside `reinhardt-db` that matches on `FieldType` must also include a
+/// wildcard arm. Interpreters should return an explicit unsupported-type error
+/// from that arm instead of silently ignoring the value.
 ///
 /// The variant set already depends on Cargo features (`Vector` exists only with
 /// `pgvector`), so feature unification alone can add variants to a downstream
@@ -32,8 +36,10 @@ pub enum FieldType {
 
 	// String types (with parameters)
 	/// Char variant.
+	#[non_exhaustive]
 	Char(u32),
 	/// VarChar variant.
+	#[non_exhaustive]
 	VarChar(u32),
 	/// Text variant.
 	Text,
@@ -56,6 +62,7 @@ pub enum FieldType {
 
 	// Numeric types
 	/// Decimal variant.
+	#[non_exhaustive]
 	Decimal {
 		/// The precision.
 		precision: u32,
@@ -95,6 +102,7 @@ pub enum FieldType {
 
 	// PostgreSQL-specific types
 	/// PostgreSQL Array type with inner element type
+	#[non_exhaustive]
 	Array(Box<FieldType>),
 	/// PostgreSQL HStore key-value store
 	HStore,
@@ -118,6 +126,7 @@ pub enum FieldType {
 	TsQuery,
 	/// PostgreSQL pgvector dense vector with fixed dimensions.
 	#[cfg(feature = "pgvector")]
+	#[non_exhaustive]
 	Vector {
 		/// Number of vector elements.
 		dimensions: usize,
@@ -131,11 +140,13 @@ pub enum FieldType {
 
 	// MySQL-specific collection types
 	/// Enum variant.
+	#[non_exhaustive]
 	Enum {
 		/// The values.
 		values: Vec<String>,
 	},
 	/// Set variant.
+	#[non_exhaustive]
 	Set {
 		/// The values.
 		values: Vec<String>,
@@ -143,6 +154,7 @@ pub enum FieldType {
 
 	// Relationship field types
 	/// ForeignKey relationship field
+	#[non_exhaustive]
 	ForeignKey {
 		/// The to table.
 		to_table: String,
@@ -153,6 +165,7 @@ pub enum FieldType {
 	},
 
 	/// OneToOne relationship field
+	#[non_exhaustive]
 	OneToOne {
 		/// The to.
 		to: String, // "app.Model" format
@@ -163,6 +176,7 @@ pub enum FieldType {
 	},
 
 	/// ManyToMany relationship field
+	#[non_exhaustive]
 	ManyToMany {
 		/// The to.
 		to: String, // "app.Model" format
@@ -173,6 +187,7 @@ pub enum FieldType {
 
 	// Custom types
 	/// Custom variant.
+	#[non_exhaustive]
 	Custom(String),
 }
 

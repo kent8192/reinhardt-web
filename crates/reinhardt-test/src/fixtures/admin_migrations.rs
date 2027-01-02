@@ -26,18 +26,13 @@ use rstest::fixture;
 /// async fn test_admin_operations(#[future] admin_table_creator: AdminTableCreator) {
 ///     let mut creator = admin_table_creator.await;
 ///
-///     let schema = vec![
-///         Operation::CreateTable {
-///             name: "test_models".to_string(),
-///             columns: vec![
-///                 ColumnDefinition::new("id", FieldType::Serial).primary_key(),
+///     let schema: Vec<Operation> = vec![
+///         Operation::create_table("test_models")
+///             .with_columns(vec![
+///                 ColumnDefinition::new("id", FieldType::BigInteger).with_primary_key(true),
 ///                 ColumnDefinition::new("name", FieldType::Text),
-///             ],
-///             constraints: vec![],
-///             without_rowid: None,
-///             interleave_in_parent: None,
-///             partition: None,
-///         },
+///             ])
+///             .into(),
 ///     ];
 ///     creator.apply(schema).await.unwrap();
 ///

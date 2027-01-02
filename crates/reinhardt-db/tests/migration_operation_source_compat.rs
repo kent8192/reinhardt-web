@@ -2,8 +2,8 @@
 #[test]
 fn migration_operation_source_compat() {
 	let tests = trybuild::TestCases::new();
-	tests.pass("tests/ui/drop_constraint_legacy.rs");
-	tests.pass("tests/ui/create_index_legacy.rs");
+	tests.compile_fail("tests/ui/drop_constraint_legacy.rs");
+	tests.compile_fail("tests/ui/create_index_legacy.rs");
 }
 
 #[cfg(feature = "migrations")]
@@ -15,29 +15,30 @@ async fn migration_renderer_round_trips_nested_exclude_constraints() {
 	};
 	use tempfile::TempDir;
 
-	let exclude = || Constraint::Exclude {
-		name: "accounts_active_excl".to_string(),
-		elements: vec![("active".to_string(), "=".to_string())],
-		using: Some("gist".to_string()),
-		where_clause: Some("active".to_string()),
+	let exclude = || {
+		Constraint::from(
+			Constraint::exclude(
+				"accounts_active_excl".to_string(),
+				vec![("active".to_string(), "=".to_string())],
+			)
+			.with_using("gist".to_string())
+			.with_where_clause("active".to_string()),
+		)
 	};
 	let cases = [
-		Operation::CreateTable {
-			name: "accounts".to_string(),
-			columns: vec![ColumnDefinition::new("active", FieldType::Boolean)],
-			constraints: vec![exclude()],
-			without_rowid: None,
-			interleave_in_parent: None,
-			partition: None,
-		},
-		Operation::AddConstraintDefinition {
-			table: "accounts".to_string(),
-			constraint: exclude(),
-		},
-		Operation::DropConstraintDefinition {
-			table: "accounts".to_string(),
-			constraint: exclude(),
-		},
+		Operation::from(
+			Operation::create_table("accounts".to_string())
+				.with_columns(vec![ColumnDefinition::new("active", FieldType::Boolean)])
+				.with_constraints(vec![exclude()]),
+		),
+		Operation::from(Operation::add_constraint_definition(
+			"accounts".to_string(),
+			exclude(),
+		)),
+		Operation::from(Operation::drop_constraint_definition(
+			"accounts".to_string(),
+			exclude(),
+		)),
 	];
 
 	for (index, operation) in cases.into_iter().enumerate() {
@@ -93,64 +94,60 @@ fn rendered_data_bearing_source_compiles_with_its_own_imports() {
 	));
 	let mut migration = Migration::new("0001_compile", "accounts");
 	migration.operations = vec![
-		Operation::CreateTable {
-			name: "accounts".to_string(),
-			columns: vec![
-				ColumnDefinition::new("id", FieldType::Integer),
-				generated_column,
-				ColumnDefinition::new("number", FieldType::BigInteger)
-					.with_not_null(true)
-					.with_identity(
-						IdentityDefinition::new(IdentityGeneration::Always)
-							.with_sequence_name(QualifiedName::new("identity_numbers")),
-					),
-				ColumnDefinition::new("sequence_value", FieldType::SmallInteger)
-					.with_sequence_default(SequenceDefault::new(
-						SequenceKey::new("accounts", "numbers"),
-						QualifiedName::new("account_numbers"),
-					)),
-			],
-			constraints: vec![Constraint::ForeignKey {
-				name: "accounts_owner_fk".to_string(),
-				columns: vec!["owner_id".to_string()],
-				referenced_table: "users".to_string(),
-				referenced_columns: vec!["id".to_string()],
-				on_delete: ForeignKeyAction::Cascade,
-				on_update: ForeignKeyAction::Restrict,
-				deferrable: Some(DeferrableOption::Deferred),
-			}],
-			without_rowid: None,
-			interleave_in_parent: Some(InterleaveSpec::new(
-				"accounts_parent".to_string(),
-				vec!["id".to_string()],
-			)),
-			partition: Some(PartitionOptions::new(
-				PartitionType::Range,
-				"id",
-				vec![PartitionDef::new(
-					"before_2026",
-					PartitionValues::LessThan("2026-01-01".to_string()),
-				)],
-			)),
-		},
-		Operation::CreateIndex {
-			table: "accounts".to_string(),
-			columns: vec!["normalized_id".to_string()],
-			unique: false,
-			index_type: Some(IndexType::BTree),
-			where_clause: None,
-			concurrently: false,
-			expressions: None,
-			mysql_options: Some(
-				AlterTableOptions::new()
-					.with_algorithm(MySqlAlgorithm::Inplace)
-					.with_lock(MySqlLock::Shared),
-			),
-			operator_class: None,
-		},
-		Operation::Sequence {
-			operation: SequenceOperation::Create {
-				definition: SequenceDefinition::new(
+		Operation::from(
+			Operation::create_table("accounts".to_string())
+				.with_columns(vec![
+					ColumnDefinition::new("id", FieldType::Integer),
+					generated_column,
+					ColumnDefinition::new("number", FieldType::BigInteger)
+						.with_not_null(true)
+						.with_identity(
+							IdentityDefinition::new(IdentityGeneration::Always)
+								.with_sequence_name(QualifiedName::new("identity_numbers")),
+						),
+					ColumnDefinition::new("sequence_value", FieldType::SmallInteger)
+						.with_sequence_default(SequenceDefault::new(
+							SequenceKey::new("accounts", "numbers"),
+							QualifiedName::new("account_numbers"),
+						)),
+				])
+				.with_constraints(vec![Constraint::from(
+					Constraint::foreign_key(
+						"accounts_owner_fk".to_string(),
+						vec!["owner_id".to_string()],
+						"users".to_string(),
+						vec!["id".to_string()],
+						ForeignKeyAction::Cascade,
+						ForeignKeyAction::Restrict,
+					)
+					.with_deferrable(DeferrableOption::Deferred),
+				)])
+				.with_interleave_in_parent(InterleaveSpec::new(
+					"accounts_parent".to_string(),
+					vec!["id".to_string()],
+				))
+				.with_partition(PartitionOptions::new(
+					PartitionType::Range,
+					"id",
+					vec![PartitionDef::new(
+						"before_2026",
+						PartitionValues::less_than("2026-01-01".to_string()),
+					)],
+				)),
+		),
+		Operation::from(
+			Operation::create_index("accounts".to_string())
+				.with_columns(vec!["normalized_id".to_string()])
+				.with_index_type(IndexType::BTree)
+				.with_mysql_options(
+					AlterTableOptions::new()
+						.with_algorithm(MySqlAlgorithm::Inplace)
+						.with_lock(MySqlLock::Shared),
+				),
+		),
+		Operation::from(Operation::sequence(SequenceOperation::from(
+			SequenceOperation::create(
+				SequenceDefinition::new(
 					SequenceKey::new("accounts", "numbers"),
 					QualifiedName::new("account_numbers"),
 				)
@@ -160,7 +157,7 @@ fn rendered_data_bearing_source_compiles_with_its_own_imports() {
 						.with_increment(-2)
 						.with_start(-10)
 						.with_max_value(SequenceBound::Default)
-						.with_min_value(SequenceBound::Value(-100))
+						.with_min_value(SequenceBound::value(-100))
 						.with_cache(5)
 						.with_cycle(false),
 				)
@@ -168,36 +165,33 @@ fn rendered_data_bearing_source_compiles_with_its_own_imports() {
 					QualifiedName::new("accounts"),
 					"sequence_value",
 				)),
-			},
-		},
-		Operation::Identity {
-			operation: IdentityOperation::new(
+			),
+		))),
+		Operation::from(Operation::identity(
+			IdentityOperation::new(
 				QualifiedName::new("accounts"),
 				"number",
 				FieldType::BigInteger,
 			)
 			.with_old(IdentityDefinition::new(IdentityGeneration::Always))
 			.with_new(IdentityDefinition::new(IdentityGeneration::ByDefault)),
-		},
-		Operation::Privilege {
-			operation: PrivilegeOperation::Revoke {
-				definition: ObjectPrivileges::new(
-					PrivilegeTarget::table("accounts"),
-					vec![
-						PrivilegeEntry::new(PrivilegeKind::Select),
-						PrivilegeEntry::new(PrivilegeKind::Update).with_columns(vec!["number"]),
-					],
-					vec![
-						PrivilegeGrantee::role("app_server"),
-						PrivilegeGrantee::Public,
-					],
-				),
-				cascade: false,
-			},
-		},
-		Operation::Privilege {
-			operation: PrivilegeOperation::GrantDefault {
-				definition: DefaultPrivileges::new(
+		)),
+		Operation::from(Operation::privilege(PrivilegeOperation::from(
+			PrivilegeOperation::revoke(ObjectPrivileges::new(
+				PrivilegeTarget::table("accounts"),
+				vec![
+					PrivilegeEntry::new(PrivilegeKind::Select),
+					PrivilegeEntry::new(PrivilegeKind::Update).with_columns(vec!["number"]),
+				],
+				vec![
+					PrivilegeGrantee::role("app_server"),
+					PrivilegeGrantee::Public,
+				],
+			)),
+		))),
+		Operation::from(Operation::privilege(PrivilegeOperation::from(
+			PrivilegeOperation::grant_default(
+				DefaultPrivileges::new(
 					vec!["app_owner"],
 					DefaultPrivilegeTarget::Tables,
 					vec![PrivilegeKind::Select],
@@ -205,11 +199,11 @@ fn rendered_data_bearing_source_compiles_with_its_own_imports() {
 				)
 				.with_schemas(vec!["public"])
 				.with_grant_option(true),
-			},
-		},
-		Operation::RowSecurity {
-			operation: RowSecurityOperation::CreatePolicy {
-				definition: RowSecurityPolicy::new(
+			),
+		))),
+		Operation::from(Operation::row_security(RowSecurityOperation::from(
+			RowSecurityOperation::create_policy(
+				RowSecurityPolicy::new(
 					"accounts",
 					"own_rows",
 					PolicyKind::Restrictive,
@@ -221,15 +215,11 @@ fn rendered_data_bearing_source_compiles_with_its_own_imports() {
 				)
 				.with_using("owner = current_user")
 				.with_check("owner = current_user"),
-			},
-		},
-		Operation::RowSecurity {
-			operation: RowSecurityOperation::SetTableRowSecurity {
-				table: "accounts".to_string(),
-				enabled: Some(true),
-				forced: None,
-			},
-		},
+			),
+		))),
+		Operation::from(Operation::row_security(RowSecurityOperation::from(
+			RowSecurityOperation::set_table_row_security("accounts".to_string()).with_enabled(true),
+		))),
 	];
 	let source = FilesystemRepository::new("/unused")
 		.render(
@@ -295,32 +285,25 @@ fn migration_renderer_rejects_unsupported_generated_values_on_every_column_path(
 	let cases = [
 		(
 			"operations[0].CreateTable.GeneratedColumnDefinition.SchemaExpr.Value::Bytes",
-			Operation::CreateTable {
-				name: "documents".to_string(),
-				columns: vec![generated_column()],
-				constraints: vec![],
-				without_rowid: None,
-				interleave_in_parent: None,
-				partition: None,
-			},
+			Operation::from(
+				Operation::create_table("documents".to_string())
+					.with_columns(vec![generated_column()]),
+			),
 		),
 		(
 			"operations[0].AddColumn.GeneratedColumnDefinition.SchemaExpr.Value::Bytes",
-			Operation::AddColumn {
-				table: "documents".to_string(),
-				column: generated_column(),
-				mysql_options: None,
-			},
+			Operation::from(Operation::add_column(
+				"documents".to_string(),
+				generated_column(),
+			)),
 		),
 		(
 			"operations[0].AlterColumn.GeneratedColumnDefinition.SchemaExpr.Value::Bytes",
-			Operation::AlterColumn {
-				table: "documents".to_string(),
-				column: "payload".to_string(),
-				old_definition: None,
-				new_definition: generated_column(),
-				mysql_options: None,
-			},
+			Operation::from(Operation::alter_column(
+				"documents".to_string(),
+				"payload".to_string(),
+				generated_column(),
+			)),
 		),
 	];
 
@@ -359,17 +342,10 @@ fn migration_renderer_attributes_nested_failure_to_the_later_operation() {
 	));
 	let mut migration = Migration::new("0002_bad_second", "documents");
 	migration.operations = vec![
-		Operation::DropTable {
-			name: "old_documents".to_string(),
-		},
-		Operation::CreateTable {
-			name: "documents".to_string(),
-			columns: vec![column],
-			constraints: vec![],
-			without_rowid: None,
-			interleave_in_parent: None,
-			partition: None,
-		},
+		Operation::from(Operation::drop_table("old_documents".to_string())),
+		Operation::from(
+			Operation::create_table("documents".to_string()).with_columns(vec![column]),
+		),
 	];
 
 	let rendered = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -397,19 +373,17 @@ fn migration_renderer_round_trips_supported_operation_source() {
 	};
 
 	let operations = vec![
-		Operation::CreateExtension {
-			name: "pg_trgm".to_string(),
-			if_not_exists: true,
-			schema: Some("public".to_string()),
-		},
-		Operation::RenameTable {
-			old_name: "account".to_string(),
-			new_name: "accounts".to_string(),
-		},
-		Operation::RunSQL {
-			sql: "UPDATE accounts SET active = TRUE".to_string(),
-			reverse_sql: Some("UPDATE accounts SET active = FALSE".to_string()),
-		},
+		Operation::from(
+			Operation::create_extension("pg_trgm".to_string()).with_schema("public".to_string()),
+		),
+		Operation::from(Operation::rename_table(
+			"account".to_string(),
+			"accounts".to_string(),
+		)),
+		Operation::from(
+			Operation::run_sql("UPDATE accounts SET active = TRUE".to_string())
+				.with_reverse_sql("UPDATE accounts SET active = FALSE".to_string()),
+		),
 	];
 	let mut migration = Migration::new("0002_supported", "accounts");
 	migration.operations = operations.clone();
@@ -435,7 +409,7 @@ fn migration_renderer_round_trips_supported_operation_source() {
 #[tokio::test]
 async fn migration_renderer_compatibility_matrix_covers_every_operation_variant() {
 	use reinhardt_db::migrations::{
-		BulkLoadFormat, BulkLoadOptions, BulkLoadSource, ColumnDefinition, Constraint, FieldType,
+		BulkLoadFormat, BulkLoadSource, ColumnDefinition, Constraint, FieldType,
 		FilesystemRepository, IdentityDefinition, IdentityGeneration, IdentityOperation, Migration,
 		MigrationError, MigrationRenderOptions, MigrationSource, ObjectPrivileges, Operation,
 		PolicyCommand, PolicyKind, PolicyRole, PrivilegeEntry, PrivilegeGrantee, PrivilegeKind,
@@ -446,261 +420,168 @@ async fn migration_renderer_compatibility_matrix_covers_every_operation_variant(
 	use tempfile::TempDir;
 
 	let column = || ColumnDefinition::new("value", FieldType::Integer);
-	let constraint = || Constraint::Check {
-		name: "value_positive".to_string(),
-		expression: "value > 0".to_string(),
-	};
-	let index_fields = || {
-		(
-			"accounts".to_string(),
-			vec!["value".to_string()],
-			false,
-			None,
-			None,
-			false,
-			None,
-			None,
-			None,
-		)
+	let constraint = || {
+		Constraint::from(Constraint::check(
+			"value_positive".to_string(),
+			"value > 0".to_string(),
+		))
 	};
 	let mut operations = vec![
-		Operation::CreateTable {
-			name: "accounts".to_string(),
-			columns: vec![column()],
-			constraints: vec![constraint()],
-			without_rowid: None,
-			interleave_in_parent: None,
-			partition: None,
-		},
-		Operation::DropTable {
-			name: "legacy".to_string(),
-		},
-		Operation::AddColumn {
-			table: "accounts".to_string(),
-			column: column(),
-			mysql_options: None,
-		},
-		Operation::DropColumn {
-			table: "accounts".to_string(),
-			column: "legacy".to_string(),
-			old_definition: Some(column()),
-		},
-		Operation::AlterColumn {
-			table: "accounts".to_string(),
-			column: "value".to_string(),
-			old_definition: Some(column()),
-			new_definition: column(),
-			mysql_options: None,
-		},
-		Operation::RenameTable {
-			old_name: "account".to_string(),
-			new_name: "accounts".to_string(),
-		},
-		Operation::RenameColumn {
-			table: "accounts".to_string(),
-			old_name: "old".to_string(),
-			new_name: "new".to_string(),
-		},
-		Operation::AddConstraint {
-			table: "accounts".to_string(),
-			constraint_sql: "CHECK (value > 0)".to_string(),
-		},
-		Operation::AddConstraintDefinition {
-			table: "accounts".to_string(),
-			constraint: constraint(),
-		},
-		Operation::AddConstraintRepair {
-			table: "accounts".to_string(),
-			constraint_sql: "CHECK (value > 0)".to_string(),
-		},
-		Operation::RestoreConstraintOnRollback {
-			table: "accounts".to_string(),
-			constraint_sql: "CHECK (value > 0)".to_string(),
-		},
-		Operation::DropConstraint {
-			table: "accounts".to_string(),
-			constraint_name: "value_positive".to_string(),
-		},
-		Operation::DropConstraintDefinition {
-			table: "accounts".to_string(),
-			constraint: constraint(),
-		},
+		Operation::from(
+			Operation::create_table("accounts".to_string())
+				.with_columns(vec![column()])
+				.with_constraints(vec![constraint()]),
+		),
+		Operation::from(Operation::drop_table("legacy".to_string())),
+		Operation::from(Operation::add_column("accounts".to_string(), column())),
+		Operation::from(
+			Operation::drop_column("accounts".to_string(), "legacy".to_string())
+				.with_old_definition(column()),
+		),
+		Operation::from(
+			Operation::alter_column("accounts".to_string(), "value".to_string(), column())
+				.with_old_definition(column()),
+		),
+		Operation::from(Operation::rename_table(
+			"account".to_string(),
+			"accounts".to_string(),
+		)),
+		Operation::from(Operation::rename_column(
+			"accounts".to_string(),
+			"old".to_string(),
+			"new".to_string(),
+		)),
+		Operation::from(Operation::add_constraint(
+			"accounts".to_string(),
+			"CHECK (value > 0)".to_string(),
+		)),
+		Operation::from(Operation::add_constraint_definition(
+			"accounts".to_string(),
+			constraint(),
+		)),
+		Operation::from(Operation::add_constraint_repair(
+			"accounts".to_string(),
+			"CHECK (value > 0)".to_string(),
+		)),
+		Operation::from(Operation::restore_constraint_on_rollback(
+			"accounts".to_string(),
+			"CHECK (value > 0)".to_string(),
+		)),
+		Operation::from(Operation::drop_constraint(
+			"accounts".to_string(),
+			"value_positive".to_string(),
+		)),
+		Operation::from(Operation::drop_constraint_definition(
+			"accounts".to_string(),
+			constraint(),
+		)),
 	];
-	let (
-		table,
-		columns,
-		unique,
-		index_type,
-		where_clause,
-		concurrently,
-		expressions,
-		mysql_options,
-		operator_class,
-	) = index_fields();
-	operations.push(Operation::CreateIndex {
-		table,
-		columns,
-		unique,
-		index_type,
-		where_clause,
-		concurrently,
-		expressions,
-		mysql_options,
-		operator_class,
-	});
-	operations.push(Operation::CreateNamedIndex {
-		table: "accounts".to_string(),
-		name: "accounts_value_idx".to_string(),
-		columns: vec!["value".to_string()],
-		unique: false,
-		index_type: None,
-		where_clause: None,
-		concurrently: false,
-		expressions: None,
-		mysql_options: None,
-		operator_class: None,
-	});
+	operations.push(Operation::from(
+		Operation::create_index("accounts").with_columns(vec!["value"]),
+	));
+	operations.push(Operation::from(
+		Operation::create_named_index("accounts".to_string(), "accounts_value_idx".to_string())
+			.with_columns(vec!["value".to_string()]),
+	));
 	operations.extend([
-		Operation::CreateIndexRepair {
-			table: "accounts".to_string(),
-			name: Some("accounts_value_idx".to_string()),
-			columns: vec!["value".to_string()],
-			unique: false,
-			index_type: None,
-			where_clause: None,
-			concurrently: false,
-			expressions: None,
-			mysql_options: None,
-			operator_class: None,
-		},
-		Operation::RestoreIndexOnRollback {
-			table: "accounts".to_string(),
-			name: Some("accounts_value_idx".to_string()),
-			columns: vec!["value".to_string()],
-			unique: false,
-			index_type: None,
-			where_clause: None,
-			concurrently: false,
-			expressions: None,
-			mysql_options: None,
-			operator_class: None,
-		},
-		Operation::DropIndex {
-			table: "accounts".to_string(),
-			columns: vec!["value".to_string()],
-		},
-		Operation::DropNamedIndex {
-			table: "accounts".to_string(),
-			name: "accounts_value_idx".to_string(),
-			columns: vec!["value".to_string()],
-			unique: false,
-			index_type: None,
-			where_clause: None,
-			concurrently: false,
-			expressions: None,
-			mysql_options: None,
-			operator_class: None,
-		},
+		Operation::from(
+			Operation::create_index_repair("accounts".to_string())
+				.with_name("accounts_value_idx".to_string())
+				.with_columns(vec!["value".to_string()]),
+		),
+		Operation::from(
+			Operation::restore_index_on_rollback("accounts".to_string())
+				.with_name("accounts_value_idx".to_string())
+				.with_columns(vec!["value".to_string()]),
+		),
+		Operation::from(Operation::drop_index(
+			"accounts".to_string(),
+			vec!["value".to_string()],
+		)),
+		Operation::from(
+			Operation::drop_named_index("accounts".to_string(), "accounts_value_idx".to_string())
+				.with_columns(vec!["value".to_string()]),
+		),
 	]);
 	operations.extend([
-		Operation::RunSQL {
-			sql: "SELECT 1".to_string(),
-			reverse_sql: None,
-		},
-		Operation::AlterTableComment {
-			table: "accounts".to_string(),
-			comment: Some("Accounts".to_string()),
-		},
-		Operation::AlterUniqueTogether {
-			table: "accounts".to_string(),
-			unique_together: vec![vec!["value".to_string()]],
-		},
-		Operation::AlterModelOptions {
-			table: "accounts".to_string(),
-			options: HashMap::from([("ordering".to_string(), "value".to_string())]),
-		},
-		Operation::CreateInheritedTable {
-			name: "staff_accounts".to_string(),
-			columns: vec![column()],
-			base_table: "accounts".to_string(),
-			join_column: "account_id".to_string(),
-		},
-		Operation::AddDiscriminatorColumn {
-			table: "accounts".to_string(),
-			column_name: "kind".to_string(),
-			default_value: "account".to_string(),
-		},
-		Operation::MoveModel {
-			model_name: "Account".to_string(),
-			from_app: "legacy".to_string(),
-			to_app: "accounts".to_string(),
-			rename_table: true,
-			old_table_name: Some("legacy_account".to_string()),
-			new_table_name: Some("accounts_account".to_string()),
-		},
-		Operation::CreateSchema {
-			name: "tenant".to_string(),
-			if_not_exists: true,
-		},
-		Operation::DropSchema {
-			name: "tenant".to_string(),
-			cascade: false,
-			if_exists: true,
-		},
-		Operation::CreateExtension {
-			name: "pg_trgm".to_string(),
-			if_not_exists: true,
-			schema: None,
-		},
-		Operation::DropExtension {
-			name: "pg_trgm".into(),
-			if_exists: true,
-			cascade: false,
-		},
-		Operation::BulkLoad {
-			table: "accounts".to_string(),
-			source: BulkLoadSource::Stdin,
-			format: BulkLoadFormat::Csv,
-			options: BulkLoadOptions::default(),
-		},
-		Operation::SetAutoIncrementValue {
-			table: "accounts".to_string(),
-			column: "id".to_string(),
-			value: 42,
-		},
-		Operation::CreateCompositePrimaryKey {
-			table: "accounts".to_string(),
-			columns: vec!["tenant_id".to_string(), "id".to_string()],
-			constraint_name: Some("accounts_pkey".to_string()),
-		},
-		Operation::Sequence {
-			operation: SequenceOperation::Create {
-				definition: SequenceDefinition::new(
-					SequenceKey::new("accounts", "numbers"),
-					QualifiedName::new("account_numbers"),
-				),
-			},
-		},
-		Operation::Identity {
-			operation: IdentityOperation::new(
-				QualifiedName::new("accounts"),
-				"value",
-				FieldType::Integer,
+		Operation::from(Operation::run_sql("SELECT 1".to_string())),
+		Operation::from(
+			Operation::alter_table_comment("accounts".to_string())
+				.with_comment("Accounts".to_string()),
+		),
+		Operation::from(
+			Operation::alter_unique_together("accounts".to_string())
+				.with_unique_together(vec![vec!["value".to_string()]]),
+		),
+		Operation::from(
+			Operation::alter_model_options("accounts".to_string()).with_options(HashMap::from([(
+				"ordering".to_string(),
+				"value".to_string(),
+			)])),
+		),
+		Operation::from(
+			Operation::create_inherited_table(
+				"staff_accounts".to_string(),
+				"accounts".to_string(),
+				"account_id".to_string(),
 			)
-			.with_new(IdentityDefinition::new(IdentityGeneration::Always)),
-		},
-		Operation::Privilege {
-			operation: PrivilegeOperation::Grant {
-				definition: ObjectPrivileges::new(
-					PrivilegeTarget::table("accounts"),
-					vec![PrivilegeEntry::new(PrivilegeKind::Select)],
-					vec![PrivilegeGrantee::role("app_server")],
-				),
-			},
-		},
-		Operation::RowSecurity {
-			operation: RowSecurityOperation::CreatePolicy {
-				definition: RowSecurityPolicy::new(
+			.with_columns(vec![column()]),
+		),
+		Operation::from(Operation::add_discriminator_column(
+			"accounts".to_string(),
+			"kind".to_string(),
+			"account".to_string(),
+		)),
+		Operation::from(
+			Operation::move_model(
+				"Account".to_string(),
+				"legacy".to_string(),
+				"accounts".to_string(),
+			)
+			.with_rename_table(true)
+			.with_old_table_name("legacy_account".to_string())
+			.with_new_table_name("accounts_account".to_string()),
+		),
+		Operation::from(Operation::create_schema("tenant".to_string()).with_if_not_exists(true)),
+		Operation::from(Operation::drop_schema("tenant".to_string())),
+		Operation::from(Operation::create_extension("pg_trgm".to_string())),
+		Operation::from(Operation::drop_extension("pg_trgm")),
+		Operation::from(
+			Operation::bulk_load("accounts".to_string(), BulkLoadSource::Stdin)
+				.with_format(BulkLoadFormat::Csv),
+		),
+		Operation::from(Operation::set_auto_increment_value(
+			"accounts".to_string(),
+			"id".to_string(),
+			42,
+		)),
+		Operation::from(
+			Operation::create_composite_primary_key(
+				"accounts".to_string(),
+				vec!["tenant_id".to_string(), "id".to_string()],
+			)
+			.with_constraint_name("accounts_pkey".to_string()),
+		),
+		Operation::from(Operation::sequence(SequenceOperation::from(
+			SequenceOperation::create(SequenceDefinition::new(
+				SequenceKey::new("accounts", "numbers"),
+				QualifiedName::new("account_numbers"),
+			)),
+		))),
+		Operation::from(Operation::identity(
+			IdentityOperation::new(QualifiedName::new("accounts"), "value", FieldType::Integer)
+				.with_new(IdentityDefinition::new(IdentityGeneration::Always)),
+		)),
+		Operation::from(Operation::privilege(PrivilegeOperation::from(
+			PrivilegeOperation::grant(ObjectPrivileges::new(
+				PrivilegeTarget::table("accounts"),
+				vec![PrivilegeEntry::new(PrivilegeKind::Select)],
+				vec![PrivilegeGrantee::role("app_server")],
+			)),
+		))),
+		Operation::from(Operation::row_security(RowSecurityOperation::from(
+			RowSecurityOperation::create_policy(
+				RowSecurityPolicy::new(
 					"accounts",
 					"own_rows",
 					PolicyKind::Permissive,
@@ -708,8 +589,8 @@ async fn migration_renderer_compatibility_matrix_covers_every_operation_variant(
 					vec![PolicyRole::Public],
 				)
 				.with_using("owner = current_user"),
-			},
-		},
+			),
+		))),
 	]);
 	let expected_variants = operations.len();
 	assert_eq!(expected_variants, 37);
@@ -795,10 +676,10 @@ mod persisted_operations {
 	#[rstest]
 	fn known_operation_keeps_its_json_tag() {
 		// Arrange
-		let operation = Operation::RenameTable {
-			old_name: "accounts".to_string(),
-			new_name: "users".to_string(),
-		};
+		let operation = Operation::from(Operation::rename_table(
+			"accounts".to_string(),
+			"users".to_string(),
+		));
 
 		// Act
 		let json = serde_json::to_value(&operation).expect("operation should serialize");

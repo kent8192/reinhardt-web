@@ -445,16 +445,30 @@ fn foreign_key_action(action: ForeignKeyAction) -> ForeignKeyActionContract {
 }
 
 fn contract_field_type(field: &FieldState) -> CommandResult<ContractFieldType> {
-	if let Some(FieldDomain::Enum { values, .. }) = &field.domain {
-		return Ok(ContractFieldType::Enum {
-			values: values
-				.iter()
-				.map(|value| match value {
-					ModelEnumValue::String(value) => ContractEnumValue::String(value.clone()),
-					ModelEnumValue::I32(value) => ContractEnumValue::Integer(*value),
-				})
-				.collect(),
-		});
+	if let Some(domain) = &field.domain {
+		return match domain {
+			FieldDomain::Enum { values, .. } => Ok(ContractFieldType::Enum {
+				values: values
+					.iter()
+					.map(|value| match value {
+						ModelEnumValue::String { 0: value, .. } => {
+							Ok(ContractEnumValue::String(value.clone()))
+						}
+						ModelEnumValue::I32 { 0: value, .. } => {
+							Ok(ContractEnumValue::Integer(*value))
+						}
+						other => Err(resolution_error(format!(
+							"enum value `{other:?}` of field `{}` is not supported by contract version 0",
+							field.name
+						))),
+					})
+					.collect::<CommandResult<Vec<_>>>()?,
+			}),
+			other => Err(resolution_error(format!(
+				"field domain `{other:?}` of field `{}` is not supported by contract version 0",
+				field.name
+			))),
+		};
 	}
 
 	Ok(match &field.field_type {
@@ -463,10 +477,10 @@ fn contract_field_type(field: &FieldState) -> CommandResult<ContractFieldType> {
 		FieldType::SmallInteger => ContractFieldType::SmallInteger,
 		FieldType::TinyInt => ContractFieldType::TinyInt,
 		FieldType::MediumInt => ContractFieldType::MediumInt,
-		FieldType::Char(max_length) => ContractFieldType::Char {
+		FieldType::Char { 0: max_length, .. } => ContractFieldType::Char {
 			max_length: *max_length,
 		},
-		FieldType::VarChar(max_length) => ContractFieldType::VarChar {
+		FieldType::VarChar { 0: max_length, .. } => ContractFieldType::VarChar {
 			max_length: *max_length,
 		},
 		FieldType::Text => ContractFieldType::Text,
@@ -477,7 +491,9 @@ fn contract_field_type(field: &FieldState) -> CommandResult<ContractFieldType> {
 		FieldType::Time => ContractFieldType::Time,
 		FieldType::DateTime => ContractFieldType::DateTime,
 		FieldType::TimestampTz => ContractFieldType::TimestampTz,
-		FieldType::Decimal { precision, scale } => ContractFieldType::Decimal {
+		FieldType::Decimal {
+			precision, scale, ..
+		} => ContractFieldType::Decimal {
 			precision: *precision,
 			scale: *scale,
 		},
@@ -493,7 +509,7 @@ fn contract_field_type(field: &FieldState) -> CommandResult<ContractFieldType> {
 		FieldType::Bytea => ContractFieldType::Bytea,
 		FieldType::Json => ContractFieldType::Json,
 		FieldType::Jsonb => ContractFieldType::JsonBinary,
-		FieldType::Array(element) => ContractFieldType::Array {
+		FieldType::Array { 0: element, .. } => ContractFieldType::Array {
 			element: Box::new(contract_field_type(&FieldState::new(
 				"element",
 				*element.clone(),
@@ -511,25 +527,26 @@ fn contract_field_type(field: &FieldState) -> CommandResult<ContractFieldType> {
 		FieldType::TsVector => ContractFieldType::TsVector,
 		FieldType::TsQuery => ContractFieldType::TsQuery,
 		#[cfg(feature = "pgvector")]
-		FieldType::Vector { dimensions } => ContractFieldType::Vector {
+		FieldType::Vector { dimensions, .. } => ContractFieldType::Vector {
 			dimensions: *dimensions,
 		},
 		FieldType::Uuid => ContractFieldType::Uuid,
 		FieldType::Year => ContractFieldType::Year,
-		FieldType::Enum { values } => ContractFieldType::Enum {
+		FieldType::Enum { values, .. } => ContractFieldType::Enum {
 			values: values
 				.iter()
 				.cloned()
 				.map(ContractEnumValue::String)
 				.collect(),
 		},
-		FieldType::Set { values } => ContractFieldType::Set {
+		FieldType::Set { values, .. } => ContractFieldType::Set {
 			values: values.clone(),
 		},
 		FieldType::ForeignKey {
 			to_table,
 			to_field,
 			on_delete,
+			..
 		} => ContractFieldType::ForeignKey {
 			to_table: to_table.clone(),
 			to_field: to_field.clone(),
@@ -539,16 +556,17 @@ fn contract_field_type(field: &FieldState) -> CommandResult<ContractFieldType> {
 			to,
 			on_delete,
 			on_update,
+			..
 		} => ContractFieldType::OneToOne {
 			to: to.clone(),
 			on_delete: foreign_key_action(*on_delete),
 			on_update: foreign_key_action(*on_update),
 		},
-		FieldType::ManyToMany { to, through } => ContractFieldType::ManyToMany {
+		FieldType::ManyToMany { to, through, .. } => ContractFieldType::ManyToMany {
 			to: to.clone(),
 			through: through.clone(),
 		},
-		FieldType::Custom(name) => ContractFieldType::Custom { name: name.clone() },
+		FieldType::Custom { 0: name, .. } => ContractFieldType::Custom { name: name.clone() },
 		// `FieldType` is non-exhaustive; a type this contract version cannot
 		// describe must fail resolution instead of being exported incorrectly.
 		other => {
@@ -665,11 +683,13 @@ fn index_method_contract(
 		reinhardt_db::migrations::IndexType::Fulltext => IndexMethodContract::Fulltext,
 		reinhardt_db::migrations::IndexType::Spatial => IndexMethodContract::Spatial,
 		#[cfg(feature = "pgvector")]
-		reinhardt_db::migrations::IndexType::Hnsw { m, ef_construction } => {
-			IndexMethodContract::Hnsw { m, ef_construction }
-		}
+		reinhardt_db::migrations::IndexType::Hnsw {
+			m, ef_construction, ..
+		} => IndexMethodContract::Hnsw { m, ef_construction },
 		#[cfg(feature = "pgvector")]
-		reinhardt_db::migrations::IndexType::Ivfflat { lists } => IndexMethodContract::IvfFlat { lists },
+		reinhardt_db::migrations::IndexType::Ivfflat { lists, .. } => {
+			IndexMethodContract::IvfFlat { lists }
+		}
 		// `IndexType` is non-exhaustive; reporting no method for an unknown one
 		// would silently change the exported index definition.
 		other => {

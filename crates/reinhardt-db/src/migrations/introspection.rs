@@ -167,7 +167,7 @@ impl TableInfo {
 	///
 	/// let table = TableInfo::new("accounts")
 	///     .with_column(ColumnInfo::new("id", FieldType::BigInteger, false))
-	///     .with_column(ColumnInfo::new("email", FieldType::VarChar(255), false))
+	///     .with_column(ColumnInfo::new("email", FieldType::varchar(255).into(), false))
 	///     .with_primary_key(vec!["id".to_string()])
 	///     .with_unique_constraint(UniqueConstraintInfo {
 	///         name: "accounts_email_key".to_string(),

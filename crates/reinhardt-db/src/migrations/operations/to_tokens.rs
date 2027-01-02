@@ -1119,18 +1119,20 @@ impl ToTokens for GeneratedColumnDefinition {
 
 pub(crate) fn try_schema_expr_to_tokens(expr: &SchemaExpr) -> Option<TokenStream> {
 	match expr {
-		SchemaExpr::Column(iden) => {
+		SchemaExpr::Column { 0: iden, .. } => {
 			let name = iden.to_string();
 			Some(quote! { SchemaExpr::col(#name) })
 		}
-		SchemaExpr::Value(value) => try_schema_value_expr_to_tokens(value),
-		SchemaExpr::Binary { left, op, right } => {
+		SchemaExpr::Value { 0: value, .. } => try_schema_value_expr_to_tokens(value),
+		SchemaExpr::Binary {
+			left, op, right, ..
+		} => {
 			let left = try_schema_expr_to_tokens(left)?;
 			let op = try_schema_bin_oper_to_tokens(*op)?;
 			let right = try_schema_expr_to_tokens(right)?;
 			Some(quote! { #left.binary(#op, #right) })
 		}
-		SchemaExpr::Function { func, args } => {
+		SchemaExpr::Function { func, args, .. } => {
 			let args = args
 				.iter()
 				.map(try_schema_expr_to_tokens)
@@ -1143,7 +1145,7 @@ pub(crate) fn try_schema_expr_to_tokens(expr: &SchemaExpr) -> Option<TokenStream
 				_ => None,
 			}
 		}
-		SchemaExpr::Cast { expr, ty } => {
+		SchemaExpr::Cast { expr, ty, .. } => {
 			let expr = try_schema_expr_to_tokens(expr)?;
 			let ty = try_query_column_type_to_tokens(ty)?;
 			Some(quote! { #expr.cast(#ty) })
@@ -1423,11 +1425,11 @@ mod tests {
 	#[test]
 	fn generated_schema_expr_tokens_reparse_null_literals() {
 		let expressions = [
-			SchemaExpr::Value(Value::Bool(None)),
-			SchemaExpr::Value(Value::Int(None)),
-			SchemaExpr::Value(Value::Unsigned(None)),
-			SchemaExpr::Value(Value::Double(None)),
-			SchemaExpr::Value(Value::String(None)),
+			SchemaExpr::null_bool(),
+			SchemaExpr::null_i32(),
+			SchemaExpr::null_u32(),
+			SchemaExpr::null_f64(),
+			SchemaExpr::null_string(),
 		];
 
 		for expr in expressions {
@@ -1445,12 +1447,12 @@ mod tests {
 	#[test]
 	fn generated_schema_expr_tokens_reparse_suffixed_literals() {
 		let expressions = [
-			SchemaExpr::Value(Value::TinyInt(Some(1))),
-			SchemaExpr::Value(Value::SmallInt(Some(1))),
-			SchemaExpr::Value(Value::Unsigned(Some(1))),
-			SchemaExpr::Value(Value::BigUnsigned(Some(1))),
-			SchemaExpr::Value(Value::Float(Some(1.5))),
-			SchemaExpr::Value(Value::Double(Some(1.5))),
+			SchemaExpr::val(1_i8),
+			SchemaExpr::val(1_i16),
+			SchemaExpr::val(1_u32),
+			SchemaExpr::val(1_u64),
+			SchemaExpr::val(1.5_f32),
+			SchemaExpr::val(1.5_f64),
 		];
 
 		for expr in expressions {
@@ -1464,10 +1466,10 @@ mod tests {
 	}
 
 	#[rstest]
-	#[case::i8(SchemaExpr::Value(Value::TinyInt(Some(i8::MIN))))]
-	#[case::i16(SchemaExpr::Value(Value::SmallInt(Some(i16::MIN))))]
-	#[case::i32(SchemaExpr::Value(Value::Int(Some(i32::MIN))))]
-	#[case::i64(SchemaExpr::Value(Value::BigInt(Some(i64::MIN))))]
+	#[case::i8(SchemaExpr::val(i8::MIN))]
+	#[case::i16(SchemaExpr::val(i16::MIN))]
+	#[case::i32(SchemaExpr::val(i32::MIN))]
+	#[case::i64(SchemaExpr::val(i64::MIN))]
 	fn generated_schema_expr_tokens_reparse_minimum_signed_literals(
 		#[case] expression: SchemaExpr,
 	) {

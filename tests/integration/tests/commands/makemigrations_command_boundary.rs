@@ -70,7 +70,8 @@ fn register_test_model(app_label: &str, model_name: &str, table_name: &str) {
 	);
 	metadata.add_field(
 		"name".to_string(),
-		FieldMetadata::new(FieldType::VarChar(100)).with_param("max_length", "100"),
+		FieldMetadata::new(FieldType::from(FieldType::varchar(100)))
+			.with_param("max_length", "100"),
 	);
 	global_registry().register_model(metadata);
 }
@@ -231,15 +232,10 @@ async fn execute_check_detects_deleted_last_registered_model() {
 	let _cwd = ProjectDirGuard::enter(project_dir.path());
 	let migrations_dir = project_dir.path().join("migrations");
 	let mut repository = FilesystemRepository::new(&migrations_dir);
-	let migration =
-		Migration::new("0001_initial", "testapp").add_operation(Operation::CreateTable {
-			name: "testapp_testmodel".to_string(),
-			columns: vec![ColumnDefinition::new("id", FieldType::Integer)],
-			constraints: vec![],
-			without_rowid: None,
-			partition: None,
-			interleave_in_parent: None,
-		});
+	let migration = Migration::new("0001_initial", "testapp").add_operation(Operation::from(
+		Operation::create_table("testapp_testmodel".to_string())
+			.with_columns(vec![ColumnDefinition::new("id", FieldType::Integer)]),
+	));
 	repository
 		.save(&migration)
 		.await

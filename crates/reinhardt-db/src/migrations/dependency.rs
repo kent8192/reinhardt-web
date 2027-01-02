@@ -30,7 +30,7 @@
 //! let optional = MigrationDependency::Optional(OptionalDependency {
 //!     app_label: "gis_extension".to_string(),
 //!     migration_name: "0001_enable_postgis".to_string(),
-//!     condition: DependencyCondition::AppInstalled("gis_extension".to_string()),
+//!     condition: DependencyCondition::app_installed("gis_extension"),
 //! });
 //! ```
 
@@ -169,6 +169,7 @@ impl SwappableDependency {
 /// Conditions for optional dependencies.
 ///
 /// Optional dependencies are only enforced when their condition is met.
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum DependencyCondition {
 	/// Dependency is required only if the specified app is installed.
@@ -179,8 +180,9 @@ pub enum DependencyCondition {
 	/// use reinhardt_db::migrations::dependency::DependencyCondition;
 	///
 	/// // Depend on GIS extension only if it's installed
-	/// let condition = DependencyCondition::AppInstalled("gis_extension".to_string());
+	/// let condition = DependencyCondition::app_installed("gis_extension");
 	/// ```
+	#[non_exhaustive]
 	AppInstalled(String),
 
 	/// Dependency is required only if the specified setting is enabled (truthy).
@@ -191,8 +193,9 @@ pub enum DependencyCondition {
 	/// use reinhardt_db::migrations::dependency::DependencyCondition;
 	///
 	/// // Depend on audit tables only if ENABLE_AUDIT_LOGGING is true
-	/// let condition = DependencyCondition::SettingEnabled("ENABLE_AUDIT_LOGGING".to_string());
+	/// let condition = DependencyCondition::setting_enabled("ENABLE_AUDIT_LOGGING");
 	/// ```
+	#[non_exhaustive]
 	SettingEnabled(String),
 
 	/// Dependency is required only if the specified feature flag is enabled.
@@ -203,8 +206,9 @@ pub enum DependencyCondition {
 	/// use reinhardt_db::migrations::dependency::DependencyCondition;
 	///
 	/// // Depend on feature-specific migrations
-	/// let condition = DependencyCondition::FeatureEnabled("advanced_search".to_string());
+	/// let condition = DependencyCondition::feature_enabled("advanced_search");
 	/// ```
+	#[non_exhaustive]
 	FeatureEnabled(String),
 }
 
@@ -244,7 +248,7 @@ impl DependencyCondition {
 	/// let mut apps = HashSet::new();
 	/// apps.insert("gis_extension".to_string());
 	///
-	/// let condition = DependencyCondition::AppInstalled("gis_extension".to_string());
+	/// let condition = DependencyCondition::app_installed("gis_extension");
 	///
 	/// assert!(condition.is_satisfied(
 	///     &apps,
@@ -289,7 +293,7 @@ impl DependencyCondition {
 /// let dep = OptionalDependency {
 ///     app_label: "gis_extension".to_string(),
 ///     migration_name: "0001_enable_postgis".to_string(),
-///     condition: DependencyCondition::AppInstalled("gis_extension".to_string()),
+///     condition: DependencyCondition::app_installed("gis_extension"),
 /// };
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -315,7 +319,7 @@ impl OptionalDependency {
 	/// let dep = OptionalDependency::new(
 	///     "gis_extension",
 	///     "0001_enable_postgis",
-	///     DependencyCondition::AppInstalled("gis_extension".to_string()),
+	///     DependencyCondition::app_installed("gis_extension"),
 	/// );
 	/// ```
 	pub fn new(
@@ -347,7 +351,7 @@ impl OptionalDependency {
 	/// let dep = OptionalDependency::new(
 	///     "gis",
 	///     "0001_initial",
-	///     DependencyCondition::AppInstalled("gis".to_string()),
+	///     DependencyCondition::app_installed("gis"),
 	/// );
 	///
 	/// let mut apps = HashSet::new();
@@ -420,7 +424,7 @@ impl OptionalDependency {
 ///     MigrationDependency::Optional(OptionalDependency::new(
 ///         "gis",
 ///         "0001_initial",
-///         DependencyCondition::AppInstalled("gis".to_string()),
+///         DependencyCondition::app_installed("gis"),
 ///     )),
 /// ];
 /// ```

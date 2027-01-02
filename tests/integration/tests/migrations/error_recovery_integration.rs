@@ -84,20 +84,14 @@ async fn test_partial_migration_failure_recovery(
 		"testapp",
 		"0001_initial",
 		vec![
-			Operation::CreateTable {
-				name: leak_str("users").to_string(),
-				columns: vec![
-					ColumnDefinition::from_parts("id".to_string(), FieldType::Custom("SERIAL PRIMARY KEY".to_string()), true, false, true, true, None, None, None),
-					create_basic_column("username", FieldType::VarChar(Some(100))),
-				],
-			},
-			Operation::CreateTable {
-				name: leak_str("posts").to_string(),
-				columns: vec![
-					ColumnDefinition::from_parts("id".to_string(), FieldType::Custom("SERIAL PRIMARY KEY".to_string()), true, false, true, true, None, None, None),
-					create_basic_column("title", FieldType::VarChar(Some(200))),
-				],
-			},
+			Operation::from(Operation::create_table(leak_str("users").to_string()).with_columns(vec![
+					ColumnDefinition::from_parts("id".to_string(), FieldType::from(FieldType::custom("SERIAL PRIMARY KEY".to_string())), true, false, true, true, None, None, None),
+					create_basic_column("username", FieldType::from(FieldType::varchar(Some(100)))),
+				])),
+			Operation::from(Operation::create_table(leak_str("posts").to_string()).with_columns(vec![
+					ColumnDefinition::from_parts("id".to_string(), FieldType::from(FieldType::custom("SERIAL PRIMARY KEY".to_string())), true, false, true, true, None, None, None),
+					create_basic_column("title", FieldType::from(FieldType::varchar(Some(200)))),
+				])),
 		],
 	);
 
@@ -143,22 +137,10 @@ async fn test_partial_migration_failure_recovery(
 		"testapp",
 		"0002_failing",
 		vec![
-			Operation::AddColumn {
-				table: leak_str("users").to_string(),
-				column: create_basic_column("email", FieldType::VarChar(Some(255))),
-				mysql_options: None,
-			},
-			Operation::AddColumn {
-				table: leak_str("posts").to_string(),
-				column: create_basic_column("content", FieldType::Text),
-				mysql_options: None,
-			},
+			Operation::from(Operation::add_column(leak_str("users").to_string(), create_basic_column("email", FieldType::from(FieldType::varchar(Some(255)))))),
+			Operation::from(Operation::add_column(leak_str("posts").to_string(), create_basic_column("content", FieldType::Text))),
 			// This will fail - attempting to add duplicate column
-			Operation::AddColumn {
-				table: leak_str("users").to_string(),
-				column: create_basic_column("email", FieldType::VarChar(Some(255))),
-				mysql_options: None,
-			},
+			Operation::from(Operation::add_column(leak_str("users").to_string(), create_basic_column("email", FieldType::from(FieldType::varchar(Some(255)))))),
 			Operation::CreateIndex {
 				table: leak_str("users").to_string(),
 				name: leak_str("idx_users_email").to_string(),
@@ -310,13 +292,10 @@ async fn test_concurrent_migration_conflict_detection(
 	let migration = create_test_migration(
 		"testapp",
 		"0001_concurrent",
-		vec![Operation::CreateTable {
-			name: leak_str("concurrent_table").to_string(),
-			columns: vec![
-				ColumnDefinition::from_parts("id".to_string(), FieldType::Custom("SERIAL PRIMARY KEY".to_string()), true, false, true, true, None, None, None),
-				create_basic_column("name", FieldType::VarChar(Some(100))),
-			],
-		}],
+		vec![Operation::from(Operation::create_table(leak_str("concurrent_table").to_string()).with_columns(vec![
+				ColumnDefinition::from_parts("id".to_string(), FieldType::from(FieldType::custom("SERIAL PRIMARY KEY".to_string())), true, false, true, true, None, None, None),
+				create_basic_column("name", FieldType::from(FieldType::varchar(Some(100)))),
+			]))],
 	);
 
 	// ============================================================================
@@ -434,22 +413,16 @@ async fn test_schema_drift_detection(
 		"testapp",
 		"0001_initial",
 		vec![
-			Operation::CreateTable {
-				name: leak_str("users").to_string(),
-				columns: vec![
-					ColumnDefinition::from_parts("id".to_string(), FieldType::Custom("SERIAL PRIMARY KEY".to_string()), true, false, true, true, None, None, None),
-					create_basic_column("username", FieldType::VarChar(Some(100))),
-					create_basic_column("email", FieldType::VarChar(Some(255))),
-				],
-			},
-			Operation::CreateTable {
-				name: leak_str("posts").to_string(),
-				columns: vec![
-					ColumnDefinition::from_parts("id".to_string(), FieldType::Custom("SERIAL PRIMARY KEY".to_string()), true, false, true, true, None, None, None),
-					create_basic_column("title", FieldType::VarChar(Some(200))),
+			Operation::from(Operation::create_table(leak_str("users").to_string()).with_columns(vec![
+					ColumnDefinition::from_parts("id".to_string(), FieldType::from(FieldType::custom("SERIAL PRIMARY KEY".to_string())), true, false, true, true, None, None, None),
+					create_basic_column("username", FieldType::from(FieldType::varchar(Some(100)))),
+					create_basic_column("email", FieldType::from(FieldType::varchar(Some(255)))),
+				])),
+			Operation::from(Operation::create_table(leak_str("posts").to_string()).with_columns(vec![
+					ColumnDefinition::from_parts("id".to_string(), FieldType::from(FieldType::custom("SERIAL PRIMARY KEY".to_string())), true, false, true, true, None, None, None),
+					create_basic_column("title", FieldType::from(FieldType::varchar(Some(200)))),
 					create_basic_column("content", FieldType::Text),
-				],
-			},
+				])),
 		],
 	);
 
@@ -625,13 +598,10 @@ async fn test_database_connection_loss_recovery(
 	let initial_migration = create_test_migration(
 		"recovery",
 		"0001_initial",
-		vec![Operation::CreateTable {
-			name: leak_str("test_table").to_string(),
-			columns: vec![
-				ColumnDefinition::from_parts("id".to_string(), FieldType::Custom("SERIAL PRIMARY KEY".to_string()), true, false, true, true, None, None, None),
-				create_basic_column("name", FieldType::VarChar(Some(100))),
-			],
-		}],
+		vec![Operation::from(Operation::create_table(leak_str("test_table").to_string()).with_columns(vec![
+				ColumnDefinition::from_parts("id".to_string(), FieldType::from(FieldType::custom("SERIAL PRIMARY KEY".to_string())), true, false, true, true, None, None, None),
+				create_basic_column("name", FieldType::from(FieldType::varchar(Some(100)))),
+			]))],
 	);
 
 	let conn = DatabaseConnection::connect(&url, DatabaseType::Postgres)
@@ -661,10 +631,7 @@ async fn test_database_connection_loss_recovery(
 	let migration_during_loss = create_test_migration(
 		"recovery",
 		"0002_add_table",
-		vec![Operation::CreateTable {
-			name: leak_str("new_table").to_string(),
-			columns: vec![ColumnDefinition::from_parts("id".to_string(), FieldType::Custom("SERIAL PRIMARY KEY".to_string()), true, false, true, true, None, None, None)],
-		}],
+		vec![Operation::from(Operation::create_table(leak_str("new_table").to_string()).with_columns(vec![ColumnDefinition::from_parts("id".to_string(), FieldType::from(FieldType::custom("SERIAL PRIMARY KEY".to_string())), true, false, true, true, None, None, None)]))],
 	);
 
 	// Stop the container to simulate connection loss
@@ -805,13 +772,10 @@ async fn test_irreversible_operation_error_handling(
 	let initial_migration = create_test_migration(
 		"irreversible",
 		"0001_initial",
-		vec![Operation::CreateTable {
-			name: leak_str("users").to_string(),
-			columns: vec![
-				ColumnDefinition::from_parts("id".to_string(), FieldType::Custom("SERIAL PRIMARY KEY".to_string()), true, false, true, true, None, None, None),
-				create_basic_column("username", FieldType::VarChar(Some(100))),
-			],
-		}],
+		vec![Operation::from(Operation::create_table(leak_str("users").to_string()).with_columns(vec![
+				ColumnDefinition::from_parts("id".to_string(), FieldType::from(FieldType::custom("SERIAL PRIMARY KEY".to_string())), true, false, true, true, None, None, None),
+				create_basic_column("username", FieldType::from(FieldType::varchar(Some(100)))),
+			]))],
 	);
 
 	let conn = DatabaseConnection::connect(&url, DatabaseType::Postgres)
@@ -846,16 +810,13 @@ async fn test_irreversible_operation_error_handling(
 	let irreversible_migration = create_test_migration(
 		"irreversible",
 		"0002_add_logs_table",
-		vec![Operation::RunSQL {
-			sql: leak_str(
+		vec![Operation::from(Operation::run_sql(leak_str(
 				"CREATE TABLE logs (
 					id SERIAL PRIMARY KEY,
 					message TEXT NOT NULL,
 					created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 				)",
-			),
-			reverse_sql: None, // No reverse SQL = IRREVERSIBLE!
-		}],
+			)))],
 	);
 
 	let apply_result = executor.apply_migration(&irreversible_migration).await;
@@ -957,10 +918,7 @@ async fn test_irreversible_operation_error_handling(
 	let data_deletion_migration = create_test_migration(
 		"irreversible",
 		"0003_delete_old_data",
-		vec![Operation::RunSQL {
-			sql: leak_str("DELETE FROM logs WHERE created_at < NOW() - INTERVAL '1 year'"),
-			reverse_sql: None, // Cannot restore deleted data!
-		}],
+		vec![Operation::from(Operation::run_sql(leak_str("DELETE FROM logs WHERE created_at < NOW() - INTERVAL '1 year'")))],
 	);
 
 	executor
@@ -989,10 +947,7 @@ async fn test_irreversible_operation_error_handling(
 	let reversible_migration = create_test_migration(
 		"irreversible",
 		"0004_add_index",
-		vec![Operation::RunSQL {
-			sql: leak_str("CREATE INDEX idx_users_username ON users(username)"),
-			reverse_sql: Some("DROP INDEX idx_users_username"), // Reversible!
-		}],
+		vec![Operation::from(Operation::run_sql(leak_str("CREATE INDEX idx_users_username ON users(username)")).with_reverse_sql("DROP INDEX idx_users_username"))],
 	);
 
 	executor

@@ -134,39 +134,30 @@ async fn test_mysql_ddl_implicit_commit_partial_state(
 		"0001_partial_ddl",
 		vec![
 			// First operation: CREATE TABLE - will be committed implicitly
-			Operation::CreateTable {
-				name: "test_partial_table".to_string(),
-				columns: vec![
+			Operation::from(
+				Operation::create_table("test_partial_table".to_string()).with_columns(vec![
 					create_column_with_constraints("id", FieldType::Integer, true, true),
-					create_basic_column("name", FieldType::VarChar(255)),
-				],
-				constraints: vec![],
-				without_rowid: None,
-				interleave_in_parent: None,
-				partition: None,
-			},
+					create_basic_column("name", FieldType::from(FieldType::varchar(255))),
+				]),
+			),
 			// Second operation: Try to create a table with a foreign key
 			// referencing a non-existent table
 			// This will fail, but the first table will already exist (implicit commit)
-			Operation::CreateTable {
-				name: "test_ref_table".to_string(),
-				columns: vec![
-					create_column_with_constraints("id", FieldType::Integer, true, true),
-					create_basic_column("test_id", FieldType::Integer),
-				],
-				constraints: vec![Constraint::ForeignKey {
-					name: "fk_test".to_string(),
-					columns: vec!["test_id".to_string()],
-					referenced_table: "nonexistent_table".to_string(),
-					referenced_columns: vec!["id".to_string()],
-					on_delete: reinhardt_db::migrations::ForeignKeyAction::NoAction,
-					on_update: reinhardt_db::migrations::ForeignKeyAction::NoAction,
-					deferrable: None,
-				}],
-				without_rowid: None,
-				interleave_in_parent: None,
-				partition: None,
-			},
+			Operation::from(
+				Operation::create_table("test_ref_table".to_string())
+					.with_columns(vec![
+						create_column_with_constraints("id", FieldType::Integer, true, true),
+						create_basic_column("test_id", FieldType::Integer),
+					])
+					.with_constraints(vec![Constraint::from(Constraint::foreign_key(
+						"fk_test".to_string(),
+						vec!["test_id".to_string()],
+						"nonexistent_table".to_string(),
+						vec!["id".to_string()],
+						reinhardt_db::migrations::ForeignKeyAction::NoAction,
+						reinhardt_db::migrations::ForeignKeyAction::NoAction,
+					))]),
+			),
 		],
 	);
 
@@ -275,23 +266,17 @@ async fn test_mysql_partial_state_error_message(
 		"testapp",
 		"0002_error_msg_test",
 		vec![
-			Operation::CreateTable {
-				name: "before_failure".to_string(),
-				columns: vec![
+			Operation::from(
+				Operation::create_table("before_failure".to_string()).with_columns(vec![
 					create_column_with_constraints("id", FieldType::Integer, true, true),
 					create_basic_column("data", FieldType::Text),
-				],
-				constraints: vec![],
-				without_rowid: None,
-				interleave_in_parent: None,
-				partition: None,
-			},
+				]),
+			),
 			// This will fail - AddColumn to non-existent table
-			Operation::AddColumn {
-				table: "does_not_exist".to_string(),
-				column: create_basic_column("new_column", FieldType::Integer),
-				mysql_options: None,
-			},
+			Operation::from(Operation::add_column(
+				"does_not_exist".to_string(),
+				create_basic_column("new_column", FieldType::Integer),
+			)),
 		],
 	);
 
@@ -367,41 +352,26 @@ async fn test_mysql_multiple_ddl_statements(
 		"0003_multi_ddl",
 		vec![
 			// First table
-			Operation::CreateTable {
-				name: "table_one".to_string(),
-				columns: vec![
+			Operation::from(
+				Operation::create_table("table_one".to_string()).with_columns(vec![
 					create_column_with_constraints("id", FieldType::Integer, true, true),
-					create_basic_column("value", FieldType::VarChar(100)),
-				],
-				constraints: vec![],
-				without_rowid: None,
-				interleave_in_parent: None,
-				partition: None,
-			},
+					create_basic_column("value", FieldType::from(FieldType::varchar(100))),
+				]),
+			),
 			// Second table
-			Operation::CreateTable {
-				name: "table_two".to_string(),
-				columns: vec![
+			Operation::from(
+				Operation::create_table("table_two".to_string()).with_columns(vec![
 					create_column_with_constraints("id", FieldType::Integer, true, true),
 					create_basic_column("data", FieldType::Text),
-				],
-				constraints: vec![],
-				without_rowid: None,
-				interleave_in_parent: None,
-				partition: None,
-			},
+				]),
+			),
 			// Third table
-			Operation::CreateTable {
-				name: "table_three".to_string(),
-				columns: vec![
+			Operation::from(
+				Operation::create_table("table_three".to_string()).with_columns(vec![
 					create_column_with_constraints("id", FieldType::Integer, true, true),
-					create_basic_column("info", FieldType::VarChar(255)),
-				],
-				constraints: vec![],
-				without_rowid: None,
-				interleave_in_parent: None,
-				partition: None,
-			},
+					create_basic_column("info", FieldType::from(FieldType::varchar(255))),
+				]),
+			),
 		],
 	);
 
@@ -501,42 +471,29 @@ async fn test_rollback_with_fk_does_not_leak_migration_lock(
 	let migration_a = create_test_migration(
 		"testapp",
 		"0001_create_users",
-		vec![Operation::CreateTable {
-			name: "users".to_string(),
-			columns: vec![create_column_with_constraints(
-				"id",
-				FieldType::Integer,
-				true,
-				true,
-			)],
-			constraints: vec![],
-			without_rowid: None,
-			interleave_in_parent: None,
-			partition: None,
-		}],
+		vec![Operation::from(
+			Operation::create_table("users".to_string()).with_columns(vec![
+				create_column_with_constraints("id", FieldType::Integer, true, true),
+			]),
+		)],
 	);
 
 	let mut migration_b = create_test_migration(
 		"testapp",
 		"0002_create_orders",
 		vec![
-			Operation::CreateTable {
-				name: "orders".to_string(),
-				columns: vec![
+			Operation::from(
+				Operation::create_table("orders".to_string()).with_columns(vec![
 					create_column_with_constraints("id", FieldType::Integer, true, true),
 					create_column_with_constraints("user_id", FieldType::Integer, true, false),
-				],
-				constraints: vec![],
-				without_rowid: None,
-				interleave_in_parent: None,
-				partition: None,
-			},
-			Operation::AddConstraint {
-				table: "orders".to_string(),
-				constraint_sql: "CONSTRAINT fk_orders_user_id FOREIGN KEY (user_id) \
+				]),
+			),
+			Operation::from(Operation::add_constraint(
+				"orders".to_string(),
+				"CONSTRAINT fk_orders_user_id FOREIGN KEY (user_id) \
 				                 REFERENCES users(id) ON DELETE CASCADE ON UPDATE NO ACTION"
 					.to_string(),
-			},
+			)),
 		],
 	);
 	migration_b.dependencies = vec![("testapp".to_string(), "0001_create_users".to_string())];

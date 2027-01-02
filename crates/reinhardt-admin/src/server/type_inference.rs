@@ -44,7 +44,7 @@ use std::collections::{HashMap, HashSet};
 /// use reinhardt_db::migrations::FieldType as DbFieldType;
 /// use reinhardt_admin::types::FieldType as AdminFieldType;
 ///
-/// assert_eq!(infer_admin_field_type(&DbFieldType::VarChar(255)), AdminFieldType::Text);
+/// assert_eq!(infer_admin_field_type(&DbFieldType::from(DbFieldType::varchar(255))), AdminFieldType::Text);
 /// assert_eq!(infer_admin_field_type(&DbFieldType::Boolean), AdminFieldType::Boolean);
 /// assert_eq!(infer_admin_field_type(&DbFieldType::Date), AdminFieldType::Date);
 /// ```
@@ -58,7 +58,7 @@ pub fn infer_admin_field_type(db_type: &DbFieldType) -> AdminFieldType {
 		| DbFieldType::MediumInt => AdminFieldType::Number,
 
 		// Short string types → Text input
-		DbFieldType::VarChar(_) | DbFieldType::Char(_) => AdminFieldType::Text,
+		DbFieldType::VarChar { .. } | DbFieldType::Char { .. } => AdminFieldType::Text,
 
 		// Long text types → TextArea
 		DbFieldType::Text
@@ -84,7 +84,7 @@ pub fn infer_admin_field_type(db_type: &DbFieldType) -> AdminFieldType {
 		| DbFieldType::Real => AdminFieldType::Number,
 
 		// Enum → Select dropdown
-		DbFieldType::Enum { values } => {
+		DbFieldType::Enum { values, .. } => {
 			let choices = values
 				.iter()
 				.map(|v| (v.clone(), humanize_value(v)))
@@ -93,7 +93,7 @@ pub fn infer_admin_field_type(db_type: &DbFieldType) -> AdminFieldType {
 		}
 
 		// Set → MultiSelect
-		DbFieldType::Set { values } => {
+		DbFieldType::Set { values, .. } => {
 			let choices = values
 				.iter()
 				.map(|v| (v.clone(), humanize_value(v)))
@@ -124,12 +124,12 @@ pub fn infer_admin_field_type(db_type: &DbFieldType) -> AdminFieldType {
 		| DbFieldType::ForeignKey { .. } => AdminFieldType::Hidden,
 
 		// Custom types → Text input as fallback
-		DbFieldType::Custom(_) => AdminFieldType::Text,
+		DbFieldType::Custom { .. } => AdminFieldType::Text,
 
 		// PostgreSQL-specific types
 		// Array types → MultiSelect for simple arrays, TextArea for complex
-		DbFieldType::Array(inner) => match inner.as_ref() {
-			DbFieldType::VarChar(_) | DbFieldType::Text | DbFieldType::CIText => {
+		DbFieldType::Array { 0: inner, .. } => match inner.as_ref() {
+			DbFieldType::VarChar { .. } | DbFieldType::Text | DbFieldType::CIText => {
 				// String arrays can use MultiSelect
 				AdminFieldType::MultiSelect {
 					choices: Vec::new(), // Choices would be populated dynamically
@@ -210,11 +210,11 @@ pub(crate) fn infer_admin_field_type_from_metadata(metadata: &FieldMetadata) -> 
 /// use reinhardt_db::migrations::{FieldMetadata, FieldType};
 ///
 /// // Field with null=false, blank=false is required
-/// let meta = FieldMetadata::new(FieldType::VarChar(255));
+/// let meta = FieldMetadata::new(FieldType::from(FieldType::varchar(255)));
 /// assert!(infer_required(&meta));
 ///
 /// // Field with null=true is not required
-/// let meta = FieldMetadata::new(FieldType::VarChar(255))
+/// let meta = FieldMetadata::new(FieldType::from(FieldType::varchar(255)))
 ///     .with_nullable(true);
 /// assert!(!infer_required(&meta));
 /// ```
@@ -625,7 +625,7 @@ pub(crate) fn validate_primary_key_ids(
 				.parse::<i32>()
 				.is_ok_and(|value| (-8_388_608..=8_388_607).contains(&value)),
 			DbFieldType::Uuid => uuid::Uuid::parse_str(id).is_ok(),
-			DbFieldType::Char(limit) | DbFieldType::VarChar(limit) => {
+			DbFieldType::Char { 0: limit, .. } | DbFieldType::VarChar { 0: limit, .. } => {
 				!id.is_empty()
 					&& !id.chars().any(char::is_control)
 					&& id.chars().count() <= *limit as usize
@@ -639,7 +639,9 @@ pub(crate) fn validate_primary_key_ids(
 			DbFieldType::Time => id.parse::<chrono::NaiveTime>().is_ok(),
 			DbFieldType::DateTime => id.parse::<chrono::NaiveDateTime>().is_ok(),
 			DbFieldType::TimestampTz => chrono::DateTime::parse_from_rfc3339(id).is_ok(),
-			DbFieldType::Decimal { precision, scale } => id.parse::<Decimal>().is_ok_and(|value| {
+			DbFieldType::Decimal {
+				precision, scale, ..
+			} => id.parse::<Decimal>().is_ok_and(|value| {
 				let mantissa_digits = value.mantissa().unsigned_abs().to_string().len();
 				let integer_digits = mantissa_digits.saturating_sub(value.scale() as usize);
 				value.scale() <= *scale
@@ -654,7 +656,7 @@ pub(crate) fn validate_primary_key_ids(
 						.parse::<u16>()
 						.is_ok_and(|year| (1901..=2155).contains(&year))
 			}
-			DbFieldType::Enum { values } => values.iter().any(|value| value == id),
+			DbFieldType::Enum { values, .. } => values.iter().any(|value| value == id),
 			DbFieldType::Json | DbFieldType::Jsonb => {
 				serde_json::from_str::<serde_json::Value>(id).is_ok()
 			}
@@ -940,8 +942,11 @@ mod tests {
 					constraint_name: None,
 				})
 		};
-		let _asset =
-			RegisteredModel::new(APP, "Asset", FieldMetadata::new(DbFieldType::VarChar(32)));
+		let _asset = RegisteredModel::new(
+			APP,
+			"Asset",
+			FieldMetadata::new(DbFieldType::from(DbFieldType::varchar(32))),
+		);
 		let _detail = RegisteredModel::new(APP, "Detail", reference("Asset"));
 		let mut note = ModelMetadata::new(APP, "Note", "notes");
 		note.add_field("target_id".to_string(), reference(target));
@@ -950,7 +955,10 @@ mod tests {
 		let metadata = find_field_metadata(&note, "target_id").expect("field should resolve");
 
 		// Assert
-		assert_eq!(metadata.field_type, DbFieldType::VarChar(32));
+		assert_eq!(
+			metadata.field_type,
+			DbFieldType::from(DbFieldType::varchar(32))
+		);
 		assert_eq!(
 			infer_admin_field_type_from_metadata(&metadata),
 			AdminFieldType::Text
@@ -963,7 +971,7 @@ mod tests {
 		let mut model = ModelMetadata::new("admin", "Article", "articles");
 		model.add_field(
 			"email_address".to_string(),
-			FieldMetadata::new(DbFieldType::VarChar(255))
+			FieldMetadata::new(DbFieldType::from(DbFieldType::varchar(255)))
 				.with_param("rust_field_name", "email")
 				.with_param("db_column", "email_address"),
 		);
@@ -984,7 +992,7 @@ mod tests {
 		let mut model = ModelMetadata::new("admin", "Article", "articles");
 		model.add_field(
 			"email_address".to_string(),
-			FieldMetadata::new(DbFieldType::VarChar(255))
+			FieldMetadata::new(DbFieldType::from(DbFieldType::varchar(255)))
 				.with_param("rust_field_name", "email")
 				.with_param("db_column", "email_address"),
 		);
@@ -1010,7 +1018,7 @@ mod tests {
 		let mut model = ModelMetadata::new("admin", "Article", "articles");
 		model.add_field(
 			"email_address".to_string(),
-			FieldMetadata::new(DbFieldType::VarChar(255))
+			FieldMetadata::new(DbFieldType::from(DbFieldType::varchar(255)))
 				.with_param("rust_field_name", "email")
 				.with_param("db_column", "email_address"),
 		);
@@ -1037,7 +1045,7 @@ mod tests {
 		let mut model = ModelMetadata::new("admin", "Article", "articles");
 		model.add_field(
 			"email_address".to_string(),
-			FieldMetadata::new(DbFieldType::VarChar(255))
+			FieldMetadata::new(DbFieldType::from(DbFieldType::varchar(255)))
 				.with_param("rust_field_name", "email")
 				.with_param("db_column", "email_address"),
 		);
@@ -1093,9 +1101,9 @@ mod tests {
 
 	#[test]
 	fn test_related_columns_exclude_sensitive_metadata() {
-		let password =
-			FieldMetadata::new(DbFieldType::VarChar(255)).with_param("skip_info", "true");
-		let username = FieldMetadata::new(DbFieldType::VarChar(255));
+		let password = FieldMetadata::new(DbFieldType::from(DbFieldType::varchar(255)))
+			.with_param("skip_info", "true");
+		let username = FieldMetadata::new(DbFieldType::from(DbFieldType::varchar(255)));
 
 		assert!(!is_loadable_related_column("pwd_hash", &password));
 		assert!(is_loadable_related_column("username", &username));
@@ -1103,7 +1111,7 @@ mod tests {
 
 	#[test]
 	fn test_related_columns_exclude_sensitive_logical_name_with_custom_db_column() {
-		let password = FieldMetadata::new(DbFieldType::VarChar(255))
+		let password = FieldMetadata::new(DbFieldType::from(DbFieldType::varchar(255)))
 			.with_param("field_name", "password_hash")
 			.with_param("db_column", "credential_blob");
 
@@ -1144,11 +1152,11 @@ mod tests {
 
 	#[rstest]
 	fn semantic_file_metadata_is_detected_without_changing_physical_inference() {
-		let file =
-			FieldMetadata::new(DbFieldType::VarChar(255)).with_param("model_field_type", "file");
-		let image =
-			FieldMetadata::new(DbFieldType::VarChar(255)).with_param("model_field_type", "image");
-		let varchar = FieldMetadata::new(DbFieldType::VarChar(255));
+		let file = FieldMetadata::new(DbFieldType::from(DbFieldType::varchar(255)))
+			.with_param("model_field_type", "file");
+		let image = FieldMetadata::new(DbFieldType::from(DbFieldType::varchar(255)))
+			.with_param("model_field_type", "image");
+		let varchar = FieldMetadata::new(DbFieldType::from(DbFieldType::varchar(255)));
 		let binary = FieldMetadata::new(DbFieldType::Binary);
 
 		assert!(is_semantic_file_field(&file));
@@ -1188,13 +1196,24 @@ mod tests {
 		);
 		assert!(validate_primary_key_ids(&DbFieldType::Uuid, &["not-a-uuid".to_string()]).is_err());
 		assert!(
-			validate_primary_key_ids(&DbFieldType::VarChar(32), &["slug-42".to_string()]).is_ok()
+			validate_primary_key_ids(
+				&DbFieldType::from(DbFieldType::varchar(32)),
+				&["slug-42".to_string()]
+			)
+			.is_ok()
 		);
 		assert!(
-			validate_primary_key_ids(&DbFieldType::VarChar(32), &["\u{0000}".to_string()]).is_err()
+			validate_primary_key_ids(
+				&DbFieldType::from(DbFieldType::varchar(32)),
+				&["\u{0000}".to_string()]
+			)
+			.is_err()
 		);
 		assert!(matches!(
-			validate_primary_key_ids(&DbFieldType::VarChar(32), &[String::new()]),
+			validate_primary_key_ids(
+				&DbFieldType::from(DbFieldType::varchar(32)),
+				&[String::new()]
+			),
 			Err(AdminError::ValidationError(_))
 		));
 	}
@@ -1223,42 +1242,22 @@ mod tests {
 	}
 
 	#[rstest]
-	#[case::char_bound(DbFieldType::Char(3), "abcd", false)]
-	#[case::varchar_bound(DbFieldType::VarChar(3), "abcd", false)]
+	#[case::char_bound(DbFieldType::from(DbFieldType::char(3)), "abcd", false)]
+	#[case::varchar_bound(DbFieldType::from(DbFieldType::varchar(3)), "abcd", false)]
 	#[case::valid_date(DbFieldType::Date, "2026-08-11", true)]
 	#[case::invalid_date(DbFieldType::Date, "not-a-date", false)]
-	#[case::valid_decimal(
-		DbFieldType::Decimal {
-			precision: 5,
-			scale: 2,
-		},
-		"123.45",
-		true
-	)]
+	#[case::valid_decimal(DbFieldType::from(DbFieldType::decimal(5, 2)), "123.45", true)]
 	#[case::decimal_precision_overflow(
-		DbFieldType::Decimal {
-			precision: 5,
-			scale: 2,
-		},
+		DbFieldType::from(DbFieldType::decimal(5, 2)),
 		"1234.56",
 		false
 	)]
 	#[case::decimal_integer_digit_overflow(
-		DbFieldType::Decimal {
-			precision: 5,
-			scale: 2,
-		},
+		DbFieldType::from(DbFieldType::decimal(5, 2)),
 		"1234",
 		false
 	)]
-	#[case::decimal_scale_overflow(
-		DbFieldType::Decimal {
-			precision: 5,
-			scale: 2,
-		},
-		"123.456",
-		false
-	)]
+	#[case::decimal_scale_overflow(DbFieldType::from(DbFieldType::decimal(5, 2)), "123.456", false)]
 	#[case::valid_float(DbFieldType::Float, "1.25", true)]
 	#[case::invalid_float(DbFieldType::Float, "not-a-number", false)]
 	fn validate_primary_key_ids_enforces_registered_scalar_formats(
@@ -1292,11 +1291,11 @@ mod tests {
 	#[test]
 	fn test_infer_admin_field_type_strings() {
 		assert_eq!(
-			infer_admin_field_type(&DbFieldType::VarChar(255)),
+			infer_admin_field_type(&DbFieldType::from(DbFieldType::varchar(255))),
 			AdminFieldType::Text
 		);
 		assert_eq!(
-			infer_admin_field_type(&DbFieldType::Char(10)),
+			infer_admin_field_type(&DbFieldType::from(DbFieldType::char(10))),
 			AdminFieldType::Text
 		);
 		assert_eq!(
@@ -1327,9 +1326,10 @@ mod tests {
 
 	#[test]
 	fn test_infer_admin_field_type_enum() {
-		let db_type = DbFieldType::Enum {
-			values: vec!["active".to_string(), "inactive".to_string()],
-		};
+		let db_type = DbFieldType::from(DbFieldType::enum_values(vec![
+			"active".to_string(),
+			"inactive".to_string(),
+		]));
 		let admin_type = infer_admin_field_type(&db_type);
 
 		match admin_type {
@@ -1344,25 +1344,27 @@ mod tests {
 
 	#[test]
 	fn test_infer_required_default() {
-		let meta = FieldMetadata::new(DbFieldType::VarChar(255));
+		let meta = FieldMetadata::new(DbFieldType::from(DbFieldType::varchar(255)));
 		assert!(infer_required(&meta));
 	}
 
 	#[test]
 	fn test_infer_required_null_true() {
-		let meta = FieldMetadata::new(DbFieldType::VarChar(255)).with_nullable(true);
+		let meta =
+			FieldMetadata::new(DbFieldType::from(DbFieldType::varchar(255))).with_nullable(true);
 		assert!(!infer_required(&meta));
 	}
 
 	#[test]
 	fn test_infer_required_blank_true() {
-		let meta = FieldMetadata::new(DbFieldType::VarChar(255)).with_param("blank", "true");
+		let meta = FieldMetadata::new(DbFieldType::from(DbFieldType::varchar(255)))
+			.with_param("blank", "true");
 		assert!(!infer_required(&meta));
 	}
 
 	#[test]
 	fn test_infer_required_both_false() {
-		let meta = FieldMetadata::new(DbFieldType::VarChar(255))
+		let meta = FieldMetadata::new(DbFieldType::from(DbFieldType::varchar(255)))
 			.with_nullable(false)
 			.with_param("blank", "false");
 		assert!(infer_required(&meta));
@@ -1426,10 +1428,7 @@ mod tests {
 	#[test]
 	fn test_infer_admin_field_type_decimal() {
 		assert_eq!(
-			infer_admin_field_type(&DbFieldType::Decimal {
-				precision: 10,
-				scale: 2
-			}),
+			infer_admin_field_type(&DbFieldType::from(DbFieldType::decimal(10, 2))),
 			AdminFieldType::Number
 		);
 	}
@@ -1520,13 +1519,11 @@ mod tests {
 
 	#[test]
 	fn test_infer_admin_field_type_set() {
-		let db_type = DbFieldType::Set {
-			values: vec![
-				"read".to_string(),
-				"write".to_string(),
-				"delete".to_string(),
-			],
-		};
+		let db_type = DbFieldType::from(DbFieldType::set(vec![
+			"read".to_string(),
+			"write".to_string(),
+			"delete".to_string(),
+		]));
 		let admin_type = infer_admin_field_type(&db_type);
 
 		match admin_type {
@@ -1545,18 +1542,17 @@ mod tests {
 		use reinhardt_db::migrations::ForeignKeyAction;
 
 		assert_eq!(
-			infer_admin_field_type(&DbFieldType::OneToOne {
-				to: "user".to_string(),
-				on_delete: ForeignKeyAction::Cascade,
-				on_update: ForeignKeyAction::Cascade,
-			}),
+			infer_admin_field_type(&DbFieldType::from(DbFieldType::one_to_one(
+				"user".to_string(),
+				ForeignKeyAction::Cascade,
+				ForeignKeyAction::Cascade
+			))),
 			AdminFieldType::Hidden
 		);
 		assert_eq!(
-			infer_admin_field_type(&DbFieldType::ManyToMany {
-				to: "roles".to_string(),
-				through: None,
-			}),
+			infer_admin_field_type(&DbFieldType::from(DbFieldType::many_to_many(
+				"roles".to_string()
+			))),
 			AdminFieldType::Hidden
 		);
 	}
@@ -1564,7 +1560,9 @@ mod tests {
 	#[test]
 	fn test_infer_admin_field_type_custom() {
 		assert_eq!(
-			infer_admin_field_type(&DbFieldType::Custom("geometry".to_string())),
+			infer_admin_field_type(&DbFieldType::from(DbFieldType::custom(
+				"geometry".to_string()
+			))),
 			AdminFieldType::Text
 		);
 	}
@@ -1731,7 +1729,9 @@ mod tests {
 	#[test]
 	fn test_infer_admin_field_type_postgres_array_string() {
 		// String array → MultiSelect
-		let db_type = DbFieldType::Array(Box::new(DbFieldType::VarChar(255)));
+		let db_type = DbFieldType::from(DbFieldType::array(DbFieldType::from(
+			DbFieldType::varchar(255),
+		)));
 		let admin_type = infer_admin_field_type(&db_type);
 		assert!(matches!(admin_type, AdminFieldType::MultiSelect { .. }));
 	}
@@ -1739,7 +1739,7 @@ mod tests {
 	#[test]
 	fn test_infer_admin_field_type_postgres_array_integer() {
 		// Integer array → TextArea (complex array)
-		let db_type = DbFieldType::Array(Box::new(DbFieldType::Integer));
+		let db_type = DbFieldType::from(DbFieldType::array(DbFieldType::Integer));
 		let admin_type = infer_admin_field_type(&db_type);
 		assert_eq!(admin_type, AdminFieldType::TextArea);
 	}
@@ -1764,7 +1764,7 @@ mod tests {
 	#[cfg(feature = "pgvector")]
 	fn test_infer_admin_field_type_postgres_vector() {
 		assert_eq!(
-			infer_admin_field_type(&DbFieldType::Vector { dimensions: 1536 }),
+			infer_admin_field_type(&DbFieldType::from(DbFieldType::vector(1536))),
 			AdminFieldType::TextArea
 		);
 	}

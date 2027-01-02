@@ -140,44 +140,37 @@ async fn migrations_apply_alter_and_roll_back_row_security() {
 	for statement in [r#"CREATE ROLE "app_writer""#, r#"CREATE ROLE "app_reader""#] {
 		sqlx::query(statement).execute(&fixture.pool).await.unwrap();
 	}
-	let table = Migration::new("0001_documents", "docs").add_operation(Operation::CreateTable {
-		name: "documents".into(),
-		columns: vec![
+	let table = Migration::new("0001_documents", "docs").add_operation(Operation::from(
+		Operation::create_table("documents").with_columns(vec![
 			ColumnDefinition::new("id", FieldType::Integer).with_not_null(true),
 			ColumnDefinition::new("tenant_id", FieldType::Integer).with_not_null(true),
-		],
-		constraints: Vec::new(),
-		without_rowid: None,
-		interleave_in_parent: None,
-		partition: None,
-	});
+		]),
+	));
 	let secure = Migration::new("0002_row_security", "docs")
 		.add_dependency("docs", "0001_documents")
-		.add_operation(Operation::RowSecurity {
-			operation: RowSecurityOperation::CreatePolicy {
-				definition: tenant_reads(),
-			},
-		})
-		.add_operation(Operation::RowSecurity {
-			operation: RowSecurityOperation::CreatePolicy {
-				definition: tenant_writes("tenant_id = 1"),
-			},
-		})
-		.add_operation(Operation::RowSecurity {
-			operation: RowSecurityOperation::SetTableRowSecurity {
-				table: "documents".into(),
-				enabled: Some(true),
-				forced: Some(true),
-			},
-		});
+		.add_operation(Operation::from(Operation::row_security(
+			RowSecurityOperation::from(RowSecurityOperation::create_policy(tenant_reads())),
+		)))
+		.add_operation(Operation::from(Operation::row_security(
+			RowSecurityOperation::from(RowSecurityOperation::create_policy(tenant_writes(
+				"tenant_id = 1",
+			))),
+		)))
+		.add_operation(Operation::from(Operation::row_security(
+			RowSecurityOperation::from(
+				RowSecurityOperation::set_table_row_security("documents")
+					.with_enabled(true)
+					.with_forced(true),
+			),
+		)));
 	let widen = Migration::new("0003_widen_writes", "docs")
 		.add_dependency("docs", "0002_row_security")
-		.add_operation(Operation::RowSecurity {
-			operation: RowSecurityOperation::AlterPolicy {
-				old: tenant_writes("tenant_id = 1"),
-				new: tenant_writes("tenant_id IN (1, 2)"),
-			},
-		});
+		.add_operation(Operation::from(Operation::row_security(
+			RowSecurityOperation::from(RowSecurityOperation::alter_policy(
+				tenant_writes("tenant_id = 1"),
+				tenant_writes("tenant_id IN (1, 2)"),
+			)),
+		)));
 	let mut executor = DatabaseMigrationExecutor::new(fixture.connection.clone())
 		.with_migration_history(vec![table.clone(), secure.clone(), widen.clone()]);
 	let reads = row(
@@ -259,26 +252,19 @@ async fn migrations_apply_alter_and_roll_back_row_security() {
 async fn database_only_row_security_migration_is_rejected_without_mutating_catalog() {
 	// Arrange
 	let fixture = postgres().await;
-	let table = Migration::new("0001_documents", "docs").add_operation(Operation::CreateTable {
-		name: "documents".into(),
-		columns: vec![
+	let table = Migration::new("0001_documents", "docs").add_operation(Operation::from(
+		Operation::create_table("documents").with_columns(vec![
 			ColumnDefinition::new("id", FieldType::Integer).with_not_null(true),
 			ColumnDefinition::new("tenant_id", FieldType::Integer).with_not_null(true),
-		],
-		constraints: Vec::new(),
-		without_rowid: None,
-		interleave_in_parent: None,
-		partition: None,
-	});
+		]),
+	));
 	let mut db_only = Migration::new("0002_db_only_rls", "docs")
 		.add_dependency("docs", "0001_documents")
-		.add_operation(Operation::RowSecurity {
-			operation: RowSecurityOperation::SetTableRowSecurity {
-				table: "documents".into(),
-				enabled: Some(true),
-				forced: None,
-			},
-		});
+		.add_operation(Operation::from(Operation::row_security(
+			RowSecurityOperation::from(
+				RowSecurityOperation::set_table_row_security("documents").with_enabled(true),
+			),
+		)));
 	db_only.database_only = true;
 	let mut executor = DatabaseMigrationExecutor::new(fixture.connection.clone())
 		.with_migration_history(vec![table.clone(), db_only.clone()]);
@@ -322,40 +308,29 @@ async fn privilege_and_row_security_round_trip_apply_and_roll_back_together() {
 		.execute(&fixture.pool)
 		.await
 		.unwrap();
-	let table = Migration::new("0001_documents", "docs").add_operation(Operation::CreateTable {
-		name: "documents".into(),
-		columns: vec![
+	let table = Migration::new("0001_documents", "docs").add_operation(Operation::from(
+		Operation::create_table("documents").with_columns(vec![
 			ColumnDefinition::new("id", FieldType::Integer).with_not_null(true),
 			ColumnDefinition::new("tenant_id", FieldType::Integer).with_not_null(true),
-		],
-		constraints: Vec::new(),
-		without_rowid: None,
-		interleave_in_parent: None,
-		partition: None,
-	});
+		]),
+	));
 	let combined = Migration::new("0002_grants_and_rls", "docs")
 		.add_dependency("docs", "0001_documents")
-		.add_operation(Operation::Privilege {
-			operation: PrivilegeOperation::Grant {
-				definition: ObjectPrivileges::new(
-					PrivilegeTarget::table("documents"),
-					vec![PrivilegeEntry::new(PrivilegeKind::Select)],
-					vec![PrivilegeGrantee::role("app_reader")],
-				),
-			},
-		})
-		.add_operation(Operation::RowSecurity {
-			operation: RowSecurityOperation::CreatePolicy {
-				definition: tenant_reads(),
-			},
-		})
-		.add_operation(Operation::RowSecurity {
-			operation: RowSecurityOperation::SetTableRowSecurity {
-				table: "documents".into(),
-				enabled: Some(true),
-				forced: None,
-			},
-		});
+		.add_operation(Operation::from(Operation::privilege(
+			PrivilegeOperation::from(PrivilegeOperation::grant(ObjectPrivileges::new(
+				PrivilegeTarget::table("documents"),
+				vec![PrivilegeEntry::new(PrivilegeKind::Select)],
+				vec![PrivilegeGrantee::role("app_reader")],
+			))),
+		)))
+		.add_operation(Operation::from(Operation::row_security(
+			RowSecurityOperation::from(RowSecurityOperation::create_policy(tenant_reads())),
+		)))
+		.add_operation(Operation::from(Operation::row_security(
+			RowSecurityOperation::from(
+				RowSecurityOperation::set_table_row_security("documents").with_enabled(true),
+			),
+		)));
 
 	// Round-trip the combined migration through generated Rust source and strict parser.
 	let temp_dir = TempDir::new().unwrap();

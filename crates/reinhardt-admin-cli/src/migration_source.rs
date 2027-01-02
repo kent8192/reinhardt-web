@@ -1053,45 +1053,31 @@ pub(super) fn migration() -> Migration {{
 		assert_eq!(
 			loaded[0].operations,
 			vec![
-				Operation::CreateTable {
-					name: "documents".to_string(),
-					columns: vec![
+				Operation::from(
+					Operation::create_table("documents".to_string()).with_columns(vec![
 						ColumnDefinition::new("id", FieldType::BigInteger)
 							.with_not_null(true)
 							.with_primary_key(true),
-						ColumnDefinition::new("embedding", FieldType::Vector { dimensions: 1536 })
-							.with_not_null(true),
-					],
-					constraints: vec![],
-					without_rowid: None,
-					interleave_in_parent: None,
-					partition: None,
-				},
-				Operation::CreateIndex {
-					table: "documents".to_string(),
-					columns: vec!["embedding".to_string()],
-					unique: false,
-					index_type: Some(IndexType::Hnsw {
-						m: Some(16),
-						ef_construction: Some(64),
-					}),
-					where_clause: None,
-					concurrently: false,
-					expressions: None,
-					mysql_options: None,
-					operator_class: Some("vector_cosine_ops".to_string()),
-				},
-				Operation::CreateIndex {
-					table: "documents".to_string(),
-					columns: vec!["embedding".to_string()],
-					unique: false,
-					index_type: Some(IndexType::Ivfflat { lists: Some(100) }),
-					where_clause: None,
-					concurrently: false,
-					expressions: None,
-					mysql_options: None,
-					operator_class: None,
-				},
+						ColumnDefinition::new(
+							"embedding",
+							FieldType::from(FieldType::vector(1536))
+						)
+						.with_not_null(true),
+					])
+				),
+				Operation::from(
+					Operation::create_index("documents".to_string())
+						.with_columns(vec!["embedding".to_string()])
+						.with_index_type(IndexType::from(
+							IndexType::hnsw().with_m(16).with_ef_construction(64)
+						))
+						.with_operator_class("vector_cosine_ops".to_string())
+				),
+				Operation::from(
+					Operation::create_index("documents".to_string())
+						.with_columns(vec!["embedding".to_string()])
+						.with_index_type(IndexType::from(IndexType::ivfflat().with_lists(100)))
+				),
 			]
 		);
 	}

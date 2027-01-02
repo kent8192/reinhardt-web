@@ -17,7 +17,7 @@
 //!     SequenceKey::new("events", "event_numbers"),
 //!     QualifiedName::new("event_numbers").with_schema("tenant"),
 //! ).with_options(SequenceOptions::new().with_start(10).with_increment(2));
-//! let create = SequenceOperation::Create { definition };
+//! let create: SequenceOperation = SequenceOperation::create(definition).into();
 //! create.validate()?;
 //! assert!(create.to_sql().contains("CREATE SEQUENCE"));
 //! let identity = IdentityDefinition::new(IdentityGeneration::Always)
@@ -166,6 +166,7 @@ pub enum SequenceBound {
 	/// PostgreSQL's type- and direction-dependent default.
 	Default,
 	/// A concrete inclusive bound.
+	#[non_exhaustive]
 	Value(i64),
 }
 
@@ -603,11 +604,13 @@ impl IdentityDefinition {
 #[allow(clippy::large_enum_variant)]
 pub enum SequenceOperation {
 	/// Creates a sequence, applying ownership when its owning column already exists.
+	#[non_exhaustive]
 	Create {
 		/// Complete declaration.
 		definition: SequenceDefinition,
 	},
 	/// Alters the complete definition without restarting allocation.
+	#[non_exhaustive]
 	Alter {
 		/// Definition before alteration.
 		old: SequenceDefinition,
@@ -615,11 +618,13 @@ pub enum SequenceOperation {
 		new: SequenceDefinition,
 	},
 	/// Drops with RESTRICT, retaining the definition for schema rollback.
+	#[non_exhaustive]
 	Drop {
 		/// Definition before dropping.
 		definition: SequenceDefinition,
 	},
 	/// Renames within one schema, preserving the allocation position.
+	#[non_exhaustive]
 	Rename {
 		/// Stable declaration identity.
 		key: SequenceKey,
@@ -629,6 +634,7 @@ pub enum SequenceOperation {
 		new: QualifiedName,
 	},
 	/// Changes the sequence's column lifetime dependency.
+	#[non_exhaustive]
 	Ownership {
 		/// Stable declaration identity.
 		key: SequenceKey,
@@ -642,6 +648,7 @@ pub enum SequenceOperation {
 		new: Option<SequenceOwner>,
 	},
 	/// Explicitly maps a declaration identity without touching its physical object.
+	#[non_exhaustive]
 	RenameDeclaration {
 		/// Previous app and logical name.
 		old: SequenceKey,
@@ -649,6 +656,7 @@ pub enum SequenceOperation {
 		new: SequenceKey,
 	},
 	/// Explicitly changes allocation position. Never emitted by autodetection.
+	#[non_exhaustive]
 	Restart {
 		/// Physical sequence identifier.
 		name: QualifiedName,

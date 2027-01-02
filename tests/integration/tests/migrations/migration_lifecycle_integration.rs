@@ -101,20 +101,14 @@ async fn test_migration_reversible_full_cycle(
 		"testapp",
 		"0001_initial",
 		vec![
-			Operation::CreateTable {
-				name: leak_str("users").to_string(),
-				columns: vec![
-					ColumnDefinition::from_parts("id".to_string(), FieldType::Custom("SERIAL PRIMARY KEY".to_string()), true, false, true, true, None, None, None),
-					create_basic_column("username", FieldType::VarChar(Some(100))),
-				],
-			},
-			Operation::CreateTable {
-				name: leak_str("posts").to_string(),
-				columns: vec![
-					ColumnDefinition::from_parts("id".to_string(), FieldType::Custom("SERIAL PRIMARY KEY".to_string()), true, false, true, true, None, None, None),
-					create_basic_column("title", FieldType::VarChar(Some(200))),
-				],
-			},
+			Operation::from(Operation::create_table(leak_str("users").to_string()).with_columns(vec![
+					ColumnDefinition::from_parts("id".to_string(), FieldType::from(FieldType::custom("SERIAL PRIMARY KEY".to_string())), true, false, true, true, None, None, None),
+					create_basic_column("username", FieldType::from(FieldType::varchar(Some(100)))),
+				])),
+			Operation::from(Operation::create_table(leak_str("posts").to_string()).with_columns(vec![
+					ColumnDefinition::from_parts("id".to_string(), FieldType::from(FieldType::custom("SERIAL PRIMARY KEY".to_string())), true, false, true, true, None, None, None),
+					create_basic_column("title", FieldType::from(FieldType::varchar(Some(200)))),
+				])),
 		],
 	);
 
@@ -159,21 +153,13 @@ async fn test_migration_reversible_full_cycle(
 		"testapp",
 		"0002_add_features",
 		vec![
-			Operation::AddColumn {
-				table: leak_str("users").to_string(),
-				column: create_column_with_constraints(
+			Operation::from(Operation::add_column(leak_str("users").to_string(), create_column_with_constraints(
 					"email",
-					FieldType::VarChar(Some(255)),
+					FieldType::from(FieldType::varchar(Some(255))),
 					false,
 					true,
-				),
-				mysql_options: None,
-			},
-			Operation::AddColumn {
-				table: leak_str("posts").to_string(),
-				column: create_basic_column("user_id", FieldType::Integer),
-				mysql_options: None,
-			},
+				))),
+			Operation::from(Operation::add_column(leak_str("posts").to_string(), create_basic_column("user_id", FieldType::Integer))),
 			Operation::CreateIndex {
 				table: leak_str("users").to_string(),
 				name: leak_str("idx_users_email").to_string(),
@@ -332,55 +318,43 @@ async fn test_migration_dependency_ordering_complex(
 	let auth_migration = create_test_migration(
 		"auth",
 		"0001_initial",
-		vec![Operation::CreateTable {
-			name: leak_str("users").to_string(),
-			columns: vec![
-				ColumnDefinition::from_parts("id".to_string(), FieldType::Custom("SERIAL PRIMARY KEY".to_string()), true, false, true, true, None, None, None),
-				create_basic_column("username", FieldType::VarChar(Some(100))),
-			],
-		}],
+		vec![Operation::from(Operation::create_table(leak_str("users").to_string()).with_columns(vec![
+				ColumnDefinition::from_parts("id".to_string(), FieldType::from(FieldType::custom("SERIAL PRIMARY KEY".to_string())), true, false, true, true, None, None, None),
+				create_basic_column("username", FieldType::from(FieldType::varchar(Some(100)))),
+			]))],
 	);
 
 	let profile_migration = create_migration_with_deps(
 		"profile",
 		"0001_initial",
-		vec![Operation::CreateTable {
-			name: leak_str("user_profiles").to_string(),
-			columns: vec![
-				ColumnDefinition::from_parts("id".to_string(), FieldType::Custom("SERIAL PRIMARY KEY".to_string()), true, false, true, true, None, None, None),
+		vec![Operation::from(Operation::create_table(leak_str("user_profiles").to_string()).with_columns(vec![
+				ColumnDefinition::from_parts("id".to_string(), FieldType::from(FieldType::custom("SERIAL PRIMARY KEY".to_string())), true, false, true, true, None, None, None),
 				create_basic_column("user_id", FieldType::Integer),
 				create_basic_column("bio", FieldType::Text),
-			],
-		}],
+			]))],
 		vec![("auth", "0001_initial")],
 	);
 
 	let blog_migration = create_migration_with_deps(
 		"blog",
 		"0001_initial",
-		vec![Operation::CreateTable {
-			name: leak_str("posts").to_string(),
-			columns: vec![
-				ColumnDefinition::from_parts("id".to_string(), FieldType::Custom("SERIAL PRIMARY KEY".to_string()), true, false, true, true, None, None, None),
+		vec![Operation::from(Operation::create_table(leak_str("posts").to_string()).with_columns(vec![
+				ColumnDefinition::from_parts("id".to_string(), FieldType::from(FieldType::custom("SERIAL PRIMARY KEY".to_string())), true, false, true, true, None, None, None),
 				create_basic_column("author_id", FieldType::Integer),
-				create_basic_column("title", FieldType::VarChar(Some(200))),
-			],
-		}],
+				create_basic_column("title", FieldType::from(FieldType::varchar(Some(200)))),
+			]))],
 		vec![("auth", "0001_initial")],
 	);
 
 	let comment_migration = create_migration_with_deps(
 		"comment",
 		"0001_initial",
-		vec![Operation::CreateTable {
-			name: leak_str("comments").to_string(),
-			columns: vec![
-				ColumnDefinition::from_parts("id".to_string(), FieldType::Custom("SERIAL PRIMARY KEY".to_string()), true, false, true, true, None, None, None),
+		vec![Operation::from(Operation::create_table(leak_str("comments").to_string()).with_columns(vec![
+				ColumnDefinition::from_parts("id".to_string(), FieldType::from(FieldType::custom("SERIAL PRIMARY KEY".to_string())), true, false, true, true, None, None, None),
 				create_basic_column("post_id", FieldType::Integer),
 				create_basic_column("profile_id", FieldType::Integer),
 				create_basic_column("content", FieldType::Text),
-			],
-		}],
+			]))],
 		vec![("blog", "0001_initial"), ("profile", "0001_initial")],
 	);
 
@@ -517,32 +491,23 @@ async fn test_migration_state_consistency_after_rollback(
 		"testapp",
 		"0001_initial",
 		vec![
-			Operation::CreateTable {
-				name: leak_str("users").to_string(),
-				columns: vec![
-					ColumnDefinition::from_parts("id".to_string(), FieldType::Custom("SERIAL PRIMARY KEY".to_string()), true, false, true, true, None, None, None),
-					create_basic_column("username", FieldType::VarChar(Some(100))),
-					create_basic_column("email", FieldType::VarChar(Some(255))),
-				],
-			},
-			Operation::CreateTable {
-				name: leak_str("posts").to_string(),
-				columns: vec![
-					ColumnDefinition::from_parts("id".to_string(), FieldType::Custom("SERIAL PRIMARY KEY".to_string()), true, false, true, true, None, None, None),
+			Operation::from(Operation::create_table(leak_str("users").to_string()).with_columns(vec![
+					ColumnDefinition::from_parts("id".to_string(), FieldType::from(FieldType::custom("SERIAL PRIMARY KEY".to_string())), true, false, true, true, None, None, None),
+					create_basic_column("username", FieldType::from(FieldType::varchar(Some(100)))),
+					create_basic_column("email", FieldType::from(FieldType::varchar(Some(255)))),
+				])),
+			Operation::from(Operation::create_table(leak_str("posts").to_string()).with_columns(vec![
+					ColumnDefinition::from_parts("id".to_string(), FieldType::from(FieldType::custom("SERIAL PRIMARY KEY".to_string())), true, false, true, true, None, None, None),
 					create_basic_column("user_id", FieldType::Integer),
-					create_basic_column("title", FieldType::VarChar(Some(200))),
+					create_basic_column("title", FieldType::from(FieldType::varchar(Some(200)))),
 					create_basic_column("content", FieldType::Text),
-				],
-			},
-			Operation::CreateTable {
-				name: leak_str("comments").to_string(),
-				columns: vec![
-					ColumnDefinition::from_parts("id".to_string(), FieldType::Custom("SERIAL PRIMARY KEY".to_string()), true, false, true, true, None, None, None),
+				])),
+			Operation::from(Operation::create_table(leak_str("comments").to_string()).with_columns(vec![
+					ColumnDefinition::from_parts("id".to_string(), FieldType::from(FieldType::custom("SERIAL PRIMARY KEY".to_string())), true, false, true, true, None, None, None),
 					create_basic_column("post_id", FieldType::Integer),
 					create_basic_column("user_id", FieldType::Integer),
 					create_basic_column("text", FieldType::Text),
-				],
-			},
+				])),
 		],
 	);
 
@@ -564,19 +529,11 @@ async fn test_migration_state_consistency_after_rollback(
 		"testapp",
 		"0002_add_features",
 		vec![
-			Operation::AddColumn {
-				table: leak_str("users").to_string(),
-				column: create_basic_column(
+			Operation::from(Operation::add_column(leak_str("users").to_string(), create_basic_column(
 					"created_at",
-					FieldType::Custom("TIMESTAMP DEFAULT CURRENT_TIMESTAMP".to_string()),
-				),
-				mysql_options: None,
-			},
-			Operation::AddColumn {
-				table: leak_str("posts").to_string(),
-				column: create_basic_column("published", FieldType::Boolean),
-				mysql_options: None,
-			},
+					FieldType::from(FieldType::custom("TIMESTAMP DEFAULT CURRENT_TIMESTAMP".to_string())),
+				))),
+			Operation::from(Operation::add_column(leak_str("posts").to_string(), create_basic_column("published", FieldType::Boolean))),
 			Operation::CreateIndex {
 				table: leak_str("users").to_string(),
 				name: leak_str("idx_users_email").to_string(),
@@ -722,14 +679,11 @@ async fn test_migration_with_data_preservation(
 	let initial_migration = create_test_migration(
 		"testapp",
 		"0001_initial",
-		vec![Operation::CreateTable {
-			name: leak_str("users").to_string(),
-			columns: vec![
-				ColumnDefinition::from_parts("id".to_string(), FieldType::Custom("SERIAL PRIMARY KEY".to_string()), true, false, true, true, None, None, None),
-				create_basic_column("username", FieldType::VarChar(Some(100))),
-				create_basic_column("age", FieldType::VarChar(Some(10))),
-			],
-		}],
+		vec![Operation::from(Operation::create_table(leak_str("users").to_string()).with_columns(vec![
+				ColumnDefinition::from_parts("id".to_string(), FieldType::from(FieldType::custom("SERIAL PRIMARY KEY".to_string())), true, false, true, true, None, None, None),
+				create_basic_column("username", FieldType::from(FieldType::varchar(Some(100)))),
+				create_basic_column("age", FieldType::from(FieldType::varchar(Some(10)))),
+			]))],
 	);
 
 	let conn = DatabaseConnection::connect(&url, DatabaseType::Postgres)
@@ -886,10 +840,7 @@ async fn test_migration_history_integrity(
 		let migration = create_test_migration(
 			"testapp",
 			leak_str(format!("{:04}_migration", i)),
-			vec![Operation::CreateTable {
-				name: leak_str(format!("table_{}", i)),
-				columns: vec![ColumnDefinition::from_parts("id".to_string(), FieldType::Custom("SERIAL PRIMARY KEY".to_string()), true, false, true, true, None, None, None)],
-			}],
+			vec![Operation::from(Operation::create_table(leak_str(format!("table_{}", i))).with_columns(vec![ColumnDefinition::from_parts("id".to_string(), FieldType::from(FieldType::custom("SERIAL PRIMARY KEY".to_string())), true, false, true, true, None, None, None)]))],
 		);
 
 		executor
@@ -917,10 +868,7 @@ async fn test_migration_history_integrity(
 	let migration_5 = create_test_migration(
 		"testapp",
 		"0005_migration",
-		vec![Operation::CreateTable {
-			name: leak_str("table_5").to_string(),
-			columns: vec![ColumnDefinition::from_parts("id".to_string(), FieldType::Custom("SERIAL PRIMARY KEY".to_string()), true, false, true, true, None, None, None)],
-		}],
+		vec![Operation::from(Operation::create_table(leak_str("table_5").to_string()).with_columns(vec![ColumnDefinition::from_parts("id".to_string(), FieldType::from(FieldType::custom("SERIAL PRIMARY KEY".to_string())), true, false, true, true, None, None, None)]))],
 	);
 
 	executor

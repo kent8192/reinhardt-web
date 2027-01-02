@@ -78,24 +78,21 @@ async fn test_single_create_table_migration() {
 	let migration = Migration::from_parts(
 		"0001_initial".to_string(),
 		"testapp".to_string(),
-		vec![Operation::CreateTable {
-			name: "test_model".to_string(),
-			columns: vec![ColumnDefinition::from_parts(
-				"id".to_string(),
-				FieldType::BigInteger,
-				true,
-				false,
-				true,
-				true,
-				None,
-				None,
-				None,
-			)],
-			constraints: vec![],
-			without_rowid: None,
-			interleave_in_parent: None,
-			partition: None,
-		}],
+		vec![Operation::from(
+			Operation::create_table("test_model".to_string()).with_columns(vec![
+				ColumnDefinition::from_parts(
+					"id".to_string(),
+					FieldType::BigInteger,
+					true,
+					false,
+					true,
+					true,
+					None,
+					None,
+					None,
+				),
+			]),
+		)],
 		vec![],
 		vec![],
 		true,
@@ -155,24 +152,21 @@ async fn test_multiple_migrations_in_order() {
 	let migration1 = Migration::from_parts(
 		"0001_initial".to_string(),
 		"testapp".to_string(),
-		vec![Operation::CreateTable {
-			name: "users".to_string(),
-			columns: vec![ColumnDefinition::from_parts(
-				"id".to_string(),
-				FieldType::BigInteger,
-				true,
-				false,
-				true,
-				true,
-				None,
-				None,
-				None,
-			)],
-			constraints: vec![],
-			without_rowid: None,
-			interleave_in_parent: None,
-			partition: None,
-		}],
+		vec![Operation::from(
+			Operation::create_table("users".to_string()).with_columns(vec![
+				ColumnDefinition::from_parts(
+					"id".to_string(),
+					FieldType::BigInteger,
+					true,
+					false,
+					true,
+					true,
+					None,
+					None,
+					None,
+				),
+			]),
+		)],
 		vec![],
 		vec![],
 		true,
@@ -187,11 +181,11 @@ async fn test_multiple_migrations_in_order() {
 	let migration2 = Migration::from_parts(
 		"0002_add_email".to_string(),
 		"testapp".to_string(),
-		vec![Operation::AddColumn {
-			table: "users".to_string(),
-			column: ColumnDefinition::from_parts(
+		vec![Operation::from(Operation::add_column(
+			"users".to_string(),
+			ColumnDefinition::from_parts(
 				"email".to_string(),
-				FieldType::VarChar(255),
+				FieldType::from(FieldType::varchar(255)),
 				false,
 				false,
 				false,
@@ -200,8 +194,7 @@ async fn test_multiple_migrations_in_order() {
 				None,
 				None,
 			),
-			mysql_options: None,
-		}],
+		))],
 		vec![("testapp".to_string(), "0001_initial".to_string())],
 		vec![],
 		true,
@@ -264,24 +257,21 @@ async fn test_unapplied_migrations_not_included() {
 	let migration1 = Migration::from_parts(
 		"0001_initial".to_string(),
 		"testapp".to_string(),
-		vec![Operation::CreateTable {
-			name: "users".to_string(),
-			columns: vec![ColumnDefinition::from_parts(
-				"id".to_string(),
-				FieldType::BigInteger,
-				true,
-				false,
-				true,
-				true,
-				None,
-				None,
-				None,
-			)],
-			constraints: vec![],
-			without_rowid: None,
-			interleave_in_parent: None,
-			partition: None,
-		}],
+		vec![Operation::from(
+			Operation::create_table("users".to_string()).with_columns(vec![
+				ColumnDefinition::from_parts(
+					"id".to_string(),
+					FieldType::BigInteger,
+					true,
+					false,
+					true,
+					true,
+					None,
+					None,
+					None,
+				),
+			]),
+		)],
 		vec![],
 		vec![],
 		true,
@@ -296,11 +286,11 @@ async fn test_unapplied_migrations_not_included() {
 	let migration2 = Migration::from_parts(
 		"0002_add_email".to_string(),
 		"testapp".to_string(),
-		vec![Operation::AddColumn {
-			table: "users".to_string(),
-			column: ColumnDefinition::from_parts(
+		vec![Operation::from(Operation::add_column(
+			"users".to_string(),
+			ColumnDefinition::from_parts(
 				"email".to_string(),
-				FieldType::VarChar(255),
+				FieldType::from(FieldType::varchar(255)),
 				false,
 				false,
 				false,
@@ -309,8 +299,7 @@ async fn test_unapplied_migrations_not_included() {
 				None,
 				None,
 			),
-			mysql_options: None,
-		}],
+		))],
 		vec![("testapp".to_string(), "0001_initial".to_string())],
 		vec![],
 		true,

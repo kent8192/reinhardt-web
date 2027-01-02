@@ -48,10 +48,10 @@ pub(crate) fn schema_operation(
 	forward: impl QueryStatementBuilder,
 	reverse: impl QueryStatementBuilder,
 ) -> reinhardt_db::migrations::Operation {
-	reinhardt_db::migrations::Operation::RunSQL {
-		sql: forward.to_string(PostgresQueryBuilder),
-		reverse_sql: Some(reverse.to_string(PostgresQueryBuilder)),
-	}
+	reinhardt_db::migrations::Operation::from(
+		reinhardt_db::migrations::Operation::run_sql(forward.to_string(PostgresQueryBuilder))
+			.with_reverse_sql(reverse.to_string(PostgresQueryBuilder)),
+	)
 }
 
 /// Extract a JSONB text field using typed PostgreSQL operators and bound keys.

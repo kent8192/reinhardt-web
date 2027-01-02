@@ -130,9 +130,14 @@
 //!
 //! Generated migration files begin with a
 //! `// reinhardt-migration-source: 2` marker and construct framework-owned
-//! values through constructors and non-default builders. Existing format-1 and
-//! unversioned generated files continue to load with a single aggregated warning
-//! per load and can be upgraded without a database connection with
+//! values through constructors and non-default builders. All fielded struct and
+//! tuple variants on the Tier-1 and Tier-2 migration enums (and
+//! [`SchemaExpr`]) are `#[non_exhaustive]`: outside their defining crate,
+//! construct them through their snake_case constructors/builders and match them
+//! with `..` (using `{ 0: value, .. }` or `{ .. }` for tuple variants) plus a
+//! wildcard arm. Existing format-1 and unversioned generated files continue to
+//! load with a single aggregated warning per load and can be upgraded without a
+//! database connection with
 //! `reinhardt-admin migrations upgrade-source migrations`; add `--check` to
 //! fail when any file still needs conversion. The upgrader edits only known
 //! generated spans and leaves surrounding application code and comments intact.

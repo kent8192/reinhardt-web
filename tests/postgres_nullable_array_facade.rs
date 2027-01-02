@@ -71,7 +71,7 @@ fn facade_postgres_derives_grouped_nullable_array_types(
 	for name in ["items", "optional_items"] {
 		assert_eq!(
 			schema.fields[name].field_type,
-			FieldType::Array(Box::new(element_type.clone())),
+			FieldType::from(FieldType::array(element_type.clone())),
 			"{model_name}.{name}"
 		);
 	}
@@ -94,7 +94,7 @@ fn facade_postgres_derives_nullable_array_schema_and_codecs() {
 		("doubles", FieldType::Double),
 		("uuids", FieldType::Uuid),
 		("optional_strings", FieldType::Text),
-		("bounded_strings", FieldType::VarChar(32)),
+		("bounded_strings", FieldType::from(FieldType::varchar(32))),
 	];
 
 	// Act / Assert
@@ -102,7 +102,7 @@ fn facade_postgres_derives_nullable_array_schema_and_codecs() {
 		let field = schema.fields.get(name).unwrap();
 		assert_eq!(
 			field.field_type,
-			FieldType::Array(Box::new(element)),
+			FieldType::from(FieldType::array(element)),
 			"{name}"
 		);
 	}

@@ -136,11 +136,11 @@ async fn form_customization_context(
 	metadata.add_field("id".to_owned(), FieldMetadata::new(FieldType::Integer));
 	metadata.add_field(
 		"title".to_owned(),
-		FieldMetadata::new(FieldType::VarChar(255)),
+		FieldMetadata::new(FieldType::from(FieldType::varchar(255))),
 	);
 	metadata.add_field(
 		"marker".to_owned(),
-		FieldMetadata::new(FieldType::VarChar(32)),
+		FieldMetadata::new(FieldType::from(FieldType::varchar(32))),
 	);
 	global_registry().register_model(metadata);
 

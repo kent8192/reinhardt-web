@@ -235,7 +235,7 @@ async fn save_hook_context(#[future] shared_db_pool: (sqlx::PgPool, String)) -> 
 	metadata.add_field("id".to_owned(), FieldMetadata::new(FieldType::Integer));
 	metadata.add_field(
 		"name".to_owned(),
-		FieldMetadata::new(FieldType::VarChar(255)),
+		FieldMetadata::new(FieldType::from(FieldType::varchar(255))),
 	);
 	metadata.add_field(
 		"is_active".to_owned(),

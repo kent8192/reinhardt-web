@@ -166,7 +166,7 @@ async fn relation_database(
 	);
 	source.add_field(
 		"headline_col".to_string(),
-		FieldMetadata::new(DatabaseFieldType::VarChar(200))
+		FieldMetadata::new(DatabaseFieldType::from(DatabaseFieldType::varchar(200)))
 			.with_param("rust_field_name", "title")
 			.with_param("db_column", "headline_col"),
 	);
@@ -182,7 +182,7 @@ async fn relation_database(
 	);
 	target.add_field(
 		"name".to_string(),
-		FieldMetadata::new(DatabaseFieldType::VarChar(100)),
+		FieldMetadata::new(DatabaseFieldType::from(DatabaseFieldType::varchar(100))),
 	);
 	global_registry().register_model(target);
 

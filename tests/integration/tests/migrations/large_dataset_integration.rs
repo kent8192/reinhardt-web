@@ -118,18 +118,13 @@ async fn test_bulk_insert_one_million_rows(
 	let create_table = create_test_migration(
 		"testapp",
 		"0001_create_events",
-		vec![Operation::CreateTable {
-			name: leak_str("events").to_string(),
-			columns: vec![
+		vec![Operation::from(
+			Operation::create_table(leak_str("events").to_string()).with_columns(vec![
 				create_auto_pk_column("id", FieldType::Integer),
-				create_basic_column("event_type", FieldType::VarChar(50)),
+				create_basic_column("event_type", FieldType::from(FieldType::varchar(50))),
 				create_basic_column("timestamp", FieldType::BigInteger),
-			],
-			constraints: vec![],
-			without_rowid: None,
-			interleave_in_parent: None,
-			partition: None,
-		}],
+			]),
+		)],
 	);
 
 	executor
@@ -193,17 +188,12 @@ async fn test_index_after_data_insertion(
 	let create_table = create_test_migration(
 		"testapp",
 		"0001_create_users",
-		vec![Operation::CreateTable {
-			name: leak_str("users").to_string(),
-			columns: vec![
+		vec![Operation::from(
+			Operation::create_table(leak_str("users").to_string()).with_columns(vec![
 				create_auto_pk_column("id", FieldType::Integer),
-				create_basic_column("email", FieldType::VarChar(255)),
-			],
-			constraints: vec![],
-			without_rowid: None,
-			interleave_in_parent: None,
-			partition: None,
-		}],
+				create_basic_column("email", FieldType::from(FieldType::varchar(255))),
+			]),
+		)],
 	);
 
 	executor
@@ -230,17 +220,10 @@ async fn test_index_after_data_insertion(
 	let create_index = create_test_migration(
 		"testapp",
 		"0002_create_email_index",
-		vec![Operation::CreateIndex {
-			table: leak_str("users").to_string(),
-			columns: vec![leak_str("email").to_string()],
-			unique: false,
-			index_type: None,
-			where_clause: None,
-			concurrently: false,
-			expressions: None,
-			mysql_options: None,
-			operator_class: None,
-		}],
+		vec![Operation::from(
+			Operation::create_index(leak_str("users").to_string())
+				.with_columns(vec![leak_str("email").to_string()]),
+		)],
 	);
 
 	let start_time = Instant::now();
@@ -276,19 +259,23 @@ async fn test_postgres_copy_from(
 	use reinhardt_db::migrations::operations::{BulkLoadFormat, BulkLoadOptions, BulkLoadSource};
 
 	// Example: PostgreSQL COPY FROM operation
-	let bulk_load_op = Operation::BulkLoad {
-		table: leak_str("events").to_string(),
-		source: BulkLoadSource::File(leak_str("/tmp/events.csv").to_string()),
-		format: BulkLoadFormat::Csv,
-		options: BulkLoadOptions::new()
-			.with_delimiter(',')
-			.with_header(true)
-			.with_columns(vec![
-				leak_str("event_type").to_string(),
-				leak_str("timestamp").to_string(),
-			])
-			.with_quote('"'),
-	};
+	let bulk_load_op = Operation::from(
+		Operation::bulk_load(
+			leak_str("events").to_string(),
+			BulkLoadSource::file(leak_str("/tmp/events.csv").to_string()),
+		)
+		.with_format(BulkLoadFormat::Csv)
+		.with_options(
+			BulkLoadOptions::new()
+				.with_delimiter(',')
+				.with_header(true)
+				.with_columns(vec![
+					leak_str("event_type").to_string(),
+					leak_str("timestamp").to_string(),
+				])
+				.with_quote('"'),
+		),
+	);
 
 	// Verify the operation has the expected structure
 	if let Operation::BulkLoad {
@@ -296,10 +283,11 @@ async fn test_postgres_copy_from(
 		source,
 		format,
 		options,
+		..
 	} = &bulk_load_op
 	{
 		assert_eq!(*table, "events");
-		assert!(matches!(source, BulkLoadSource::File(_)));
+		assert!(matches!(source, BulkLoadSource::File { .. }));
 		assert_eq!(*format, BulkLoadFormat::Csv);
 		assert_eq!(options.header, true);
 		assert_eq!(options.delimiter, Some(','));
@@ -322,19 +310,23 @@ async fn test_mysql_load_data(
 	use reinhardt_db::migrations::operations::{BulkLoadFormat, BulkLoadOptions, BulkLoadSource};
 
 	// Example: MySQL LOAD DATA LOCAL INFILE operation
-	let bulk_load_op = Operation::BulkLoad {
-		table: leak_str("events").to_string(),
-		source: BulkLoadSource::File(leak_str("/tmp/events.csv").to_string()),
-		format: BulkLoadFormat::Csv,
-		options: BulkLoadOptions::new()
-			.with_delimiter(',')
-			.with_columns(vec![
-				leak_str("event_type").to_string(),
-				leak_str("timestamp").to_string(),
-			])
-			.with_local(true)
-			.with_line_terminator("\n"),
-	};
+	let bulk_load_op = Operation::from(
+		Operation::bulk_load(
+			leak_str("events").to_string(),
+			BulkLoadSource::file(leak_str("/tmp/events.csv").to_string()),
+		)
+		.with_format(BulkLoadFormat::Csv)
+		.with_options(
+			BulkLoadOptions::new()
+				.with_delimiter(',')
+				.with_columns(vec![
+					leak_str("event_type").to_string(),
+					leak_str("timestamp").to_string(),
+				])
+				.with_local(true)
+				.with_line_terminator("\n"),
+		),
+	);
 
 	// Verify the operation has the expected structure
 	if let Operation::BulkLoad {
@@ -342,10 +334,11 @@ async fn test_mysql_load_data(
 		source,
 		format,
 		options,
+		..
 	} = &bulk_load_op
 	{
 		assert_eq!(*table, "events");
-		assert!(matches!(source, BulkLoadSource::File(_)));
+		assert!(matches!(source, BulkLoadSource::File { .. }));
 		assert_eq!(*format, BulkLoadFormat::Csv);
 		assert!(options.local, "MySQL LOAD DATA should use LOCAL keyword");
 		assert_eq!(options.line_terminator, Some("\n".to_string()));
@@ -377,17 +370,12 @@ async fn test_batch_size_optimization(
 	let create_table = create_test_migration(
 		"testapp",
 		"0001_create_logs",
-		vec![Operation::CreateTable {
-			name: leak_str("logs").to_string(),
-			columns: vec![
+		vec![Operation::from(
+			Operation::create_table(leak_str("logs").to_string()).with_columns(vec![
 				create_auto_pk_column("id", FieldType::Integer),
 				create_basic_column("message", FieldType::Text),
-			],
-			constraints: vec![],
-			without_rowid: None,
-			interleave_in_parent: None,
-			partition: None,
-		}],
+			]),
+		)],
 	);
 
 	executor
@@ -459,17 +447,14 @@ async fn test_performance_create_1000_tables(
 	// Create 1000 tables
 	let mut operations = Vec::new();
 	for i in 0..1000 {
-		operations.push(Operation::CreateTable {
-			name: leak_str(format!("table_{}", i)).to_string(),
-			columns: vec![
-				create_auto_pk_column("id", FieldType::Integer),
-				create_basic_column("data", FieldType::Text),
-			],
-			constraints: vec![],
-			without_rowid: None,
-			interleave_in_parent: None,
-			partition: None,
-		});
+		operations.push(Operation::from(
+			Operation::create_table(leak_str(format!("table_{}", i)).to_string()).with_columns(
+				vec![
+					create_auto_pk_column("id", FieldType::Integer),
+					create_basic_column("data", FieldType::Text),
+				],
+			),
+		));
 	}
 
 	let migration = create_test_migration("testapp", "0001_create_1000_tables", operations);
@@ -519,21 +504,16 @@ async fn test_performance_add_column_to_wide_table(
 	for i in 0..99 {
 		columns.push(create_basic_column(
 			leak_str(format!("col_{}", i)),
-			FieldType::VarChar(100),
+			FieldType::from(FieldType::varchar(100)),
 		));
 	}
 
 	let create_table = create_test_migration(
 		"testapp",
 		"0001_create_wide_table",
-		vec![Operation::CreateTable {
-			name: leak_str("wide_table").to_string(),
-			columns,
-			constraints: vec![],
-			without_rowid: None,
-			interleave_in_parent: None,
-			partition: None,
-		}],
+		vec![Operation::from(
+			Operation::create_table(leak_str("wide_table").to_string()).with_columns(columns),
+		)],
 	);
 
 	executor
@@ -545,11 +525,10 @@ async fn test_performance_add_column_to_wide_table(
 	let add_column = create_test_migration(
 		"testapp",
 		"0002_add_column_100",
-		vec![Operation::AddColumn {
-			table: leak_str("wide_table").to_string(),
-			column: create_basic_column("col_100", FieldType::VarChar(100)),
-			mysql_options: None,
-		}],
+		vec![Operation::from(Operation::add_column(
+			leak_str("wide_table").to_string(),
+			create_basic_column("col_100", FieldType::from(FieldType::varchar(100))),
+		))],
 	);
 
 	let start_time = Instant::now();
@@ -598,17 +577,12 @@ async fn test_performance_index_on_large_table(
 	let create_table = create_test_migration(
 		"testapp",
 		"0001_create_large_table",
-		vec![Operation::CreateTable {
-			name: leak_str("large_table").to_string(),
-			columns: vec![
+		vec![Operation::from(
+			Operation::create_table(leak_str("large_table").to_string()).with_columns(vec![
 				create_auto_pk_column("id", FieldType::Integer),
-				create_basic_column("email", FieldType::VarChar(255)),
-			],
-			constraints: vec![],
-			without_rowid: None,
-			interleave_in_parent: None,
-			partition: None,
-		}],
+				create_basic_column("email", FieldType::from(FieldType::varchar(255))),
+			]),
+		)],
 	);
 
 	executor
@@ -638,17 +612,10 @@ async fn test_performance_index_on_large_table(
 	let create_index = create_test_migration(
 		"testapp",
 		"0002_create_index",
-		vec![Operation::CreateIndex {
-			table: leak_str("large_table").to_string(),
-			columns: vec![leak_str("email").to_string()],
-			unique: false,
-			index_type: None,
-			where_clause: None,
-			concurrently: false,
-			expressions: None,
-			mysql_options: None,
-			operator_class: None,
-		}],
+		vec![Operation::from(
+			Operation::create_index(leak_str("large_table").to_string())
+				.with_columns(vec![leak_str("email").to_string()]),
+		)],
 	);
 
 	let start_time = Instant::now();

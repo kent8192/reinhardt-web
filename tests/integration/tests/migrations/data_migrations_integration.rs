@@ -129,18 +129,13 @@ async fn test_run_sql_data_manipulation(
 	let create_table = create_test_migration(
 		"testapp",
 		"0001_create_users",
-		vec![Operation::CreateTable {
-			name: leak_str("users").to_string(),
-			columns: vec![
+		vec![Operation::from(
+			Operation::create_table(leak_str("users").to_string()).with_columns(vec![
 				create_auto_pk_column("id", FieldType::Integer),
-				create_basic_column("name", FieldType::VarChar(100)),
-				create_basic_column("status", FieldType::VarChar(20)),
-			],
-			constraints: vec![],
-			without_rowid: None,
-			interleave_in_parent: None,
-			partition: None,
-		}],
+				create_basic_column("name", FieldType::from(FieldType::varchar(100))),
+				create_basic_column("status", FieldType::from(FieldType::varchar(20))),
+			]),
+		)],
 	);
 
 	executor
@@ -154,26 +149,30 @@ async fn test_run_sql_data_manipulation(
 		"0002_populate_initial_data",
 		vec![
 			// INSERT initial users
-			Operation::RunSQL {
-				sql: leak_str(
-					"INSERT INTO users (name, status) VALUES
+			Operation::from(
+				Operation::run_sql(
+					leak_str(
+						"INSERT INTO users (name, status) VALUES
 					 ('Alice', 'active'),
 					 ('Bob', 'pending'),
 					 ('Charlie', 'active')",
+					)
+					.to_string(),
 				)
-				.to_string(),
-				reverse_sql: Some(
+				.with_reverse_sql(
 					leak_str("DELETE FROM users WHERE name IN ('Alice', 'Bob', 'Charlie')")
 						.to_string(),
 				),
-			},
+			),
 			// UPDATE Bob's status
-			Operation::RunSQL {
-				sql: leak_str("UPDATE users SET status = 'active' WHERE name = 'Bob'").to_string(),
-				reverse_sql: Some(
+			Operation::from(
+				Operation::run_sql(
+					leak_str("UPDATE users SET status = 'active' WHERE name = 'Bob'").to_string(),
+				)
+				.with_reverse_sql(
 					leak_str("UPDATE users SET status = 'pending' WHERE name = 'Bob'").to_string(),
 				),
-			},
+			),
 		],
 	);
 
@@ -221,23 +220,17 @@ async fn test_computed_default_values(
 		"testapp",
 		"0001_create_posts",
 		vec![
-			Operation::CreateTable {
-				name: leak_str("posts").to_string(),
-				columns: vec![
+			Operation::from(
+				Operation::create_table(leak_str("posts").to_string()).with_columns(vec![
 					create_auto_pk_column("id", FieldType::Integer),
-					create_not_null_column("title", FieldType::VarChar(200)),
-				],
-				constraints: vec![],
-				without_rowid: None,
-				interleave_in_parent: None,
-				partition: None,
-			},
+					create_not_null_column("title", FieldType::from(FieldType::varchar(200))),
+				]),
+			),
 			// Insert some initial data
-			Operation::RunSQL {
-				sql: leak_str("INSERT INTO posts (title) VALUES ('First Post'), ('Second Post')")
+			Operation::from(Operation::run_sql(
+				leak_str("INSERT INTO posts (title) VALUES ('First Post'), ('Second Post')")
 					.to_string(),
-				reverse_sql: None,
-			},
+			)),
 		],
 	);
 
@@ -251,17 +244,15 @@ async fn test_computed_default_values(
 		"testapp",
 		"0002_add_created_at",
 		vec![
-			Operation::AddColumn {
-				table: leak_str("posts").to_string(),
-				column: create_basic_column("created_at", FieldType::DateTime),
-				mysql_options: None,
-			},
+			Operation::from(Operation::add_column(
+				leak_str("posts").to_string(),
+				create_basic_column("created_at", FieldType::DateTime),
+			)),
 			// Backfill existing rows with current timestamp
-			Operation::RunSQL {
-				sql: leak_str("UPDATE posts SET created_at = NOW() WHERE created_at IS NULL")
+			Operation::from(Operation::run_sql(
+				leak_str("UPDATE posts SET created_at = NOW() WHERE created_at IS NULL")
 					.to_string(),
-				reverse_sql: None,
-			},
+			)),
 		],
 	);
 
@@ -300,21 +291,15 @@ async fn test_data_type_conversion(
 		"testapp",
 		"0001_create_users",
 		vec![
-			Operation::CreateTable {
-				name: leak_str("users").to_string(),
-				columns: vec![
+			Operation::from(
+				Operation::create_table(leak_str("users").to_string()).with_columns(vec![
 					create_auto_pk_column("id", FieldType::Integer),
-					create_basic_column("age", FieldType::VarChar(10)), // Initially VARCHAR
-				],
-				constraints: vec![],
-				without_rowid: None,
-				interleave_in_parent: None,
-				partition: None,
-			},
-			Operation::RunSQL {
-				sql: leak_str("INSERT INTO users (age) VALUES ('25'), ('30'), ('35')").to_string(),
-				reverse_sql: None,
-			},
+					create_basic_column("age", FieldType::from(FieldType::varchar(10))), // Initially VARCHAR
+				]),
+			),
+			Operation::from(Operation::run_sql(
+				leak_str("INSERT INTO users (age) VALUES ('25'), ('30'), ('35')").to_string(),
+			)),
 		],
 	);
 
@@ -329,28 +314,25 @@ async fn test_data_type_conversion(
 		"0002_convert_age_to_int",
 		vec![
 			// Add new INTEGER column
-			Operation::AddColumn {
-				table: leak_str("users").to_string(),
-				column: create_basic_column("age_int", FieldType::Integer),
-				mysql_options: None,
-			},
+			Operation::from(Operation::add_column(
+				leak_str("users").to_string(),
+				create_basic_column("age_int", FieldType::Integer),
+			)),
 			// Copy data with type conversion
-			Operation::RunSQL {
-				sql: leak_str("UPDATE users SET age_int = CAST(age AS INTEGER)").to_string(),
-				reverse_sql: None,
-			},
+			Operation::from(Operation::run_sql(
+				leak_str("UPDATE users SET age_int = CAST(age AS INTEGER)").to_string(),
+			)),
 			// Drop old VARCHAR column
-			Operation::DropColumn {
-				table: leak_str("users").to_string(),
-				column: leak_str("age").to_string(),
-				old_definition: None,
-			},
+			Operation::from(Operation::drop_column(
+				leak_str("users").to_string(),
+				leak_str("age").to_string(),
+			)),
 			// Rename age_int to age
-			Operation::RenameColumn {
-				table: leak_str("users").to_string(),
-				old_name: leak_str("age_int").to_string(),
-				new_name: leak_str("age").to_string(),
-			},
+			Operation::from(Operation::rename_column(
+				leak_str("users").to_string(),
+				leak_str("age_int").to_string(),
+				leak_str("age").to_string(),
+			)),
 		],
 	);
 
@@ -404,20 +386,15 @@ async fn test_data_cleaning(
 		"testapp",
 		"0001_create_products",
 		vec![
-			Operation::CreateTable {
-				name: leak_str("products").to_string(),
-				columns: vec![
+			Operation::from(
+				Operation::create_table(leak_str("products").to_string()).with_columns(vec![
 					create_auto_pk_column("id", FieldType::Integer),
-					create_basic_column("name", FieldType::VarChar(200)),
+					create_basic_column("name", FieldType::from(FieldType::varchar(200))),
 					create_basic_column("price", FieldType::Integer),
-				],
-				constraints: vec![],
-				without_rowid: None,
-				interleave_in_parent: None,
-				partition: None,
-			},
-			Operation::RunSQL {
-				sql: leak_str(
+				]),
+			),
+			Operation::from(Operation::run_sql(
+				leak_str(
 					"INSERT INTO products (name, price) VALUES
 					 ('Valid Product', 100),
 					 ('Invalid - Negative Price', -50),
@@ -425,8 +402,7 @@ async fn test_data_cleaning(
 					 ('Valid Product 2', 200)",
 				)
 				.to_string(),
-				reverse_sql: None,
-			},
+			)),
 		],
 	);
 
@@ -439,10 +415,9 @@ async fn test_data_cleaning(
 	let clean_data = create_test_migration(
 		"testapp",
 		"0002_clean_invalid_products",
-		vec![Operation::RunSQL {
-			sql: leak_str("DELETE FROM products WHERE price <= 0").to_string(),
-			reverse_sql: None, // Cleaning is typically irreversible
-		}],
+		vec![Operation::from(Operation::run_sql(
+			leak_str("DELETE FROM products WHERE price <= 0").to_string(),
+		))],
 	);
 
 	executor
@@ -490,17 +465,12 @@ async fn test_bulk_data_insertion(
 	let create_table = create_test_migration(
 		"testapp",
 		"0001_create_events",
-		vec![Operation::CreateTable {
-			name: leak_str("events").to_string(),
-			columns: vec![
+		vec![Operation::from(
+			Operation::create_table(leak_str("events").to_string()).with_columns(vec![
 				create_auto_pk_column("id", FieldType::Integer),
-				create_not_null_column("event_type", FieldType::VarChar(50)),
-			],
-			constraints: vec![],
-			without_rowid: None,
-			interleave_in_parent: None,
-			partition: None,
-		}],
+				create_not_null_column("event_type", FieldType::from(FieldType::varchar(50))),
+			]),
+		)],
 	);
 
 	executor
@@ -522,10 +492,10 @@ async fn test_bulk_data_insertion(
 	let bulk_insert = create_test_migration(
 		"testapp",
 		"0002_bulk_insert_events",
-		vec![Operation::RunSQL {
-			sql: leak_str(insert_sql).to_string(),
-			reverse_sql: Some(leak_str("DELETE FROM events").to_string()),
-		}],
+		vec![Operation::from(
+			Operation::run_sql(leak_str(insert_sql).to_string())
+				.with_reverse_sql(leak_str("DELETE FROM events").to_string()),
+		)],
 	);
 
 	executor
@@ -562,18 +532,13 @@ async fn test_stored_procedure_creation(
 	let create_table = create_test_migration(
 		"testapp",
 		"0001_create_counters",
-		vec![Operation::CreateTable {
-			name: leak_str("counters").to_string(),
-			columns: vec![
+		vec![Operation::from(
+			Operation::create_table(leak_str("counters").to_string()).with_columns(vec![
 				create_auto_pk_column("id", FieldType::Integer),
-				create_not_null_column("name", FieldType::VarChar(50)),
+				create_not_null_column("name", FieldType::from(FieldType::varchar(50))),
 				create_basic_column("value", FieldType::Integer),
-			],
-			constraints: vec![],
-			without_rowid: None,
-			interleave_in_parent: None,
-			partition: None,
-		}],
+			]),
+		)],
 	);
 
 	executor
@@ -585,9 +550,10 @@ async fn test_stored_procedure_creation(
 	let create_procedure = create_test_migration(
 		"testapp",
 		"0002_create_increment_procedure",
-		vec![Operation::RunSQL {
-			sql: leak_str(
-				"CREATE OR REPLACE FUNCTION increment_counter(counter_name VARCHAR(50))
+		vec![Operation::from(
+			Operation::run_sql(
+				leak_str(
+					"CREATE OR REPLACE FUNCTION increment_counter(counter_name VARCHAR(50))
 				 RETURNS INTEGER AS $$
 				 DECLARE
 					 new_value INTEGER;
@@ -598,12 +564,13 @@ async fn test_stored_procedure_creation(
 					 RETURN new_value;
 				 END;
 				 $$ LANGUAGE plpgsql",
+				)
+				.to_string(),
 			)
-			.to_string(),
-			reverse_sql: Some(
+			.with_reverse_sql(
 				leak_str("DROP FUNCTION IF EXISTS increment_counter(VARCHAR)").to_string(),
 			),
-		}],
+		)],
 	);
 
 	executor
@@ -646,29 +613,19 @@ async fn test_trigger_creation(
 		"testapp",
 		"0001_create_audit_log",
 		vec![
-			Operation::CreateTable {
-				name: leak_str("users").to_string(),
-				columns: vec![
+			Operation::from(
+				Operation::create_table(leak_str("users").to_string()).with_columns(vec![
 					create_auto_pk_column("id", FieldType::Integer),
-					create_not_null_column("name", FieldType::VarChar(100)),
-				],
-				constraints: vec![],
-				without_rowid: None,
-				interleave_in_parent: None,
-				partition: None,
-			},
-			Operation::CreateTable {
-				name: leak_str("audit_log").to_string(),
-				columns: vec![
+					create_not_null_column("name", FieldType::from(FieldType::varchar(100))),
+				]),
+			),
+			Operation::from(
+				Operation::create_table(leak_str("audit_log").to_string()).with_columns(vec![
 					create_auto_pk_column("id", FieldType::Integer),
-					create_basic_column("action", FieldType::VarChar(50)),
+					create_basic_column("action", FieldType::from(FieldType::varchar(50))),
 					create_basic_column("user_id", FieldType::Integer),
-				],
-				constraints: vec![],
-				without_rowid: None,
-				interleave_in_parent: None,
-				partition: None,
-			},
+				]),
+			),
 		],
 	);
 
@@ -683,9 +640,10 @@ async fn test_trigger_creation(
 		"0002_create_audit_trigger",
 		vec![
 			// Create trigger function
-			Operation::RunSQL {
-				sql: leak_str(
-					"CREATE OR REPLACE FUNCTION audit_user_changes()
+			Operation::from(
+				Operation::run_sql(
+					leak_str(
+						"CREATE OR REPLACE FUNCTION audit_user_changes()
 					 RETURNS TRIGGER AS $$
 					 BEGIN
 						 INSERT INTO audit_log (action, user_id)
@@ -693,25 +651,28 @@ async fn test_trigger_creation(
 						 RETURN NEW;
 					 END;
 					 $$ LANGUAGE plpgsql",
+					)
+					.to_string(),
 				)
-				.to_string(),
-				reverse_sql: Some(
+				.with_reverse_sql(
 					leak_str("DROP FUNCTION IF EXISTS audit_user_changes()").to_string(),
 				),
-			},
+			),
 			// Create trigger
-			Operation::RunSQL {
-				sql: leak_str(
-					"CREATE TRIGGER user_audit_trigger
+			Operation::from(
+				Operation::run_sql(
+					leak_str(
+						"CREATE TRIGGER user_audit_trigger
 					 AFTER INSERT ON users
 					 FOR EACH ROW
 					 EXECUTE FUNCTION audit_user_changes()",
+					)
+					.to_string(),
 				)
-				.to_string(),
-				reverse_sql: Some(
+				.with_reverse_sql(
 					leak_str("DROP TRIGGER IF EXISTS user_audit_trigger ON users").to_string(),
 				),
-			},
+			),
 		],
 	);
 
@@ -772,14 +733,10 @@ async fn test_run_sql_error_handling(
 	let create_table = create_test_migration(
 		"testapp",
 		"0001_create_users",
-		vec![Operation::CreateTable {
-			name: leak_str("users").to_string(),
-			columns: vec![create_auto_pk_column("id", FieldType::Integer)],
-			constraints: vec![],
-			without_rowid: None,
-			interleave_in_parent: None,
-			partition: None,
-		}],
+		vec![Operation::from(
+			Operation::create_table(leak_str("users").to_string())
+				.with_columns(vec![create_auto_pk_column("id", FieldType::Integer)]),
+		)],
 	);
 
 	executor
@@ -791,10 +748,9 @@ async fn test_run_sql_error_handling(
 	let bad_migration = create_test_migration(
 		"testapp",
 		"0002_bad_sql",
-		vec![Operation::RunSQL {
-			sql: leak_str("INSERT INTO nonexistent_table (col) VALUES (1)").to_string(), // Table doesn't exist
-			reverse_sql: None,
-		}],
+		vec![Operation::from(Operation::run_sql(
+			leak_str("INSERT INTO nonexistent_table (col) VALUES (1)").to_string(),
+		))],
 	);
 
 	// Attempt migration (should fail)
@@ -846,14 +802,10 @@ async fn test_state_only_migration(
 	let state_only_migration = Migration::from_parts(
 		"0001_state_only".to_string(),
 		"testapp".to_string(),
-		vec![Operation::CreateTable {
-			name: leak_str("state_only_table").to_string(),
-			columns: vec![create_auto_pk_column("id", FieldType::Integer)],
-			constraints: vec![],
-			without_rowid: None,
-			interleave_in_parent: None,
-			partition: None,
-		}],
+		vec![Operation::from(
+			Operation::create_table(leak_str("state_only_table").to_string())
+				.with_columns(vec![create_auto_pk_column("id", FieldType::Integer)]),
+		)],
 		vec![],
 		vec![],
 		true,
@@ -912,17 +864,14 @@ async fn test_database_only_migration(
 	let database_only_migration = Migration::from_parts(
 		"0001_db_only".to_string(),
 		"testapp".to_string(),
-		vec![Operation::CreateTable {
-			name: leak_str("database_only_table").to_string(),
-			columns: vec![
-				create_auto_pk_column("id", FieldType::Integer),
-				create_basic_column("data", FieldType::Text),
-			],
-			constraints: vec![],
-			without_rowid: None,
-			interleave_in_parent: None,
-			partition: None,
-		}],
+		vec![Operation::from(
+			Operation::create_table(leak_str("database_only_table").to_string()).with_columns(
+				vec![
+					create_auto_pk_column("id", FieldType::Integer),
+					create_basic_column("data", FieldType::Text),
+				],
+			),
+		)],
 		vec![],
 		vec![],
 		true,

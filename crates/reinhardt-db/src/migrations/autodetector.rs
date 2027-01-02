@@ -890,7 +890,7 @@ impl ModelState {
 	/// use reinhardt_db::migrations::{ModelState, FieldState, FieldType};
 	///
 	/// let mut model = ModelState::new("myapp", "User");
-	/// let field = FieldState::new("email", FieldType::VarChar(255), false);
+	/// let field = FieldState::new("email", FieldType::varchar(255).into(), false);
 	/// model.add_field(field);
 	/// assert_eq!(model.fields.len(), 1);
 	/// assert!(model.has_field("email"));
@@ -907,12 +907,12 @@ impl ModelState {
 	/// use reinhardt_db::migrations::{ModelState, FieldState, FieldType};
 	///
 	/// let mut model = ModelState::new("myapp", "User");
-	/// let field = FieldState::new("email", FieldType::VarChar(255), false);
+	/// let field = FieldState::new("email", FieldType::varchar(255).into(), false);
 	/// model.add_field(field);
 	///
 	/// let retrieved = model.get_field("email");
 	/// assert!(retrieved.is_some());
-	/// assert_eq!(retrieved.unwrap().field_type, FieldType::VarChar(255));
+	/// assert_eq!(retrieved.unwrap().field_type, FieldType::varchar(255).into());
 	/// ```
 	pub fn get_field(&self, name: &str) -> Option<&FieldState> {
 		self.fields.get(name)
@@ -926,7 +926,7 @@ impl ModelState {
 	/// use reinhardt_db::migrations::{ModelState, FieldState, FieldType};
 	///
 	/// let mut model = ModelState::new("myapp", "User");
-	/// let field = FieldState::new("email", FieldType::VarChar(255), false);
+	/// let field = FieldState::new("email", FieldType::varchar(255).into(), false);
 	/// model.add_field(field);
 	///
 	/// assert!(model.has_field("email"));
@@ -944,7 +944,7 @@ impl ModelState {
 	/// use reinhardt_db::migrations::{ModelState, FieldState, FieldType};
 	///
 	/// let mut model = ModelState::new("myapp", "User");
-	/// let field = FieldState::new("email", FieldType::VarChar(255), false);
+	/// let field = FieldState::new("email", FieldType::varchar(255).into(), false);
 	/// model.add_field(field);
 	///
 	/// model.rename_field("email", "email_address".to_string());
@@ -1001,7 +1001,7 @@ impl ModelState {
 	/// let model = ModelState::new("blog", "Post")
 	///     .with_table_name("posts")
 	///     .with_field(FieldState::new("id", FieldType::BigInteger, false))
-	///     .with_field(FieldState::new("slug", FieldType::VarChar(64), false))
+	///     .with_field(FieldState::new("slug", FieldType::varchar(64).into(), false))
 	///     .with_option("ordering", "-id")
 	///     .with_index(IndexDefinition::new("posts_slug_idx", vec!["slug".to_string()], true));
 	///
@@ -1481,7 +1481,7 @@ impl ProjectState {
 	/// state.add_model(model);
 	///
 	/// if let Some(model) = state.get_model_mut("myapp", "User") {
-	///     let field = FieldState::new("email", FieldType::VarChar(255), false);
+	///     let field = FieldState::new("email", FieldType::varchar(255).into(), false);
 	///     model.add_field(field);
 	/// }
 	///
@@ -6167,8 +6167,8 @@ impl MigrationAutodetector {
 
 	fn schema_expr_references_column(expr: &super::SchemaExpr, column: &str) -> bool {
 		match expr {
-			super::SchemaExpr::Column(identifier) => identifier.to_string() == column,
-			super::SchemaExpr::Value(_) => false,
+			super::SchemaExpr::Column { 0: identifier, .. } => identifier.to_string() == column,
+			super::SchemaExpr::Value { .. } => false,
 			super::SchemaExpr::Binary { left, right, .. } => {
 				Self::schema_expr_references_column(left, column)
 					|| Self::schema_expr_references_column(right, column)
@@ -6444,13 +6444,13 @@ impl MigrationAutodetector {
 	/// let mut from_state = ProjectState::new();
 	/// let mut old_model = ModelState::new("myapp", "OldUser");
 	/// old_model.add_field(FieldState::new("id", FieldType::Integer, false));
-	/// old_model.add_field(FieldState::new("name", FieldType::VarChar(255), false));
+	/// old_model.add_field(FieldState::new("name", FieldType::varchar(255).into(), false));
 	/// from_state.add_model(old_model);
 	///
 	/// let mut to_state = ProjectState::new();
 	/// let mut new_model = ModelState::new("myapp", "NewUser");
 	/// new_model.add_field(FieldState::new("id", FieldType::Integer, false));
-	/// new_model.add_field(FieldState::new("name", FieldType::VarChar(255), false));
+	/// new_model.add_field(FieldState::new("name", FieldType::varchar(255).into(), false));
 	/// to_state.add_model(new_model);
 	///
 	/// let detector = MigrationAutodetector::new(from_state, to_state);
@@ -6690,12 +6690,12 @@ impl MigrationAutodetector {
 	///
 	/// let mut from_state = ProjectState::new();
 	/// let mut old_model = ModelState::new("myapp", "User");
-	/// old_model.add_field(FieldState::new("old_email", FieldType::VarChar(255), false));
+	/// old_model.add_field(FieldState::new("old_email", FieldType::varchar(255).into(), false));
 	/// from_state.add_model(old_model);
 	///
 	/// let mut to_state = ProjectState::new();
 	/// let mut new_model = ModelState::new("myapp", "User");
-	/// new_model.add_field(FieldState::new("new_email", FieldType::VarChar(255), false));
+	/// new_model.add_field(FieldState::new("new_email", FieldType::varchar(255).into(), false));
 	/// to_state.add_model(new_model);
 	///
 	/// let detector = MigrationAutodetector::new(from_state, to_state);
@@ -6901,13 +6901,13 @@ impl MigrationAutodetector {
 	/// let mut from_state = ProjectState::new();
 	/// let mut from_model = ModelState::new("myapp", "User");
 	/// from_model.add_field(FieldState::new("user_id", FieldType::Integer, false));
-	/// from_model.add_field(FieldState::new("user_email", FieldType::VarChar(255), false));
+	/// from_model.add_field(FieldState::new("user_email", FieldType::varchar(255).into(), false));
 	/// from_state.add_model(from_model);
 	///
 	/// let mut to_state = ProjectState::new();
 	/// let mut to_model = ModelState::new("auth", "User");
 	/// to_model.add_field(FieldState::new("id", FieldType::Integer, false));
-	/// to_model.add_field(FieldState::new("email", FieldType::VarChar(255), false));
+	/// to_model.add_field(FieldState::new("email", FieldType::varchar(255).into(), false));
 	/// to_state.add_model(to_model);
 	///
 	/// let detector = MigrationAutodetector::new(from_state, to_state);
@@ -6984,8 +6984,8 @@ impl MigrationAutodetector {
 	/// let to_state = ProjectState::new();
 	/// let detector = MigrationAutodetector::new(from_state, to_state);
 	///
-	/// let from_field = FieldState::new("user_email", FieldType::VarChar(255), false);
-	/// let to_field = FieldState::new("email", FieldType::VarChar(255), false);
+	/// let from_field = FieldState::new("user_email", FieldType::varchar(255).into(), false);
+	/// let to_field = FieldState::new("email", FieldType::varchar(255).into(), false);
 	///
 	/// // High similarity (field name is similar and type matches)
 	/// // Jaro-Winkler ≈ 0.81, Levenshtein normalized ≈ 0.45
@@ -9218,7 +9218,7 @@ impl MigrationAutodetector {
 	///
 	/// // Add a new model
 	/// let mut model = ModelState::new("blog", "Post");
-	/// model.add_field(FieldState::new("title", FieldType::VarChar(255), false));
+	/// model.add_field(FieldState::new("title", FieldType::varchar(255).into(), false));
 	/// to_state.add_model(model);
 	///
 	/// let detector = MigrationAutodetector::new(from_state, to_state);
@@ -10086,7 +10086,7 @@ impl MigrationAutodetector {
 	/// // Create Post model that references User
 	/// let mut post = ModelState::new("blog", "Post");
 	/// post.add_field(FieldState::new("id", FieldType::Integer, false));
-	/// post.add_field(FieldState::new("author_id", FieldType::Custom("ForeignKey(accounts.User)".into()), false));
+	/// post.add_field(FieldState::new("author_id", FieldType::custom("ForeignKey(accounts.User)").into(), false));
 	/// to_state.add_model(post);
 	///
 	/// let detector = MigrationAutodetector::new(from_state, to_state);
@@ -10574,7 +10574,7 @@ impl ModelState {
 	/// use reinhardt_db::migrations::{ModelState, FieldState, FieldType};
 	///
 	/// let mut model = ModelState::new("myapp", "User");
-	/// let field = FieldState::new("email", FieldType::VarChar(255), false);
+	/// let field = FieldState::new("email", FieldType::varchar(255).into(), false);
 	/// model.add_field(field);
 	/// assert!(model.has_field("email"));
 	///
@@ -10593,7 +10593,7 @@ impl ModelState {
 	/// use reinhardt_db::migrations::{ModelState, FieldState, FieldType};
 	///
 	/// let mut model = ModelState::new("myapp", "User");
-	/// let field = FieldState::new("email", FieldType::VarChar(255), false);
+	/// let field = FieldState::new("email", FieldType::varchar(255).into(), false);
 	/// model.add_field(field);
 	///
 	/// let new_field = FieldState::new("email", FieldType::Text, true);

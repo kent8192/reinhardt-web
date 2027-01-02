@@ -492,9 +492,11 @@ impl FilesystemRepository {
 
 	fn validate_schema_expr(context: &str, expression: &SchemaExpr) -> Result<()> {
 		match expression {
-			SchemaExpr::Column(_) => Ok(()),
-			SchemaExpr::Value(value) => Self::validate_schema_value(context, value),
-			SchemaExpr::Binary { left, op, right } => {
+			SchemaExpr::Column { .. } => Ok(()),
+			SchemaExpr::Value { 0: value, .. } => Self::validate_schema_value(context, value),
+			SchemaExpr::Binary {
+				left, op, right, ..
+			} => {
 				match op {
 					SchemaBinOper::Add
 					| SchemaBinOper::Sub
@@ -509,7 +511,7 @@ impl FilesystemRepository {
 				Self::validate_schema_expr(context, left)?;
 				Self::validate_schema_expr(context, right)
 			}
-			SchemaExpr::Function { func, args } => {
+			SchemaExpr::Function { func, args, .. } => {
 				match func {
 					SchemaFunc::Concat => {}
 					SchemaFunc::Coalesce if !args.is_empty() => {}
@@ -529,7 +531,7 @@ impl FilesystemRepository {
 				}
 				Ok(())
 			}
-			SchemaExpr::Cast { expr, ty } => {
+			SchemaExpr::Cast { expr, ty, .. } => {
 				Self::validate_schema_expr(context, expr)?;
 				Self::validate_query_column_type(context, ty)
 			}
@@ -1243,7 +1245,7 @@ pub fn migration() -> Migration {
 	) {
 		let repository = FilesystemRepository::new(TempDir::new().unwrap().path());
 		let migration = migration_with_generated_column(GeneratedColumnDefinition::from_parts(
-			Some(Box::new(SchemaExpr::Value(value))),
+			Some(Box::new(SchemaExpr::val(value))),
 			None,
 			None,
 			GeneratedStorage::Stored,

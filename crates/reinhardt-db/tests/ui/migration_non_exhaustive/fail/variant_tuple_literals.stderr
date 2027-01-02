@@ -1,0 +1,97 @@
+error[E0603]: tuple variant `VarChar` is private
+ --> tests/ui/migration_non_exhaustive/fail/variant_tuple_literals.rs:8:21
+  |
+8 |     let _ = FieldType::VarChar(255);
+  |                        ^^^^^^^ private tuple variant
+  |
+note: the tuple variant `VarChar` is defined here
+ --> src/migrations/fields.rs
+  |
+  |     #[non_exhaustive]
+  |     ----------------- cannot be constructed because it is `#[non_exhaustive]`
+  |     VarChar(u32),
+  |     ^^^^^^^
+
+error[E0603]: tuple variant `I32` is private
+ --> tests/ui/migration_non_exhaustive/fail/variant_tuple_literals.rs:9:26
+  |
+9 |     let _ = ModelEnumValue::I32(1);
+  |                             ^^^ private tuple variant
+  |
+note: the tuple variant `I32` is defined here
+ --> src/field_domain.rs
+  |
+  |     #[non_exhaustive]
+  |     ----------------- cannot be constructed because it is `#[non_exhaustive]`
+  |     I32(i32),
+  |     ^^^
+
+error[E0603]: tuple variant `File` is private
+  --> tests/ui/migration_non_exhaustive/fail/variant_tuple_literals.rs:10:26
+   |
+10 |     let _ = BulkLoadSource::File("/tmp/data.csv".to_string());
+   |                             ^^^^ private tuple variant
+   |
+note: the tuple variant `File` is defined here
+  --> src/migrations/operations.rs
+   |
+   |     #[non_exhaustive]
+   |     ----------------- cannot be constructed because it is `#[non_exhaustive]`
+   |     File(String),
+   |     ^^^^
+
+error[E0603]: tuple variant `Value` is private
+  --> tests/ui/migration_non_exhaustive/fail/variant_tuple_literals.rs:11:25
+   |
+11 |     let _ = SequenceBound::Value(10);
+   |                            ^^^^^ private tuple variant
+   |
+note: the tuple variant `Value` is defined here
+  --> src/migrations/sequences.rs
+   |
+   |     #[non_exhaustive]
+   |     ----------------- cannot be constructed because it is `#[non_exhaustive]`
+   |     Value(i64),
+   |     ^^^^^
+
+error[E0603]: tuple variant `ModuloCount` is private
+  --> tests/ui/migration_non_exhaustive/fail/variant_tuple_literals.rs:12:27
+   |
+12 |     let _ = PartitionValues::ModuloCount(4);
+   |                              ^^^^^^^^^^^ private tuple variant
+   |
+note: the tuple variant `ModuloCount` is defined here
+  --> src/migrations/operations.rs
+   |
+   |     #[non_exhaustive]
+   |     ----------------- cannot be constructed because it is `#[non_exhaustive]`
+   |     ModuloCount(u32),
+   |     ^^^^^^^^^^^
+
+error[E0603]: tuple variant `AppInstalled` is private
+  --> tests/ui/migration_non_exhaustive/fail/variant_tuple_literals.rs:13:31
+   |
+13 |     let _ = DependencyCondition::AppInstalled("gis".to_string());
+   |                                  ^^^^^^^^^^^^ private tuple variant
+   |
+note: the tuple variant `AppInstalled` is defined here
+  --> src/migrations/dependency.rs
+   |
+   |     #[non_exhaustive]
+   |     ----------------- cannot be constructed because it is `#[non_exhaustive]`
+   |     AppInstalled(String),
+   |     ^^^^^^^^^^^^
+
+error[E0603]: tuple variant `Value` is private
+  --> tests/ui/migration_non_exhaustive/fail/variant_tuple_literals.rs:14:22
+   |
+14 |     let _ = SchemaExpr::Value(reinhardt_query::value::Value::Int(Some(1)));
+   |                         ^^^^^ private tuple variant
+   |
+note: the tuple variant `Value` is defined here
+  --> $WORKSPACE/crates/reinhardt-query/src/types/schema_expr.rs
+   |
+   |     #[non_exhaustive]
+   |     ----------------- cannot be constructed because it is `#[non_exhaustive]`
+   |     Value(Value),
+   |     ^^^^^

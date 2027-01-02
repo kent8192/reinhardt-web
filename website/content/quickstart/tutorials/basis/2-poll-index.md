@@ -87,39 +87,14 @@ cargo make migrate
 The generated migration should create `questions` with `id`, `pub_date`, and `question_text`, but no `author_id`. The reference migration's `questions` table contains only these columns:
 
 ```rust
-Operation::CreateTable {
-	name: "questions".to_string(),
-	columns: vec![
-		ColumnDefinition::new("id".to_string(), FieldType::BigInteger)
-			.with_not_null(true)
-			.with_unique(false)
-			.with_primary_key(true)
-			.with_auto_increment(true)
-			.with_default(None)
-			.with_generated(None)
-			.with_domain_option(None),
-		ColumnDefinition::new("pub_date".to_string(), FieldType::TimestampTz)
-			.with_not_null(true)
-			.with_unique(false)
-			.with_primary_key(false)
-			.with_auto_increment(false)
-			.with_default(None)
-			.with_generated(None)
-			.with_domain_option(None),
-		ColumnDefinition::new("question_text".to_string(), FieldType::VarChar(200u32))
-			.with_not_null(true)
-			.with_unique(false)
-			.with_primary_key(false)
-			.with_auto_increment(false)
-			.with_default(None)
-			.with_generated(None)
-			.with_domain_option(None),
-	],
-	constraints: vec![],
-	without_rowid: None,
-	interleave_in_parent: None,
-	partition: None,
-}
+Operation::create_table("questions").with_columns(vec![
+	ColumnDefinition::new("id", FieldType::BigInteger)
+		.with_not_null(true)
+		.with_primary_key(true)
+		.with_auto_increment(true),
+	ColumnDefinition::new("pub_date", FieldType::TimestampTz).with_not_null(true),
+	ColumnDefinition::new("question_text", FieldType::varchar(200u32)).with_not_null(true),
+])
 ```
 
 If `author_id` appears in `0001_initial.rs`, you have accidentally skipped ahead to Part 5.
