@@ -292,7 +292,7 @@ fn mysql_rejects_unsupported_object_types() {
 }
 
 #[rstest]
-fn mysql_rejects_postgres_only_privileges_and_routine_all() {
+fn mysql_rejects_postgres_only_privileges_and_accepts_routine_all() {
 	// Arrange
 	let truncate = Query::grant()
 		.privilege(Privilege::Truncate)
@@ -302,10 +302,14 @@ fn mysql_rejects_postgres_only_privileges_and_routine_all() {
 		.privilege(Privilege::Maintain)
 		.from_table("agents")
 		.from("app_server");
-	let routine_all = Query::grant()
+	let function_all = Query::grant()
 		.privilege(Privilege::All)
 		.on_function("calc_score")
 		.to("app_server");
+	let procedure_all = Query::revoke()
+		.privilege(Privilege::All)
+		.from_procedure("recompute_scores")
+		.from("app_server");
 
 	// Act & Assert
 	assert_eq!(
@@ -317,8 +321,18 @@ fn mysql_rejects_postgres_only_privileges_and_routine_all() {
 		Err(unsupported("PostgreSQL-only privileges", "MySQL"))
 	);
 	assert_eq!(
-		MySqlQueryBuilder::new().build_grant_checked(&routine_all),
-		Err(unsupported("PostgreSQL-only privileges", "MySQL"))
+		MySqlQueryBuilder::new()
+			.build_grant_checked(&function_all)
+			.unwrap()
+			.0,
+		"GRANT ALL PRIVILEGES ON FUNCTION `calc_score` TO `app_server`"
+	);
+	assert_eq!(
+		MySqlQueryBuilder::new()
+			.build_revoke_checked(&procedure_all)
+			.unwrap()
+			.0,
+		"REVOKE ALL PRIVILEGES ON PROCEDURE `recompute_scores` FROM `app_server`"
 	);
 }
 
@@ -2290,6 +2304,79 @@ async fn mysql_checked_dcl_lifecycle_executes_end_to_end(
 		&builder.build_drop_role_checked(&drop_roles).unwrap().0,
 	)
 	.await;
+
+	// Verify backslash+quote account escaping, routine ALL PRIVILEGES, and anonymous account
+	let bs_user = format!(r"u_bs\'_{short}");
+	let fn_name = format!("fn_{short}");
+	let anon_host = format!(
+		"198.51.100.{}",
+		u8::from_str_radix(&short[..2], 16).unwrap_or(1)
+	);
+	execute_mysql_raw(
+		&pool,
+		&format!("CREATE FUNCTION `{db_name}`.`{fn_name}`() RETURNS INT DETERMINISTIC RETURN 1"),
+	)
+	.await;
+
+	let create_bs_user = Query::create_user()
+		.user((bs_user.as_str(), "localhost"))
+		.option(UserOption::Comment(r"bs\'comment".to_string()));
+	let grant_fn_all = Query::grant()
+		.privilege(Privilege::All)
+		.on_function((db_name.as_str(), fn_name.as_str()))
+		.grantee(Grantee::user(bs_user.as_str(), "localhost"));
+	let revoke_fn_all = Query::revoke()
+		.privilege(Privilege::All)
+		.from_function((db_name.as_str(), fn_name.as_str()))
+		.grantee(Grantee::user(bs_user.as_str(), "localhost"));
+	let create_anon = Query::create_user().user(("", anon_host.as_str()));
+	let drop_extra = Query::drop_user()
+		.user((bs_user.as_str(), "localhost"))
+		.user(("", anon_host.as_str()));
+
+	execute_mysql_raw(
+		&pool,
+		&builder
+			.build_create_user_checked(&create_bs_user)
+			.unwrap()
+			.0,
+	)
+	.await;
+	execute_mysql_raw(
+		&pool,
+		&builder.build_grant_checked(&grant_fn_all).unwrap().0,
+	)
+	.await;
+	let bs_user_count: i64 =
+		sqlx::query_scalar("SELECT COUNT(*) FROM mysql.user WHERE User = ? AND Host = 'localhost'")
+			.bind(&bs_user)
+			.fetch_one(pool.as_ref())
+			.await
+			.unwrap();
+	execute_mysql_raw(
+		&pool,
+		&builder.build_revoke_checked(&revoke_fn_all).unwrap().0,
+	)
+	.await;
+	execute_mysql_raw(
+		&pool,
+		&builder.build_create_user_checked(&create_anon).unwrap().0,
+	)
+	.await;
+	let anon_user_count: i64 =
+		sqlx::query_scalar("SELECT COUNT(*) FROM mysql.user WHERE User = '' AND Host = ?")
+			.bind(&anon_host)
+			.fetch_one(pool.as_ref())
+			.await
+			.unwrap();
+	execute_mysql_raw(
+		&pool,
+		&builder.build_drop_user_checked(&drop_extra).unwrap().0,
+	)
+	.await;
+	assert_eq!(bs_user_count, 1);
+	assert_eq!(anon_user_count, 1);
+
 	execute_mysql_raw(&pool, &format!("DROP DATABASE `{db_name}`")).await;
 
 	// Assert

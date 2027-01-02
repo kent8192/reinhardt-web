@@ -1,6 +1,6 @@
 //! Structured grantee types for role membership (`GRANT role` / `REVOKE role`) statements.
 
-use super::{RoleSpecification, validate_name};
+use super::{RoleSpecification, validate_account_username, validate_name};
 
 /// Target recipient of a `GRANT role` or `REVOKE role` statement.
 ///
@@ -77,7 +77,7 @@ impl RoleGrantee {
 		match self {
 			Self::Role(name) => validate_name(name, "Grantee role name"),
 			Self::User(username, hostname) => {
-				validate_name(username, "Grantee username")?;
+				validate_account_username(username, "Grantee username")?;
 				validate_name(hostname, "Grantee hostname")
 			}
 			Self::CurrentRole | Self::CurrentUser | Self::SessionUser => Ok(()),

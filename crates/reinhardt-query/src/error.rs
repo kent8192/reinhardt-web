@@ -2079,7 +2079,7 @@ fn validate_privilege_backend(
 							| Privilege::Trigger | Privilege::All,
 					) | (
 						ObjectType::Function | ObjectType::Procedure,
-						Privilege::Execute
+						Privilege::Execute | Privilege::All,
 					)
 				)
 			};

@@ -1,6 +1,6 @@
 //! Structured user account targets for user-management DCL statements.
 
-use super::validate_name;
+use super::{validate_account_username, validate_name};
 
 /// Target user account for `CREATE USER`, `ALTER USER`, `DROP USER`,
 /// `RENAME USER`, and `SET DEFAULT ROLE` statements.
@@ -71,7 +71,7 @@ impl UserTarget {
 		match self {
 			Self::User(name) => validate_name(name, label),
 			Self::Account { user, host } => {
-				validate_name(user, &format!("{label} username"))?;
+				validate_account_username(user, &format!("{label} username"))?;
 				validate_name(host, &format!("{label} hostname"))
 			}
 		}

@@ -148,6 +148,15 @@ pub(crate) fn validate_name(name: &str, field_description: &str) -> Result<(), S
 	Ok(())
 }
 
+/// Validate a host-scoped MySQL account username, allowing `""` for anonymous
+/// accounts (`''@'host'`) while rejecting whitespace-only names.
+pub(crate) fn validate_account_username(name: &str, field_description: &str) -> Result<(), String> {
+	if !name.is_empty() && name.trim().is_empty() {
+		return Err(format!("{} cannot be whitespace only", field_description));
+	}
+	Ok(())
+}
+
 #[cfg(test)]
 mod tests;
 

@@ -52,14 +52,35 @@ use crate::{
 #[derive(Debug, Clone, Default)]
 pub struct MySqlQueryBuilder;
 
-/// Format a MySQL `'user'@'host'` account specification, escaping embedded
-/// single quotes by doubling them.
+/// Quote a single component (`user` or `host`) of a MySQL account name.
+///
+/// Components containing a backslash are quoted as MySQL backtick identifiers
+/// (doubling embedded backticks) so backslashes and single quotes are preserved
+/// regardless of `NO_BACKSLASH_ESCAPES` or `ANSI_QUOTES`. Components without
+/// backslashes use `'...'` (doubling embedded single quotes), which is likewise
+/// `sql_mode`-independent and permits `''` for anonymous usernames.
+fn format_mysql_account_part(part: &str) -> String {
+	if part.contains('\\') {
+		format!("`{}`", part.replace('`', "``"))
+	} else {
+		format!("'{}'", part.replace('\'', "''"))
+	}
+}
+
+/// Format a MySQL account specification (`'user'@'host'`, or backtick-quoted
+/// components when backslashes are present).
 fn format_mysql_account(user: &str, host: &str) -> String {
 	format!(
-		"'{}'@'{}'",
-		user.replace('\'', "''"),
-		host.replace('\'', "''")
+		"{}@{}",
+		format_mysql_account_part(user),
+		format_mysql_account_part(host)
 	)
+}
+
+/// Format a MySQL single-quoted string literal, escaping backslashes and
+/// single quotes so embedded backslashes cannot consume a doubled quote.
+fn format_mysql_string_literal(value: &str) -> String {
+	format!("'{}'", value.replace('\\', "\\\\").replace('\'', "''"))
 }
 
 /// Format a [`crate::dcl::UserTarget`] as a MySQL `'user'@'host'` account
@@ -3810,7 +3831,7 @@ impl MySqlQueryBuilder {
 				UserOption::AuthPlugin { plugin, by, as_ } => {
 					writer.push("IDENTIFIED WITH");
 					writer.push_space();
-					writer.push(&format!("'{}'", plugin.replace('\'', "''")));
+					writer.push(&format_mysql_string_literal(plugin));
 					if let Some(auth) = by {
 						writer.push_space();
 						writer.push("BY");
@@ -3878,12 +3899,12 @@ impl MySqlQueryBuilder {
 				UserOption::Comment(text) => {
 					writer.push("COMMENT");
 					writer.push_space();
-					writer.push(&format!("'{}'", text.replace('\'', "''")));
+					writer.push(&format_mysql_string_literal(text));
 				}
 				UserOption::Attribute(json) => {
 					writer.push("ATTRIBUTE");
 					writer.push_space();
-					writer.push(&format!("'{}'", json.replace('\'', "''")));
+					writer.push(&format_mysql_string_literal(json));
 				}
 			}
 		}
@@ -8491,6 +8512,141 @@ mod tests {
 			"GRANT `dev` TO 'alice'@'localhost', 'admin'@'host''; DROP USER root; --'"
 		);
 		assert!(values.is_empty());
+	}
+
+	#[rstest]
+	fn test_format_mysql_account_preserves_backslashes_and_backslash_quotes() {
+		// Arrange
+		let builder = MySqlQueryBuilder::new();
+		let grant_stmt = Query::grant()
+			.privilege(crate::dcl::Privilege::Select)
+			.on_table("users")
+			.grantee(crate::dcl::Grantee::user(r"al\ice", "localhost"))
+			.grantee(crate::dcl::Grantee::user(
+				r"al\'ice",
+				r"host\'; DROP USER root; --",
+			))
+			.grantee(crate::dcl::Grantee::user("al\\`ice", "localhost"));
+		let revoke_stmt = Query::revoke()
+			.privilege(crate::dcl::Privilege::Select)
+			.from_table("users")
+			.grantee(crate::dcl::Grantee::user(r"al\ice", "localhost"));
+		let grant_role_stmt = crate::dcl::GrantRoleStatement::new()
+			.role("dev")
+			.to((r"al\ice", "localhost"));
+		let create_user_stmt = Query::create_user()
+			.user((r"al\ice", "localhost"))
+			.option(crate::dcl::UserOption::Comment(r"c:\dir\'q".to_string()))
+			.option(crate::dcl::UserOption::Attribute(
+				r#"{"p":"a\'b"}"#.to_string(),
+			));
+
+		// Act
+		let (grant_sql, _) = builder.build_grant(&grant_stmt);
+		let (revoke_sql, _) = builder.build_revoke(&revoke_stmt);
+		let (grant_role_sql, _) = builder.build_grant_role(&grant_role_stmt);
+		let (create_user_sql, _) = builder.build_create_user(&create_user_stmt);
+
+		// Assert
+		assert_eq!(
+			grant_sql,
+			"GRANT SELECT ON TABLE `users` TO `al\\ice`@'localhost', `al\\'ice`@`host\\'; DROP USER root; --`, `al\\``ice`@'localhost'"
+		);
+		assert_eq!(
+			revoke_sql,
+			"REVOKE SELECT ON TABLE `users` FROM `al\\ice`@'localhost'"
+		);
+		assert_eq!(grant_role_sql, "GRANT `dev` TO `al\\ice`@'localhost'");
+		assert_eq!(
+			create_user_sql,
+			r#"CREATE USER `al\ice`@'localhost' COMMENT 'c:\\dir\\''q' ATTRIBUTE '{"p":"a\\''b"}'"#
+		);
+	}
+
+	#[rstest]
+	fn test_mysql_grant_and_revoke_all_privileges_on_function_and_procedure() {
+		// Arrange
+		let builder = MySqlQueryBuilder::new();
+		let grant_fn = Query::grant()
+			.privilege(crate::dcl::Privilege::All)
+			.on_function("calc_tax")
+			.to("app_role");
+		let grant_proc = Query::grant()
+			.privilege(crate::dcl::Privilege::All)
+			.on_procedure("refresh_stats")
+			.to("app_role");
+		let revoke_fn = Query::revoke()
+			.privilege(crate::dcl::Privilege::All)
+			.from_function("calc_tax")
+			.from("app_role");
+		let revoke_proc = Query::revoke()
+			.privilege(crate::dcl::Privilege::All)
+			.from_procedure("refresh_stats")
+			.from("app_role");
+
+		// Act
+		let (grant_fn_sql, _) = builder.build_grant(&grant_fn);
+		let (grant_proc_sql, _) = builder.build_grant(&grant_proc);
+		let (revoke_fn_sql, _) = builder.build_revoke(&revoke_fn);
+		let (revoke_proc_sql, _) = builder.build_revoke(&revoke_proc);
+
+		// Assert
+		assert_eq!(
+			grant_fn_sql,
+			"GRANT ALL PRIVILEGES ON FUNCTION `calc_tax` TO `app_role`"
+		);
+		assert_eq!(
+			grant_proc_sql,
+			"GRANT ALL PRIVILEGES ON PROCEDURE `refresh_stats` TO `app_role`"
+		);
+		assert_eq!(
+			revoke_fn_sql,
+			"REVOKE ALL PRIVILEGES ON FUNCTION `calc_tax` FROM `app_role`"
+		);
+		assert_eq!(
+			revoke_proc_sql,
+			"REVOKE ALL PRIVILEGES ON PROCEDURE `refresh_stats` FROM `app_role`"
+		);
+	}
+
+	#[rstest]
+	fn test_mysql_anonymous_account_allowed_for_host_scoped_targets_only() {
+		// Arrange
+		let builder = MySqlQueryBuilder::new();
+		let drop_anon = Query::drop_user().user(("", "localhost"));
+		let rename_anon =
+			Query::rename_user().rename(("", "localhost"), ("legacy_anon", "localhost"));
+		let grant_anon = Query::grant()
+			.privilege(crate::dcl::Privilege::Select)
+			.on_database("app")
+			.grantee(crate::dcl::Grantee::user("", "localhost"));
+		let grant_role_anon = crate::dcl::GrantRoleStatement::new()
+			.role("reader")
+			.to(("", "localhost"));
+		let drop_hostless_empty = Query::drop_user().user("");
+		let drop_whitespace_account = Query::drop_user().user(("   ", "localhost"));
+		let drop_empty_host = Query::drop_user().user(("", ""));
+
+		// Act
+		let (drop_sql, _) = builder.build_drop_user_checked(&drop_anon).unwrap();
+		let (rename_sql, _) = builder.build_rename_user_checked(&rename_anon).unwrap();
+		let (grant_sql, _) = builder.build_grant_checked(&grant_anon).unwrap();
+		let (grant_role_sql, _) = builder.build_grant_role_checked(&grant_role_anon).unwrap();
+		let hostless_err = builder.build_drop_user_checked(&drop_hostless_empty);
+		let whitespace_err = builder.build_drop_user_checked(&drop_whitespace_account);
+		let empty_host_err = builder.build_drop_user_checked(&drop_empty_host);
+
+		// Assert
+		assert_eq!(drop_sql, "DROP USER ''@'localhost'");
+		assert_eq!(
+			rename_sql,
+			"RENAME USER ''@'localhost' TO 'legacy_anon'@'localhost'"
+		);
+		assert_eq!(grant_sql, "GRANT SELECT ON `app`.* TO ''@'localhost'");
+		assert_eq!(grant_role_sql, "GRANT `reader` TO ''@'localhost'");
+		assert!(hostless_err.is_err());
+		assert!(whitespace_err.is_err());
+		assert!(empty_host_err.is_err());
 	}
 
 	#[cfg(feature = "pgvector")]

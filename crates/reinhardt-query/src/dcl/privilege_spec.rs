@@ -140,7 +140,7 @@ pub(crate) fn validate_objects_and_grantees(
 		match grantee {
 			Grantee::Role(name) => super::validate_name(name, "Grantee name")?,
 			Grantee::User(user, host) => {
-				super::validate_name(user, "Grantee username")?;
+				super::validate_account_username(user, "Grantee username")?;
 				super::validate_name(host, "Grantee hostname")?;
 			}
 			Grantee::Public
