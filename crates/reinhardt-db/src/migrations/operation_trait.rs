@@ -61,7 +61,7 @@ pub trait MigrationOperation {
 	/// # Returns
 	///
 	/// - `Some(fragment)` - This operation provides a name fragment
-	/// - `None` - This operation cannot provide a meaningful name (e.g., RunSQL, RunCode)
+	/// - `None` - This operation cannot provide a meaningful name (e.g., RunSQL)
 	fn migration_name_fragment(&self) -> Option<String>;
 
 	/// Human-readable description of this operation

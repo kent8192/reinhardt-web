@@ -225,7 +225,6 @@ fn optimizer_coalesces_only_alters_adjacent_in_the_original_segment() {
 }
 
 #[test]
-#[allow(deprecated)] // Exercises the deprecated RunRust variant on purpose.
 fn optimizer_does_not_reduce_across_barriers() {
 	struct Case {
 		name: &'static str,
@@ -238,13 +237,6 @@ fn optimizer_does_not_reduce_across_barriers() {
 			barrier: Operation::RunSQL {
 				sql: "UPDATE accounts SET temporary = 1".to_string(),
 				reverse_sql: None,
-			},
-		},
-		Case {
-			name: "RunRust",
-			barrier: Operation::RunRust {
-				code: "backfill_accounts".to_string(),
-				reverse_code: None,
 			},
 		},
 		Case {
@@ -406,13 +398,12 @@ fn squash_range_rejects_publicly_constructed_cross_app_ranges() {
 }
 
 #[test]
-#[allow(deprecated)] // Exercises the deprecated RunRust variant on purpose.
 fn squash_range_without_optimization_preserves_exact_source_order() {
 	let operations = vec![
 		add_column("accounts", "temporary", FieldType::Integer),
-		Operation::RunRust {
-			code: "observe_temporary".to_string(),
-			reverse_code: None,
+		Operation::RunSQL {
+			sql: "UPDATE accounts SET temporary = 1".to_string(),
+			reverse_sql: None,
 		},
 		drop_column("accounts", "temporary"),
 		create_table("scratch"),

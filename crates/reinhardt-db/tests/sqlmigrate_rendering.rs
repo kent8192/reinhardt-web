@@ -185,7 +185,6 @@ async fn database_only_migration_does_not_change_reconstructed_project_state() {
 }
 
 #[tokio::test]
-#[allow(deprecated)] // Exercises the deprecated RunRust variant on purpose.
 async fn rendered_sql_uses_effective_atomic_ddl_and_consistent_terminators() {
 	let connection = DatabaseConnection::connect_sqlite("sqlite::memory:")
 		.await
@@ -196,9 +195,9 @@ async fn rendered_sql_uses_effective_atomic_ddl_and_consistent_terminators() {
 			sql: "CREATE TABLE books (id INTEGER);".to_string(),
 			reverse_sql: Some("DROP TABLE books;".to_string()),
 		},
-		Operation::RunRust {
-			code: "seed_books();".to_string(),
-			reverse_code: Some("clear_books();".to_string()),
+		Operation::RunSQL {
+			sql: "INSERT INTO books (id) VALUES (1)".to_string(),
+			reverse_sql: Some("DELETE FROM books WHERE id = 1".to_string()),
 		},
 	];
 	let plan = plan_migration_sql(
@@ -210,19 +209,17 @@ async fn rendered_sql_uses_effective_atomic_ddl_and_consistent_terminators() {
 	.await
 	.unwrap();
 
-	let comment =
-		"-- RunRust (unexecuted operation): its code never ran, so there is nothing to reverse";
 	assert_eq!(
 		plan.render(SqlDialect::Postgres),
-		format!("BEGIN;\n{comment}\nDROP TABLE books;\nCOMMIT;\n")
+		"BEGIN;\nDELETE FROM books WHERE id = 1;\nDROP TABLE books;\nCOMMIT;\n"
 	);
 	assert_eq!(
 		plan.render(SqlDialect::Mysql),
-		format!("{comment}\nDROP TABLE books;\n")
+		"DELETE FROM books WHERE id = 1;\nDROP TABLE books;\n"
 	);
 	assert_eq!(
 		plan.render(SqlDialect::Sqlite),
-		format!("BEGIN;\n{comment}\nDROP TABLE books;\nCOMMIT;\n")
+		"BEGIN;\nDELETE FROM books WHERE id = 1;\nDROP TABLE books;\nCOMMIT;\n"
 	);
 }
 

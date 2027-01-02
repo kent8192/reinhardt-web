@@ -4,7 +4,7 @@
 use super::{DatabaseMigrationExecutor, operations::SqliteTableRecreation};
 use super::{
 	Migration, MigrationError, Operation, ProjectState, Result, SchemaEditor,
-	operations::{PlannedOperationOutput, SqlDialect},
+	operations::SqlDialect,
 };
 use crate::backends::{DatabaseConnection, types::DatabaseType};
 use reinhardt_query::Query;
@@ -1584,8 +1584,6 @@ async fn sqlite_advance_virtual_schema(
 			schema.indexes.retain(|index| index.name != *name);
 			schemas.insert(table.clone(), Some(schema));
 		}
-		// RunRust is deprecated but stays handled until its removal in 0.4.0.
-		#[allow(deprecated)]
 		Operation::MoveModel { .. }
 		| Operation::AddConstraint { .. }
 		| Operation::AddConstraintDefinition { .. }
@@ -1596,7 +1594,6 @@ async fn sqlite_advance_virtual_schema(
 		| Operation::DropColumn { .. }
 		| Operation::AlterColumn { .. }
 		| Operation::RunSQL { .. }
-		| Operation::RunRust { .. }
 		| Operation::AlterTableComment { .. }
 		| Operation::AlterUniqueTogether { .. }
 		| Operation::AlterModelOptions { .. }
@@ -1660,11 +1657,8 @@ fn sqlite_forward_virtual_effect(operation: &Operation) -> SqliteVirtualEffect {
 		Operation::CreateCompositePrimaryKey { .. } => {
 			SqliteVirtualEffect::Opaque("CreateCompositePrimaryKey")
 		}
-		// RunRust is deprecated but stays handled until its removal in 0.4.0.
-		#[allow(deprecated)]
 		Operation::RestoreConstraintOnRollback { .. }
 		| Operation::RestoreIndexOnRollback { .. }
-		| Operation::RunRust { .. }
 		| Operation::AlterTableComment { .. }
 		| Operation::AlterModelOptions { .. }
 		| Operation::MoveModel { .. }
@@ -1694,8 +1688,6 @@ fn sqlite_virtual_effect(
 				}
 			}
 			Operation::RestoreIndexOnRollback { .. } => SqliteVirtualEffect::Simulate,
-			// RunRust is deprecated but stays handled until its removal in 0.4.0.
-			#[allow(deprecated)]
 			Operation::CreateTable { .. }
 			| Operation::DropTable { .. }
 			| Operation::AddColumn { .. }
@@ -1712,7 +1704,6 @@ fn sqlite_virtual_effect(
 			| Operation::CreateIndex { .. }
 			| Operation::CreateIndexRepair { .. }
 			| Operation::DropIndex { .. }
-			| Operation::RunRust { .. }
 			| Operation::AlterTableComment { .. }
 			| Operation::AlterUniqueTogether { .. }
 			| Operation::AlterModelOptions { .. }
@@ -1978,9 +1969,6 @@ async fn plan_migration_sql_with_irreversible_policy(
 	#[cfg(feature = "sqlite")]
 	let mut sqlite_editor = options.sqlite_editor;
 
-	if direction == MigrationDirection::Forward {
-		migration.ensure_executable()?;
-	}
 	if migration.state_only {
 		return Ok(MigrationSqlPlan {
 			atomic: migration.atomic,
@@ -2145,12 +2133,10 @@ async fn plan_migration_sql_with_irreversible_policy(
 		}
 
 		match direction {
-			MigrationDirection::Forward => match operation.to_planned_forward_output(&dialect)? {
-				PlannedOperationOutput::Sql(sql) => append_sql(&mut statements, &sql, dialect),
-				PlannedOperationOutput::Comment(comment) => {
-					statements.push(PlannedStatement::Comment(comment));
-				}
-			},
+			MigrationDirection::Forward => {
+				let sql = operation.try_to_sql(&dialect)?;
+				append_sql(&mut statements, &sql, dialect);
+			}
 			MigrationDirection::Backward => {
 				let reverse = operation.to_reverse_sql(&dialect, operation_state)?;
 				let Some(reverse) = reverse else {
@@ -2169,19 +2155,8 @@ async fn plan_migration_sql_with_irreversible_policy(
 					sqlite_recreation_groups.push(None);
 					continue;
 				};
-				// Detects the deprecated RunRust to render its reverse as comments.
-				#[allow(deprecated)]
-				let unexecuted = matches!(operation, Operation::RunRust { .. });
-				if unexecuted {
-					for comment in reverse {
-						statements.push(PlannedStatement::Comment(
-							comment.trim_start_matches('-').trim_start().to_string(),
-						));
-					}
-				} else {
-					for sql in reverse {
-						append_sql(&mut statements, &sql, dialect);
-					}
+				for sql in reverse {
+					append_sql(&mut statements, &sql, dialect);
 				}
 			}
 		}

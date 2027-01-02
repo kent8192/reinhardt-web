@@ -2582,8 +2582,8 @@ MySQL pools.
   - Table and column operations: `CreateTable`, `DropTable`, `RenameTable`,
     `AddColumn`, `DropColumn`, `AlterColumn`, `RenameColumn`, and more
   - Special operations: `RunSQL`. There is no `RunPython` equivalent: migration
-    files are parsed, not compiled, so the deprecated `Operation::RunRust` and
-    `RunCode` never run and are removed in 0.4.0
+    files are parsed, not compiled, so custom Rust callbacks cannot run during
+    migration execution
   - PostgreSQL extensions: `CreateExtension` and `DropExtension` convert into
     `Operation::CreateExtension` and `Operation::DropExtension`
   - `CreateModel`, `AddField`, and the other Django-vocabulary types under
