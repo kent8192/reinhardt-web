@@ -2072,6 +2072,18 @@ fn migration() -> Migration {
 }"#,
 		"migration 'myapp.0001_seed'"
 	)]
+	#[case::aliased_path(
+		r#"use reinhardt_db::migrations::Operation as Op;
+fn migration() -> Migration {
+	Migration::new("0001_seed", "myapp").add_operation(
+		Op::RunRust {
+			code: "seed_items(&conn).await?;".to_string(),
+			reverse_code: None,
+		}
+	)
+}"#,
+		"migration 'myapp.0001_seed'"
+	)]
 	#[case::non_literal_identity(
 		r#"use reinhardt::db::migrations::prelude::*;
 fn migration() -> Migration {
