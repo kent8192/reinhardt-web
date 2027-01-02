@@ -1330,6 +1330,7 @@ where
 	#[cfg(feature = "auth")]
 	reinhardt_auth::auto_register_superuser_creator();
 	let resolved = pending.resolve()?;
+	let contract_state = resolved.contract_state();
 	let (settings, metadata) = resolved.into_parts();
 	let migration_settings = HasSettings::<MigrationSettings>::get_settings(&settings).clone();
 	run_command_core_with_contract_state(
@@ -1340,7 +1341,7 @@ where
 		Some(migration_settings),
 		Some(metadata),
 		shell,
-		None,
+		Some(contract_state),
 	)
 	.await
 }
@@ -1922,6 +1923,7 @@ async fn execute_with_capabilities<P: CapabilityProvider>(
 	#[cfg(feature = "auth")]
 	reinhardt_auth::auto_register_superuser_creator();
 	let resolved = pending.resolve()?;
+	let contract_state = resolved.contract_state();
 	let (settings, metadata) = resolved.into_parts();
 	let migration_settings = HasSettings::<MigrationSettings>::get_settings(&settings).clone();
 	run_command_core_with_contract_state(
@@ -1932,7 +1934,7 @@ async fn execute_with_capabilities<P: CapabilityProvider>(
 		Some(migration_settings),
 		Some(metadata),
 		shell,
-		None,
+		Some(contract_state),
 	)
 	.await
 }
@@ -2893,31 +2895,35 @@ async fn run_command_core_with_contract_state(
 			features,
 			all_features,
 		} => {
-			execute_runserver(RunServerOptions {
-				address,
-				grpc_address,
-				noreload,
-				watch_delay,
-				no_wasm_rebuild,
-				no_wasm,
-				no_override_wasm,
-				force_wasm,
-				wasm_optional,
-				insecure,
-				no_docs,
-				with_pages,
-				static_dir,
-				no_spa,
-				index,
-				asset_mode,
-				asset_manifest,
-				asset_entrypoint,
-				expected_asset_build_id,
-				package,
-				features,
-				all_features,
-				verbosity,
-			})
+			execute_runserver(
+				RunServerOptions {
+					address,
+					grpc_address,
+					noreload,
+					watch_delay,
+					no_wasm_rebuild,
+					no_wasm,
+					no_override_wasm,
+					force_wasm,
+					wasm_optional,
+					insecure,
+					no_docs,
+					with_pages,
+					static_dir,
+					no_spa,
+					index,
+					asset_mode,
+					asset_manifest,
+					asset_entrypoint,
+					expected_asset_build_id,
+					package,
+					features,
+					all_features,
+					verbosity,
+				},
+				settings.clone(),
+				settings_contract_state.as_ref(),
+			)
 			.await
 		}
 		Commands::Shell { command } => execute_shell(command, verbosity, shell).await,
@@ -3804,10 +3810,19 @@ fn runserver_context_from_options(options: &RunServerOptions) -> CommandContext 
 }
 
 /// Execute the runserver command
-async fn execute_runserver(options: RunServerOptions) -> Result<(), Box<dyn std::error::Error>> {
-	let ctx = runserver_context_from_options(&options);
+async fn execute_runserver(
+	options: RunServerOptions,
+	settings: Option<Arc<dyn HasCommonSettings>>,
+	settings_contract_state: Option<&SettingsContractState>,
+) -> Result<(), Box<dyn std::error::Error>> {
+	let mut ctx = runserver_context_from_options(&options);
+	if let Some(settings) = settings {
+		ctx = ctx.with_settings(settings);
+	}
 	let cmd = RunServerCommand;
-	cmd.execute(&ctx).await.map_err(|e| e.into())
+	cmd.execute_with_contract_state(&ctx, settings_contract_state)
+		.await
+		.map_err(|e| e.into())
 }
 
 /// Execute the shell command
