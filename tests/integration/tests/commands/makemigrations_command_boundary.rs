@@ -173,7 +173,7 @@ async fn execute_generates_initial_migration_file_from_registered_model() {
 	);
 	assert!(content.contains("pub(super) fn migration() -> Migration"));
 	assert!(content.contains("Migration::new(\"0001_initial\", \"testapp\")"));
-	assert!(content.contains("Operation::CreateTable"));
+	assert!(content.contains("Operation::create_table"));
 	assert!(content.contains(".with_initial(true)"));
 }
 
