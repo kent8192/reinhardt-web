@@ -10983,75 +10983,6 @@
       "evidence": []
     },
     {
-      "id": "crates/reinhardt-commands/src/builtin.rs::RunServerCommand as BaseCommand::execute::sql-literal#1",
-      "path": "crates/reinhardt-commands/src/builtin.rs",
-      "symbol": "RunServerCommand as BaseCommand::execute",
-      "kind": "sql-literal",
-      "line": 4635,
-      "fingerprint": "bdaad0eda65c474aaf55a4e1d575f13e381246d266c7c8a06859952a94f1105e",
-      "conditions": [],
-      "test_only": false,
-      "category": "dml",
-      "ownership": "framework",
-      "status": "pending",
-      "operation": "dml",
-      "representation": "review-required",
-      "feature_reachability": [
-        "review-required"
-      ],
-      "rationale": "Conservative runtime candidate; caller ownership, inherited feature reachability and SQL representation require slice review.",
-      "backends": [
-        "review-required"
-      ],
-      "evidence": []
-    },
-    {
-      "id": "crates/reinhardt-commands/src/builtin.rs::RunServerCommand as BaseCommand::execute::sql-literal#2",
-      "path": "crates/reinhardt-commands/src/builtin.rs",
-      "symbol": "RunServerCommand as BaseCommand::execute",
-      "kind": "sql-literal",
-      "line": 4640,
-      "fingerprint": "bdaad0eda65c474aaf55a4e1d575f13e381246d266c7c8a06859952a94f1105e",
-      "conditions": [],
-      "test_only": false,
-      "category": "dml",
-      "ownership": "framework",
-      "status": "pending",
-      "operation": "dml",
-      "representation": "review-required",
-      "feature_reachability": [
-        "review-required"
-      ],
-      "rationale": "Conservative runtime candidate; caller ownership, inherited feature reachability and SQL representation require slice review.",
-      "backends": [
-        "review-required"
-      ],
-      "evidence": []
-    },
-    {
-      "id": "crates/reinhardt-commands/src/builtin.rs::RunServerCommand as BaseCommand::execute::sql-literal#3",
-      "path": "crates/reinhardt-commands/src/builtin.rs",
-      "symbol": "RunServerCommand as BaseCommand::execute",
-      "kind": "sql-literal",
-      "line": 4645,
-      "fingerprint": "bdaad0eda65c474aaf55a4e1d575f13e381246d266c7c8a06859952a94f1105e",
-      "conditions": [],
-      "test_only": false,
-      "category": "dml",
-      "ownership": "framework",
-      "status": "pending",
-      "operation": "dml",
-      "representation": "review-required",
-      "feature_reachability": [
-        "review-required"
-      ],
-      "rationale": "Conservative runtime candidate; caller ownership, inherited feature reachability and SQL representation require slice review.",
-      "backends": [
-        "review-required"
-      ],
-      "evidence": []
-    },
-    {
       "id": "crates/reinhardt-commands/src/builtin.rs::RunServerCommand as BaseCommand::options::macro-sql-literal#1",
       "path": "crates/reinhardt-commands/src/builtin.rs",
       "symbol": "RunServerCommand as BaseCommand::options",
@@ -11073,6 +11004,81 @@
         "review-required"
       ],
       "evidence": []
+    },
+    {
+      "id": "crates/reinhardt-commands/src/builtin.rs::RunServerCommand::execute_with_contract_state::sql-literal#1",
+      "path": "crates/reinhardt-commands/src/builtin.rs",
+      "symbol": "RunServerCommand::execute_with_contract_state",
+      "kind": "sql-literal",
+      "line": 4900,
+      "fingerprint": "173dd8b6b674186200ed2fe6b7356a256949837369a6999ac5eb30947927e586",
+      "conditions": [],
+      "test_only": false,
+      "category": "dml",
+      "ownership": "non-sql",
+      "status": "excluded",
+      "operation": "not-executed",
+      "representation": "not-executed",
+      "feature_reachability": [
+        "reinhardt-commands"
+      ],
+      "rationale": "CLI option name literal \"with-pages\" checked via CommandContext::has_option before building the native server launch plan; never executed as SQL.",
+      "backends": [
+        "not-applicable"
+      ],
+      "evidence": [
+        "Source review crates/reinhardt-commands/src/builtin.rs RunServerCommand::execute_with_contract_state: option validation before native launch plan."
+      ]
+    },
+    {
+      "id": "crates/reinhardt-commands/src/builtin.rs::RunServerCommand::execute_with_contract_state::sql-literal#2",
+      "path": "crates/reinhardt-commands/src/builtin.rs",
+      "symbol": "RunServerCommand::execute_with_contract_state",
+      "kind": "sql-literal",
+      "line": 4905,
+      "fingerprint": "173dd8b6b674186200ed2fe6b7356a256949837369a6999ac5eb30947927e586",
+      "conditions": [],
+      "test_only": false,
+      "category": "dml",
+      "ownership": "non-sql",
+      "status": "excluded",
+      "operation": "not-executed",
+      "representation": "not-executed",
+      "feature_reachability": [
+        "reinhardt-commands"
+      ],
+      "rationale": "CLI option name literal \"with-pages\" checked via CommandContext::has_option before building the native server launch plan; never executed as SQL.",
+      "backends": [
+        "not-applicable"
+      ],
+      "evidence": [
+        "Source review crates/reinhardt-commands/src/builtin.rs RunServerCommand::execute_with_contract_state: option validation before native launch plan."
+      ]
+    },
+    {
+      "id": "crates/reinhardt-commands/src/builtin.rs::RunServerCommand::execute_with_contract_state::sql-literal#3",
+      "path": "crates/reinhardt-commands/src/builtin.rs",
+      "symbol": "RunServerCommand::execute_with_contract_state",
+      "kind": "sql-literal",
+      "line": 4910,
+      "fingerprint": "173dd8b6b674186200ed2fe6b7356a256949837369a6999ac5eb30947927e586",
+      "conditions": [],
+      "test_only": false,
+      "category": "dml",
+      "ownership": "non-sql",
+      "status": "excluded",
+      "operation": "not-executed",
+      "representation": "not-executed",
+      "feature_reachability": [
+        "reinhardt-commands"
+      ],
+      "rationale": "CLI option name literal \"with-pages\" checked via CommandContext::has_option before building the native server launch plan; never executed as SQL.",
+      "backends": [
+        "not-applicable"
+      ],
+      "evidence": [
+        "Source review crates/reinhardt-commands/src/builtin.rs RunServerCommand::execute_with_contract_state: option validation before native launch plan."
+      ]
     },
     {
       "id": "crates/reinhardt-commands/src/builtin.rs::RunServerExecutionOptions::from_context::sql-literal#1",
@@ -11363,29 +11369,6 @@
       "evidence": []
     },
     {
-      "id": "crates/reinhardt-commands/src/cli.rs::execute_runserver::execution-wrapper#1",
-      "path": "crates/reinhardt-commands/src/cli.rs",
-      "symbol": "execute_runserver",
-      "kind": "execution-wrapper",
-      "line": 3810,
-      "fingerprint": "3d6bc5079a912254a41f6449de68a1c0fa871549102e2cac62c1e36ed6358835",
-      "conditions": [],
-      "test_only": false,
-      "category": "review-required",
-      "ownership": "framework",
-      "status": "pending",
-      "operation": "review-required",
-      "representation": "review-required",
-      "feature_reachability": [
-        "review-required"
-      ],
-      "rationale": "Conservative runtime candidate; caller ownership, inherited feature reachability and SQL representation require slice review.",
-      "backends": [
-        "review-required"
-      ],
-      "evidence": []
-    },
-    {
       "id": "crates/reinhardt-commands/src/cli.rs::execute_shell::execution-wrapper#1",
       "path": "crates/reinhardt-commands/src/cli.rs",
       "symbol": "execute_shell",
@@ -11438,8 +11421,8 @@
       "path": "crates/reinhardt-commands/src/cli.rs",
       "symbol": "execute_with_capabilities",
       "kind": "execution-wrapper",
-      "line": 1398,
-      "fingerprint": "9be96c8a7575a10ed6e9ccad33b3c383bd9db607c2932523c6c1e37f893d17b1",
+      "line": 1399,
+      "fingerprint": "190529be4d666a64a7d674290a430acf2c6f0adfc5d761e951b2eb0d2bbb9b54",
       "conditions": [
         "# [cfg (feature = \"contract\")]"
       ],
@@ -11463,8 +11446,8 @@
       "path": "crates/reinhardt-commands/src/cli.rs",
       "symbol": "execute_with_capabilities",
       "kind": "execution-wrapper",
-      "line": 1604,
-      "fingerprint": "5e48f242cbab6beb2aef6f302109df54e77ce207046b4644b391a90df5e1ec80",
+      "line": 1605,
+      "fingerprint": "ec7fef62d4f1d6222067f483555c1b82b11d6780a315dc6cceb491d77788bdf7",
       "conditions": [
         "# [cfg (feature = \"contract\")]"
       ],
@@ -11488,8 +11471,8 @@
       "path": "crates/reinhardt-commands/src/cli.rs",
       "symbol": "execute_with_capabilities",
       "kind": "execution-wrapper",
-      "line": 1647,
-      "fingerprint": "7d72408247542c08f0a2db0bdf0fd2c2ef4ab043b914f84c5e7855a9e3887868",
+      "line": 1648,
+      "fingerprint": "8e9dcc545c777d51d3376b36cd712b0b0d2e382c83a7abc0e6011ad69224cebe",
       "conditions": [
         "# [cfg (feature = \"contract\")]"
       ],
@@ -11513,8 +11496,8 @@
       "path": "crates/reinhardt-commands/src/cli.rs",
       "symbol": "execute_with_capabilities",
       "kind": "execution-wrapper",
-      "line": 1686,
-      "fingerprint": "f1d7fe179c822bbc0a03cc806030ceb8141071a2edce41ac198ea91a6fb12b39",
+      "line": 1687,
+      "fingerprint": "b8fa8d0f3ce0ed37984817fdee32063f29d9f8fab728cef01358a39a4969804c",
       "conditions": [
         "# [cfg (feature = \"contract\")]"
       ],
@@ -11538,8 +11521,8 @@
       "path": "crates/reinhardt-commands/src/cli.rs",
       "symbol": "execute_with_capabilities",
       "kind": "execution-wrapper",
-      "line": 1756,
-      "fingerprint": "d2f0c21d7df5aa59a246838ece11229d3cdc82eb2e0918fbd73267e5c1246eee",
+      "line": 1757,
+      "fingerprint": "051851440612d58f592d2b937d193245280d6204870ac8b9b9fbede10b0ff644",
       "conditions": [
         "# [cfg (feature = \"contract\")]"
       ],
@@ -11563,8 +11546,8 @@
       "path": "crates/reinhardt-commands/src/cli.rs",
       "symbol": "execute_with_capabilities",
       "kind": "execution-wrapper",
-      "line": 1835,
-      "fingerprint": "636ac65d046118a22a3d5bdc0cea03cc728033ac229f6b195a2611e3dedb8a42",
+      "line": 1836,
+      "fingerprint": "8050605bb22f2b7b799e5a4cc20f1db00ec25c58a11e9afc4f3e401ad287da67",
       "conditions": [
         "# [cfg (feature = \"contract\")]"
       ],
@@ -11588,8 +11571,8 @@
       "path": "crates/reinhardt-commands/src/cli.rs",
       "symbol": "run_command_core_with_contract_state",
       "kind": "execution-wrapper",
-      "line": 2692,
-      "fingerprint": "f88ff4c10edf2271240142f90380b32cb8b5836883787341bb2b60a3757cb279",
+      "line": 2694,
+      "fingerprint": "149d507781fb560889735b30d6cc3bac6507158a290e3da3654d8892b089dbf9",
       "conditions": [],
       "test_only": false,
       "category": "review-required",
@@ -11611,8 +11594,8 @@
       "path": "crates/reinhardt-commands/src/cli.rs",
       "symbol": "run_command_core_with_contract_state",
       "kind": "execution-wrapper",
-      "line": 2803,
-      "fingerprint": "b68b00603dc37d885b43212d87a1ba0a0717404c13b1e1aeed2f8338d978d9e1",
+      "line": 2805,
+      "fingerprint": "f3e550114400dd164f4af43519ac981fd6f36722c6f4ad40073bb68460b3f924",
       "conditions": [],
       "test_only": false,
       "category": "review-required",
@@ -11634,8 +11617,8 @@
       "path": "crates/reinhardt-commands/src/cli.rs",
       "symbol": "run_command_core_with_contract_state",
       "kind": "execution-wrapper",
-      "line": 2838,
-      "fingerprint": "f55146037936921e486d4222811a00b5146b5704c15896bdf2f16f1eb6508695",
+      "line": 2840,
+      "fingerprint": "3afd419edc72f73853ed0e4727376ec459b93fb424f7f2de5b80b420f0ee4f1c",
       "conditions": [],
       "test_only": false,
       "category": "review-required",
@@ -11657,8 +11640,8 @@
       "path": "crates/reinhardt-commands/src/cli.rs",
       "symbol": "run_command_core_with_contract_state",
       "kind": "execution-wrapper",
-      "line": 2865,
-      "fingerprint": "9796f8e893d6ff52ccbe917e9c73fb4bd89b17aaad59932f0903379dcaf32e0e",
+      "line": 2867,
+      "fingerprint": "e03f93d0cd5d6c5796ee4b514db22e363889bd5214bca46678ab876483014af6",
       "conditions": [],
       "test_only": false,
       "category": "review-required",
@@ -11680,8 +11663,8 @@
       "path": "crates/reinhardt-commands/src/cli.rs",
       "symbol": "run_command_core_with_contract_state",
       "kind": "execution-wrapper",
-      "line": 3020,
-      "fingerprint": "5660efea4cbc2ebbb03f845334cfaa2ece24493040008b7f1ffa13055c021461",
+      "line": 3026,
+      "fingerprint": "f167f9f6e13e55157f58a3cc82f7a2dfb68937342a7ca62f14ee321aaa12880e",
       "conditions": [],
       "test_only": false,
       "category": "review-required",
