@@ -42,6 +42,7 @@
 //! declared Rust type (e.g. `u16`) without manual parsing.
 
 use reinhardt::conf::settings::builder::{BuildError, SettingsBuilder};
+use reinhardt::conf::settings::openapi::OpenApiSettings;
 use reinhardt::conf::settings::PendingSettings;
 use reinhardt::conf::settings::scoped::ScopedSettings;
 use reinhardt::conf::settings::profile::Profile;
@@ -50,7 +51,7 @@ use reinhardt::settings;
 use std::env;
 
 // Add fragments to extend settings: e.g. `#[settings(core: CoreSettings | cache: CacheSettings)]`
-#[settings(core: CoreSettings | contacts: ContactSettings | migrations: MigrationSettings)]
+#[settings(core: CoreSettings | contacts: ContactSettings | migrations: MigrationSettings | openapi: OpenApiSettings)]
 pub struct ProjectSettings;
 
 /// Get settings based on environment variable
@@ -96,7 +97,8 @@ fn settings_builder() -> SettingsBuilder {
         .add_source(
             DefaultSource::new()
                 .with_value("core", serde_json::json!({ "base_dir": base_dir }))
-                .with_value("migrations", serde_json::json!({})),
+                .with_value("migrations", serde_json::json!({}))
+                .with_value("openapi", serde_json::json!({})),
         )
         // Medium priority: Base TOML file
         .add_source(TomlFileSource::new(settings_dir.join("base.toml")))
