@@ -1201,3 +1201,97 @@ fn references_keep_an_explicit_target_column(#[case] declared: &str, #[case] exp
 		.collect();
 	assert_eq!(columns, [expected]);
 }
+
+#[model(app_label = "eager_typed", table_name = "typed_orgs")]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+struct TypedOrg {
+	#[field(primary_key = true)]
+	id: i64,
+	#[field(max_length = 64)]
+	name: String,
+}
+
+#[model(app_label = "eager_typed", table_name = "typed_accounts")]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+struct TypedAccount {
+	#[field(primary_key = true)]
+	id: i64,
+	#[field(max_length = 64)]
+	name: String,
+	#[rel(foreign_key, null = true)]
+	org: ForeignKeyField<TypedOrg, i64>,
+}
+
+#[model(app_label = "eager_typed", table_name = "typed_orders")]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+struct TypedOrder {
+	#[field(primary_key = true)]
+	id: i64,
+	#[field(max_length = 64)]
+	name: String,
+	#[rel(foreign_key)]
+	buyer: ForeignKeyField<TypedAccount, i64>,
+}
+
+#[rstest]
+fn typed_select_related_projects_unique_aliases_and_reuses_planned_join() {
+	// Arrange
+	let queryset = TypedOrder::objects()
+		.select_related(TypedOrder::rel_buyer())
+		.select_related(["buyer"])
+		.filter(
+			TypedOrder::rel_buyer()
+				.field(TypedAccount::field_name())
+				.eq("alice"),
+		);
+
+	// Act
+	let sql = queryset
+		.to_sql()
+		.expect("typed select_related SQL should compile");
+
+	// Assert
+	assert_eq!(sql.matches(r#"JOIN "typed_accounts""#).count(), 1, "{sql}");
+	assert!(!sql.contains(r#""buyer".*"#), "{sql}");
+	assert!(sql.contains(r#""buyer"."id" AS "__sr_0__id""#), "{sql}");
+	assert!(sql.contains(r#""buyer"."name" AS "__sr_0__name""#), "{sql}");
+	assert!(
+		sql.contains(r#""buyer"."org_id" AS "__sr_0__org_id""#),
+		"{sql}"
+	);
+}
+
+#[rstest]
+fn nested_typed_select_related_uses_rebased_planned_aliases_with_unique_projections() {
+	// Arrange
+	let queryset = QuerySet::<TypedOrder>::new()
+		.from_as("buyer")
+		.select_related(TypedOrder::rel_buyer().into_typed().rel_org());
+
+	// Act
+	let sql = queryset
+		.to_sql()
+		.expect("rebased nested typed select_related SQL should compile");
+
+	// Assert
+	assert_eq!(sql.matches(r#"JOIN "typed_accounts""#).count(), 1, "{sql}");
+	assert_eq!(sql.matches(r#"JOIN "typed_orgs""#).count(), 1, "{sql}");
+	assert!(!sql.contains(r#""buyer__buyer".*"#), "{sql}");
+	assert!(!sql.contains(r#""buyer__buyer__org".*"#), "{sql}");
+	assert!(
+		sql.contains(r#""buyer__buyer"."id" AS "__sr_0__id""#),
+		"{sql}"
+	);
+	assert!(
+		sql.contains(r#""buyer__buyer"."name" AS "__sr_0__name""#),
+		"{sql}"
+	);
+	assert!(
+		sql.contains(r#""buyer__buyer__org"."id" AS "__sr_1__id""#),
+		"{sql}"
+	);
+	assert!(
+		sql.contains(r#""buyer__buyer__org"."name" AS "__sr_1__name""#),
+		"{sql}"
+	);
+}
