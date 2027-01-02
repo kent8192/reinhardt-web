@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.0-alpha.25](https://github.com/kent8192/reinhardt-web/compare/reinhardt-testkit@v0.4.0-alpha.24...reinhardt-testkit@v0.4.0-alpha.25) - 2027-01-02
+
+### Added
+
+- feat!(db,macros,testkit): add migration builders, tier-2 constructors, and normalized setters
+
+### Changed
+
+- *(crates)* migrate external crates to migration constructors and non-exhaustive patterns
+
 ## [0.4.0-alpha.24](https://github.com/kent8192/reinhardt-web/compare/reinhardt-testkit@v0.4.0-alpha.23...reinhardt-testkit@v0.4.0-alpha.24) - 2027-01-01
 
 ### Added

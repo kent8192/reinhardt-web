@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.0-alpha.25](https://github.com/kent8192/reinhardt-web/compare/reinhardt-auth@v0.4.0-alpha.24...reinhardt-auth@v0.4.0-alpha.25) - 2027-01-02
+
+### Changed
+
+- *(crates)* migrate external crates to migration constructors and non-exhaustive patterns
+
 ## [0.4.0-alpha.24](https://github.com/kent8192/reinhardt-web/compare/reinhardt-auth@v0.4.0-alpha.23...reinhardt-auth@v0.4.0-alpha.24) - 2027-01-01
 
 ### Documentation

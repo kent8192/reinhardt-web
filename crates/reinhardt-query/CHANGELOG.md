@@ -7,6 +7,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.0-alpha.25](https://github.com/kent8192/reinhardt-web/compare/reinhardt-query@v0.4.0-alpha.24...reinhardt-query@v0.4.0-alpha.25) - 2027-01-02
+
+### Added
+
+- feat!(query): add structured DCL target types and fix DCL SQL rendering
+- feat!(query): add checked DCL builders and enforce backend validation
+
+### Documentation
+
+- *(query)* update DCL docs and doctests for checked builders and structured targets
+
+### Fixed
+
+- *(query)* preserve MySQL account backslashes, routine ALL, and anonymous accounts
+- *(query)* escape MySQL literal database grants and support NO_BACKSLASH_ESCAPES ([[#6976](https://github.com/kent8192/reinhardt-web/issues/6976)](https://github.com/kent8192/reinhardt-web/issues/6976))
+- *(query)* allow CockroachDB conditional account creation and MySQL table CREATE
+- *(query)* allow CockroachDB table-level CREATE privilege
+- *(query)* allow CockroachDB sequence CREATE, INSERT, and DELETE privileges
+
+### Testing
+
+- *(query)* migrate DCL unit tests and add PostgreSQL and MySQL integration coverage
+
 ## [0.4.0-alpha.24](https://github.com/kent8192/reinhardt-web/compare/reinhardt-query@v0.4.0-alpha.23...reinhardt-query@v0.4.0-alpha.24) - 2027-01-01
 
 ### Documentation

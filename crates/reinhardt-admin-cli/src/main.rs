@@ -14,7 +14,7 @@
 //!
 //! <!-- reinhardt-version-sync -->
 //! ```bash
-//! cargo install reinhardt-admin-cli --version "0.4.0-alpha.24"
+//! cargo install reinhardt-admin-cli --version "0.4.0-alpha.25"
 //! ```
 //!
 //! ## Usage
