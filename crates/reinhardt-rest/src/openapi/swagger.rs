@@ -45,9 +45,13 @@ struct RedocUITemplate<'a> {
 	spec_url: &'a str,
 }
 
+/// Default URL path for the OpenAPI JSON specification
+const DEFAULT_SPEC_URL: &str = "/api/openapi.json";
+
 /// Swagger UI handler
 pub struct SwaggerUI {
 	openapi_spec: Arc<utoipa::openapi::OpenApi>,
+	spec_url: String,
 }
 
 impl SwaggerUI {
@@ -65,8 +69,23 @@ impl SwaggerUI {
 		// OpenApiSchema is already utoipa's OpenApi, no conversion needed
 		Self {
 			openapi_spec: Arc::new(schema),
+			spec_url: DEFAULT_SPEC_URL.to_string(),
 		}
 	}
+
+	/// Override the OpenAPI specification URL referenced by Swagger UI
+	///
+	/// Defaults to `"/api/openapi.json"`.
+	pub fn with_spec_url(mut self, spec_url: impl Into<String>) -> Self {
+		self.spec_url = spec_url.into();
+		self
+	}
+
+	/// Return the configured OpenAPI specification URL
+	pub fn spec_url(&self) -> &str {
+		&self.spec_url
+	}
+
 	/// Generate Swagger UI HTML
 	///
 	/// # Examples
@@ -82,7 +101,7 @@ impl SwaggerUI {
 		// Render Swagger UI HTML using Tera template
 		let context = SwaggerUITemplate {
 			title: &self.openapi_spec.info.title,
-			spec_url: "/api/openapi.json",
+			spec_url: &self.spec_url,
 		};
 
 		// Encode favicon as base64 for data URL embedding
@@ -117,13 +136,13 @@ impl SwaggerUI {
 		let path = request.uri.path();
 
 		match path {
+			p if p == self.spec_url => {
+				// Serve OpenAPI spec
+				self.serve_openapi_spec().await
+			}
 			p if p.starts_with("/swagger-ui/") => {
 				// Serve Swagger UI assets
 				self.serve_swagger_asset(path).await
-			}
-			"/api/openapi.json" => {
-				// Serve OpenAPI spec
-				self.serve_openapi_spec().await
 			}
 			_ => Ok(Response::not_found()),
 		}
@@ -169,6 +188,7 @@ impl SwaggerUI {
 /// three-panel documentation layout optimized for browsing large APIs.
 pub struct RedocUI {
 	openapi_spec: Arc<utoipa::openapi::OpenApi>,
+	spec_url: String,
 }
 
 impl RedocUI {
@@ -186,7 +206,21 @@ impl RedocUI {
 		// OpenApiSchema is already utoipa's OpenApi, no conversion needed
 		Self {
 			openapi_spec: Arc::new(schema),
+			spec_url: DEFAULT_SPEC_URL.to_string(),
 		}
+	}
+
+	/// Override the OpenAPI specification URL referenced by Redoc UI
+	///
+	/// Defaults to `"/api/openapi.json"`.
+	pub fn with_spec_url(mut self, spec_url: impl Into<String>) -> Self {
+		self.spec_url = spec_url.into();
+		self
+	}
+
+	/// Return the configured OpenAPI specification URL
+	pub fn spec_url(&self) -> &str {
+		&self.spec_url
 	}
 
 	/// Generate Redoc HTML
@@ -204,7 +238,7 @@ impl RedocUI {
 		// Render Redoc UI HTML using Tera template
 		let context = RedocUITemplate {
 			title: &self.openapi_spec.info.title,
-			spec_url: "/api/openapi.json",
+			spec_url: &self.spec_url,
 		};
 
 		// Encode favicon as base64 for data URL embedding
@@ -251,6 +285,8 @@ impl RedocUI {
 mod tests {
 	use super::*;
 	use crate::Info;
+	use hyper::StatusCode;
+	use rstest::rstest;
 	use utoipa::openapi::PathsBuilder;
 
 	fn create_test_schema() -> OpenApiSchema {
@@ -259,33 +295,120 @@ mod tests {
 		OpenApiSchema::new(info, paths)
 	}
 
-	#[test]
-	fn test_swagger_ui_render() {
+	#[rstest]
+	fn test_swagger_ui_render_default_spec_url() {
+		// Arrange
 		let schema = create_test_schema();
 		let ui = SwaggerUI::new(schema);
 
+		// Act
 		let html = ui.render_html().unwrap();
+
+		// Assert
+		assert_eq!(ui.spec_url(), "/api/openapi.json");
 		assert!(html.contains("swagger-ui"));
 		assert!(html.contains("Test API"));
+		assert!(html.contains(r#"url: "/api/openapi.json""#));
 	}
 
-	#[test]
-	fn test_redoc_render() {
+	#[rstest]
+	fn test_swagger_ui_render_custom_spec_url() {
+		// Arrange
+		let schema = create_test_schema();
+		let ui = SwaggerUI::new(schema).with_spec_url("/docs/openapi.json");
+
+		// Act
+		let html = ui.render_html().unwrap();
+
+		// Assert
+		assert_eq!(ui.spec_url(), "/docs/openapi.json");
+		assert!(html.contains(r#"url: "/docs/openapi.json""#));
+		assert!(!html.contains("/api/openapi.json"));
+	}
+
+	#[rstest]
+	#[tokio::test]
+	async fn test_swagger_ui_handle_default_spec_url() {
+		// Arrange
+		let schema = create_test_schema();
+		let ui = SwaggerUI::new(schema);
+		let request = Request::builder().uri("/api/openapi.json").build().unwrap();
+
+		// Act
+		let response = ui.handle(request).await.unwrap();
+
+		// Assert
+		assert_eq!(response.status, StatusCode::OK);
+		let json: serde_json::Value = serde_json::from_slice(&response.body).unwrap();
+		assert_eq!(json["info"]["title"], "Test API");
+	}
+
+	#[rstest]
+	#[tokio::test]
+	async fn test_swagger_ui_handle_custom_spec_url() {
+		// Arrange
+		let schema = create_test_schema();
+		let ui = SwaggerUI::new(schema).with_spec_url("/docs/openapi.json");
+		let custom_req = Request::builder()
+			.uri("/docs/openapi.json")
+			.build()
+			.unwrap();
+		let default_req = Request::builder().uri("/api/openapi.json").build().unwrap();
+
+		// Act
+		let custom_resp = ui.handle(custom_req).await.unwrap();
+		let default_resp = ui.handle(default_req).await.unwrap();
+
+		// Assert
+		assert_eq!(custom_resp.status, StatusCode::OK);
+		let json: serde_json::Value = serde_json::from_slice(&custom_resp.body).unwrap();
+		assert_eq!(json["info"]["title"], "Test API");
+		assert_eq!(default_resp.status, StatusCode::NOT_FOUND);
+	}
+
+	#[rstest]
+	fn test_redoc_render_default_spec_url() {
+		// Arrange
 		let schema = create_test_schema();
 		let ui = RedocUI::new(schema);
 
+		// Act
 		let html = ui.render_html().unwrap();
+
+		// Assert
+		assert_eq!(ui.spec_url(), "/api/openapi.json");
 		assert!(html.contains("redoc"));
 		assert!(html.contains("Test API"));
+		assert!(html.contains(r#"<redoc spec-url="/api/openapi.json"></redoc>"#));
 	}
 
-	#[test]
+	#[rstest]
+	fn test_redoc_render_custom_spec_url() {
+		// Arrange
+		let schema = create_test_schema();
+		let ui = RedocUI::new(schema).with_spec_url("/docs/openapi.json");
+
+		// Act
+		let html = ui.render_html().unwrap();
+
+		// Assert
+		assert_eq!(ui.spec_url(), "/docs/openapi.json");
+		assert!(html.contains(r#"<redoc spec-url="/docs/openapi.json"></redoc>"#));
+		assert!(!html.contains("/api/openapi.json"));
+	}
+
+	#[rstest]
 	fn test_schema_json() {
+		// Arrange
 		let schema = create_test_schema();
 		let ui = SwaggerUI::new(schema);
 
+		// Act
 		let json = ui.schema_json().unwrap();
-		assert!(json.contains("Test API"));
-		assert!(json.contains("1.0.0"));
+
+		// Assert
+		let parsed: serde_json::Value = serde_json::from_str(&json).unwrap();
+		assert_eq!(parsed["info"]["title"], "Test API");
+		assert_eq!(parsed["info"]["version"], "1.0.0");
 	}
 }
