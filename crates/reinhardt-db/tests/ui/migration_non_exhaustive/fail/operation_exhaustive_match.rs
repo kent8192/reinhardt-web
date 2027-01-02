@@ -2,7 +2,6 @@
 // exists today is listed, so the only reported gap is the `#[non_exhaustive]`
 // wildcard. Adding an `Operation` variant requires listing it here as well.
 use reinhardt_db::migrations::Operation;
-#[allow(deprecated)] // RunRust stays listed until its removal in 0.4.0.
 fn describe(operation: &Operation) -> &'static str {
 	match operation {
 		Operation::CreateTable { .. } => "CreateTable",
@@ -25,7 +24,6 @@ fn describe(operation: &Operation) -> &'static str {
 		Operation::DropIndex { .. } => "DropIndex",
 		Operation::DropNamedIndex { .. } => "DropNamedIndex",
 		Operation::RunSQL { .. } => "RunSQL",
-		Operation::RunRust { .. } => "RunRust",
 		Operation::AlterTableComment { .. } => "AlterTableComment",
 		Operation::AlterUniqueTogether { .. } => "AlterUniqueTogether",
 		Operation::AlterModelOptions { .. } => "AlterModelOptions",

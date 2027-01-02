@@ -422,21 +422,6 @@ mod tests {
 	}
 
 	#[test]
-	#[allow(deprecated)] // Exercises the deprecated RunRust variant on purpose.
-	fn test_run_rust_triggers_auto_naming() {
-		let ops = vec![Operation::RunRust {
-			code: "fn run() {}".to_string(),
-			reverse_code: None,
-		}];
-		let name = MigrationNamer::generate_name(&ops, false);
-		assert!(
-			name.starts_with("auto_"),
-			"RunRust should trigger auto-naming, got '{}'",
-			name
-		);
-	}
-
-	#[test]
 	fn test_alter_table_comment_fragment() {
 		let ops = vec![Operation::AlterTableComment {
 			table: "Users".to_string(),
@@ -586,16 +571,15 @@ mod tests {
 	}
 
 	#[test]
-	#[allow(deprecated)] // Exercises the deprecated RunRust variant on purpose.
 	fn test_all_no_fragment_operations_trigger_auto_naming() {
 		let ops = vec![
 			Operation::RunSQL {
 				sql: "SELECT 1".to_string(),
 				reverse_sql: None,
 			},
-			Operation::RunRust {
-				code: "fn run() {}".to_string(),
-				reverse_code: None,
+			Operation::RunSQL {
+				sql: "SELECT 2".to_string(),
+				reverse_sql: None,
 			},
 		];
 		let name = MigrationNamer::generate_name(&ops, false);

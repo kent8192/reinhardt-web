@@ -35,9 +35,7 @@ mod to_tokens;
 pub use fields::{AddField, AlterField, RemoveField, RenameField};
 pub use models::{CreateModel, DeleteModel, FieldDefinition, MoveModel, RenameModel};
 pub use postgres::{CreateExtension, DropExtension};
-// Keeps the deprecated RunCode importable until its removal in 0.4.0.
-#[allow(deprecated)]
-pub use special::{RunCode, RunSQL};
+pub use special::RunSQL;
 
 // Legacy types for backward compatibility
 // These are maintained from the original operations.rs
@@ -1663,21 +1661,6 @@ pub enum Operation {
 		/// The reverse sql.
 		reverse_sql: Option<String>,
 	},
-	/// RunRust variant.
-	///
-	/// Never executes: migration files are parsed, not compiled, so `code` stays
-	/// a string. Applying a migration that contains it fails, and rolling one
-	/// back skips it as an unexecuted operation.
-	#[deprecated(
-		since = "0.4.0-alpha.24",
-		note = "RunRust never executes because migration files are parsed, not compiled; use `RunSQL` instead. It will be removed in 0.4.0."
-	)]
-	RunRust {
-		/// The code.
-		code: String,
-		/// The reverse code.
-		reverse_code: Option<String>,
-	},
 	/// AlterTableComment variant.
 	AlterTableComment {
 		/// The table.
@@ -2514,10 +2497,7 @@ impl Operation {
 						}));
 				}
 			}
-			// RunRust is deprecated but stays handled until its removal in 0.4.0.
-			#[allow(deprecated)]
 			Operation::RestoreIndexOnRollback { .. }
-			| Operation::RunRust { .. }
 			| Operation::AlterTableComment { .. }
 			| Operation::AlterModelOptions { .. }
 			| Operation::SetAutoIncrementValue { .. } => {
@@ -3788,12 +3768,6 @@ impl Operation {
 				}
 			},
 			Operation::RunSQL { sql, .. } => sql.to_string(),
-			// RunRust is deprecated but stays handled until its removal in 0.4.0.
-			#[allow(deprecated)]
-			Operation::RunRust { code, .. } => {
-				// For SQL generation, RunRust is a no-op comment
-				format!("-- RunRust: {}", code.lines().next().unwrap_or(""))
-			}
 			Operation::AlterTableComment { table, comment } => match dialect {
 				SqlDialect::Postgres | SqlDialect::Cockroachdb => {
 					if let Some(comment_text) = comment {
@@ -3991,22 +3965,6 @@ impl Operation {
 	pub fn try_to_sql(&self, dialect: &SqlDialect) -> super::Result<String> {
 		self.validate_for_dialect(dialect)?;
 		Ok(self.to_sql(dialect))
-	}
-
-	/// Classifies forward planning output without losing non-SQL operations.
-	pub(crate) fn to_planned_forward_output(
-		&self,
-		dialect: &SqlDialect,
-	) -> super::Result<PlannedOperationOutput> {
-		match self {
-			// RunRust is deprecated but stays handled until its removal in 0.4.0.
-			#[allow(deprecated)]
-			Operation::RunRust { code, .. } => Ok(PlannedOperationOutput::Comment(format!(
-				"RunRust: {}",
-				code.lines().next().unwrap_or("")
-			))),
-			_ => self.try_to_sql(dialect).map(PlannedOperationOutput::Sql),
-		}
 	}
 
 	fn validate_approximate_vector_index(
@@ -4772,13 +4730,6 @@ impl Operation {
 			Operation::RunSQL { reverse_sql, .. } => {
 				Ok(reverse_sql.as_ref().map(|s| vec![s.to_string()]))
 			}
-			// RunRust code never ran, so its reverse is a comment whatever
-			// `reverse_code` holds. The variant is deprecated until its removal in 0.4.0.
-			#[allow(deprecated)]
-			Operation::RunRust { .. } => Ok(Some(vec![
-				"-- RunRust (unexecuted operation): its code never ran, so there is nothing to reverse"
-					.to_string(),
-			])),
 			// Phase 1: Simple reverse operations
 			Operation::RenameTable { old_name, new_name } => Ok(Some(vec![format!(
 				"ALTER TABLE {} RENAME TO {};",
@@ -5446,14 +5397,6 @@ impl Operation {
 
 		None
 	}
-}
-
-/// Internal result of classifying one forward operation for SQL planning.
-pub(crate) enum PlannedOperationOutput {
-	/// Executable SQL that may contain multiple statements.
-	Sql(String),
-	/// Non-executable information retained in collected plans.
-	Comment(String),
 }
 
 pub(crate) fn field_state_from_column(column: &ColumnDefinition) -> FieldState {
@@ -7167,9 +7110,7 @@ impl Operation {
 				}))
 			}
 			// Operations that are not reversible as Operations
-			// RunRust is deprecated but stays handled until its removal in 0.4.0.
-			#[allow(deprecated)]
-			Operation::RunSQL { .. } | Operation::RunRust { .. } | Operation::BulkLoad { .. } => Ok(None),
+			Operation::RunSQL { .. } | Operation::BulkLoad { .. } => Ok(None),
 			// Other operations - not reversible via to_reverse_operation
 			_ => Ok(None),
 		}
@@ -7511,15 +7452,6 @@ impl Operation {
 				OperationStatement::IndexDrop(self.build_drop_index(name))
 			}
 			Operation::RunSQL { sql, .. } => OperationStatement::RawSql(sql.to_string()),
-			// RunRust is deprecated but stays handled until its removal in 0.4.0.
-			#[allow(deprecated)]
-			Operation::RunRust { code, .. } => {
-				// RunRust operations don't produce SQL
-				OperationStatement::RawSql(format!(
-					"-- RunRust: {}",
-					code.lines().next().unwrap_or("")
-				))
-			}
 			Operation::AlterTableComment { table, comment } => {
 				// PostgreSQL-specific COMMENT ON TABLE
 				OperationStatement::RawSql(if let Some(comment_text) = comment {
@@ -8225,9 +8157,6 @@ impl MigrationOperation for Operation {
 				Some(format!("drop_index_{}", name.to_lowercase()))
 			}
 			Operation::RunSQL { .. } => None, // Triggers auto-naming
-			// RunRust is deprecated but stays handled until its removal in 0.4.0.
-			#[allow(deprecated)]
-			Operation::RunRust { .. } => None, // Triggers auto-naming
 			Operation::AlterTableComment { table, .. } => {
 				Some(format!("alter_comment_{}", table.to_lowercase()))
 			}
@@ -8347,16 +8276,6 @@ impl MigrationOperation for Operation {
 					(*sql).to_string()
 				};
 				format!("RunSQL: {}", preview)
-			}
-			// RunRust is deprecated but stays handled until its removal in 0.4.0.
-			#[allow(deprecated)]
-			Operation::RunRust { code, .. } => {
-				let preview = if code.len() > 50 {
-					format!("{}...", &code[..50])
-				} else {
-					(*code).to_string()
-				};
-				format!("RunRust: {}", preview)
 			}
 			Operation::AlterTableComment { table, comment } => match comment {
 				Some(c) => format!("Set comment on {} to '{}'", table, c),

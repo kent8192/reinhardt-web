@@ -392,14 +392,6 @@ impl AutoMigrationGenerator {
 						reverse_sql: None,
 					})
 				}
-				// RunRust is deprecated but stays handled until its removal in 0.4.0.
-				#[allow(deprecated)]
-				Operation::RunRust { reverse_code, .. } => {
-					reverse_code.as_ref().map(|code| Operation::RunRust {
-						code: code.clone(),
-						reverse_code: None,
-					})
-				}
 
 				Operation::CreateExtension {
 					if_not_exists: false,

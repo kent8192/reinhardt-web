@@ -8,33 +8,6 @@ fn migration_operation_source_compat() {
 
 #[cfg(feature = "migrations")]
 #[test]
-#[allow(deprecated)] // Exercises the deprecated RunRust variant on purpose.
-fn migration_renderer_round_trips_rust_callback_source() {
-	use reinhardt_db::migrations::{
-		FilesystemRepository, Migration, MigrationRenderOptions, Operation,
-	};
-
-	let mut migration = Migration::new("0001_run_rust", "accounts");
-	migration.operations.push(Operation::RunRust {
-		code: "seed_accounts".to_string(),
-		reverse_code: None,
-	});
-	let repository = FilesystemRepository::new("/unused");
-
-	let rendered = repository
-		.render(
-			&migration,
-			MigrationRenderOptions {
-				include_header: true,
-			},
-		)
-		.unwrap();
-
-	assert!(rendered.contains("Operation::RunRust"));
-}
-
-#[cfg(feature = "migrations")]
-#[test]
 fn migration_renderer_rejects_nested_exclude_constraints_without_losing_payload() {
 	use reinhardt_db::migrations::{
 		ColumnDefinition, Constraint, FieldType, FilesystemRepository, Migration, MigrationError,
@@ -464,7 +437,6 @@ fn migration_renderer_round_trips_supported_operation_source() {
 
 #[cfg(feature = "migrations")]
 #[tokio::test]
-#[allow(deprecated)] // Exercises the deprecated RunRust variant on purpose.
 async fn migration_renderer_compatibility_matrix_covers_every_operation_variant() {
 	use reinhardt_db::migrations::{
 		BulkLoadFormat, BulkLoadOptions, BulkLoadSource, ColumnDefinition, Constraint, FieldType,
@@ -639,10 +611,6 @@ async fn migration_renderer_compatibility_matrix_covers_every_operation_variant(
 			sql: "SELECT 1".to_string(),
 			reverse_sql: None,
 		},
-		Operation::RunRust {
-			code: "forward".to_string(),
-			reverse_code: Some("backward".to_string()),
-		},
 		Operation::AlterTableComment {
 			table: "accounts".to_string(),
 			comment: Some("Accounts".to_string()),
@@ -749,7 +717,7 @@ async fn migration_renderer_compatibility_matrix_covers_every_operation_variant(
 		},
 	]);
 	let expected_variants = operations.len();
-	assert_eq!(expected_variants, 38);
+	assert_eq!(expected_variants, 37);
 	for (index, operation) in operations.into_iter().enumerate() {
 		let (kind, supported) = match &operation {
 			Operation::CreateTable { .. } => ("CreateTable", true),
@@ -772,7 +740,6 @@ async fn migration_renderer_compatibility_matrix_covers_every_operation_variant(
 			Operation::DropIndex { .. } => ("DropIndex", true),
 			Operation::DropNamedIndex { .. } => ("DropNamedIndex", true),
 			Operation::RunSQL { .. } => ("RunSQL", true),
-			Operation::RunRust { .. } => ("RunRust", true),
 			Operation::AlterTableComment { .. } => ("AlterTableComment", true),
 			Operation::AlterUniqueTogether { .. } => ("AlterUniqueTogether", true),
 			Operation::AlterModelOptions { .. } => ("AlterModelOptions", true),

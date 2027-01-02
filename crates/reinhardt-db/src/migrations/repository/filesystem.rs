@@ -146,9 +146,6 @@ impl FilesystemRepository {
 			Operation::DropIndex { .. } => "DropIndex",
 			Operation::DropNamedIndex { .. } => "DropNamedIndex",
 			Operation::RunSQL { .. } => "RunSQL",
-			// RunRust is deprecated but stays handled until its removal in 0.4.0.
-			#[allow(deprecated)]
-			Operation::RunRust { .. } => "RunRust",
 			Operation::AlterTableComment { .. } => "AlterTableComment",
 			Operation::AlterUniqueTogether { .. } => "AlterUniqueTogether",
 			Operation::AlterModelOptions { .. } => "AlterModelOptions",
@@ -1250,30 +1247,38 @@ mod tests {
 		migration
 	}
 
-	#[test]
-	#[allow(deprecated)] // Exercises the deprecated RunRust variant on purpose.
-	fn render_round_trips_run_rust_operations() {
+	#[tokio::test]
+	async fn get_rejects_leftover_run_rust_migration_source_with_remedy() {
 		// Arrange
-		let repository = FilesystemRepository::new(TempDir::new().unwrap().path());
-		let mut migration = Migration::new("0001_seed_data", "polls");
-		migration.operations.push(Operation::RunRust {
-			code: "seed_data()".to_string(),
-			reverse_code: Some("remove_seed_data()".to_string()),
-		});
+		let temp_dir = TempDir::new().unwrap();
+		let app_dir = temp_dir.path().join("polls");
+		std::fs::create_dir_all(&app_dir).unwrap();
+		std::fs::write(
+			app_dir.join("0001_seed_data.rs"),
+			r#"use reinhardt::db::migrations::prelude::*;
+pub fn migration() -> Migration {
+	Migration::new("0001_seed_data", "polls").add_operation(Operation::RunRust {
+		code: "seed_data()".to_string(),
+		reverse_code: None,
+	})
+}
+"#,
+		)
+		.unwrap();
+		let repository = FilesystemRepository::new(temp_dir.path());
 
 		// Act
-		let rendered = repository
-			.render(
-				&migration,
-				MigrationRenderOptions {
-					include_header: false,
-				},
-			)
-			.expect("RunRust migration should render");
+		let error = repository
+			.get("polls", "0001_seed_data")
+			.await
+			.expect_err("leftover RunRust source must be rejected");
 
 		// Assert
-		assert!(rendered.contains("Operation::RunRust"));
-		assert!(rendered.contains("seed_data()"));
+		assert!(matches!(error, MigrationError::InvalidMigration(_)));
+		let message = error.to_string();
+		assert!(message.contains("polls.0001_seed_data"), "{message}");
+		assert!(message.contains("Operation::RunRust"), "{message}");
+		assert!(message.contains("Operation::RunSQL"), "{message}");
 	}
 
 	fn migration_with_generated_column(generated: GeneratedColumnDefinition) -> Migration {

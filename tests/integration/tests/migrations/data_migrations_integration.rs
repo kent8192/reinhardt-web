@@ -6,7 +6,6 @@
 //!
 //! **Test Coverage:**
 //! - RunSQL for data operations (INSERT, UPDATE, DELETE)
-//! - RunCode closure wrapper (deprecated; the migration pipeline never runs it)
 //! - Data transformation (type conversions, computed defaults)
 //! - Data cleaning (removing invalid data)
 //! - Bulk data operations
@@ -21,14 +20,10 @@
 //! - **Schema migrations**: Modify database structure (CREATE TABLE, ADD COLUMN, etc.)
 //! - **Data migrations**: Modify database content (INSERT, UPDATE, data transformations)
 //! - **RunSQL**: Execute arbitrary SQL statements during migration
-//! - **RunCode**: Deprecated closure wrapper that the migration pipeline never runs
 
 use reinhardt_db::backends::DatabaseConnection;
-// Imports the deprecated RunCode on purpose.
-#[allow(deprecated)]
 use reinhardt_db::migrations::{
 	ColumnDefinition, FieldType, Migration, Operation, executor::DatabaseMigrationExecutor,
-	operations::special::RunCode,
 };
 use reinhardt_test::fixtures::postgres_container;
 use rstest::*;
@@ -113,58 +108,6 @@ fn create_auto_pk_column(name: &str, type_def: FieldType) -> ColumnDefinition {
 // ============================================================================
 // Normal Case Tests - Data Operations
 // ============================================================================
-
-/// Test RunCode basic operation (Rust closure for data updates)
-///
-/// **Test Intent**: Verify that Rust code can be executed during migration to update data
-///
-/// **Django Equivalent**: RunPython operation allowing arbitrary code in migrations
-#[rstest]
-#[tokio::test]
-#[allow(deprecated)] // Exercises the deprecated RunCode on purpose.
-async fn test_run_code_basic_operation(
-	#[future] postgres_container: (ContainerAsync<GenericImage>, Arc<PgPool>, u16, String),
-) {
-	let (_container, _pool, _port, url) = postgres_container.await;
-
-	let connection = DatabaseConnection::connect_postgres(&url)
-		.await
-		.expect("Failed to connect to PostgreSQL");
-
-	// Create RunCode operation with description
-	let run_code = RunCode::new("Update NULL emails to default", |_conn| {
-		// RunCode provides sync closure API with database connection access
-		// For complex async database operations, use RunSQL instead
-		Ok(())
-	});
-
-	// Verify RunCode struct properties
-	assert_eq!(run_code.description, "Update NULL emails to default");
-	assert!(run_code.reverse_code.is_none());
-
-	// Execute the RunCode operation
-	run_code
-		.execute(&connection)
-		.expect("Failed to execute RunCode");
-
-	// Test RunCode with reverse code
-	let reversible_code = RunCode::new("Reversible data migration", |_conn| {
-		// Forward migration logic
-		Ok(())
-	})
-	.with_reverse_code(|_conn| {
-		// Reverse migration logic
-		Ok(())
-	});
-
-	assert!(reversible_code.reverse_code.is_some());
-	reversible_code
-		.execute(&connection)
-		.expect("Failed to execute forward");
-	reversible_code
-		.execute_reverse(&connection)
-		.expect("Failed to execute reverse");
-}
 
 /// Test RunSQL basic operation (INSERT/UPDATE/DELETE)
 ///
@@ -808,49 +751,6 @@ async fn test_trigger_creation(
 // ============================================================================
 // Abnormal Case Tests - Error Handling
 // ============================================================================
-
-/// Test error handling in RunCode (closure returns error)
-///
-/// **Test Intent**: Verify that errors in RunCode are properly propagated
-///
-/// **Django Equivalent**: RunPython exception handling with transaction rollback
-#[rstest]
-#[tokio::test]
-#[allow(deprecated)] // Exercises the deprecated RunCode on purpose.
-async fn test_run_code_error_handling(
-	#[future] postgres_container: (ContainerAsync<GenericImage>, Arc<PgPool>, u16, String),
-) {
-	let (_container, _pool, _port, url) = postgres_container.await;
-
-	let connection = DatabaseConnection::connect_postgres(&url)
-		.await
-		.expect("Failed to connect to PostgreSQL");
-
-	// Create RunCode that returns an error
-	let failing_code = RunCode::new("Failing operation", |_conn| {
-		Err("Intentional error for testing".to_string())
-	});
-
-	// Execute should return the error
-	let result = failing_code.execute(&connection);
-	assert!(result.is_err());
-	assert_eq!(result.unwrap_err(), "Intentional error for testing");
-
-	// Verify reverse_code requirement when calling execute_reverse without setting it
-	let code_without_reverse = RunCode::new("No reverse", |_| Ok(()));
-	let reverse_result = code_without_reverse.execute_reverse(&connection);
-	assert!(reverse_result.is_err());
-	assert_eq!(
-		reverse_result.unwrap_err(),
-		"This operation is not reversible"
-	);
-
-	// Verify successful reverse execution when reverse_code is set
-	let reversible_code =
-		RunCode::new("Reversible operation", |_| Ok(())).with_reverse_code(|_| Ok(()));
-	let reverse_result = reversible_code.execute_reverse(&connection);
-	assert!(reverse_result.is_ok());
-}
 
 /// Test error handling in RunSQL (SQL syntax error)
 ///

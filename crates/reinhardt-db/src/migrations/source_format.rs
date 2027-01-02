@@ -50,6 +50,11 @@ pub(crate) fn upgrade_source_with_assets(
 		)));
 	}
 
+	let parsed_file = syn::parse_file(source).map_err(|error| {
+		MigrationError::InvalidMigration(format!("failed to parse migration source: {error}"))
+	})?;
+	reject_run_rust_in_file(&parsed_file)?;
+
 	let (mut current, converted) = convert_legacy_source(source)?;
 
 	if marker == Some(CURRENT_SOURCE_FORMAT_VERSION) && converted {
@@ -61,8 +66,10 @@ pub(crate) fn upgrade_source_with_assets(
 		let file = syn::parse_file(&current).map_err(|error| {
 			MigrationError::InvalidMigration(format!("failed to parse migration source: {error}"))
 		})?;
+		let (app_label, name) = super::ast_parser::extract_migration_identity(&file)
+			.unwrap_or_else(|| ("<app>".to_string(), "<name>".to_string()));
 		super::ast_parser::extract_migration_metadata_with_assets(
-			&file, "<app>", "<name>", assets,
+			&file, &app_label, &name, assets,
 		)?;
 	}
 
@@ -310,6 +317,51 @@ fn migration_expressions(file: &File) -> Result<Vec<&Expr>> {
 		return Err(invalid_shape("missing migration() entrypoint"));
 	}
 	Ok(expressions)
+}
+
+#[derive(Default)]
+struct RunRustVisitor {
+	found: bool,
+}
+
+impl<'ast> syn::visit::Visit<'ast> for RunRustVisitor {
+	fn visit_expr_struct(&mut self, expression: &'ast ExprStruct) {
+		if super::ast_parser::is_run_rust_struct_path(&expression.path) {
+			self.found = true;
+			return;
+		}
+		syn::visit::visit_expr_struct(self, expression);
+	}
+
+	fn visit_expr_macro(&mut self, expression: &'ast syn::ExprMacro) {
+		if expression.mac.path.is_ident("vec")
+			&& let Ok(elements) = expression.mac.parse_body_with(
+				syn::punctuated::Punctuated::<Expr, syn::Token![,]>::parse_terminated,
+			) {
+			for element in elements {
+				syn::visit::Visit::visit_expr(self, &element);
+				if self.found {
+					return;
+				}
+			}
+		}
+	}
+}
+
+fn reject_run_rust_in_file(file: &File) -> Result<()> {
+	let Ok(expressions) = migration_expressions(file) else {
+		return Ok(());
+	};
+	let mut visitor = RunRustVisitor::default();
+	for expression in expressions {
+		syn::visit::Visit::visit_expr(&mut visitor, expression);
+		if visitor.found {
+			let (app_label, name) = super::ast_parser::extract_migration_identity(file)
+				.unwrap_or_else(|| ("<app>".to_string(), "<name>".to_string()));
+			return Err(super::ast_parser::removed_run_rust_error(&app_label, &name));
+		}
+	}
+	Ok(())
 }
 
 #[derive(Default)]
@@ -1958,5 +2010,95 @@ fn unrelated() -> u32 {{ 7 }}
 			let source = incomplete.replace("Operation::DropColumn", unsupported);
 			assert!(upgrade_source(&source).is_err(), "{source}");
 		}
+	}
+
+	#[rstest]
+	#[case::legacy_struct_literal(
+		r#"use reinhardt::db::migrations::prelude::*;
+fn migration() -> Migration {
+	Migration {
+		app_label: "myapp".to_string(),
+		name: "0001_seed".to_string(),
+		operations: vec![Operation::RunRust {
+			code: "seed_items(&conn).await?;".into(),
+			reverse_code: None,
+		}],
+		dependencies: vec![],
+		atomic: true,
+		replaces: vec![],
+		initial: None,
+		state_only: false,
+		database_only: false,
+		swappable_dependencies: vec![],
+		optional_dependencies: vec![],
+	}
+}"#,
+		"migration 'myapp.0001_seed'"
+	)]
+	#[case::format_1_builder(
+		r#"// reinhardt-migration-source: 1
+use reinhardt::db::migrations::prelude::*;
+fn migration() -> Migration {
+	Migration::new("0001_seed", "myapp").add_operation(Operation::RunRust {
+		code: "seed_items(&conn).await?;".to_string(),
+		reverse_code: None,
+	})
+}"#,
+		"migration 'myapp.0001_seed'"
+	)]
+	#[case::qualified_path(
+		r#"use reinhardt::db::migrations::prelude::*;
+fn migration() -> Migration {
+	Migration::new("0001_seed", "myapp").add_operation(
+		reinhardt_db::migrations::Operation::RunRust {
+			code: "seed_items(&conn).await?;".to_string(),
+			reverse_code: None,
+		}
+	)
+}"#,
+		"migration 'myapp.0001_seed'"
+	)]
+	#[case::aliased_path(
+		r#"use reinhardt_db::migrations::Operation as Op;
+fn migration() -> Migration {
+	Migration::new("0001_seed", "myapp").add_operation(
+		Op::RunRust {
+			code: "seed_items(&conn).await?;".to_string(),
+			reverse_code: None,
+		}
+	)
+}"#,
+		"migration 'myapp.0001_seed'"
+	)]
+	#[case::non_literal_identity(
+		r#"use reinhardt::db::migrations::prelude::*;
+fn migration() -> Migration {
+	Migration::new(NAME, APP).add_operation(Operation::RunRust {
+		code: "seed_items(&conn).await?;".to_string(),
+		reverse_code: None,
+	})
+}"#,
+		"migration contains"
+	)]
+	fn rejects_leftover_run_rust_sources_with_remedy(
+		#[case] source: &str,
+		#[case] expected_subject: &str,
+	) {
+		// Act
+		let error = upgrade_source(source).expect_err("leftover RunRust source must fail upgrade");
+
+		// Assert
+		assert!(matches!(error, MigrationError::InvalidMigration(_)));
+		let message = error.to_string();
+		assert!(message.contains(expected_subject), "{message}");
+		assert!(
+			message.contains(
+				"Operation::RunRust, which was removed because migration files are parsed \
+				 rather than compiled; replace it with Operation::RunSQL or delete it (for an \
+				 already-applied migration, record any still-needed data change in a new \
+				 migration and delete the RunRust operation from the applied file)"
+			),
+			"{message}"
+		);
 	}
 }

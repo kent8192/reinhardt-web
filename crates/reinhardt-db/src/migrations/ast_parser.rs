@@ -24,7 +24,7 @@ pub fn extract_migration_metadata(ast: &File, app_label: &str, name: &str) -> Re
 	let dependencies = extract_dependencies(ast)?;
 	let atomic = extract_atomic(ast)?.unwrap_or(true);
 	let replaces = extract_replaces(ast).unwrap_or_default();
-	let operations = extract_operations(ast).unwrap_or_default();
+	let operations = extract_operations(ast, app_label, name)?;
 	let initial = extract_initial(ast);
 	let swappable_dependencies =
 		extract_dependency_metadata(ast, "swappable_dependencies", |expr| {
@@ -92,6 +92,72 @@ pub(crate) fn extract_migration_metadata_with_assets(
 		}
 	}
 	Ok(migration)
+}
+
+pub(super) fn is_run_rust_struct_path(path: &syn::Path) -> bool {
+	path.segments
+		.last()
+		.is_some_and(|segment| segment.ident == "RunRust")
+}
+
+pub(super) fn is_run_rust_expr(expr: &Expr) -> bool {
+	match expr {
+		Expr::Paren(paren) => is_run_rust_expr(&paren.expr),
+		Expr::Group(group) => is_run_rust_expr(&group.expr),
+		Expr::MethodCall(call) if call.method == "into" && call.args.is_empty() => {
+			is_run_rust_expr(&call.receiver)
+		}
+		Expr::Struct(expr_struct) => is_run_rust_struct_path(&expr_struct.path),
+		_ => false,
+	}
+}
+
+pub(super) fn removed_run_rust_error(app_label: &str, name: &str) -> MigrationError {
+	let subject =
+		if !app_label.is_empty() && !name.is_empty() && app_label != "<app>" && name != "<name>" {
+			format!("migration '{app_label}.{name}'")
+		} else {
+			"migration".to_string()
+		};
+	MigrationError::InvalidMigration(format!(
+		"{subject} contains Operation::RunRust, which was removed because migration files are \
+		 parsed rather than compiled; replace it with Operation::RunSQL or delete it (for an \
+		 already-applied migration, record any still-needed data change in a new migration and \
+		 delete the RunRust operation from the applied file)"
+	))
+}
+
+pub(super) fn extract_migration_identity(ast: &File) -> Option<(String, String)> {
+	for function in migration_functions(ast) {
+		let Ok(mut expr) = migration_expression(function) else {
+			continue;
+		};
+		while let Expr::MethodCall(call) = expr {
+			expr = &call.receiver;
+		}
+		match expr {
+			Expr::Call(call)
+				if call_path_is(&call.func, "Migration", "new") && call.args.len() == 2 =>
+			{
+				let name = extract_string_expr(&call.args[0])?;
+				let app_label = extract_string_expr(&call.args[1])?;
+				return Some((app_label, name));
+			}
+			Expr::Struct(migration_struct)
+				if migration_struct
+					.path
+					.segments
+					.last()
+					.is_some_and(|segment| segment.ident == "Migration") =>
+			{
+				let app_label = extract_string_field(&migration_struct.fields, "app_label")?;
+				let name = extract_string_field(&migration_struct.fields, "name")?;
+				return Some((app_label, name));
+			}
+			_ => {}
+		}
+	}
+	None
 }
 
 pub(super) fn same_migration_semantics(left: &Migration, right: &Migration) -> bool {
@@ -172,7 +238,7 @@ fn extract_migration_expression_strict(
 			)
 		})?;
 	let dependencies = parse_tuple_vec_expr_strict(&dependencies_expr, "dependencies")?;
-	let operations = parse_operations_vec_strict(&operations_expr, assets)?;
+	let operations = parse_operations_vec_strict(&operations_expr, app_label, name, assets)?;
 	let replaces = extract_field_from_migration_struct(migration_expr, "replaces")
 		.map(|expression| parse_tuple_vec_expr_strict(&expression, "replaces"))
 		.transpose()?
@@ -257,6 +323,8 @@ fn parse_migration_builder_strict(
 				migration.operations.push(parse_single_operation_strict(
 					&call.args[0],
 					index,
+					app_label,
+					name,
 					assets,
 				)?);
 			}
@@ -634,7 +702,7 @@ fn parse_option_bool_expr(expr: &Expr) -> Option<bool> {
 }
 
 /// Extract operations from `migration()` function
-fn extract_operations(ast: &File) -> Result<Vec<super::Operation>> {
+fn extract_operations(ast: &File, app_label: &str, name: &str) -> Result<Vec<super::Operation>> {
 	let mut operations = Vec::new();
 
 	// Find the migration() function
@@ -646,7 +714,7 @@ fn extract_operations(ast: &File) -> Result<Vec<super::Operation>> {
 			if let Some(Stmt::Expr(expr, _)) = func.block.stmts.last()
 				&& let Some(ops_expr) = extract_field_from_migration_struct(expr, "operations")
 			{
-				operations = parse_operations_vec(&ops_expr);
+				operations = parse_operations_vec(&ops_expr, app_label, name)?;
 			}
 		}
 	}
@@ -655,7 +723,7 @@ fn extract_operations(ast: &File) -> Result<Vec<super::Operation>> {
 }
 
 /// Parse operations from vec![...] expression
-fn parse_operations_vec(expr: &Expr) -> Vec<super::Operation> {
+fn parse_operations_vec(expr: &Expr, app_label: &str, name: &str) -> Result<Vec<super::Operation>> {
 	let mut operations = Vec::new();
 
 	match expr {
@@ -666,6 +734,9 @@ fn parse_operations_vec(expr: &Expr) -> Vec<super::Operation> {
 			// We need to parse them as expressions
 			if let Ok(parsed) = syn::parse2::<syn::ExprArray>(quote::quote! { [#tokens] }) {
 				for elem in &parsed.elems {
+					if is_run_rust_expr(elem) {
+						return Err(removed_run_rust_error(app_label, name));
+					}
 					if let Some(op) = parse_single_operation(elem) {
 						operations.push(op);
 					}
@@ -675,6 +746,9 @@ fn parse_operations_vec(expr: &Expr) -> Vec<super::Operation> {
 		// Handle array literal [...]
 		Expr::Array(expr_array) => {
 			for elem in &expr_array.elems {
+				if is_run_rust_expr(elem) {
+					return Err(removed_run_rust_error(app_label, name));
+				}
 				if let Some(op) = parse_single_operation(elem) {
 					operations.push(op);
 				}
@@ -683,26 +757,35 @@ fn parse_operations_vec(expr: &Expr) -> Vec<super::Operation> {
 		_ => {}
 	}
 
-	operations
+	Ok(operations)
 }
 
 fn parse_operations_vec_strict(
 	expr: &Expr,
+	app_label: &str,
+	name: &str,
 	assets: &mut Option<SqlAssetScope<'_>>,
 ) -> Result<Vec<super::Operation>> {
 	let expressions = parse_vec_expressions(expr, "operations")?;
 	expressions
 		.iter()
 		.enumerate()
-		.map(|(index, expression)| parse_single_operation_strict(expression, index, assets))
+		.map(|(index, expression)| {
+			parse_single_operation_strict(expression, index, app_label, name, assets)
+		})
 		.collect()
 }
 
 fn parse_single_operation_strict(
 	expr: &Expr,
 	index: usize,
+	app_label: &str,
+	name: &str,
 	assets: &mut Option<SqlAssetScope<'_>>,
 ) -> Result<super::Operation> {
+	if is_run_rust_expr(expr) {
+		return Err(removed_run_rust_error(app_label, name));
+	}
 	let operation_name = match expr {
 		Expr::Struct(operation) => operation
 			.path
@@ -989,23 +1072,6 @@ fn parse_single_operation_strict(
 					return Err(strict_payload_error(&context, "reverse_sql"));
 				};
 				return Ok(super::Operation::RunSQL { sql, reverse_sql });
-			}
-			// RunRust is deprecated but stays handled until its removal in 0.4.0.
-			#[allow(deprecated)]
-			"RunRust" => {
-				validate_exact_named_fields(
-					&operation.fields,
-					&["code", "reverse_code"],
-					&context,
-				)?;
-				return Ok(super::Operation::RunRust {
-					code: parse_string_field_strict(&operation.fields, "code", &context)?,
-					reverse_code: parse_optional_string_field_strict(
-						&operation.fields,
-						"reverse_code",
-						&context,
-					)?,
-				});
 			}
 			"AlterTableComment" => {
 				validate_exact_named_fields(&operation.fields, &["table", "comment"], &context)?;
@@ -2323,35 +2389,6 @@ fn parse_single_operation(expr: &Expr) -> Option<super::Operation> {
 				let sql = extract_string_field(&expr_struct.fields, "sql")?;
 				let reverse_sql = extract_optional_str_field(&expr_struct.fields, "reverse_sql");
 				return Some(super::Operation::RunSQL { sql, reverse_sql });
-			}
-			// RunRust is deprecated but stays handled until its removal in 0.4.0.
-			// Never drop it even when `code` uses `.into()`, `.to_owned()`, or a non-literal expression.
-			#[allow(deprecated)]
-			"RunRust" => {
-				let code = expr_struct
-					.fields
-					.iter()
-					.find(
-						|field| matches!(&field.member, syn::Member::Named(ident) if ident == "code"),
-					)
-					.and_then(|field| extract_string_expr(&field.expr))
-					.unwrap_or_default();
-				let reverse_code = expr_struct
-					.fields
-					.iter()
-					.find(
-						|field| matches!(&field.member, syn::Member::Named(ident) if ident == "reverse_code"),
-					)
-					.and_then(|field| match &field.expr {
-						Expr::Call(call)
-							if matches!(&*call.func, Expr::Path(path) if path.path.is_ident("Some"))
-								&& call.args.len() == 1 =>
-						{
-							extract_string_expr(&call.args[0])
-						}
-						_ => None,
-					});
-				return Some(super::Operation::RunRust { code, reverse_code });
 			}
 			"MoveModel" => {
 				let model_name = extract_string_field(&expr_struct.fields, "model_name")?;
@@ -5393,11 +5430,9 @@ mod parser_tests {
 		assert_eq!(migration.optional_dependencies.len(), 1);
 	}
 
-	#[test]
-	#[allow(deprecated)] // Exercises the deprecated RunRust variant on purpose.
-	fn strict_metadata_round_trips_run_rust_operations() {
-		// Arrange
-		let source = r#"pub fn migration() -> Migration {
+	#[rstest]
+	#[case::struct_literal(
+		r#"pub fn migration() -> Migration {
 			Migration {
 				operations: vec![Operation::RunRust {
 					code: "seed_data()".to_string(),
@@ -5406,19 +5441,117 @@ mod parser_tests {
 				dependencies: vec![],
 				replaces: vec![],
 			}
+		}"#
+	)]
+	#[case::builder_chain(
+		r#"pub fn migration() -> Migration {
+			Migration::new("0001_initial", "blog").add_operation(Operation::RunRust {
+				code: "seed_data()".into(),
+				reverse_code: None,
+			})
+		}"#
+	)]
+	#[case::qualified_reinhardt_path(
+		r#"pub fn migration() -> Migration {
+			Migration {
+				operations: vec![reinhardt::db::migrations::Operation::RunRust {
+					code: "seed_data()".to_string(),
+					reverse_code: None,
+				}],
+				dependencies: vec![],
+				replaces: vec![],
+			}
+		}"#
+	)]
+	#[case::qualified_reinhardt_db_path(
+		r#"pub fn migration() -> Migration {
+			Migration::new("0001_initial", "blog").add_operation(
+				reinhardt_db::migrations::operations::Operation::RunRust {
+					code: "seed_data()".to_string(),
+					reverse_code: None,
+				}
+			)
+		}"#
+	)]
+	#[case::bare_variant_name(
+		r#"pub fn migration() -> Migration {
+			Migration {
+				operations: [RunRust {
+					code: "seed_data()".to_string(),
+					reverse_code: None,
+				}],
+				dependencies: vec![],
+				replaces: vec![],
+			}
+		}"#
+	)]
+	#[case::aliased_struct_literal(
+		r#"use reinhardt_db::migrations::Operation as Op;
+		pub fn migration() -> Migration {
+			Migration {
+				operations: vec![Op::RunRust {
+					code: "seed_data()".to_string(),
+					reverse_code: None,
+				}],
+				dependencies: vec![],
+				replaces: vec![],
+			}
+		}"#
+	)]
+	#[case::aliased_builder_chain(
+		r#"use reinhardt_db::migrations::Operation as Op;
+		pub fn migration() -> Migration {
+			Migration::new("0001_initial", "blog").add_operation(Op::RunRust {
+				code: "seed_data()".into(),
+				reverse_code: None,
+			})
+		}"#
+	)]
+	fn strict_and_lenient_parsers_reject_leftover_run_rust_with_remedy(#[case] source: &str) {
+		// Arrange
+		let ast = syn::parse_file(source).unwrap();
+		let expected = "Invalid migration: migration 'blog.0001_initial' contains \
+			Operation::RunRust, which was removed because migration files are parsed rather than \
+			compiled; replace it with Operation::RunSQL or delete it (for an already-applied \
+			migration, record any still-needed data change in a new migration and delete the \
+			RunRust operation from the applied file)";
+
+		// Act
+		let strict_error =
+			extract_migration_metadata_strict(&ast, "blog", "0001_initial").unwrap_err();
+		let lenient_error = extract_migration_metadata(&ast, "blog", "0001_initial").unwrap_err();
+
+		// Assert
+		assert!(matches!(strict_error, MigrationError::InvalidMigration(_)));
+		assert!(matches!(lenient_error, MigrationError::InvalidMigration(_)));
+		assert_eq!(strict_error.to_string(), expected);
+		assert_eq!(lenient_error.to_string(), expected);
+	}
+
+	#[test]
+	fn removed_run_rust_error_omits_placeholder_identity_when_unavailable() {
+		// Arrange
+		let source = r#"pub fn migration() -> Migration {
+			Migration {
+				operations: vec![Operation::RunRust {
+					code: "seed_data()".to_string(),
+					reverse_code: None,
+				}],
+				dependencies: vec![],
+			}
 		}"#;
 		let ast = syn::parse_file(source).unwrap();
 
 		// Act
-		let metadata = extract_migration_metadata_strict(&ast, "blog", "0001_initial").unwrap();
+		let error = extract_migration_metadata_strict(&ast, "<app>", "<name>").unwrap_err();
 
 		// Assert
 		assert_eq!(
-			metadata.operations,
-			vec![Operation::RunRust {
-				code: "seed_data()".to_string(),
-				reverse_code: Some("remove_seed_data()".to_string()),
-			}]
+			error.to_string(),
+			"Invalid migration: migration contains Operation::RunRust, which was removed because \
+			 migration files are parsed rather than compiled; replace it with Operation::RunSQL \
+			 or delete it (for an already-applied migration, record any still-needed data change \
+			 in a new migration and delete the RunRust operation from the applied file)"
 		);
 	}
 
@@ -5810,7 +5943,8 @@ mod parser_tests {
 			syn::parse_str(&tokens).expect("generated operation tokens must parse");
 
 		assert_eq!(
-			super::parse_single_operation_strict(&expression, 0, &mut None).unwrap(),
+			super::parse_single_operation_strict(&expression, 0, "blog", "0001_initial", &mut None)
+				.unwrap(),
 			operation,
 			"generated operation tokens must preserve CreateTable backend options: {tokens}"
 		);
@@ -6267,7 +6401,7 @@ mod parser_tests {
 			Some(operation.clone())
 		);
 		assert_eq!(
-			super::parse_single_operation_strict(&expression, 0, &mut None)
+			super::parse_single_operation_strict(&expression, 0, "blog", "0001_initial", &mut None)
 				.expect("generated DropNamedIndex should pass strict parsing"),
 			operation
 		);
@@ -7451,8 +7585,12 @@ mod tests {
 
 	#[test]
 	fn parses_array_forms_and_field_type_variants() {
-		let operations =
-			parse_operations_vec(&parse_expr("[Operation::DropTable { name: \"archive\" }]"));
+		let operations = parse_operations_vec(
+			&parse_expr("[Operation::DropTable { name: \"archive\" }]"),
+			"blog",
+			"0001_initial",
+		)
+		.unwrap();
 		assert!(
 			matches!(operations.as_slice(), [super::super::Operation::DropTable { name }] if name == "archive")
 		);
@@ -7693,8 +7831,8 @@ mod tests {
 		assert_eq!(extract_atomic(&empty_ast).unwrap(), None);
 		assert_eq!(extract_replaces(&empty_ast), None);
 		assert_eq!(extract_initial(&empty_ast), None);
-		assert_eq!(extract_operations(&empty_ast).unwrap(), []);
-		assert_eq!(parse_operations_vec(&parse_expr("1")), []);
+		assert_eq!(extract_operations(&empty_ast, "", "").unwrap(), []);
+		assert_eq!(parse_operations_vec(&parse_expr("1"), "", "").unwrap(), []);
 		assert_eq!(parse_single_operation(&parse_expr("1")), None);
 		assert_eq!(extract_bool_field(&fields("value: 1"), "missing"), None);
 		assert_eq!(

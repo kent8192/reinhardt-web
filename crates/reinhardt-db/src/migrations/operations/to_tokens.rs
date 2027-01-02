@@ -888,20 +888,6 @@ impl ToTokens for Operation {
 					}
 				});
 			}
-			// RunRust is deprecated but stays handled until its removal in 0.4.0.
-			#[allow(deprecated)]
-			Operation::RunRust { code, reverse_code } => {
-				let reverse_code_token = match reverse_code {
-					Some(s) => quote! { Some(#s.to_string()) },
-					None => quote! { None },
-				};
-				tokens.extend(quote! {
-					Operation::RunRust {
-						code: #code.to_string(),
-						reverse_code: #reverse_code_token,
-					}
-				});
-			}
 			Operation::AlterTableComment { table, comment } => {
 				let comment_token = match comment {
 					Some(s) => quote! { Some(#s.to_string()) },
@@ -2592,7 +2578,6 @@ mod tests {
 	}
 
 	#[test]
-	#[allow(deprecated)] // Exercises the deprecated RunRust variant on purpose.
 	fn index_and_data_operations_preserve_optional_values() {
 		let create_index = Operation::CreateIndex {
 			table: "bookings".to_string(),
@@ -2673,26 +2658,6 @@ mod tests {
 				quote!(Operation::RunSQL {
 					sql: "VACUUM".to_string(),
 					reverse_sql: None,
-				}),
-			),
-			(
-				Operation::RunRust {
-					code: "apply()".to_string(),
-					reverse_code: Some("rollback()".to_string()),
-				},
-				quote!(Operation::RunRust {
-					code: "apply()".to_string(),
-					reverse_code: Some("rollback()".to_string()),
-				}),
-			),
-			(
-				Operation::RunRust {
-					code: "rebuild()".to_string(),
-					reverse_code: None,
-				},
-				quote!(Operation::RunRust {
-					code: "rebuild()".to_string(),
-					reverse_code: None,
 				}),
 			),
 			(
