@@ -2673,8 +2673,8 @@
       "path": "crates/reinhardt-admin/src/server/inline_edit.rs",
       "symbol": "update_inline_edits",
       "kind": "sql-literal",
-      "line": 560,
-      "fingerprint": "4eb34a773ef7355e607a881fe92a70f5fe898f95080442e40b84c883abf58023",
+      "line": 561,
+      "fingerprint": "6a0b5c39d6d9f1241138887100ec6e9dddae5eb1af05ce1959e7f338371048a2",
       "conditions": [],
       "test_only": false,
       "category": "dml",
@@ -2869,8 +2869,8 @@
       "path": "crates/reinhardt-auth/src/database_query.rs",
       "symbol": "schema_operation",
       "kind": "possible-inline-render",
-      "line": 45,
-      "fingerprint": "e9d90d85606b04776c4debf0343bb5374a54a7ad405584697d463feb738d9d57",
+      "line": 52,
+      "fingerprint": "af06380761e50be8c8e3fbc7b2f98f36a97dcb539785f8f3e952486731a0e319",
       "conditions": [
         "# [cfg (all (feature = \"oauth\" , feature = \"postgres\"))]"
       ],
@@ -2900,8 +2900,8 @@
       "path": "crates/reinhardt-auth/src/database_query.rs",
       "symbol": "schema_operation",
       "kind": "possible-inline-render",
-      "line": 46,
-      "fingerprint": "3a48ca6bee8c774787348ab61774507cd6f134207186c6002c1b7d39028389b9",
+      "line": 53,
+      "fingerprint": "f375429c7a15293dc392e49c4da1d703bcbfe6c43f4102e6420d49972c546c17",
       "conditions": [
         "# [cfg (all (feature = \"oauth\" , feature = \"postgres\"))]"
       ],
@@ -11151,7 +11151,7 @@
       "symbol": "makemigrations_operation_description",
       "kind": "macro-sql-literal",
       "line": 2150,
-      "fingerprint": "ae68438719a89d6e4f57b3104d3c30a95ed4247847d5e9c44534b240823a82e0",
+      "fingerprint": "1d8f4930826ae66753a76cf14d003da736289da6e7b42ad1cd1643a7a77be930",
       "conditions": [
         "# [cfg (feature = \"migrations\")]"
       ],
@@ -11176,7 +11176,7 @@
       "symbol": "makemigrations_operation_description",
       "kind": "macro-sql-literal",
       "line": 2151,
-      "fingerprint": "52a9fca46ba61e22c41f95548138e95cdc8e6a564871b866854f4b9f02f9278a",
+      "fingerprint": "ddbd876630029e52c2167c4f03a7d56fc68f3dded0cf278a77ff7050fde8ee56",
       "conditions": [
         "# [cfg (feature = \"migrations\")]"
       ],
@@ -11200,8 +11200,8 @@
       "path": "crates/reinhardt-commands/src/builtin.rs",
       "symbol": "makemigrations_operation_description",
       "kind": "macro-sql-literal",
-      "line": 2162,
-      "fingerprint": "832de807377a18ef91f676fd20e5d989e652c078db5d7f9efd1584663c0a64f1",
+      "line": 2164,
+      "fingerprint": "6b983c99aea1fd9ca711a6af269d302bdb5e4b054c27db031182946ba1cdcbfc",
       "conditions": [
         "# [cfg (feature = \"migrations\")]"
       ],
@@ -11225,8 +11225,8 @@
       "path": "crates/reinhardt-commands/src/builtin.rs",
       "symbol": "makemigrations_operation_description",
       "kind": "macro-sql-literal",
-      "line": 2177,
-      "fingerprint": "920011f5efdf9a823b64a6fdd14fc63bc09acb02cb6dcb5a9a7bc5f827062a38",
+      "line": 2180,
+      "fingerprint": "f045b2070385163d3c7aa44fd3d566799fc4503718540e03796685b69ef65dde",
       "conditions": [
         "# [cfg (feature = \"migrations\")]"
       ],
