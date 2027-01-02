@@ -37,7 +37,7 @@ mod sql_writer;
 mod sqlite;
 
 pub use cockroachdb::CockroachDBQueryBuilder;
-pub use mysql::MySqlQueryBuilder;
+pub use mysql::{ConfiguredMySqlQueryBuilder, MySqlQueryBuilder};
 pub use postgres::PostgresQueryBuilder;
 pub use sql_writer::SqlWriter;
 pub use sqlite::SqliteQueryBuilder;

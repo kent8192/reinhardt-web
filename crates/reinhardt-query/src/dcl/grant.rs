@@ -163,7 +163,12 @@ impl GrantStatement {
 		self
 	}
 
-	/// Convenience method: Grant on DATABASE objects
+	/// Convenience method: Grant on literal DATABASE objects
+	///
+	/// On MySQL with `partial_revokes` disabled (the default), `%`, `_`, and `\`
+	/// in `database` are escaped so the grant targets only that literal database.
+	/// Use [`GrantStatement::on_database_pattern`] for intentional MySQL wildcard
+	/// grants.
 	///
 	/// # Examples
 	///
@@ -177,6 +182,29 @@ impl GrantStatement {
 	pub fn on_database<T: IntoObjectName>(mut self, database: T) -> Self {
 		self.object_type = ObjectType::Database;
 		self.objects.push(database.into_object_name());
+		self
+	}
+
+	/// Convenience method: Grant on a MySQL DATABASE wildcard pattern (e.g., `"tenant_%"`)
+	///
+	/// Preserves unescaped `%` and `_` wildcards in MySQL database-level grants.
+	/// Rejected on non-MySQL backends and on MySQL builders configured with
+	/// `with_partial_revokes(true)`.
+	///
+	/// # Examples
+	///
+	/// ```
+	/// use reinhardt_query::dcl::{GrantStatement, Privilege};
+	///
+	/// let stmt = GrantStatement::new()
+	///     .privilege(Privilege::Select)
+	///     .on_database_pattern("tenant_%")
+	///     .to("app_role");
+	/// assert!(stmt.validate().is_ok());
+	/// ```
+	pub fn on_database_pattern<S: Into<String>>(mut self, pattern: S) -> Self {
+		self.object_type = ObjectType::Database;
+		self.objects.push(ObjectName::database_pattern(pattern));
 		self
 	}
 

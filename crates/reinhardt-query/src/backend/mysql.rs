@@ -49,8 +49,27 @@ use crate::{
 /// MySQL has the following limitations compared to PostgreSQL:
 /// - RETURNING clause is not supported (will panic if used)
 /// - FULL OUTER JOIN is not supported (will panic if used in future implementations)
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct MySqlQueryBuilder;
+
+/// Mode-configured MySQL query builder for session or server settings that alter
+/// SQL string-literal escaping (`NO_BACKSLASH_ESCAPES`) or database-level
+/// privilege wildcard interpretation (`partial_revokes`).
+///
+/// Construct via [`MySqlQueryBuilder::with_no_backslash_escapes`],
+/// [`MySqlQueryBuilder::with_partial_revokes`], or
+/// [`ConfiguredMySqlQueryBuilder::new`]. Defaults match a standard MySQL 8.0
+/// installation (`no_backslash_escapes = false`, `partial_revokes = false`).
+///
+/// # WASM/Native API Parity (`P2`)
+///
+/// Driver-free SQL AST construction and rendering behave identically on native
+/// targets and `wasm32-unknown-unknown`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ConfiguredMySqlQueryBuilder {
+	no_backslash_escapes: bool,
+	partial_revokes: bool,
+}
 
 /// Quote a single component (`user` or `host`) of a MySQL account name.
 ///
@@ -77,10 +96,57 @@ fn format_mysql_account(user: &str, host: &str) -> String {
 	)
 }
 
-/// Format a MySQL single-quoted string literal, escaping backslashes and
-/// single quotes so embedded backslashes cannot consume a doubled quote.
-fn format_mysql_string_literal(value: &str) -> String {
-	format!("'{}'", value.replace('\\', "\\\\").replace('\'', "''"))
+/// Format a MySQL single-quoted string literal, respecting `NO_BACKSLASH_ESCAPES`.
+fn format_mysql_string_literal(value: &str, no_backslash_escapes: bool) -> String {
+	if no_backslash_escapes {
+		format!("'{}'", value.replace('\'', "''"))
+	} else {
+		format!("'{}'", value.replace('\\', "\\\\").replace('\'', "''"))
+	}
+}
+
+/// Format a MySQL database-level `ON <db>.*` target.
+///
+/// When `partial_revokes` is disabled (the MySQL 8.0 default), literal database
+/// names ([`crate::dcl::ObjectName::Unqualified`]) escape `\`, `%`, and `_` so
+/// `_` and `%` cannot match unintended sibling databases, while explicit
+/// [`crate::dcl::ObjectName::DatabasePattern`] targets preserve wildcard
+/// characters. When `partial_revokes` is enabled, MySQL interprets `%` and `_`
+/// literally at the database level, so literal database names use ordinary
+/// backtick quoting.
+fn format_mysql_database_target(obj: &crate::dcl::ObjectName, partial_revokes: bool) -> String {
+	match obj {
+		crate::dcl::ObjectName::Unqualified(name) => {
+			let raw = name.to_string();
+			if partial_revokes {
+				format!("`{}`", raw.replace('`', "``"))
+			} else {
+				let mut escaped = String::with_capacity(raw.len() + 2);
+				escaped.push('`');
+				for ch in raw.chars() {
+					match ch {
+						'`' => escaped.push_str("``"),
+						'\\' => escaped.push_str("\\\\"),
+						'%' => escaped.push_str("\\%"),
+						'_' => escaped.push_str("\\_"),
+						other => escaped.push(other),
+					}
+				}
+				escaped.push('`');
+				escaped
+			}
+		}
+		crate::dcl::ObjectName::DatabasePattern(pattern) => {
+			debug_assert!(
+				!partial_revokes,
+				"validated MySQL GRANT/REVOKE rejects DatabasePattern when partial_revokes is enabled"
+			);
+			format!("`{}`", pattern.replace('`', "``"))
+		}
+		crate::dcl::ObjectName::Qualified(_, _) => {
+			unreachable!("validated DATABASE target cannot be schema-qualified")
+		}
+	}
 }
 
 /// Format a [`crate::dcl::UserTarget`] as a MySQL `'user'@'host'` account
@@ -96,6 +162,26 @@ impl MySqlQueryBuilder {
 	/// Create a new MySQL query builder
 	pub fn new() -> Self {
 		Self
+	}
+
+	/// Return a mode-configured MySQL query builder that formats string literals
+	/// for sessions with (`enabled = true`) or without (`enabled = false`)
+	/// `NO_BACKSLASH_ESCAPES` in `sql_mode`.
+	pub const fn with_no_backslash_escapes(self, enabled: bool) -> ConfiguredMySqlQueryBuilder {
+		ConfiguredMySqlQueryBuilder {
+			no_backslash_escapes: enabled,
+			partial_revokes: false,
+		}
+	}
+
+	/// Return a mode-configured MySQL query builder that renders database-level
+	/// `GRANT` and `REVOKE` targets for servers with (`enabled = true`) or
+	/// without (`enabled = false`) MySQL `partial_revokes` enabled.
+	pub const fn with_partial_revokes(self, enabled: bool) -> ConfiguredMySqlQueryBuilder {
+		ConfiguredMySqlQueryBuilder {
+			no_backslash_escapes: false,
+			partial_revokes: enabled,
+		}
 	}
 
 	fn write_datetime_in_zone(
@@ -195,8 +281,8 @@ impl MySqlQueryBuilder {
 		&self,
 		statement: &crate::dcl::GrantStatement,
 	) -> Result<(String, Values), crate::QueryBuildError> {
-		crate::error::validate_grant_for_backend(statement, "MySQL")?;
-		Ok(self.render_grant(statement))
+		crate::error::validate_grant_for_backend_with_options(statement, "MySQL", false)?;
+		Ok(self.render_grant(statement, false))
 	}
 
 	/// Build a REVOKE statement after validating it for MySQL.
@@ -204,8 +290,8 @@ impl MySqlQueryBuilder {
 		&self,
 		statement: &crate::dcl::RevokeStatement,
 	) -> Result<(String, Values), crate::QueryBuildError> {
-		crate::error::validate_revoke_for_backend(statement, "MySQL")?;
-		Ok(self.render_revoke(statement))
+		crate::error::validate_revoke_for_backend_with_options(statement, "MySQL", false)?;
+		Ok(self.render_revoke(statement, false))
 	}
 
 	/// Build an ALTER DEFAULT PRIVILEGES statement after validating it for MySQL.
@@ -268,7 +354,7 @@ impl MySqlQueryBuilder {
 		statement: &crate::dcl::CreateUserStatement,
 	) -> Result<(String, Values), crate::QueryBuildError> {
 		crate::error::validate_create_user_for_backend(statement, "MySQL")?;
-		Ok(self.render_create_user(statement))
+		Ok(self.render_create_user(statement, false))
 	}
 
 	/// Build a DROP USER statement after validating it for MySQL.
@@ -286,7 +372,7 @@ impl MySqlQueryBuilder {
 		statement: &crate::dcl::AlterUserStatement,
 	) -> Result<(String, Values), crate::QueryBuildError> {
 		crate::error::validate_alter_user_for_backend(statement, "MySQL")?;
-		Ok(self.render_alter_user(statement))
+		Ok(self.render_alter_user(statement, false))
 	}
 
 	/// Build a RENAME USER statement after validating it for MySQL.
@@ -3476,13 +3562,22 @@ impl MySqlQueryBuilder {
 }
 
 impl MySqlQueryBuilder {
-	fn render_grant(&self, stmt: &crate::dcl::GrantStatement) -> (String, Values) {
+	fn render_grant(
+		&self,
+		stmt: &crate::dcl::GrantStatement,
+		partial_revokes: bool,
+	) -> (String, Values) {
 		let mut writer = SqlWriter::new();
 
 		writer.push("GRANT");
 		writer.push_space();
 		self.push_privilege_specs(&mut writer, &stmt.privileges);
-		self.push_on_clause(&mut writer, stmt.object_type, &stmt.objects);
+		self.push_on_clause(
+			&mut writer,
+			stmt.object_type,
+			&stmt.objects,
+			partial_revokes,
+		);
 
 		writer.push_keyword("TO");
 		writer.push_space();
@@ -3497,13 +3592,22 @@ impl MySqlQueryBuilder {
 		writer.finish()
 	}
 
-	fn render_revoke(&self, stmt: &crate::dcl::RevokeStatement) -> (String, Values) {
+	fn render_revoke(
+		&self,
+		stmt: &crate::dcl::RevokeStatement,
+		partial_revokes: bool,
+	) -> (String, Values) {
 		let mut writer = SqlWriter::new();
 
 		writer.push("REVOKE");
 		writer.push_space();
 		self.push_privilege_specs(&mut writer, &stmt.privileges);
-		self.push_on_clause(&mut writer, stmt.object_type, &stmt.objects);
+		self.push_on_clause(
+			&mut writer,
+			stmt.object_type,
+			&stmt.objects,
+			partial_revokes,
+		);
 
 		writer.push_keyword("FROM");
 		writer.push_space();
@@ -3589,7 +3693,11 @@ impl MySqlQueryBuilder {
 		writer.finish()
 	}
 
-	fn render_create_user(&self, stmt: &crate::dcl::CreateUserStatement) -> (String, Values) {
+	fn render_create_user(
+		&self,
+		stmt: &crate::dcl::CreateUserStatement,
+		no_backslash_escapes: bool,
+	) -> (String, Values) {
 		let mut writer = SqlWriter::new();
 
 		writer.push("CREATE USER");
@@ -3599,7 +3707,7 @@ impl MySqlQueryBuilder {
 			writer.push_space();
 		}
 		writer.push(&format_mysql_user_target(&stmt.user_name));
-		self.push_user_options(&mut writer, &stmt.options);
+		self.push_user_options(&mut writer, &stmt.options, no_backslash_escapes);
 
 		if !stmt.default_roles.is_empty() {
 			writer.push_space();
@@ -3629,7 +3737,11 @@ impl MySqlQueryBuilder {
 		writer.finish()
 	}
 
-	fn render_alter_user(&self, stmt: &crate::dcl::AlterUserStatement) -> (String, Values) {
+	fn render_alter_user(
+		&self,
+		stmt: &crate::dcl::AlterUserStatement,
+		no_backslash_escapes: bool,
+	) -> (String, Values) {
 		let mut writer = SqlWriter::new();
 
 		writer.push("ALTER USER");
@@ -3639,7 +3751,7 @@ impl MySqlQueryBuilder {
 			writer.push_space();
 		}
 		writer.push(&format_mysql_user_target(&stmt.user_name));
-		self.push_user_options(&mut writer, &stmt.options);
+		self.push_user_options(&mut writer, &stmt.options, no_backslash_escapes);
 
 		if !stmt.default_roles.is_empty() {
 			writer.push_space();
@@ -3738,6 +3850,9 @@ impl MySqlQueryBuilder {
 				writer.push(".");
 				writer.push_identifier(&name.to_string(), |s| self.escape_iden(s));
 			}
+			crate::dcl::ObjectName::DatabasePattern(_) => {
+				unreachable!("validated non-DATABASE target rejects DatabasePattern")
+			}
 		}
 	}
 
@@ -3764,12 +3879,13 @@ impl MySqlQueryBuilder {
 		writer: &mut SqlWriter,
 		object_type: crate::dcl::ObjectType,
 		objects: &[crate::dcl::ObjectName],
+		partial_revokes: bool,
 	) {
 		writer.push_keyword("ON");
 		writer.push_space();
 		if object_type == crate::dcl::ObjectType::Database {
 			writer.push_list(objects, ", ", |w, obj| {
-				self.push_object_name(w, obj);
+				w.push(&format_mysql_database_target(obj, partial_revokes));
 				w.push(".*");
 			});
 		} else {
@@ -3814,7 +3930,12 @@ impl MySqlQueryBuilder {
 	}
 
 	/// Write MySQL user options for CREATE USER / ALTER USER.
-	fn push_user_options(&self, writer: &mut SqlWriter, options: &[crate::dcl::UserOption]) {
+	fn push_user_options(
+		&self,
+		writer: &mut SqlWriter,
+		options: &[crate::dcl::UserOption],
+		no_backslash_escapes: bool,
+	) {
 		use crate::dcl::UserOption;
 		use crate::value::Value;
 
@@ -3831,7 +3952,7 @@ impl MySqlQueryBuilder {
 				UserOption::AuthPlugin { plugin, by, as_ } => {
 					writer.push("IDENTIFIED WITH");
 					writer.push_space();
-					writer.push(&format_mysql_string_literal(plugin));
+					writer.push(&format_mysql_string_literal(plugin, no_backslash_escapes));
 					if let Some(auth) = by {
 						writer.push_space();
 						writer.push("BY");
@@ -3899,15 +4020,622 @@ impl MySqlQueryBuilder {
 				UserOption::Comment(text) => {
 					writer.push("COMMENT");
 					writer.push_space();
-					writer.push(&format_mysql_string_literal(text));
+					writer.push(&format_mysql_string_literal(text, no_backslash_escapes));
 				}
 				UserOption::Attribute(json) => {
 					writer.push("ATTRIBUTE");
 					writer.push_space();
-					writer.push(&format_mysql_string_literal(json));
+					writer.push(&format_mysql_string_literal(json, no_backslash_escapes));
 				}
 			}
 		}
+	}
+}
+
+impl ConfiguredMySqlQueryBuilder {
+	/// Create a MySQL query builder with default MySQL 8.0 mode settings
+	/// (`no_backslash_escapes = false`, `partial_revokes = false`).
+	pub const fn new() -> Self {
+		Self {
+			no_backslash_escapes: false,
+			partial_revokes: false,
+		}
+	}
+
+	/// Configure whether the target MySQL session enables `NO_BACKSLASH_ESCAPES`.
+	pub const fn with_no_backslash_escapes(mut self, enabled: bool) -> Self {
+		self.no_backslash_escapes = enabled;
+		self
+	}
+
+	/// Configure whether the target MySQL server enables `partial_revokes`.
+	pub const fn with_partial_revokes(mut self, enabled: bool) -> Self {
+		self.partial_revokes = enabled;
+		self
+	}
+
+	/// Return whether `NO_BACKSLASH_ESCAPES` formatting is enabled.
+	pub const fn no_backslash_escapes(&self) -> bool {
+		self.no_backslash_escapes
+	}
+
+	/// Return whether `partial_revokes` database-grant rendering is enabled.
+	pub const fn partial_revokes(&self) -> bool {
+		self.partial_revokes
+	}
+
+	/// Build a GRANT statement after validating it for MySQL and `partial_revokes`.
+	pub fn build_grant_checked(
+		&self,
+		statement: &crate::dcl::GrantStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		crate::error::validate_grant_for_backend_with_options(
+			statement,
+			"MySQL",
+			self.partial_revokes,
+		)?;
+		Ok(MySqlQueryBuilder.render_grant(statement, self.partial_revokes))
+	}
+
+	/// Build a REVOKE statement after validating it for MySQL and `partial_revokes`.
+	pub fn build_revoke_checked(
+		&self,
+		statement: &crate::dcl::RevokeStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		crate::error::validate_revoke_for_backend_with_options(
+			statement,
+			"MySQL",
+			self.partial_revokes,
+		)?;
+		Ok(MySqlQueryBuilder.render_revoke(statement, self.partial_revokes))
+	}
+
+	/// Build an ALTER DEFAULT PRIVILEGES statement after validating it for MySQL.
+	pub fn build_alter_default_privileges_checked(
+		&self,
+		statement: &crate::dcl::AlterDefaultPrivilegesStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		MySqlQueryBuilder.build_alter_default_privileges_checked(statement)
+	}
+
+	/// Build a GRANT role membership statement after validating it for MySQL.
+	pub fn build_grant_role_checked(
+		&self,
+		statement: &crate::dcl::GrantRoleStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		MySqlQueryBuilder.build_grant_role_checked(statement)
+	}
+
+	/// Build a REVOKE role membership statement after validating it for MySQL.
+	pub fn build_revoke_role_checked(
+		&self,
+		statement: &crate::dcl::RevokeRoleStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		MySqlQueryBuilder.build_revoke_role_checked(statement)
+	}
+
+	/// Build a CREATE ROLE statement after validating it for MySQL.
+	pub fn build_create_role_checked(
+		&self,
+		statement: &crate::dcl::CreateRoleStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		MySqlQueryBuilder.build_create_role_checked(statement)
+	}
+
+	/// Build a DROP ROLE statement after validating it for MySQL.
+	pub fn build_drop_role_checked(
+		&self,
+		statement: &crate::dcl::DropRoleStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		MySqlQueryBuilder.build_drop_role_checked(statement)
+	}
+
+	/// Build an ALTER ROLE statement after validating it for MySQL.
+	pub fn build_alter_role_checked(
+		&self,
+		statement: &crate::dcl::AlterRoleStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		MySqlQueryBuilder.build_alter_role_checked(statement)
+	}
+
+	/// Build a CREATE USER statement after validating it for MySQL, formatting
+	/// inline string options according to `no_backslash_escapes`.
+	pub fn build_create_user_checked(
+		&self,
+		statement: &crate::dcl::CreateUserStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		crate::error::validate_create_user_for_backend(statement, "MySQL")?;
+		Ok(MySqlQueryBuilder.render_create_user(statement, self.no_backslash_escapes))
+	}
+
+	/// Build a DROP USER statement after validating it for MySQL.
+	pub fn build_drop_user_checked(
+		&self,
+		statement: &crate::dcl::DropUserStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		MySqlQueryBuilder.build_drop_user_checked(statement)
+	}
+
+	/// Build an ALTER USER statement after validating it for MySQL, formatting
+	/// inline string options according to `no_backslash_escapes`.
+	pub fn build_alter_user_checked(
+		&self,
+		statement: &crate::dcl::AlterUserStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		crate::error::validate_alter_user_for_backend(statement, "MySQL")?;
+		Ok(MySqlQueryBuilder.render_alter_user(statement, self.no_backslash_escapes))
+	}
+
+	/// Build a RENAME USER statement after validating it for MySQL.
+	pub fn build_rename_user_checked(
+		&self,
+		statement: &crate::dcl::RenameUserStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		MySqlQueryBuilder.build_rename_user_checked(statement)
+	}
+
+	/// Build a SET ROLE statement after validating it for MySQL.
+	pub fn build_set_role_checked(
+		&self,
+		statement: &crate::dcl::SetRoleStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		MySqlQueryBuilder.build_set_role_checked(statement)
+	}
+
+	/// Build a RESET ROLE statement after validating it for MySQL.
+	pub fn build_reset_role_checked(
+		&self,
+		statement: &crate::dcl::ResetRoleStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		MySqlQueryBuilder.build_reset_role_checked(statement)
+	}
+
+	/// Build a SET DEFAULT ROLE statement after validating it for MySQL.
+	pub fn build_set_default_role_checked(
+		&self,
+		statement: &crate::dcl::SetDefaultRoleStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		MySqlQueryBuilder.build_set_default_role_checked(statement)
+	}
+
+	/// Build a typed ANALYZE statement after checking backend capabilities.
+	pub fn build_analyze_checked(
+		&self,
+		statement: &crate::query::AnalyzeStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		MySqlQueryBuilder.build_analyze_checked(statement)
+	}
+
+	/// Build a SELECT statement after rejecting PostgreSQL-only vector features.
+	pub fn build_select_checked(
+		&self,
+		stmt: &SelectStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		MySqlQueryBuilder.build_select_checked(stmt)
+	}
+
+	/// Build a CREATE TABLE statement after rejecting PostgreSQL-only vector features.
+	pub fn build_create_table_checked(
+		&self,
+		stmt: &CreateTableStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		MySqlQueryBuilder.build_create_table_checked(stmt)
+	}
+
+	/// Build a CREATE INDEX statement after rejecting PostgreSQL-only vector features.
+	pub fn build_create_index_checked(
+		&self,
+		stmt: &CreateIndexStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		MySqlQueryBuilder.build_create_index_checked(stmt)
+	}
+
+	/// Build an INSERT statement after rejecting PostgreSQL-only vector features.
+	pub fn build_insert_checked(
+		&self,
+		stmt: &InsertStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		MySqlQueryBuilder.build_insert_checked(stmt)
+	}
+
+	/// Build an UPDATE statement after rejecting PostgreSQL-only vector features.
+	pub fn build_update_checked(
+		&self,
+		stmt: &UpdateStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		MySqlQueryBuilder.build_update_checked(stmt)
+	}
+
+	/// Build a DELETE statement after rejecting PostgreSQL-only vector features.
+	pub fn build_delete_checked(
+		&self,
+		stmt: &DeleteStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		MySqlQueryBuilder.build_delete_checked(stmt)
+	}
+
+	/// Build an ALTER TABLE statement after rejecting PostgreSQL-only vector features.
+	pub fn build_alter_table_checked(
+		&self,
+		stmt: &AlterTableStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		MySqlQueryBuilder.build_alter_table_checked(stmt)
+	}
+
+	/// Return [`crate::QueryBuildError::UnsupportedBackendFeature`]: MySQL has no row security policies.
+	pub fn build_create_policy_checked(
+		&self,
+		stmt: &crate::query::CreatePolicyStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		MySqlQueryBuilder.build_create_policy_checked(stmt)
+	}
+
+	/// Return [`crate::QueryBuildError::UnsupportedBackendFeature`]: MySQL has no row security policies.
+	pub fn build_alter_policy_checked(
+		&self,
+		stmt: &crate::query::AlterPolicyStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		MySqlQueryBuilder.build_alter_policy_checked(stmt)
+	}
+
+	/// Return [`crate::QueryBuildError::UnsupportedBackendFeature`]: MySQL has no row security policies.
+	pub fn build_drop_policy_checked(
+		&self,
+		stmt: &crate::query::DropPolicyStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		MySqlQueryBuilder.build_drop_policy_checked(stmt)
+	}
+}
+
+impl QueryBuilder for ConfiguredMySqlQueryBuilder {
+	fn build_select(&self, stmt: &SelectStatement) -> (String, Values) {
+		MySqlQueryBuilder.build_select(stmt)
+	}
+
+	fn build_insert(&self, stmt: &InsertStatement) -> (String, Values) {
+		MySqlQueryBuilder.build_insert(stmt)
+	}
+
+	fn build_update(&self, stmt: &UpdateStatement) -> (String, Values) {
+		MySqlQueryBuilder.build_update(stmt)
+	}
+
+	fn build_delete(&self, stmt: &DeleteStatement) -> (String, Values) {
+		MySqlQueryBuilder.build_delete(stmt)
+	}
+
+	fn build_create_database(
+		&self,
+		stmt: &crate::query::CreateDatabaseStatement,
+	) -> (String, Values) {
+		MySqlQueryBuilder.build_create_database(stmt)
+	}
+
+	fn build_alter_database(
+		&self,
+		stmt: &crate::query::AlterDatabaseStatement,
+	) -> (String, Values) {
+		MySqlQueryBuilder.build_alter_database(stmt)
+	}
+
+	fn build_drop_database(&self, stmt: &crate::query::DropDatabaseStatement) -> (String, Values) {
+		MySqlQueryBuilder.build_drop_database(stmt)
+	}
+
+	fn build_create_table(&self, stmt: &CreateTableStatement) -> (String, Values) {
+		MySqlQueryBuilder.build_create_table(stmt)
+	}
+
+	fn build_alter_table(&self, stmt: &AlterTableStatement) -> (String, Values) {
+		MySqlQueryBuilder.build_alter_table(stmt)
+	}
+
+	fn build_drop_table(&self, stmt: &DropTableStatement) -> (String, Values) {
+		MySqlQueryBuilder.build_drop_table(stmt)
+	}
+
+	fn build_create_index(&self, stmt: &CreateIndexStatement) -> (String, Values) {
+		MySqlQueryBuilder.build_create_index(stmt)
+	}
+
+	fn build_drop_index(&self, stmt: &DropIndexStatement) -> (String, Values) {
+		MySqlQueryBuilder.build_drop_index(stmt)
+	}
+
+	fn build_create_view(&self, stmt: &CreateViewStatement) -> (String, Values) {
+		MySqlQueryBuilder.build_create_view(stmt)
+	}
+
+	fn build_drop_view(&self, stmt: &DropViewStatement) -> (String, Values) {
+		MySqlQueryBuilder.build_drop_view(stmt)
+	}
+
+	fn build_truncate_table(&self, stmt: &TruncateTableStatement) -> (String, Values) {
+		MySqlQueryBuilder.build_truncate_table(stmt)
+	}
+
+	fn build_create_trigger(&self, stmt: &CreateTriggerStatement) -> (String, Values) {
+		MySqlQueryBuilder.build_create_trigger(stmt)
+	}
+
+	fn build_create_policy(&self, stmt: &crate::query::CreatePolicyStatement) -> (String, Values) {
+		MySqlQueryBuilder.build_create_policy(stmt)
+	}
+
+	fn build_alter_policy(&self, stmt: &crate::query::AlterPolicyStatement) -> (String, Values) {
+		MySqlQueryBuilder.build_alter_policy(stmt)
+	}
+
+	fn build_drop_policy(&self, stmt: &crate::query::DropPolicyStatement) -> (String, Values) {
+		MySqlQueryBuilder.build_drop_policy(stmt)
+	}
+
+	fn build_drop_trigger(&self, stmt: &DropTriggerStatement) -> (String, Values) {
+		MySqlQueryBuilder.build_drop_trigger(stmt)
+	}
+
+	fn build_alter_index(&self, stmt: &AlterIndexStatement) -> (String, Values) {
+		MySqlQueryBuilder.build_alter_index(stmt)
+	}
+
+	fn build_reindex(&self, stmt: &ReindexStatement) -> (String, Values) {
+		MySqlQueryBuilder.build_reindex(stmt)
+	}
+
+	fn build_optimize_table(&self, stmt: &OptimizeTableStatement) -> (String, Values) {
+		MySqlQueryBuilder.build_optimize_table(stmt)
+	}
+
+	fn build_repair_table(&self, stmt: &RepairTableStatement) -> (String, Values) {
+		MySqlQueryBuilder.build_repair_table(stmt)
+	}
+
+	fn build_check_table(&self, stmt: &CheckTableStatement) -> (String, Values) {
+		MySqlQueryBuilder.build_check_table(stmt)
+	}
+
+	fn build_create_function(
+		&self,
+		stmt: &crate::query::CreateFunctionStatement,
+	) -> (String, Values) {
+		MySqlQueryBuilder.build_create_function(stmt)
+	}
+
+	fn build_alter_function(
+		&self,
+		stmt: &crate::query::AlterFunctionStatement,
+	) -> (String, Values) {
+		MySqlQueryBuilder.build_alter_function(stmt)
+	}
+
+	fn build_drop_function(&self, stmt: &crate::query::DropFunctionStatement) -> (String, Values) {
+		MySqlQueryBuilder.build_drop_function(stmt)
+	}
+
+	fn build_grant_checked(
+		&self,
+		stmt: &crate::dcl::GrantStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		Self::build_grant_checked(self, stmt)
+	}
+
+	fn build_revoke_checked(
+		&self,
+		stmt: &crate::dcl::RevokeStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		Self::build_revoke_checked(self, stmt)
+	}
+
+	fn build_alter_default_privileges_checked(
+		&self,
+		stmt: &crate::dcl::AlterDefaultPrivilegesStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		Self::build_alter_default_privileges_checked(self, stmt)
+	}
+
+	fn build_grant_role_checked(
+		&self,
+		stmt: &crate::dcl::GrantRoleStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		Self::build_grant_role_checked(self, stmt)
+	}
+
+	fn build_revoke_role_checked(
+		&self,
+		stmt: &crate::dcl::RevokeRoleStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		Self::build_revoke_role_checked(self, stmt)
+	}
+
+	fn build_create_role_checked(
+		&self,
+		stmt: &crate::dcl::CreateRoleStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		Self::build_create_role_checked(self, stmt)
+	}
+
+	fn build_drop_role_checked(
+		&self,
+		stmt: &crate::dcl::DropRoleStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		Self::build_drop_role_checked(self, stmt)
+	}
+
+	fn build_alter_role_checked(
+		&self,
+		stmt: &crate::dcl::AlterRoleStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		Self::build_alter_role_checked(self, stmt)
+	}
+
+	fn build_create_user_checked(
+		&self,
+		stmt: &crate::dcl::CreateUserStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		Self::build_create_user_checked(self, stmt)
+	}
+
+	fn build_drop_user_checked(
+		&self,
+		stmt: &crate::dcl::DropUserStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		Self::build_drop_user_checked(self, stmt)
+	}
+
+	fn build_alter_user_checked(
+		&self,
+		stmt: &crate::dcl::AlterUserStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		Self::build_alter_user_checked(self, stmt)
+	}
+
+	fn build_rename_user_checked(
+		&self,
+		stmt: &crate::dcl::RenameUserStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		Self::build_rename_user_checked(self, stmt)
+	}
+
+	fn build_set_role_checked(
+		&self,
+		stmt: &crate::dcl::SetRoleStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		Self::build_set_role_checked(self, stmt)
+	}
+
+	fn build_reset_role_checked(
+		&self,
+		stmt: &crate::dcl::ResetRoleStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		Self::build_reset_role_checked(self, stmt)
+	}
+
+	fn build_set_default_role_checked(
+		&self,
+		stmt: &crate::dcl::SetDefaultRoleStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		Self::build_set_default_role_checked(self, stmt)
+	}
+
+	fn escape_identifier(&self, ident: &str) -> String {
+		MySqlQueryBuilder.escape_identifier(ident)
+	}
+
+	fn format_placeholder(&self, index: usize) -> String {
+		MySqlQueryBuilder.format_placeholder(index)
+	}
+
+	fn build_create_schema(&self, stmt: &crate::query::CreateSchemaStatement) -> (String, Values) {
+		MySqlQueryBuilder.build_create_schema(stmt)
+	}
+
+	fn build_alter_schema(&self, stmt: &crate::query::AlterSchemaStatement) -> (String, Values) {
+		MySqlQueryBuilder.build_alter_schema(stmt)
+	}
+
+	fn build_drop_schema(&self, stmt: &crate::query::DropSchemaStatement) -> (String, Values) {
+		MySqlQueryBuilder.build_drop_schema(stmt)
+	}
+
+	fn build_create_sequence(
+		&self,
+		stmt: &crate::query::CreateSequenceStatement,
+	) -> (String, Values) {
+		MySqlQueryBuilder.build_create_sequence(stmt)
+	}
+
+	fn build_alter_sequence(
+		&self,
+		stmt: &crate::query::AlterSequenceStatement,
+	) -> (String, Values) {
+		MySqlQueryBuilder.build_alter_sequence(stmt)
+	}
+
+	fn build_drop_sequence(&self, stmt: &crate::query::DropSequenceStatement) -> (String, Values) {
+		MySqlQueryBuilder.build_drop_sequence(stmt)
+	}
+
+	fn build_comment(&self, stmt: &crate::query::CommentStatement) -> (String, Values) {
+		MySqlQueryBuilder.build_comment(stmt)
+	}
+
+	fn build_analyze(&self, statement: &crate::query::AnalyzeStatement) -> (String, Values) {
+		MySqlQueryBuilder.build_analyze(statement)
+	}
+
+	fn build_vacuum(&self, stmt: &crate::query::VacuumStatement) -> (String, Values) {
+		MySqlQueryBuilder.build_vacuum(stmt)
+	}
+
+	fn build_create_materialized_view(
+		&self,
+		stmt: &crate::query::CreateMaterializedViewStatement,
+	) -> (String, Values) {
+		MySqlQueryBuilder.build_create_materialized_view(stmt)
+	}
+
+	fn build_alter_materialized_view(
+		&self,
+		stmt: &crate::query::AlterMaterializedViewStatement,
+	) -> (String, Values) {
+		MySqlQueryBuilder.build_alter_materialized_view(stmt)
+	}
+
+	fn build_drop_materialized_view(
+		&self,
+		stmt: &crate::query::DropMaterializedViewStatement,
+	) -> (String, Values) {
+		MySqlQueryBuilder.build_drop_materialized_view(stmt)
+	}
+
+	fn build_refresh_materialized_view(
+		&self,
+		stmt: &crate::query::RefreshMaterializedViewStatement,
+	) -> (String, Values) {
+		MySqlQueryBuilder.build_refresh_materialized_view(stmt)
+	}
+
+	fn build_create_procedure(
+		&self,
+		stmt: &crate::query::CreateProcedureStatement,
+	) -> (String, Values) {
+		MySqlQueryBuilder.build_create_procedure(stmt)
+	}
+
+	fn build_alter_procedure(
+		&self,
+		stmt: &crate::query::AlterProcedureStatement,
+	) -> (String, Values) {
+		MySqlQueryBuilder.build_alter_procedure(stmt)
+	}
+
+	fn build_drop_procedure(
+		&self,
+		stmt: &crate::query::DropProcedureStatement,
+	) -> (String, Values) {
+		MySqlQueryBuilder.build_drop_procedure(stmt)
+	}
+
+	fn build_create_type(&self, stmt: &crate::query::CreateTypeStatement) -> (String, Values) {
+		MySqlQueryBuilder.build_create_type(stmt)
+	}
+
+	fn build_alter_type(&self, stmt: &crate::query::AlterTypeStatement) -> (String, Values) {
+		MySqlQueryBuilder.build_alter_type(stmt)
+	}
+
+	fn build_drop_type(&self, stmt: &crate::query::DropTypeStatement) -> (String, Values) {
+		MySqlQueryBuilder.build_drop_type(stmt)
+	}
+}
+
+impl crate::query::QueryBuilderTrait for ConfiguredMySqlQueryBuilder {
+	fn placeholder(&self) -> (&str, bool) {
+		("?", false)
+	}
+
+	fn quote_char(&self) -> char {
+		'`'
 	}
 }
 
@@ -8647,6 +9375,143 @@ mod tests {
 		assert!(hostless_err.is_err());
 		assert!(whitespace_err.is_err());
 		assert!(empty_host_err.is_err());
+	}
+
+	#[rstest]
+	fn test_mysql_database_grant_escapes_literal_wildcards_by_default() {
+		// Arrange
+		let builder = MySqlQueryBuilder::new();
+		let grant_literal = Query::grant()
+			.privilege(crate::dcl::Privilege::Select)
+			.on_database(r"tenant_1%a\b`c")
+			.to("app_role");
+		let revoke_literal = Query::revoke()
+			.privilege(crate::dcl::Privilege::Select)
+			.from_database("tenant_1")
+			.from("app_role");
+
+		// Act
+		let (grant_sql, _) = builder.build_grant_checked(&grant_literal).unwrap();
+		let (revoke_sql, _) = builder.build_revoke_checked(&revoke_literal).unwrap();
+
+		// Assert
+		assert_eq!(
+			grant_sql,
+			r"GRANT SELECT ON `tenant\_1\%a\\b``c`.* TO `app_role`"
+		);
+		assert_eq!(
+			revoke_sql,
+			r"REVOKE SELECT ON `tenant\_1`.* FROM `app_role`"
+		);
+	}
+
+	#[rstest]
+	fn test_mysql_database_pattern_and_partial_revokes_modes() {
+		// Arrange
+		let default_builder = MySqlQueryBuilder::new();
+		let partial_builder = MySqlQueryBuilder::new().with_partial_revokes(true);
+		let grant_literal = Query::grant()
+			.privilege(crate::dcl::Privilege::Select)
+			.on_database("tenant_1")
+			.to("app_role");
+		let grant_pattern = Query::grant()
+			.privilege(crate::dcl::Privilege::Select)
+			.on_database_pattern("tenant_%")
+			.to("app_role");
+		let revoke_pattern = Query::revoke()
+			.privilege(crate::dcl::Privilege::Select)
+			.from_database_pattern("tenant_%")
+			.from("app_role");
+
+		// Act
+		let (default_pattern_grant, _) =
+			default_builder.build_grant_checked(&grant_pattern).unwrap();
+		let (default_pattern_revoke, _) = default_builder
+			.build_revoke_checked(&revoke_pattern)
+			.unwrap();
+		let (partial_literal_grant, _) =
+			partial_builder.build_grant_checked(&grant_literal).unwrap();
+		let partial_pattern_err = partial_builder.build_grant_checked(&grant_pattern);
+		let partial_revoke_pattern_err = partial_builder.build_revoke_checked(&revoke_pattern);
+
+		// Assert
+		assert_eq!(
+			default_pattern_grant,
+			"GRANT SELECT ON `tenant_%`.* TO `app_role`"
+		);
+		assert_eq!(
+			default_pattern_revoke,
+			"REVOKE SELECT ON `tenant_%`.* FROM `app_role`"
+		);
+		assert_eq!(
+			partial_literal_grant,
+			"GRANT SELECT ON `tenant_1`.* TO `app_role`"
+		);
+		assert_eq!(
+			partial_pattern_err,
+			Err(crate::QueryBuildError::UnsupportedBackendFeature {
+				feature: "database wildcard patterns with partial_revokes enabled",
+				backend: "MySQL",
+			})
+		);
+		assert_eq!(
+			partial_revoke_pattern_err,
+			Err(crate::QueryBuildError::UnsupportedBackendFeature {
+				feature: "database wildcard patterns with partial_revokes enabled",
+				backend: "MySQL",
+			})
+		);
+	}
+
+	#[rstest]
+	fn test_mysql_user_options_respect_no_backslash_escapes_mode() {
+		// Arrange
+		let default_builder = MySqlQueryBuilder::new();
+		let no_bs_builder = MySqlQueryBuilder::new().with_no_backslash_escapes(true);
+		let create_stmt = Query::create_user()
+			.user(("alice", "localhost"))
+			.option(crate::dcl::UserOption::AuthPlugin {
+				plugin: r"plug\in'1".to_string(),
+				by: None,
+				as_: None,
+			})
+			.option(crate::dcl::UserOption::Comment(r"c:\dir\'q".to_string()))
+			.option(crate::dcl::UserOption::Attribute(
+				r#"{"note":"a\nb","path":"c:\\d","q":"'"}"#.to_string(),
+			));
+		let alter_stmt = Query::alter_user()
+			.user(("alice", "localhost"))
+			.option(crate::dcl::UserOption::Comment(r"one\slash".to_string()));
+
+		// Act
+		let (default_create, _) = default_builder
+			.build_create_user_checked(&create_stmt)
+			.unwrap();
+		let (no_bs_create, _) = no_bs_builder
+			.build_create_user_checked(&create_stmt)
+			.unwrap();
+		let (default_alter, _) = default_builder
+			.build_alter_user_checked(&alter_stmt)
+			.unwrap();
+		let (no_bs_alter, _) = no_bs_builder.build_alter_user_checked(&alter_stmt).unwrap();
+
+		// Assert
+		assert_eq!(
+			default_create,
+			r#"CREATE USER 'alice'@'localhost' IDENTIFIED WITH 'plug\\in''1' COMMENT 'c:\\dir\\''q' ATTRIBUTE '{"note":"a\\nb","path":"c:\\\\d","q":"''"}'"#
+		);
+		assert_eq!(
+			no_bs_create,
+			r#"CREATE USER 'alice'@'localhost' IDENTIFIED WITH 'plug\in''1' COMMENT 'c:\dir\''q' ATTRIBUTE '{"note":"a\nb","path":"c:\\d","q":"''"}'"#
+		);
+		assert_eq!(
+			default_alter,
+			r"ALTER USER 'alice'@'localhost' COMMENT 'one\\slash'"
+		);
+		assert_eq!(
+			no_bs_alter,
+			r"ALTER USER 'alice'@'localhost' COMMENT 'one\slash'"
+		);
 	}
 
 	#[cfg(feature = "pgvector")]

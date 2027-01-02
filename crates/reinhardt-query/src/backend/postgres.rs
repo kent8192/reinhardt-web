@@ -5920,6 +5920,11 @@ impl PostgresQueryBuilder {
 				writer.push(".");
 				writer.push_identifier(&name.to_string(), |s| self.escape_iden(s));
 			}
+			crate::dcl::ObjectName::DatabasePattern(_) => {
+				unreachable!(
+					"validated PostgreSQL/CockroachDB GRANT/REVOKE rejects database wildcard patterns"
+				)
+			}
 		}
 	}
 

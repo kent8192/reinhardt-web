@@ -2380,11 +2380,12 @@ async fn mysql_checked_dcl_lifecycle_executes_end_to_end(
 	execute_mysql_raw(&pool, &format!("DROP DATABASE `{db_name}`")).await;
 
 	// Assert
+	let escaped_db_name = db_name.replace('_', r"\_");
 	assert_eq!(
 		role_grants,
 		vec![
 			format!("GRANT USAGE ON *.* TO `{role_name}`@`%`"),
-			format!("GRANT SELECT, INSERT ON `{db_name}`.* TO `{role_name}`@`%`"),
+			format!("GRANT SELECT, INSERT ON `{escaped_db_name}`.* TO `{role_name}`@`%`"),
 		]
 	);
 	assert_eq!(
@@ -2404,7 +2405,337 @@ async fn mysql_checked_dcl_lifecycle_executes_end_to_end(
 		role_grants_after_revoke,
 		vec![
 			format!("GRANT USAGE ON *.* TO `{role_name}`@`%`"),
-			format!("GRANT SELECT ON `{db_name}`.* TO `{role_name}`@`%`"),
+			format!("GRANT SELECT ON `{escaped_db_name}`.* TO `{role_name}`@`%`"),
 		]
 	);
+}
+
+#[rstest]
+fn database_wildcard_patterns_validate_object_type_and_backend_support() {
+	// Arrange
+	let grant_pat = Query::grant()
+		.privilege(Privilege::All)
+		.on_database_pattern("tenant_%")
+		.to("app_role");
+	let revoke_pat = Query::revoke()
+		.privilege(Privilege::All)
+		.from_database_pattern("tenant_%")
+		.from("app_role");
+	let invalid_table_pat = Query::grant()
+		.privilege(Privilege::Select)
+		.object_type(ObjectType::Table)
+		.object(ObjectName::database_pattern("users_%"))
+		.to("app_role");
+	let blank_pat = Query::grant()
+		.privilege(Privilege::Select)
+		.on_database_pattern("   ")
+		.to("app_role");
+
+	// Act & Assert
+	assert_eq!(
+		PostgresQueryBuilder::new().build_grant_checked(&grant_pat),
+		Err(unsupported("database wildcard patterns", "PostgreSQL"))
+	);
+	assert_eq!(
+		PostgresQueryBuilder::new().build_revoke_checked(&revoke_pat),
+		Err(unsupported("database wildcard patterns", "PostgreSQL"))
+	);
+	assert_eq!(
+		CockroachDBQueryBuilder::new().build_grant_checked(&grant_pat),
+		Err(unsupported("database wildcard patterns", "CockroachDB"))
+	);
+	assert_eq!(
+		SqliteQueryBuilder::new().build_grant_checked(&grant_pat),
+		Err(unsupported("GRANT and REVOKE", "SQLite"))
+	);
+	assert_eq!(
+		MySqlQueryBuilder::new()
+			.with_partial_revokes(true)
+			.build_grant_checked(&grant_pat),
+		Err(unsupported(
+			"database wildcard patterns with partial_revokes enabled",
+			"MySQL"
+		))
+	);
+	assert_eq!(
+		MySqlQueryBuilder::new().build_grant_checked(&invalid_table_pat),
+		Err(invalid(
+			"Object type Table does not support database wildcard patterns"
+		))
+	);
+	assert_eq!(
+		MySqlQueryBuilder::new().build_grant_checked(&blank_pat),
+		Err(invalid(
+			"Database pattern cannot be empty or whitespace only"
+		))
+	);
+}
+
+#[rstest]
+#[tokio::test]
+async fn mysql_literal_database_grant_does_not_leak_across_underscore_tenants(
+	#[future] mysql_ddl: (MySqlContainer, Arc<sqlx::MySqlPool>, u16, String),
+) {
+	// Arrange
+	let (_container, pool, port, _url) = mysql_ddl.await;
+	let suffix = uuid::Uuid::now_v7().as_simple().to_string();
+	let short = &suffix[..10];
+	let db_tenant_1 = format!("tenant_1_{short}");
+	let db_other = format!("tenantA1_{short}");
+	let literal_user = format!("u_lit_{short}");
+	let pattern_user = format!("u_pat_{short}");
+	let comment_default_user = format!("u_cd_{short}");
+	let comment_nobs_user = format!("u_cn_{short}");
+	let attr_default_user = format!("u_ad_{short}");
+	let attr_nobs_user = format!("u_an_{short}");
+	let builder = MySqlQueryBuilder::new();
+	let no_bs_builder = MySqlQueryBuilder::new().with_no_backslash_escapes(true);
+
+	execute_mysql_raw(&pool, &format!("CREATE DATABASE `{db_tenant_1}`")).await;
+	execute_mysql_raw(&pool, &format!("CREATE DATABASE `{db_other}`")).await;
+	execute_mysql_raw(
+		&pool,
+		&format!("CREATE TABLE `{db_tenant_1}`.`items` (id INT PRIMARY KEY)"),
+	)
+	.await;
+	execute_mysql_raw(
+		&pool,
+		&format!("INSERT INTO `{db_tenant_1}`.`items` VALUES (42)"),
+	)
+	.await;
+	execute_mysql_raw(
+		&pool,
+		&format!("CREATE TABLE `{db_other}`.`secret` (id INT PRIMARY KEY)"),
+	)
+	.await;
+	execute_mysql_raw(
+		&pool,
+		&format!("INSERT INTO `{db_other}`.`secret` VALUES (999)"),
+	)
+	.await;
+
+	for u in [&literal_user, &pattern_user] {
+		let create_u = Query::create_user().user((u.as_str(), "%"));
+		execute_mysql_raw(
+			&pool,
+			&builder.build_create_user_checked(&create_u).unwrap().0,
+		)
+		.await;
+	}
+
+	// Literal `.on_database` grant vs explicit `.on_database_pattern` wildcard grant
+	let grant_literal = Query::grant()
+		.privilege(Privilege::Select)
+		.on_database(&db_tenant_1)
+		.grantee(Grantee::user(literal_user.as_str(), "%"));
+	let wildcard_pattern = format!("tenant_%_{short}");
+	let grant_pattern = Query::grant()
+		.privilege(Privilege::Select)
+		.on_database_pattern(&wildcard_pattern)
+		.grantee(Grantee::user(pattern_user.as_str(), "%"));
+	execute_mysql_raw(
+		&pool,
+		&builder.build_grant_checked(&grant_literal).unwrap().0,
+	)
+	.await;
+	execute_mysql_raw(
+		&pool,
+		&builder.build_grant_checked(&grant_pattern).unwrap().0,
+	)
+	.await;
+
+	// Act 1: verify literal user is isolated to `tenant_1_<short>`, while pattern user matches both
+	let literal_pool = sqlx::mysql::MySqlPoolOptions::new()
+		.max_connections(1)
+		.connect(&format!(
+			"mysql://{literal_user}@localhost:{port}/{db_tenant_1}"
+		))
+		.await
+		.expect("literal tenant user should connect to its own database");
+	let own_val: i32 = sqlx::query_scalar(&format!("SELECT id FROM `{db_tenant_1}`.`items`"))
+		.fetch_one(&literal_pool)
+		.await
+		.expect("literal tenant user should read its own database");
+	let cross_tenant_read: Result<i32, sqlx::Error> =
+		sqlx::query_scalar(&format!("SELECT id FROM `{db_other}`.`secret`"))
+			.fetch_one(&literal_pool)
+			.await;
+	literal_pool.close().await;
+
+	let pattern_pool = sqlx::mysql::MySqlPoolOptions::new()
+		.max_connections(1)
+		.connect(&format!(
+			"mysql://{pattern_user}@localhost:{port}/{db_tenant_1}"
+		))
+		.await
+		.expect("pattern user should connect");
+	let pattern_other_val: i32 =
+		sqlx::query_scalar(&format!("SELECT id FROM `{db_other}`.`secret`"))
+			.fetch_one(&pattern_pool)
+			.await
+			.expect("wildcard database pattern user should read matching sibling database");
+	pattern_pool.close().await;
+
+	let revoke_pattern = Query::revoke()
+		.privilege(Privilege::Select)
+		.from_database_pattern(&wildcard_pattern)
+		.grantee(Grantee::user(pattern_user.as_str(), "%"));
+	execute_mysql_raw(
+		&pool,
+		&builder.build_revoke_checked(&revoke_pattern).unwrap().0,
+	)
+	.await;
+
+	// Act 2: verify `UserOption::Comment` and `UserOption::Attribute` store identical values
+	// under default `sql_mode = ''` and `sql_mode = 'NO_BACKSLASH_ESCAPES'`
+	let raw_comment = r"c:\dir\'q";
+	let raw_attr = r#"{"note":"line1\nline2","path":"a\\b","quote":"'"}"#;
+	let create_comment_default = Query::create_user()
+		.user((comment_default_user.as_str(), "localhost"))
+		.option(UserOption::Comment(raw_comment.to_string()));
+	let create_comment_nobs = Query::create_user()
+		.user((comment_nobs_user.as_str(), "localhost"))
+		.option(UserOption::Comment(raw_comment.to_string()));
+	let create_attr_default = Query::create_user()
+		.user((attr_default_user.as_str(), "localhost"))
+		.option(UserOption::Attribute(raw_attr.to_string()));
+	let create_attr_nobs = Query::create_user()
+		.user((attr_nobs_user.as_str(), "localhost"))
+		.option(UserOption::Attribute(raw_attr.to_string()));
+
+	let mut conn = pool.acquire().await.unwrap();
+	sqlx::raw_sql("SET SESSION sql_mode = ''")
+		.execute(&mut *conn)
+		.await
+		.unwrap();
+	sqlx::raw_sql(
+		&builder
+			.build_create_user_checked(&create_comment_default)
+			.unwrap()
+			.0,
+	)
+	.execute(&mut *conn)
+	.await
+	.unwrap();
+	sqlx::raw_sql(
+		&builder
+			.build_create_user_checked(&create_attr_default)
+			.unwrap()
+			.0,
+	)
+	.execute(&mut *conn)
+	.await
+	.unwrap();
+
+	sqlx::raw_sql("SET SESSION sql_mode = 'NO_BACKSLASH_ESCAPES'")
+		.execute(&mut *conn)
+		.await
+		.unwrap();
+	sqlx::raw_sql(
+		&no_bs_builder
+			.build_create_user_checked(&create_comment_nobs)
+			.unwrap()
+			.0,
+	)
+	.execute(&mut *conn)
+	.await
+	.unwrap();
+	sqlx::raw_sql(
+		&no_bs_builder
+			.build_create_user_checked(&create_attr_nobs)
+			.unwrap()
+			.0,
+	)
+	.execute(&mut *conn)
+	.await
+	.unwrap();
+	sqlx::raw_sql("SET SESSION sql_mode = DEFAULT")
+		.execute(&mut *conn)
+		.await
+		.unwrap();
+	drop(conn);
+
+	let stored_comment_default: Vec<u8> = sqlx::query_scalar(
+		"SELECT JSON_UNQUOTE(JSON_EXTRACT(ATTRIBUTE, '$.comment')) \
+		 FROM information_schema.USER_ATTRIBUTES WHERE USER = ? AND HOST = 'localhost'",
+	)
+	.bind(&comment_default_user)
+	.fetch_one(pool.as_ref())
+	.await
+	.unwrap();
+	let stored_comment_nobs: Vec<u8> = sqlx::query_scalar(
+		"SELECT JSON_UNQUOTE(JSON_EXTRACT(ATTRIBUTE, '$.comment')) \
+		 FROM information_schema.USER_ATTRIBUTES WHERE USER = ? AND HOST = 'localhost'",
+	)
+	.bind(&comment_nobs_user)
+	.fetch_one(pool.as_ref())
+	.await
+	.unwrap();
+	let stored_attr_default: (Vec<u8>, Vec<u8>, Vec<u8>) = sqlx::query_as(
+		"SELECT \
+		   JSON_UNQUOTE(JSON_EXTRACT(ATTRIBUTE, '$.note')), \
+		   JSON_UNQUOTE(JSON_EXTRACT(ATTRIBUTE, '$.path')), \
+		   JSON_UNQUOTE(JSON_EXTRACT(ATTRIBUTE, '$.quote')) \
+		 FROM information_schema.USER_ATTRIBUTES WHERE USER = ? AND HOST = 'localhost'",
+	)
+	.bind(&attr_default_user)
+	.fetch_one(pool.as_ref())
+	.await
+	.unwrap();
+	let stored_attr_nobs: (Vec<u8>, Vec<u8>, Vec<u8>) = sqlx::query_as(
+		"SELECT \
+		   JSON_UNQUOTE(JSON_EXTRACT(ATTRIBUTE, '$.note')), \
+		   JSON_UNQUOTE(JSON_EXTRACT(ATTRIBUTE, '$.path')), \
+		   JSON_UNQUOTE(JSON_EXTRACT(ATTRIBUTE, '$.quote')) \
+		 FROM information_schema.USER_ATTRIBUTES WHERE USER = ? AND HOST = 'localhost'",
+	)
+	.bind(&attr_nobs_user)
+	.fetch_one(pool.as_ref())
+	.await
+	.unwrap();
+	let stored_comment_default = String::from_utf8(stored_comment_default).unwrap();
+	let stored_comment_nobs = String::from_utf8(stored_comment_nobs).unwrap();
+	let decode_triple = |(a, b, c): (Vec<u8>, Vec<u8>, Vec<u8>)| {
+		(
+			String::from_utf8(a).unwrap(),
+			String::from_utf8(b).unwrap(),
+			String::from_utf8(c).unwrap(),
+		)
+	};
+	let stored_attr_default = decode_triple(stored_attr_default);
+	let stored_attr_nobs = decode_triple(stored_attr_nobs);
+
+	// Cleanup before assertions
+	let drop_all = Query::drop_user()
+		.user((literal_user.as_str(), "%"))
+		.user((pattern_user.as_str(), "%"))
+		.user((comment_default_user.as_str(), "localhost"))
+		.user((comment_nobs_user.as_str(), "localhost"))
+		.user((attr_default_user.as_str(), "localhost"))
+		.user((attr_nobs_user.as_str(), "localhost"))
+		.if_exists(true);
+	execute_mysql_raw(
+		&pool,
+		&builder.build_drop_user_checked(&drop_all).unwrap().0,
+	)
+	.await;
+	execute_mysql_raw(&pool, &format!("DROP DATABASE `{db_tenant_1}`")).await;
+	execute_mysql_raw(&pool, &format!("DROP DATABASE `{db_other}`")).await;
+
+	// Assert
+	assert_eq!(own_val, 42);
+	assert!(
+		cross_tenant_read.is_err(),
+		"granting `.on_database({db_tenant_1:?})` must NOT grant SELECT on sibling database `{db_other}`, got {cross_tenant_read:?}"
+	);
+	assert_eq!(pattern_other_val, 999);
+	assert_eq!(stored_comment_default, raw_comment);
+	assert_eq!(stored_comment_nobs, raw_comment);
+	let expected_attr = (
+		"line1\nline2".to_string(),
+		r"a\b".to_string(),
+		"'".to_string(),
+	);
+	assert_eq!(stored_attr_default, expected_attr);
+	assert_eq!(stored_attr_nobs, expected_attr);
 }

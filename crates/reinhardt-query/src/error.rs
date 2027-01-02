@@ -2029,11 +2029,12 @@ fn validate_cockroach_role_attributes(
 fn validate_privilege_backend(
 	privileges: &[crate::dcl::PrivilegeSpec],
 	object_type: crate::dcl::ObjectType,
-	object_count: usize,
+	objects: &[crate::dcl::ObjectName],
 	grantees: &[crate::dcl::Grantee],
 	backend: &'static str,
+	mysql_partial_revokes: bool,
 ) -> Result<(), QueryBuildError> {
-	use crate::dcl::{Grantee, ObjectType, Privilege};
+	use crate::dcl::{Grantee, ObjectName, ObjectType, Privilege};
 
 	match backend {
 		"SQLite" => Err(unsupported("GRANT and REVOKE", backend)),
@@ -2047,8 +2048,14 @@ fn validate_privilege_backend(
 			) {
 				return Err(unsupported("GRANT and REVOKE on this object type", backend));
 			}
-			if object_count > 1 {
+			if objects.len() > 1 {
 				return Err(unsupported("GRANT and REVOKE on several objects", backend));
+			}
+			if mysql_partial_revokes && objects.iter().any(ObjectName::is_database_pattern) {
+				return Err(unsupported(
+					"database wildcard patterns with partial_revokes enabled",
+					backend,
+				));
 			}
 			if grantees.iter().any(|grantee| {
 				matches!(
@@ -2089,6 +2096,9 @@ fn validate_privilege_backend(
 			Ok(())
 		}
 		_ => {
+			if objects.iter().any(ObjectName::is_database_pattern) {
+				return Err(unsupported("database wildcard patterns", backend));
+			}
 			if grantees
 				.iter()
 				.any(|grantee| matches!(grantee, Grantee::User(_, _)))
@@ -2138,6 +2148,15 @@ pub(crate) fn validate_grant_for_backend(
 	statement: &crate::dcl::GrantStatement,
 	backend: &'static str,
 ) -> Result<(), QueryBuildError> {
+	validate_grant_for_backend_with_options(statement, backend, false)
+}
+
+/// Validate a GRANT statement with MySQL `partial_revokes` mode awareness.
+pub(crate) fn validate_grant_for_backend_with_options(
+	statement: &crate::dcl::GrantStatement,
+	backend: &'static str,
+	mysql_partial_revokes: bool,
+) -> Result<(), QueryBuildError> {
 	if backend == "SQLite" {
 		return Err(unsupported("GRANT and REVOKE", backend));
 	}
@@ -2145,9 +2164,10 @@ pub(crate) fn validate_grant_for_backend(
 	validate_privilege_backend(
 		&statement.privileges,
 		statement.object_type,
-		statement.objects.len(),
+		&statement.objects,
 		&statement.grantees,
 		backend,
+		mysql_partial_revokes,
 	)?;
 	if matches!(backend, "MySQL" | "CockroachDB") && statement.granted_by.is_some() {
 		return Err(unsupported("GRANTED BY", backend));
@@ -2160,6 +2180,15 @@ pub(crate) fn validate_revoke_for_backend(
 	statement: &crate::dcl::RevokeStatement,
 	backend: &'static str,
 ) -> Result<(), QueryBuildError> {
+	validate_revoke_for_backend_with_options(statement, backend, false)
+}
+
+/// Validate a REVOKE statement with MySQL `partial_revokes` mode awareness.
+pub(crate) fn validate_revoke_for_backend_with_options(
+	statement: &crate::dcl::RevokeStatement,
+	backend: &'static str,
+	mysql_partial_revokes: bool,
+) -> Result<(), QueryBuildError> {
 	if backend == "SQLite" {
 		return Err(unsupported("GRANT and REVOKE", backend));
 	}
@@ -2167,9 +2196,10 @@ pub(crate) fn validate_revoke_for_backend(
 	validate_privilege_backend(
 		&statement.privileges,
 		statement.object_type,
-		statement.objects.len(),
+		&statement.objects,
 		&statement.grantees,
 		backend,
+		mysql_partial_revokes,
 	)?;
 	if backend == "MySQL" && statement.cascade {
 		return Err(unsupported("REVOKE CASCADE", backend));

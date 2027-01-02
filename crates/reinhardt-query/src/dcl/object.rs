@@ -170,10 +170,13 @@ impl ObjectType {
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub enum ObjectName {
-	/// Unqualified object name (e.g., `"users"`).
+	/// Unqualified literal object name (e.g., `"users"` or literal database `"tenant_1"`).
 	Unqualified(DynIden),
 	/// Schema- or database-qualified object name (e.g., `"public"."users"` or `` `mydb`.`users` ``).
 	Qualified(DynIden, DynIden),
+	/// MySQL database-level wildcard pattern (e.g., `"tenant_%"`), where `%` and `_`
+	/// act as privilege wildcards when MySQL `partial_revokes` is disabled.
+	DatabasePattern(String),
 }
 
 impl PartialEq for ObjectName {
@@ -184,6 +187,7 @@ impl PartialEq for ObjectName {
 				lhs_ns.to_string() == rhs_ns.to_string()
 					&& lhs_name.to_string() == rhs_name.to_string()
 			}
+			(Self::DatabasePattern(lhs), Self::DatabasePattern(rhs)) => lhs == rhs,
 			_ => false,
 		}
 	}
@@ -202,9 +206,33 @@ impl ObjectName {
 		Self::Qualified(namespace.into_iden(), name.into_iden())
 	}
 
+	/// Create an explicit MySQL database-level wildcard pattern target (e.g., `"tenant_%"`).
+	///
+	/// Unlike [`ObjectName::unqualified`], `%` and `_` are left unescaped as
+	/// MySQL database-level privilege wildcards. Supported only for
+	/// [`ObjectType::Database`] on MySQL when `partial_revokes` is disabled.
+	///
+	/// # Examples
+	///
+	/// ```
+	/// use reinhardt_query::dcl::ObjectName;
+	///
+	/// let pattern = ObjectName::database_pattern("tenant_%");
+	/// assert!(pattern.is_database_pattern());
+	/// assert!(!pattern.is_qualified());
+	/// ```
+	pub fn database_pattern<S: Into<String>>(pattern: S) -> Self {
+		Self::DatabasePattern(pattern.into())
+	}
+
 	/// Returns `true` when this object name includes a namespace qualifier.
 	pub fn is_qualified(&self) -> bool {
 		matches!(self, Self::Qualified(_, _))
+	}
+
+	/// Returns `true` when this target is an explicit MySQL database wildcard pattern.
+	pub fn is_database_pattern(&self) -> bool {
+		matches!(self, Self::DatabasePattern(_))
 	}
 
 	/// Validate non-empty identifier components and qualification rules against `object_type`.
@@ -220,6 +248,15 @@ impl ObjectName {
 				}
 				validate_name(&namespace.to_string(), "Object schema name")?;
 				validate_name(&name.to_string(), "Object name")
+			}
+			Self::DatabasePattern(pattern) => {
+				if object_type != ObjectType::Database {
+					return Err(format!(
+						"Object type {:?} does not support database wildcard patterns",
+						object_type
+					));
+				}
+				validate_name(pattern, "Database pattern")
 			}
 		}
 	}

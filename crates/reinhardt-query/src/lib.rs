@@ -469,8 +469,8 @@ pub mod prelude {
 	pub use crate::types::{IdentityDef, IdentityGeneration, SequenceType};
 	// Backend builders
 	pub use crate::backend::{
-		CockroachDBQueryBuilder, MySqlQueryBuilder, PostgresQueryBuilder, QueryBuilder, SqlWriter,
-		SqliteQueryBuilder,
+		CockroachDBQueryBuilder, ConfiguredMySqlQueryBuilder, MySqlQueryBuilder,
+		PostgresQueryBuilder, QueryBuilder, SqlWriter, SqliteQueryBuilder,
 	};
 	// DCL statements
 	pub use crate::dcl::{
