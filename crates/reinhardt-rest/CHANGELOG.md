@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.0-alpha.25](https://github.com/kent8192/reinhardt-web/compare/reinhardt-rest@v0.4.0-alpha.24...reinhardt-rest@v0.4.0-alpha.25) - 2027-01-02
+
+### Added
+
+- *(rest)* allow configuring SwaggerUI and RedocUI spec_url
+
+### Fixed
+
+- *(conf,openapi,rest)* validate OpenAPI URI path chars and escape template URLs
+
 ## [0.4.0-alpha.24](https://github.com/kent8192/reinhardt-web/compare/reinhardt-rest@v0.4.0-alpha.23...reinhardt-rest@v0.4.0-alpha.24) - 2027-01-01
 
 ### Documentation
