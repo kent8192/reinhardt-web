@@ -793,31 +793,30 @@ fn parse_operation_value(
 	// Direct sub-operation shorthands that implement `Into<Operation>`:
 	match owner.as_str() {
 		"SequenceOperation" => {
-			let inner = parse_sequence_operation_from_chain(
-				base_call,
-				&item,
-				&calls,
-				&format!("{context}.Sequence"),
-			)?;
+			let sub_ctx = format!("{context}.Sequence");
+			let inner = if calls.is_empty() {
+				parse_sequence_operation_value(root, &sub_ctx)?
+			} else {
+				parse_sequence_operation_from_chain(base_call, &item, &calls, &sub_ctx)?
+			};
 			return Ok(json!({ "type": "Sequence", "operation": inner }));
 		}
 		"RowSecurityOperation" => {
-			let inner = parse_row_security_operation_from_chain(
-				base_call,
-				&item,
-				&calls,
-				&format!("{context}.RowSecurity"),
-				assets,
-			)?;
+			let sub_ctx = format!("{context}.RowSecurity");
+			let inner = if calls.is_empty() {
+				parse_row_security_operation_value(root, &sub_ctx, assets)?
+			} else {
+				parse_row_security_operation_from_chain(base_call, &item, &calls, &sub_ctx, assets)?
+			};
 			return Ok(json!({ "type": "RowSecurity", "operation": inner }));
 		}
 		"PrivilegeOperation" => {
-			let inner = parse_privilege_operation_from_chain(
-				base_call,
-				&item,
-				&calls,
-				&format!("{context}.Privilege"),
-			)?;
+			let sub_ctx = format!("{context}.Privilege");
+			let inner = if calls.is_empty() {
+				parse_privilege_operation_value(root, &sub_ctx)?
+			} else {
+				parse_privilege_operation_from_chain(base_call, &item, &calls, &sub_ctx)?
+			};
 			return Ok(json!({ "type": "Privilege", "operation": inner }));
 		}
 		"IdentityOperation" => {
