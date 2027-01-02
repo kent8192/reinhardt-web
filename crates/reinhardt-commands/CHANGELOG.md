@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.28](https://github.com/kent8192/reinhardt-web/compare/reinhardt-commands@v0.3.27...reinhardt-commands@v0.3.28) - 2027-01-02
+
+### Fixed
+
+- *(commands)* ensure migration recorder table exists for fresh fake runs
+
 ## [0.3.27](https://github.com/kent8192/reinhardt-web/compare/reinhardt-commands@v0.3.26...reinhardt-commands@v0.3.27) - 2026-12-30
 
 ### Deprecated
