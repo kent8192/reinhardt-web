@@ -75,7 +75,7 @@ impl FilesystemSource {
 		&self,
 		path: &Path,
 		assets: &mut Option<SqlAssetScope<'_>>,
-	) -> Result<Migration> {
+	) -> Result<(Migration, Option<u32>)> {
 		// Read file contents
 		let content = std::fs::read_to_string(path).map_err(|e| {
 			MigrationError::IoError(std::io::Error::other(format!(
@@ -84,12 +84,14 @@ impl FilesystemSource {
 				e
 			)))
 		})?;
-		super::super::source_format::validate_source_version_with_assets(&content, assets)
-			.map_err(|error| match error {
-				MigrationError::InvalidMigration(message) => MigrationError::InvalidMigration(
-					format!("Failed to parse {}: {message}", path.display()),
-				),
-				other => other,
+		let marker =
+			super::super::source_format::validate_source_version(&content).map_err(|error| {
+				match error {
+					MigrationError::InvalidMigration(message) => MigrationError::InvalidMigration(
+						format!("Failed to parse {}: {message}", path.display()),
+					),
+					other => other,
+				}
 			})?;
 
 		// Parse with syn
@@ -101,25 +103,50 @@ impl FilesystemSource {
 		// Expected format: <root_dir>/<app_label>/migrations/<name>.rs
 		let (app_label, name) = self.extract_app_and_name(path)?;
 
-		// Extract metadata from AST using ast_parser utility
+		if matches!(marker, Some(1) | Some(2)) {
+			super::super::source_format::reject_legacy_struct_literals_in_versioned_file(&ast)
+				.map_err(|error| match error {
+					MigrationError::InvalidMigration(message) => MigrationError::InvalidMigration(
+						format!("Failed to parse {}: {message}", path.display()),
+					),
+					other => other,
+				})?;
+		}
+
+		// Extract metadata from AST using the format-appropriate parser.
+		// Format-2 files use the strict iterative Format-2 parser and never
+		// fall back to Format-1 or lenient parsing.
 		let result = (|| {
 			#[cfg(any(unix, windows))]
 			if let Some(scope) = assets.as_mut() {
 				scope.context.register_migration_source(path)?;
 			}
-			super::super::ast_parser::extract_migration_metadata_with_assets(
-				&ast, &app_label, &name, assets,
-			)
+			if marker == Some(super::super::CURRENT_SOURCE_FORMAT_VERSION) {
+				super::super::ast_parser::format2::extract_migration_metadata_format2_with_assets(
+					&ast, &app_label, &name, assets,
+				)
+			} else {
+				super::super::ast_parser::extract_migration_metadata_with_assets(
+					&ast, &app_label, &name, assets,
+				)
+			}
 		})();
-		result.map_err(|error| {
-			MigrationError::InvalidMigration(format!(
+		let migration = result.map_err(|error| match (marker, error) {
+			(Some(1) | Some(2), MigrationError::InvalidMigration(message)) => {
+				MigrationError::InvalidMigration(format!(
+					"Failed to parse {}: {message}",
+					path.display()
+				))
+			}
+			(_, error) => MigrationError::InvalidMigration(format!(
 				"Failed to load {} as {}.{}: {}",
 				path.display(),
 				app_label,
 				name,
 				error
-			))
-		})
+			)),
+		})?;
+		Ok((migration, marker))
 	}
 
 	/// Extract app_label and migration name from file path
@@ -261,6 +288,7 @@ impl MigrationSource for FilesystemSource {
 		for path in &sources {
 			assets.register_migration_source(path)?;
 		}
+		let mut older_format_count = 0usize;
 		for path in &sources {
 			#[cfg(any(unix, windows))]
 			let mut scope = Some(SqlAssetScope {
@@ -269,7 +297,23 @@ impl MigrationSource for FilesystemSource {
 			});
 			#[cfg(not(any(unix, windows)))]
 			let mut scope = None;
-			migrations.push(self.parse_migration_file(path, &mut scope)?);
+			let (migration, marker) = self.parse_migration_file(path, &mut scope)?;
+			if marker != Some(super::super::CURRENT_SOURCE_FORMAT_VERSION) {
+				older_format_count += 1;
+			}
+			migrations.push(migration);
+		}
+		if older_format_count > 0 {
+			tracing::warn!(
+				root_dir = %self.root_dir.display(),
+				older_format_count,
+				current_format = super::super::CURRENT_SOURCE_FORMAT_VERSION,
+				"Loaded {older_format_count} migration file(s) using an older source format (< {}). \
+				 Run `reinhardt-admin migrations upgrade-source {}` to upgrade them to format {}.",
+				super::super::CURRENT_SOURCE_FORMAT_VERSION,
+				self.root_dir.display(),
+				super::super::CURRENT_SOURCE_FORMAT_VERSION,
+			);
 		}
 		for path in &sql_files {
 			// Ignored SQL files need not be readable. Asset-read failures already
@@ -411,7 +455,7 @@ mod tests {
 			temp_dir.path(),
 			"app",
 			"0001_initial",
-			"// reinhardt-migration-source: 2\nfn migration() -> Migration { Migration::new(\"0001\", \"app\") }\n",
+			"// reinhardt-migration-source: 3\nfn migration() -> Migration { Migration::new(\"0001\", \"app\") }\n",
 		);
 
 		let error = FilesystemSource::new(temp_dir.path())

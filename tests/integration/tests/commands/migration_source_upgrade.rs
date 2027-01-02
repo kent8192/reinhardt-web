@@ -174,7 +174,7 @@ pub fn migration() -> Migration {
 		}]
 	);
 	let upgraded = fs::read_to_string(directory.path().join(relative_path)).unwrap();
-	assert!(upgraded.starts_with("// reinhardt-migration-source: 1\n"));
+	assert!(upgraded.starts_with("// reinhardt-migration-source: 2\n"));
 	assert_eq!(upgraded.matches("include_str").count(), 2);
 	assert!(upgraded.contains("sql/forward.txt") && upgraded.contains("sql/reverse.sql"));
 	assert!(!upgraded.contains(forward) && !upgraded.contains(reverse));
@@ -220,17 +220,22 @@ pub fn migration() -> Migration {
 
 	// Assert
 	let upgraded = fs::read_to_string(&path).unwrap();
-	assert_eq!(
-		upgraded,
-		r#"// reinhardt-migration-source: 1
-use reinhardt::db::migrations::prelude::*;
-
-// Preserve the migration's explanation and surrounding layout.
-pub fn migration() -> Migration {
-    Migration::new("0002_remove_owner", "legacy").add_operation(Operation :: DropColumn { table : "items" . to_string () , column : "owner_id" . to_string () , old_definition : None })
-}
-// Keep unrelated application text byte-for-byte.
-"#
+	assert!(
+		upgraded.starts_with(
+			"// reinhardt-migration-source: 2\n\
+			 use reinhardt::db::migrations::prelude::*;\n\n\
+			 // Preserve the migration's explanation and surrounding layout.\n\
+			 pub fn migration() -> Migration {\n"
+		),
+		"{upgraded}"
+	);
+	assert!(
+		upgraded.contains("Operation::drop_column(\"items\", \"owner_id\")"),
+		"{upgraded}"
+	);
+	assert!(
+		upgraded.ends_with("\n}\n// Keep unrelated application text byte-for-byte.\n"),
+		"{upgraded}"
 	);
 	let compiled = compile_sources(directory.path(), &[relative_path]);
 	assert_eq!(

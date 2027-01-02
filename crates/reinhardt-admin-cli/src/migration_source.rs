@@ -487,10 +487,20 @@ mod tests {
 			.unwrap();
 		}
 		// Assert
-		assert_eq!(
-			fs::read_to_string(&path).unwrap(),
-			format!("// reinhardt-migration-source: 1\n{INCLUDED_SQL}")
+		let upgraded = fs::read_to_string(&path).unwrap();
+		assert!(
+			upgraded.starts_with("// reinhardt-migration-source: 2\n"),
+			"{upgraded}"
 		);
+		assert!(
+			upgraded.contains(r#"Operation::run_sql(include_str!("sql/forward.sql"))"#),
+			"{upgraded}"
+		);
+		assert!(
+			upgraded.contains(r##".with_reverse_sql(include_str!(r#"sql/reverse.txt"#,))"##),
+			"{upgraded}"
+		);
+		assert!(!upgraded.contains("Operation::RunSQL"), "{upgraded}");
 		assert_eq!(fs::read(&forward).unwrap(), original_forward);
 		assert_eq!(fs::read(&reverse).unwrap(), original_reverse);
 	}
@@ -551,10 +561,20 @@ mod tests {
 		})
 		.unwrap();
 		// Assert
-		assert_eq!(
-			fs::read_to_string(&path).unwrap(),
-			format!("// reinhardt-migration-source: 1\n{text}")
+		let upgraded = fs::read_to_string(&path).unwrap();
+		assert!(
+			upgraded.starts_with("// reinhardt-migration-source: 2\n"),
+			"{upgraded}"
 		);
+		assert!(
+			upgraded.contains(r#"Operation::run_sql(include_str!("../shared.txt"))"#),
+			"{upgraded}"
+		);
+		assert!(
+			upgraded.contains(r##".with_reverse_sql(include_str!(r#"../shared.txt"#,))"##),
+			"{upgraded}"
+		);
+		assert!(!upgraded.contains("Operation::RunSQL"), "{upgraded}");
 		assert_eq!(
 			fs::read_to_string(directory.path().join("shared.txt")).unwrap(),
 			"SELECT 1;"
@@ -593,10 +613,20 @@ mod tests {
 		})
 		.unwrap();
 		// Assert
-		assert_eq!(
-			fs::read_to_string(&path).unwrap(),
-			format!("// reinhardt-migration-source: 1\n{INCLUDED_SQL}")
+		let upgraded = fs::read_to_string(&path).unwrap();
+		assert!(
+			upgraded.starts_with("// reinhardt-migration-source: 2\n"),
+			"{upgraded}"
 		);
+		assert!(
+			upgraded.contains(r#"Operation::run_sql(include_str!("sql/forward.sql"))"#),
+			"{upgraded}"
+		);
+		assert!(
+			upgraded.contains(r##".with_reverse_sql(include_str!(r#"sql/reverse.txt"#,))"##),
+			"{upgraded}"
+		);
+		assert!(!upgraded.contains("Operation::RunSQL"), "{upgraded}");
 		assert!(
 			fs::symlink_metadata(directory.path().join(if directory_link {
 				"sql"
@@ -733,7 +763,7 @@ mod tests {
 		assert!(
 			fs::read_to_string(&path)
 				.unwrap()
-				.starts_with("// reinhardt-migration-source: 1\n")
+				.starts_with("// reinhardt-migration-source: 2\n")
 		);
 		assert_eq!(
 			fs::read_to_string(&sibling).unwrap(),
@@ -764,10 +794,20 @@ mod tests {
 		})
 		.unwrap();
 		// Assert
-		assert_eq!(
-			fs::read_to_string(&path).unwrap(),
-			format!("// reinhardt-migration-source: 1\n{text}")
+		let upgraded = fs::read_to_string(&path).unwrap();
+		assert!(
+			upgraded.starts_with("// reinhardt-migration-source: 2\n"),
+			"{upgraded}"
 		);
+		assert!(
+			upgraded.contains(r#"Operation::run_sql(include_str!("payload.rs"))"#),
+			"{upgraded}"
+		);
+		assert!(
+			upgraded.contains(r##".with_reverse_sql(include_str!(r#"payload.rs"#,))"##),
+			"{upgraded}"
+		);
+		assert!(!upgraded.contains("Operation::RunSQL"), "{upgraded}");
 		assert_eq!(
 			fs::read_to_string(&asset).unwrap(),
 			"SELECT 'not Rust';\r\n"
@@ -860,11 +900,11 @@ mod tests {
 
 	#[rstest]
 	#[case::current_format(
-		"// reinhardt-migration-source: 1\nfn renamed_migration() -> Migration { Migration::new(\"0001\", \"app\") }\n",
+		"// reinhardt-migration-source: 2\nfn renamed_migration() -> Migration { Migration::new(\"0001\", \"app\") }\n",
 		"missing migration() entrypoint"
 	)]
 	#[case::future_format(
-		"// reinhardt-migration-source: 2\nfn renamed_migration() -> Migration { Migration::new(\"0001\", \"app\") }\n",
+		"// reinhardt-migration-source: 3\nfn renamed_migration() -> Migration { Migration::new(\"0001\", \"app\") }\n",
 		"requires a newer Reinhardt tool"
 	)]
 	fn check_rejects_marked_sources_without_migration_entrypoints(
@@ -900,6 +940,162 @@ mod tests {
 		assert!(!path.exists());
 	}
 
+	#[rstest]
+	#[case::format_1("// reinhardt-migration-source: 1\n")]
+	#[case::unversioned("")]
+	#[tokio::test]
+	async fn upgrades_pgvector_field_and_index_types_to_format_2(#[case] prefix: &str) {
+		use reinhardt_db::migrations::{
+			ColumnDefinition, FieldType, FilesystemSource, IndexType, MigrationSource, Operation,
+		};
+
+		// Arrange
+		let directory = tempfile::tempdir().expect("temporary directory");
+		let app_dir = directory.path().join("embeddings");
+		fs::create_dir_all(&app_dir).expect("create app directory");
+		let path = app_dir.join("0001_vectors.rs");
+		let source = format!(
+			r#"{prefix}use reinhardt::db::migrations::prelude::*;
+
+pub(super) fn migration() -> Migration {{
+	Migration::new("0001_vectors", "embeddings")
+		.add_operation(Operation::CreateTable {{
+			name: "documents".to_string(),
+			columns: vec![
+				ColumnDefinition::new("id", FieldType::BigInteger)
+					.with_not_null(true)
+					.with_primary_key(true),
+				ColumnDefinition::new("embedding", FieldType::Vector {{ dimensions: 1536 }})
+					.with_not_null(true),
+			],
+			constraints: vec![],
+			without_rowid: None,
+			interleave_in_parent: None,
+			partition: None,
+		}})
+		.add_operation(Operation::CreateIndex {{
+			table: "documents".to_string(),
+			columns: vec!["embedding".to_string()],
+			unique: false,
+			index_type: Some(IndexType::Hnsw {{
+				m: Some(16),
+				ef_construction: Some(64),
+			}}),
+			where_clause: None,
+			concurrently: false,
+			expressions: None,
+			mysql_options: None,
+			operator_class: Some("vector_cosine_ops".to_string()),
+		}})
+		.add_operation(Operation::CreateIndex {{
+			table: "documents".to_string(),
+			columns: vec!["embedding".to_string()],
+			unique: false,
+			index_type: Some(IndexType::Ivfflat {{ lists: Some(100) }}),
+			where_clause: None,
+			concurrently: false,
+			expressions: None,
+			mysql_options: None,
+			operator_class: None,
+		}})
+}}
+"#
+		);
+		fs::write(&path, &source).expect("write pgvector fixture");
+
+		// Act
+		let check_error = run(UpgradeSourceArgs {
+			path: directory.path().to_path_buf(),
+			check: true,
+		})
+		.expect_err("check must report drift before upgrade");
+		assert!(check_error.to_string().contains("require upgrade"));
+
+		run(UpgradeSourceArgs {
+			path: directory.path().to_path_buf(),
+			check: false,
+		})
+		.expect("pgvector migration should upgrade cleanly");
+
+		let upgraded = fs::read_to_string(&path).expect("read upgraded source");
+		run(UpgradeSourceArgs {
+			path: directory.path().to_path_buf(),
+			check: true,
+		})
+		.expect("upgraded pgvector migration must pass --check");
+		run(UpgradeSourceArgs {
+			path: directory.path().to_path_buf(),
+			check: false,
+		})
+		.expect("repeat upgrade must be a no-op");
+		assert_eq!(fs::read_to_string(&path).unwrap(), upgraded);
+
+		// Assert
+		assert!(
+			upgraded.starts_with("// reinhardt-migration-source: 2\n"),
+			"{upgraded}"
+		);
+		assert!(upgraded.contains("FieldType::vector(1536"), "{upgraded}");
+		assert!(upgraded.contains("IndexType::hnsw()"), "{upgraded}");
+		assert!(upgraded.contains(".with_m(16"), "{upgraded}");
+		assert!(upgraded.contains(".with_ef_construction(64"), "{upgraded}");
+		assert!(upgraded.contains("IndexType::ivfflat()"), "{upgraded}");
+		assert!(upgraded.contains(".with_lists(100"), "{upgraded}");
+		assert!(!upgraded.contains("FieldType::Vector {"), "{upgraded}");
+		assert!(!upgraded.contains("IndexType::Hnsw {"), "{upgraded}");
+		assert!(!upgraded.contains("IndexType::Ivfflat {"), "{upgraded}");
+
+		let loaded = FilesystemSource::new(directory.path())
+			.all_migrations()
+			.await
+			.expect("upgraded pgvector source must load");
+		assert_eq!(loaded.len(), 1);
+		assert_eq!(
+			loaded[0].operations,
+			vec![
+				Operation::CreateTable {
+					name: "documents".to_string(),
+					columns: vec![
+						ColumnDefinition::new("id", FieldType::BigInteger)
+							.with_not_null(true)
+							.with_primary_key(true),
+						ColumnDefinition::new("embedding", FieldType::Vector { dimensions: 1536 })
+							.with_not_null(true),
+					],
+					constraints: vec![],
+					without_rowid: None,
+					interleave_in_parent: None,
+					partition: None,
+				},
+				Operation::CreateIndex {
+					table: "documents".to_string(),
+					columns: vec!["embedding".to_string()],
+					unique: false,
+					index_type: Some(IndexType::Hnsw {
+						m: Some(16),
+						ef_construction: Some(64),
+					}),
+					where_clause: None,
+					concurrently: false,
+					expressions: None,
+					mysql_options: None,
+					operator_class: Some("vector_cosine_ops".to_string()),
+				},
+				Operation::CreateIndex {
+					table: "documents".to_string(),
+					columns: vec!["embedding".to_string()],
+					unique: false,
+					index_type: Some(IndexType::Ivfflat { lists: Some(100) }),
+					where_clause: None,
+					concurrently: false,
+					expressions: None,
+					mysql_options: None,
+					operator_class: None,
+				},
+			]
+		);
+	}
+
 	#[test]
 	fn destination_permissions_guard_restores_during_unwinding() {
 		let directory = tempfile::tempdir().expect("temporary directory");
@@ -911,8 +1107,7 @@ mod tests {
 		original_permissions.set_readonly(true);
 		fs::set_permissions(&path, original_permissions.clone())
 			.expect("make destination readonly");
-		let mut writable_permissions = original_permissions.clone();
-		writable_permissions.set_readonly(false);
+		let writable_permissions = make_permissions_writable(&original_permissions);
 		fs::set_permissions(&path, writable_permissions).expect("make destination writable");
 
 		let result = std::panic::catch_unwind(|| {

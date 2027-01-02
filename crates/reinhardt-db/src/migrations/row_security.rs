@@ -846,6 +846,7 @@ fn validate_name(name: &str, description: &str) -> Result<()> {
 }
 
 mod to_tokens;
+pub(crate) use to_tokens::row_security_operation_to_tokens;
 
 #[cfg(test)]
 mod tests;

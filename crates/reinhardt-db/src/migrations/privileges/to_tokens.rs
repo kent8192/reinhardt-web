@@ -2,6 +2,14 @@ use super::*;
 use proc_macro2::TokenStream;
 use quote::{ToTokens, quote};
 
+fn string_vec_tokens(values: &[String]) -> TokenStream {
+	if values.is_empty() {
+		quote! { Vec::<String>::new() }
+	} else {
+		quote! { vec![#(#values),*] }
+	}
+}
+
 impl ToTokens for PrivilegeKind {
 	fn to_tokens(&self, tokens: &mut TokenStream) {
 		tokens.extend(match self {
@@ -43,7 +51,8 @@ impl ToTokens for PrivilegeEntry {
 		let privilege = &self.privilege;
 		let mut builder = quote! { PrivilegeEntry::new(#privilege) };
 		if let Some(columns) = &self.columns {
-			builder.extend(quote! { .with_columns(vec![#(#columns),*]) });
+			let columns_tokens = string_vec_tokens(columns);
+			builder.extend(quote! { .with_columns(#columns_tokens) });
 		}
 		tokens.extend(builder);
 	}
@@ -52,10 +61,15 @@ impl ToTokens for PrivilegeEntry {
 impl ToTokens for ObjectPrivileges {
 	fn to_tokens(&self, tokens: &mut TokenStream) {
 		let target = &self.target;
-		let privileges = &self.privileges;
+		let privileges = if self.privileges.is_empty() {
+			quote! { Vec::<PrivilegeEntry>::new() }
+		} else {
+			let items = &self.privileges;
+			quote! { vec![#(#items),*] }
+		};
 		let grantees = &self.grantees;
 		let mut builder = quote! {
-			ObjectPrivileges::new(#target, vec![#(#privileges),*], vec![#(#grantees),*])
+			ObjectPrivileges::new(#target, #privileges, vec![#(#grantees),*])
 		};
 		if self.grant_option {
 			builder.extend(quote! { .with_grant_option(true) });
@@ -81,12 +95,12 @@ impl ToTokens for DefaultPrivilegeTarget {
 
 impl ToTokens for DefaultPrivileges {
 	fn to_tokens(&self, tokens: &mut TokenStream) {
-		let roles = &self.target_roles;
+		let roles = string_vec_tokens(&self.target_roles);
 		let object = &self.object;
 		let privileges = &self.privileges;
 		let grantees = &self.grantees;
 		let mut builder = quote! {
-			DefaultPrivileges::new(vec![#(#roles),*], #object, vec![#(#privileges),*], vec![#(#grantees),*])
+			DefaultPrivileges::new(#roles, #object, vec![#(#privileges),*], vec![#(#grantees),*])
 		};
 		if !self.schemas.is_empty() {
 			let schemas = &self.schemas;
@@ -106,19 +120,23 @@ impl ToTokens for PrivilegeOperation {
 	fn to_tokens(&self, tokens: &mut TokenStream) {
 		tokens.extend(match self {
 			Self::Grant { definition } => {
-				quote! { PrivilegeOperation::Grant { definition: #definition } }
+				quote! { PrivilegeOperation::grant(#definition) }
 			}
 			Self::Revoke {
 				definition,
 				cascade,
 			} => {
-				quote! { PrivilegeOperation::Revoke { definition: #definition, cascade: #cascade } }
+				let mut builder = quote! { PrivilegeOperation::revoke(#definition) };
+				if *cascade {
+					builder.extend(quote! { .with_cascade(true) });
+				}
+				builder
 			}
 			Self::GrantDefault { definition } => {
-				quote! { PrivilegeOperation::GrantDefault { definition: #definition } }
+				quote! { PrivilegeOperation::grant_default(#definition) }
 			}
 			Self::RevokeDefault { definition } => {
-				quote! { PrivilegeOperation::RevokeDefault { definition: #definition } }
+				quote! { PrivilegeOperation::revoke_default(#definition) }
 			}
 		});
 	}

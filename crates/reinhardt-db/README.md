@@ -196,8 +196,8 @@ INSERT SELECT `build()` remains a standalone inline renderer with an empty
 legacy parameter list. Runtime methods use bound source Values. Explicit
 `OnConflictClause::where_clause` accepts caller-owned trusted SQL conditions.
 
-Generated migration sources start with `// reinhardt-migration-source: 1` and
-use constructors/builders for framework-owned values. Upgrade legacy generated
+Generated migration sources start with `// reinhardt-migration-source: 2` and
+use constructors/builders with non-default-only setters for framework-owned values. Upgrade legacy generated
 files offline with:
 
 ```bash

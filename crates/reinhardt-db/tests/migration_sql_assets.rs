@@ -811,9 +811,31 @@ async fn row_security_policy_expressions_load_from_sql_assets(asset_tree: TempDi
 	// Assert
 	assert_eq!(loaded.len(), 1);
 	assert_eq!(loaded[0].operations, vec![expected.clone()]);
-	assert_eq!(read.operations, vec![expected]);
-	assert_eq!(upgraded.source, text);
-	assert!(!upgraded.changed);
+	assert_eq!(read.operations, vec![expected.clone()]);
+	assert!(upgraded.changed);
+	assert_eq!(upgraded.from_version, Some(1));
+	assert_eq!(upgraded.to_version, 2);
+	assert!(
+		upgraded
+			.source
+			.starts_with("// reinhardt-migration-source: 2\n")
+	);
+	assert!(
+		upgraded
+			.source
+			.contains(r#"include_str!("sql/tenant_using.sql")"#),
+		"{}",
+		upgraded.source
+	);
+	let repeated = context.upgrade_source(&upgraded.source, &path).unwrap();
+	assert!(!repeated.changed);
+	assert_eq!(repeated.source, upgraded.source);
+	fs::write(&path, &upgraded.source).unwrap();
+	let reloaded = FilesystemSource::new(asset_tree.path())
+		.all_migrations()
+		.await
+		.expect("load upgraded format-2 policy expression");
+	assert_eq!(reloaded[0].operations, vec![expected]);
 }
 
 #[rstest]
@@ -839,4 +861,97 @@ async fn row_security_policy_expressions_reject_unsupported_include_grammar(asse
 		diagnostic.contains("operations[0].RowSecurity.definition.using"),
 		"{diagnostic}"
 	);
+}
+
+#[rstest]
+fn upgrade_source_preserves_sql_includes_inside_from_wrappers(asset_tree: TempDir) {
+	// Arrange
+	fs::write(
+		asset_tree.path().join("example/sql/tenant_using.sql"),
+		"tenant_id = current_setting('app.tenant_id')::int",
+	)
+	.unwrap();
+	fs::write(
+		asset_tree.path().join("example/sql/tenant_check.sql"),
+		"tenant_id > 0",
+	)
+	.unwrap();
+	let path = asset_tree.path().join("example/0003_from_wrapped.rs");
+	let text = r#"// reinhardt-migration-source: 1
+use reinhardt_db::migrations::prelude::*;
+
+pub fn migration() -> Migration {
+	Migration::new("0003_from_wrapped", "example")
+		.add_operation(Operation::from(
+			Operation::run_sql(include_str!("sql/guard.sql"))
+				.with_reverse_sql(include_str!("sql/undo.sql")),
+		))
+		.add_operation(Operation::from(RowSecurityOperation::from(
+			RowSecurityOperation::create_policy(
+				RowSecurityPolicy::new(
+					"documents",
+					"tenant_isolation",
+					PolicyKind::Permissive,
+					PolicyCommand::Update,
+					vec![PolicyRole::role("app_server")],
+				)
+				.with_using(include_str!("sql/tenant_using.sql"))
+				.with_check(include_str!("sql/tenant_check.sql")),
+			),
+		)))
+		.add_operation(Operation::from(Operation::row_security(
+			RowSecurityOperation::from(RowSecurityOperation::drop_policy(
+				RowSecurityPolicy::new(
+					"documents",
+					"legacy_isolation",
+					PolicyKind::Permissive,
+					PolicyCommand::Select,
+					vec![PolicyRole::role("app_server")],
+				)
+				.with_using(include_str!("sql/tenant_using.sql")),
+			)),
+		)))
+		.with_atomic(true)
+}
+"#;
+	fs::write(&path, text).unwrap();
+	let mut context = SqlAssetContext::new(asset_tree.path()).unwrap();
+
+	// Act
+	let upgraded = context
+		.upgrade_source(text, &path)
+		.expect("From-wrapped SQL includes must upgrade cleanly");
+
+	// Assert
+	assert!(upgraded.changed);
+	assert_eq!(upgraded.to_version, 2);
+	assert!(
+		upgraded.source.contains(r#"include_str!("sql/guard.sql")"#),
+		"forward SQL include was inlined:\n{}",
+		upgraded.source
+	);
+	assert!(
+		upgraded.source.contains(r#"include_str!("sql/undo.sql")"#),
+		"reverse SQL include was inlined:\n{}",
+		upgraded.source
+	);
+	assert!(
+		upgraded
+			.source
+			.contains(r#"include_str!("sql/tenant_using.sql")"#),
+		"policy using SQL include was inlined:\n{}",
+		upgraded.source
+	);
+	assert!(
+		upgraded
+			.source
+			.contains(r#"include_str!("sql/tenant_check.sql")"#),
+		"policy check SQL include was inlined:\n{}",
+		upgraded.source
+	);
+	let repeated = context
+		.upgrade_source(&upgraded.source, &path)
+		.expect("repeat upgrade must succeed");
+	assert!(!repeated.changed);
+	assert_eq!(repeated.source, upgraded.source);
 }
