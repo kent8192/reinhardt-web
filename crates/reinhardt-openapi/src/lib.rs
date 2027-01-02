@@ -21,26 +21,32 @@
 //!
 //! ## Example
 //!
-//! Apply `OpenApiRouter::wrap` inside the `#[routes]` function to expose OpenAPI
-//! documentation alongside your application routes:
+//! By default, `OpenApiRouter::wrap` serves the OpenAPI JSON specification at
+//! `/api/openapi.json`, Swagger UI at `/api/docs`, and Redoc UI at `/api/redoc`.
+//! When using `runserver`, your `#[routes]` function returns a `UnifiedRouter`
+//! or `ServerRouter` and `runserver` wraps it automatically. To wrap a router
+//! directly, call [`OpenApiRouter::wrap`] or [`OpenApiRouter::wrap_with`]:
 //!
-//! ```rust,ignore
-//! use reinhardt::routes;
-//! use reinhardt_openapi::OpenApiRouter;
-//! use reinhardt_urls::routers::UnifiedRouter;
+//! ```rust
+//! use reinhardt_openapi::{OpenApiEndpoints, OpenApiRouter};
+//! use reinhardt_urls::routers::ServerRouter;
 //!
-//! #[routes]
-//! pub fn routes() -> OpenApiRouter<UnifiedRouter> {
-//!     let router = UnifiedRouter::new()
-//!         // Mount your application routes here
-//!         .mount("/", some_app::urls::routes());
+//! # fn main() -> Result<(), reinhardt_openapi::SchemaError> {
+//! let router = ServerRouter::new();
 //!
-//!     // Wrap with OpenAPI endpoints — served at:
-//!     // - /api/openapi.json (OpenAPI spec)
-//!     // - /api/docs (Swagger UI)
-//!     // - /api/redoc (Redoc UI)
-//!     OpenApiRouter::wrap(router).expect("Failed to wrap router with OpenAPI")
-//! }
+//! // Default paths: /api/openapi.json, /api/docs, /api/redoc
+//! let default_wrapped = OpenApiRouter::wrap(router)?;
+//! assert_eq!(default_wrapped.json_path(), "/api/openapi.json");
+//!
+//! // Custom paths via OpenApiEndpoints
+//! let endpoints = OpenApiEndpoints::new()
+//!     .json_path("/docs/openapi.json")
+//!     .swagger_path("/docs")
+//!     .redoc_path("/docs/redoc");
+//! let custom_wrapped = OpenApiRouter::wrap_with(ServerRouter::new(), endpoints)?;
+//! assert_eq!(custom_wrapped.swagger_path(), "/docs");
+//! # Ok(())
+//! # }
 //! ```
 //!
 //! ## Separation Rationale
@@ -66,4 +72,5 @@ mod router_wrapper;
 pub use reinhardt_rest::openapi::SchemaError;
 pub use router_wrapper::AuthGuard;
 pub use router_wrapper::DocumentedRouter;
+pub use router_wrapper::OpenApiEndpoints;
 pub use router_wrapper::OpenApiRouter;

@@ -12,31 +12,30 @@ The document describes exactly the routes the wrapped router mounts, at their mo
 
 - **Mounted-route documents**: Paths include mount prefixes, and operation IDs include namespaces
 - **Zero-copy documentation serving**: OpenAPI schema is generated once at wrap time
-- **Swagger UI**: Interactive API documentation at `/api/docs`
-- **Redoc UI**: Alternative documentation view at `/api/redoc`
-- **OpenAPI JSON**: Raw specification at `/api/openapi.json`
+- **Configurable endpoints**: Customize paths via `OpenApiEndpoints` and `OpenApiRouter::wrap_with`, with validation and static route collision detection
+- **Swagger UI**: Interactive API documentation at `/api/docs` by default
+- **Redoc UI**: Alternative documentation view at `/api/redoc` by default
+- **OpenAPI JSON**: Raw specification at `/api/openapi.json` by default
 
 ## Usage
 
-Apply `OpenApiRouter::wrap` inside the `#[routes]` function:
+When using `runserver`, your `#[routes]` function returns a `UnifiedRouter` or `ServerRouter` and `runserver` wraps it automatically. To wrap a router directly, call `OpenApiRouter::wrap` for the default paths or `OpenApiRouter::wrap_with` with `OpenApiEndpoints`:
 
 ```rust
-use reinhardt::routes;
-use reinhardt_openapi::OpenApiRouter;
-use reinhardt_urls::routers::UnifiedRouter;
+use reinhardt_openapi::{OpenApiEndpoints, OpenApiRouter};
+use reinhardt_urls::routers::ServerRouter;
 
-#[routes]
-pub fn routes() -> OpenApiRouter<UnifiedRouter> {
-    let router = UnifiedRouter::new()
-        // Mount your application routes here
-        .mount("/", some_app::urls::routes());
+let router = ServerRouter::new();
 
-    // Wrap with OpenAPI endpoints — served at:
-    // - /api/openapi.json (OpenAPI spec)
-    // - /api/docs (Swagger UI)
-    // - /api/redoc (Redoc UI)
-    OpenApiRouter::wrap(router).expect("Failed to wrap router with OpenAPI")
-}
+// Default paths: /api/openapi.json, /api/docs, /api/redoc
+let wrapped = OpenApiRouter::wrap(router)?;
+
+// Custom paths:
+let endpoints = OpenApiEndpoints::new()
+    .json_path("/docs/openapi.json")
+    .swagger_path("/docs")
+    .redoc_path("/docs/redoc");
+let custom_wrapped = OpenApiRouter::wrap_with(ServerRouter::new(), endpoints)?;
 ```
 
 ## Why a Separate Crate?

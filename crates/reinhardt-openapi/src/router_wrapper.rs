@@ -31,13 +31,227 @@ use reinhardt_urls::prelude::Route;
 use reinhardt_urls::routers::{
 	DocumentedTopology, RouteTopologyError, Router, ServerRouter, UnifiedRouter,
 };
+use std::collections::HashSet;
 use std::sync::Arc;
+
+const DEFAULT_JSON_PATH: &str = "/api/openapi.json";
+const DEFAULT_SWAGGER_PATH: &str = "/api/docs";
+const DEFAULT_REDOC_PATH: &str = "/api/redoc";
+
+/// Configured HTTP paths for OpenAPI documentation endpoints.
+///
+/// Defaults match Reinhardt's standard documentation paths:
+///
+/// - JSON specification: `"/api/openapi.json"`
+/// - Swagger UI: `"/api/docs"`
+/// - Redoc UI: `"/api/redoc"`
+///
+/// Paths are validated and normalized when [`OpenApiEndpoints::validate`] or
+/// [`OpenApiRouter::wrap_with`] is called.
+#[non_exhaustive]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OpenApiEndpoints {
+	json_path: String,
+	swagger_path: String,
+	redoc_path: String,
+}
+
+impl Default for OpenApiEndpoints {
+	fn default() -> Self {
+		Self::new()
+	}
+}
+
+impl OpenApiEndpoints {
+	/// Create a new endpoint configuration with the default documentation paths.
+	///
+	/// # Example
+	///
+	/// ```rust
+	/// use reinhardt_openapi::OpenApiEndpoints;
+	///
+	/// let endpoints = OpenApiEndpoints::new();
+	/// assert_eq!(endpoints.configured_json_path(), "/api/openapi.json");
+	/// assert_eq!(endpoints.configured_swagger_path(), "/api/docs");
+	/// assert_eq!(endpoints.configured_redoc_path(), "/api/redoc");
+	/// ```
+	pub fn new() -> Self {
+		Self {
+			json_path: DEFAULT_JSON_PATH.to_string(),
+			swagger_path: DEFAULT_SWAGGER_PATH.to_string(),
+			redoc_path: DEFAULT_REDOC_PATH.to_string(),
+		}
+	}
+
+	/// Set the path where the OpenAPI JSON specification is served.
+	pub fn json_path(mut self, path: impl Into<String>) -> Self {
+		self.json_path = path.into();
+		self
+	}
+
+	/// Set the path where Swagger UI is served.
+	pub fn swagger_path(mut self, path: impl Into<String>) -> Self {
+		self.swagger_path = path.into();
+		self
+	}
+
+	/// Set the path where Redoc UI is served.
+	pub fn redoc_path(mut self, path: impl Into<String>) -> Self {
+		self.redoc_path = path.into();
+		self
+	}
+
+	/// Return the configured OpenAPI JSON specification path.
+	pub fn configured_json_path(&self) -> &str {
+		&self.json_path
+	}
+
+	/// Return the configured Swagger UI path.
+	pub fn configured_swagger_path(&self) -> &str {
+		&self.swagger_path
+	}
+
+	/// Return the configured Redoc UI path.
+	pub fn configured_redoc_path(&self) -> &str {
+		&self.redoc_path
+	}
+
+	/// Validate and normalize all configured documentation endpoint paths.
+	///
+	/// Each path must be non-empty, start with `'/'`, not be root `"/"`, and
+	/// contain no empty segments (`"//"`), query (`'?'`), fragment (`'#'`),
+	/// brace (`'{'` or `'}'`), whitespace, or control characters. A single
+	/// trailing `'/'` is stripped during normalization, and all three
+	/// normalized paths must be distinct.
+	///
+	/// # Errors
+	///
+	/// Returns [`SchemaError::InvalidEndpointPath`] if any path violates the
+	/// path rules, or [`SchemaError::DuplicateEndpointPath`] if two endpoints
+	/// normalize to the same path.
+	pub fn validate(&self) -> std::result::Result<Self, SchemaError> {
+		let json_path = normalize_endpoint_path("json_path", &self.json_path)?;
+		let swagger_path = normalize_endpoint_path("swagger_path", &self.swagger_path)?;
+		let redoc_path = normalize_endpoint_path("redoc_path", &self.redoc_path)?;
+
+		if json_path == swagger_path {
+			return Err(SchemaError::DuplicateEndpointPath {
+				first_field: "json_path",
+				second_field: "swagger_path",
+				path: json_path,
+			});
+		}
+		if json_path == redoc_path {
+			return Err(SchemaError::DuplicateEndpointPath {
+				first_field: "json_path",
+				second_field: "redoc_path",
+				path: json_path,
+			});
+		}
+		if swagger_path == redoc_path {
+			return Err(SchemaError::DuplicateEndpointPath {
+				first_field: "swagger_path",
+				second_field: "redoc_path",
+				path: swagger_path,
+			});
+		}
+
+		Ok(Self {
+			json_path,
+			swagger_path,
+			redoc_path,
+		})
+	}
+}
+
+fn normalize_endpoint_path(
+	field: &'static str,
+	raw: &str,
+) -> std::result::Result<String, SchemaError> {
+	if raw.is_empty() {
+		return Err(SchemaError::InvalidEndpointPath {
+			field,
+			path: raw.to_string(),
+			reason: "path must not be empty".to_string(),
+		});
+	}
+	if !raw.starts_with('/') {
+		return Err(SchemaError::InvalidEndpointPath {
+			field,
+			path: raw.to_string(),
+			reason: "path must start with '/'".to_string(),
+		});
+	}
+	if raw == "/" || raw.bytes().all(|byte| byte == b'/') {
+		return Err(SchemaError::InvalidEndpointPath {
+			field,
+			path: raw.to_string(),
+			reason: "path must not be root '/'".to_string(),
+		});
+	}
+	if raw.contains("//") {
+		return Err(SchemaError::InvalidEndpointPath {
+			field,
+			path: raw.to_string(),
+			reason: "path must not contain empty segments ('//')".to_string(),
+		});
+	}
+	if raw.contains('?') {
+		return Err(SchemaError::InvalidEndpointPath {
+			field,
+			path: raw.to_string(),
+			reason: "path must not contain query characters ('?')".to_string(),
+		});
+	}
+	if raw.contains('#') {
+		return Err(SchemaError::InvalidEndpointPath {
+			field,
+			path: raw.to_string(),
+			reason: "path must not contain fragment characters ('#')".to_string(),
+		});
+	}
+	if raw.contains(['{', '}']) {
+		return Err(SchemaError::InvalidEndpointPath {
+			field,
+			path: raw.to_string(),
+			reason: "path must not contain parameter braces ('{' or '}')".to_string(),
+		});
+	}
+	if raw.chars().any(|ch| ch.is_whitespace() || ch.is_control()) {
+		return Err(SchemaError::InvalidEndpointPath {
+			field,
+			path: raw.to_string(),
+			reason: "path must not contain whitespace or control characters".to_string(),
+		});
+	}
+
+	Ok(raw.strip_suffix('/').unwrap_or(raw).to_string())
+}
+
+fn normalize_static_literal_path(path: &str) -> Option<String> {
+	if path.contains(['{', '}', '<', '>', '*']) {
+		return None;
+	}
+	if path != "/" {
+		Some(path.strip_suffix('/').unwrap_or(path).to_string())
+	} else {
+		Some(path.to_string())
+	}
+}
+
+/// Which configured OpenAPI documentation endpoint matched an incoming request.
+enum MatchedEndpoint {
+	Json,
+	Swagger,
+	Redoc,
+}
 
 /// A router whose mounted routes can be documented.
 ///
-/// [`OpenApiRouter::wrap`] reads the documented operations and the document
-/// configuration through this trait. It is implemented for [`ServerRouter`],
-/// [`UnifiedRouter`], and routers shared behind an [`Arc`].
+/// [`OpenApiRouter::wrap`] and [`OpenApiRouter::wrap_with`] read the documented
+/// operations, document configuration, and mounted static paths through this
+/// trait. It is implemented for [`ServerRouter`], [`UnifiedRouter`], and
+/// routers shared behind an [`Arc`].
 pub trait DocumentedRouter {
 	/// Collects the documented operations and the document configuration.
 	///
@@ -46,11 +260,26 @@ pub trait DocumentedRouter {
 	/// Returns an error when the routes cannot be documented, for example
 	/// when a mounted router declares an OpenAPI document.
 	fn documented_topology(&self) -> std::result::Result<DocumentedTopology, RouteTopologyError>;
+
+	/// Collects normalized static literal paths mounted on this router.
+	///
+	/// Parameterized or wildcard routes containing `{`, `}`, `<`, `>`, or `*`
+	/// are omitted. Non-root paths have a single trailing slash stripped.
+	fn mounted_static_paths(&self) -> Vec<String> {
+		Vec::new()
+	}
 }
 
 impl DocumentedRouter for ServerRouter {
 	fn documented_topology(&self) -> std::result::Result<DocumentedTopology, RouteTopologyError> {
 		ServerRouter::documented_topology(self)
+	}
+
+	fn mounted_static_paths(&self) -> Vec<String> {
+		self.get_all_routes()
+			.into_iter()
+			.filter_map(|(path, _, _, _)| normalize_static_literal_path(&path))
+			.collect()
 	}
 }
 
@@ -58,11 +287,19 @@ impl DocumentedRouter for UnifiedRouter {
 	fn documented_topology(&self) -> std::result::Result<DocumentedTopology, RouteTopologyError> {
 		UnifiedRouter::documented_topology(self)
 	}
+
+	fn mounted_static_paths(&self) -> Vec<String> {
+		DocumentedRouter::mounted_static_paths(self.server_ref())
+	}
 }
 
 impl<T: DocumentedRouter + ?Sized> DocumentedRouter for Arc<T> {
 	fn documented_topology(&self) -> std::result::Result<DocumentedTopology, RouteTopologyError> {
 		(**self).documented_topology()
+	}
+
+	fn mounted_static_paths(&self) -> Vec<String> {
+		(**self).mounted_static_paths()
 	}
 }
 
@@ -90,6 +327,8 @@ pub type AuthGuard = Arc<dyn Fn(&Request) -> bool + Send + Sync>;
 pub struct OpenApiRouter<H> {
 	/// Base handler to delegate to
 	inner: H,
+	/// Validated and normalized endpoint paths
+	endpoints: OpenApiEndpoints,
 	/// Pre-generated OpenAPI JSON schema
 	openapi_json: Arc<String>,
 	/// Swagger UI HTML
@@ -105,22 +344,15 @@ pub struct OpenApiRouter<H> {
 }
 
 impl<H: DocumentedRouter> OpenApiRouter<H> {
-	/// Wrap a router with OpenAPI endpoints
+	/// Wrap a router with OpenAPI endpoints at the default paths.
 	///
-	/// This generates the OpenAPI document of the routes the wrapped router
-	/// mounts, and pre-renders the Swagger and Redoc UIs. Operations are
-	/// documented at their mounted paths. Handlers declared with an HTTP
-	/// method macro and the actions of mounted ViewSets are documented; raw
-	/// handlers and views are served but left out. Document-level
-	/// configuration is read from the router's `openapi_document`.
+	/// Equivalent to calling [`OpenApiRouter::wrap_with`] with
+	/// [`OpenApiEndpoints::new()`].
 	///
 	/// # Errors
 	///
-	/// Returns [`SchemaError`] when the document cannot be generated: a
-	/// mounted router declares an OpenAPI document, two operations share an
-	/// `operationId`, schemas are required and a request body or parameter
-	/// type has none, a security scheme is named but not declared, or router
-	/// operation defaults declare an invalid or duplicate response status.
+	/// Returns [`SchemaError`] when the document cannot be generated or when a
+	/// default documentation endpoint collides with a mounted static route.
 	///
 	/// # Example
 	///
@@ -133,9 +365,75 @@ impl<H: DocumentedRouter> OpenApiRouter<H> {
 	/// # Ok::<(), reinhardt_rest::openapi::SchemaError>(())
 	/// ```
 	pub fn wrap(handler: H) -> std::result::Result<Self, SchemaError> {
+		Self::wrap_with(handler, OpenApiEndpoints::new())
+	}
+
+	/// Wrap a router with OpenAPI endpoints at custom configured paths.
+	///
+	/// This validates and normalizes `endpoints`, checks for collisions against
+	/// mounted static literal routes on `handler`, generates the OpenAPI
+	/// document for the mounted routes, and pre-renders Swagger UI and Redoc UI
+	/// pointing at the configured JSON specification path.
+	///
+	/// # Errors
+	///
+	/// Returns [`SchemaError`] when `endpoints` is invalid or has duplicates,
+	/// when a documentation endpoint collides with a mounted static literal
+	/// route, or when the OpenAPI document cannot be generated.
+	///
+	/// # Example
+	///
+	/// ```rust
+	/// use reinhardt_openapi::{OpenApiEndpoints, OpenApiRouter};
+	/// use reinhardt_urls::routers::ServerRouter;
+	///
+	/// let router = ServerRouter::new();
+	/// let endpoints = OpenApiEndpoints::new()
+	///     .json_path("/docs/openapi.json")
+	///     .swagger_path("/docs")
+	///     .redoc_path("/docs/redoc");
+	/// let wrapped = OpenApiRouter::wrap_with(router, endpoints)?;
+	/// assert_eq!(wrapped.json_path(), "/docs/openapi.json");
+	/// assert_eq!(wrapped.swagger_path(), "/docs");
+	/// assert_eq!(wrapped.redoc_path(), "/docs/redoc");
+	/// # Ok::<(), reinhardt_rest::openapi::SchemaError>(())
+	/// ```
+	pub fn wrap_with(
+		handler: H,
+		endpoints: OpenApiEndpoints,
+	) -> std::result::Result<Self, SchemaError> {
+		let endpoints = endpoints.validate()?;
 		let topology = handler
 			.documented_topology()
 			.map_err(|error| SchemaError::RouteTopology(error.to_string()))?;
+
+		let mut static_paths = HashSet::new();
+		for path in handler.mounted_static_paths() {
+			if let Some(normalized) = normalize_static_literal_path(&path) {
+				static_paths.insert(normalized);
+			}
+		}
+		for operation in &topology.operations {
+			if let Some(normalized) =
+				normalize_static_literal_path(&operation.endpoint.resolved_path)
+			{
+				static_paths.insert(normalized);
+			}
+		}
+
+		for (endpoint_field, endpoint_path) in [
+			("json_path", endpoints.configured_json_path()),
+			("swagger_path", endpoints.configured_swagger_path()),
+			("redoc_path", endpoints.configured_redoc_path()),
+		] {
+			if static_paths.contains(endpoint_path) {
+				return Err(SchemaError::EndpointRouteCollision {
+					endpoint_field,
+					path: endpoint_path.to_string(),
+				});
+			}
+		}
+
 		let schema = SchemaGenerator::new()
 			.title("API Documentation")
 			.version("1.0.0")
@@ -146,16 +444,18 @@ impl<H: DocumentedRouter> OpenApiRouter<H> {
 			.generate()?;
 		let openapi_json = serde_json::to_string_pretty(&schema)?;
 
-		// Generate Swagger UI HTML
-		let swagger_ui = SwaggerUI::new(schema.clone());
+		// Generate Swagger UI HTML pointing to the configured OpenAPI JSON path
+		let swagger_ui =
+			SwaggerUI::new(schema.clone()).with_spec_url(endpoints.configured_json_path());
 		let swagger_html = swagger_ui.render_html()?;
 
-		// Generate Redoc UI HTML
-		let redoc_ui = RedocUI::new(schema);
+		// Generate Redoc UI HTML pointing to the configured OpenAPI JSON path
+		let redoc_ui = RedocUI::new(schema).with_spec_url(endpoints.configured_json_path());
 		let redoc_html = redoc_ui.render_html()?;
 
 		Ok(Self {
 			inner: handler,
+			endpoints,
 			openapi_json: Arc::new(openapi_json),
 			swagger_html: Arc::new(swagger_html),
 			redoc_html: Arc::new(redoc_html),
@@ -168,8 +468,8 @@ impl<H: DocumentedRouter> OpenApiRouter<H> {
 impl<H> OpenApiRouter<H> {
 	/// Set whether documentation endpoints are enabled
 	///
-	/// When set to `false`, all documentation endpoints (`/api/openapi.json`,
-	/// `/api/docs`, `/api/redoc`) will return HTTP 404 Not Found.
+	/// When set to `false`, all configured documentation endpoints return
+	/// HTTP 404 Not Found.
 	///
 	/// Default is `true`.
 	///
@@ -222,6 +522,26 @@ impl<H> OpenApiRouter<H> {
 		&self.inner
 	}
 
+	/// Return the validated endpoint configuration for this router.
+	pub fn endpoints(&self) -> &OpenApiEndpoints {
+		&self.endpoints
+	}
+
+	/// Return the normalized OpenAPI JSON specification path.
+	pub fn json_path(&self) -> &str {
+		self.endpoints.configured_json_path()
+	}
+
+	/// Return the normalized Swagger UI path.
+	pub fn swagger_path(&self) -> &str {
+		self.endpoints.configured_swagger_path()
+	}
+
+	/// Return the normalized Redoc UI path.
+	pub fn redoc_path(&self) -> &str {
+		self.endpoints.configured_redoc_path()
+	}
+
 	/// Check access control for documentation endpoints.
 	///
 	/// Returns `None` if access is allowed, or `Some(Response)` with the
@@ -241,43 +561,56 @@ impl<H> OpenApiRouter<H> {
 
 	/// Try to serve an OpenAPI documentation endpoint.
 	///
-	/// Returns `Some(Ok(Response))` if the request path matches an OpenAPI
-	/// endpoint and access control checks pass, `Some(Ok(denied))` if access
-	/// is denied, or `None` if the path does not match any documentation
-	/// endpoint.
+	/// Returns `Some(Ok(Response))` if the request path matches a configured
+	/// OpenAPI endpoint and access control checks pass, `Some(Ok(denied))` if
+	/// access is denied, or `None` if the path does not match any
+	/// documentation endpoint.
 	///
 	/// Fixes #831: Deduplicate route handling between Handler and Router.
 	fn try_serve_openapi(&self, request: &Request) -> Option<Result<Response>> {
-		match request.uri.path() {
-			"/api/openapi.json" | "/api/docs" | "/api/redoc" => {
-				if let Some(denied) = self.check_access(request) {
-					return Some(Ok(denied));
-				}
-				let response = match request.uri.path() {
-					"/api/openapi.json" => {
-						let json = (*self.openapi_json).clone();
-						Response::ok()
-							.with_header("Content-Type", "application/json; charset=utf-8")
-							.with_body(json)
-					}
-					"/api/docs" => {
-						let html = (*self.swagger_html).clone();
-						Response::ok()
-							.with_header("Content-Type", "text/html; charset=utf-8")
-							.with_body(html)
-					}
-					"/api/redoc" => {
-						let html = (*self.redoc_html).clone();
-						Response::ok()
-							.with_header("Content-Type", "text/html; charset=utf-8")
-							.with_body(html)
-					}
-					_ => unreachable!(),
-				};
-				Some(Ok(Self::apply_security_headers(response)))
-			}
-			_ => None,
+		let raw_path = request.uri.path();
+		let path = if raw_path != "/" {
+			raw_path.strip_suffix('/').unwrap_or(raw_path)
+		} else {
+			raw_path
+		};
+
+		let matched = if path == self.endpoints.configured_json_path() {
+			Some(MatchedEndpoint::Json)
+		} else if path == self.endpoints.configured_swagger_path() {
+			Some(MatchedEndpoint::Swagger)
+		} else if path == self.endpoints.configured_redoc_path() {
+			Some(MatchedEndpoint::Redoc)
+		} else {
+			None
+		}?;
+
+		if let Some(denied) = self.check_access(request) {
+			return Some(Ok(denied));
 		}
+
+		let response = match matched {
+			MatchedEndpoint::Json => {
+				let json = (*self.openapi_json).clone();
+				Response::ok()
+					.with_header("Content-Type", "application/json; charset=utf-8")
+					.with_body(json)
+			}
+			MatchedEndpoint::Swagger => {
+				let html = (*self.swagger_html).clone();
+				Response::ok()
+					.with_header("Content-Type", "text/html; charset=utf-8")
+					.with_body(html)
+			}
+			MatchedEndpoint::Redoc => {
+				let html = (*self.redoc_html).clone();
+				Response::ok()
+					.with_header("Content-Type", "text/html; charset=utf-8")
+					.with_body(html)
+			}
+		};
+
+		Some(Ok(Self::apply_security_headers(response)))
 	}
 
 	/// Apply security headers to documentation endpoint responses.
@@ -307,8 +640,8 @@ impl<H> OpenApiRouter<H> {
 impl<H: Handler> Handler for OpenApiRouter<H> {
 	/// Handle requests, intercepting OpenAPI documentation paths
 	///
-	/// Requests to `/api/openapi.json`, `/api/docs`, or `/api/redoc`
-	/// are served from memory if access control checks pass. All other
+	/// Requests matching the configured OpenAPI JSON, Swagger UI, or Redoc UI
+	/// paths are served from memory if access control checks pass. All other
 	/// requests are delegated lazily to the wrapped handler on poll.
 	///
 	/// Access control is enforced via the `enabled` flag and optional
@@ -372,10 +705,9 @@ where
 
 	/// Route a request through the OpenAPI wrapper
 	///
-	/// OpenAPI documentation endpoints (`/api/openapi.json`, `/api/docs`,
-	/// `/api/redoc`) are handled directly if access control checks pass.
-	/// All other requests are delegated to the wrapped router's `route()`
-	/// method.
+	/// Configured OpenAPI documentation endpoints are handled directly if
+	/// access control checks pass. All other requests are delegated to the
+	/// wrapped router's `route()` method.
 	///
 	/// Access control is enforced via the `enabled` flag and optional
 	/// auth guard. Disabled endpoints return 404, unauthorized requests
@@ -1007,5 +1339,508 @@ mod tests {
 		assert_eq!(not_found.status, StatusCode::NOT_FOUND);
 		assert_eq!(guard_calls.load(Ordering::SeqCst), 2);
 		assert_eq!(entry_calls.load(Ordering::SeqCst), 1);
+	}
+
+	/// Documented endpoint mounted at `/custom-docs/` for collision tests.
+	struct DocsEndpoint;
+
+	impl EndpointInfo for DocsEndpoint {
+		fn path() -> &'static str {
+			"/custom-docs/"
+		}
+
+		fn method() -> hyper::Method {
+			hyper::Method::GET
+		}
+
+		fn name() -> &'static str {
+			"custom-docs"
+		}
+
+		fn handler_identity() -> &'static str {
+			"app::views::custom_docs"
+		}
+
+		fn auth_protection() -> AuthProtection {
+			AuthProtection::Public
+		}
+	}
+
+	#[async_trait]
+	impl Handler for DocsEndpoint {
+		async fn handle(&self, _request: Request) -> Result<Response> {
+			Ok(Response::ok().with_body("app docs endpoint"))
+		}
+	}
+
+	#[rstest]
+	#[tokio::test]
+	async fn test_wrap_with_custom_endpoints_serves_and_embeds_spec_url() {
+		// Arrange
+		let endpoints = OpenApiEndpoints::new()
+			.json_path("/custom/schema.json")
+			.swagger_path("/custom/swagger")
+			.redoc_path("/custom/redoc");
+		let wrapped = OpenApiRouter::wrap_with(DummyHandler, endpoints).unwrap();
+
+		// Act
+		let json_resp = wrapped
+			.handle(
+				Request::builder()
+					.uri("/custom/schema.json")
+					.build()
+					.unwrap(),
+			)
+			.await
+			.unwrap();
+		let swagger_resp = wrapped
+			.handle(Request::builder().uri("/custom/swagger").build().unwrap())
+			.await
+			.unwrap();
+		let redoc_resp = wrapped
+			.handle(Request::builder().uri("/custom/redoc").build().unwrap())
+			.await
+			.unwrap();
+		let default_docs_resp = wrapped
+			.handle(Request::builder().uri("/api/docs").build().unwrap())
+			.await
+			.unwrap();
+
+		// Assert
+		assert_eq!(wrapped.json_path(), "/custom/schema.json");
+		assert_eq!(wrapped.swagger_path(), "/custom/swagger");
+		assert_eq!(wrapped.redoc_path(), "/custom/redoc");
+		assert_eq!(
+			wrapped.endpoints().configured_json_path(),
+			"/custom/schema.json"
+		);
+
+		assert_eq!(json_resp.status, StatusCode::OK);
+		let parsed_json: serde_json::Value = serde_json::from_slice(&json_resp.body).unwrap();
+		assert!(parsed_json["openapi"].as_str().unwrap().starts_with("3."));
+		assert_eq!(
+			json_resp
+				.headers
+				.get("X-Frame-Options")
+				.and_then(|v| v.to_str().ok()),
+			Some("DENY")
+		);
+
+		assert_eq!(swagger_resp.status, StatusCode::OK);
+		let swagger_html = String::from_utf8(swagger_resp.body.to_vec()).unwrap();
+		assert!(swagger_html.contains(r#"url: "/custom/schema.json""#));
+		assert!(!swagger_html.contains("/api/openapi.json"));
+		assert_eq!(
+			swagger_resp
+				.headers
+				.get("X-Content-Type-Options")
+				.and_then(|v| v.to_str().ok()),
+			Some("nosniff")
+		);
+
+		assert_eq!(redoc_resp.status, StatusCode::OK);
+		let redoc_html = String::from_utf8(redoc_resp.body.to_vec()).unwrap();
+		assert!(redoc_html.contains(r#"<redoc spec-url="/custom/schema.json"></redoc>"#));
+		assert!(!redoc_html.contains("/api/openapi.json"));
+
+		assert_eq!(default_docs_resp.status, StatusCode::OK);
+		assert_eq!(
+			String::from_utf8(default_docs_resp.body.to_vec()).unwrap(),
+			"Hello from inner handler"
+		);
+	}
+
+	#[rstest]
+	#[tokio::test]
+	async fn test_trailing_slash_normalization_on_config_and_requests() {
+		// Arrange
+		let endpoints = OpenApiEndpoints::new()
+			.json_path("/docs/openapi.json/")
+			.swagger_path("/docs/swagger/")
+			.redoc_path("/docs/redoc/");
+		let wrapped = OpenApiRouter::wrap_with(DummyHandler, endpoints).unwrap();
+
+		// Act
+		let exact_resp = wrapped
+			.handle(Request::builder().uri("/docs/swagger").build().unwrap())
+			.await
+			.unwrap();
+		let single_slash_resp = wrapped
+			.handle(Request::builder().uri("/docs/swagger/").build().unwrap())
+			.await
+			.unwrap();
+		let double_slash_resp = wrapped
+			.handle(Request::builder().uri("/docs/swagger//").build().unwrap())
+			.await
+			.unwrap();
+
+		// Assert
+		assert_eq!(wrapped.json_path(), "/docs/openapi.json");
+		assert_eq!(wrapped.swagger_path(), "/docs/swagger");
+		assert_eq!(wrapped.redoc_path(), "/docs/redoc");
+		assert_eq!(exact_resp.status, StatusCode::OK);
+		assert!(
+			String::from_utf8(exact_resp.body.to_vec())
+				.unwrap()
+				.contains(r#"url: "/docs/openapi.json""#)
+		);
+		assert_eq!(single_slash_resp.status, StatusCode::OK);
+		assert!(
+			String::from_utf8(single_slash_resp.body.to_vec())
+				.unwrap()
+				.contains(r#"url: "/docs/openapi.json""#)
+		);
+		assert_eq!(double_slash_resp.status, StatusCode::OK);
+		assert_eq!(
+			String::from_utf8(double_slash_resp.body.to_vec()).unwrap(),
+			"Hello from inner handler"
+		);
+	}
+
+	#[rstest]
+	#[tokio::test]
+	async fn test_parent_and_child_documentation_paths_coexist() {
+		// Arrange
+		let endpoints = OpenApiEndpoints::new()
+			.swagger_path("/docs")
+			.redoc_path("/docs/redoc")
+			.json_path("/docs/openapi.json");
+		let wrapped = OpenApiRouter::wrap_with(DummyHandler, endpoints).unwrap();
+
+		// Act
+		let swagger_resp = wrapped
+			.handle(Request::builder().uri("/docs").build().unwrap())
+			.await
+			.unwrap();
+		let redoc_resp = wrapped
+			.handle(Request::builder().uri("/docs/redoc").build().unwrap())
+			.await
+			.unwrap();
+		let json_resp = wrapped
+			.handle(
+				Request::builder()
+					.uri("/docs/openapi.json")
+					.build()
+					.unwrap(),
+			)
+			.await
+			.unwrap();
+
+		// Assert
+		assert_eq!(swagger_resp.status, StatusCode::OK);
+		assert!(
+			String::from_utf8(swagger_resp.body.to_vec())
+				.unwrap()
+				.contains(r#"url: "/docs/openapi.json""#)
+		);
+		assert_eq!(redoc_resp.status, StatusCode::OK);
+		assert!(
+			String::from_utf8(redoc_resp.body.to_vec())
+				.unwrap()
+				.contains(r#"<redoc spec-url="/docs/openapi.json"></redoc>"#)
+		);
+		assert_eq!(json_resp.status, StatusCode::OK);
+		let parsed: serde_json::Value = serde_json::from_slice(&json_resp.body).unwrap();
+		assert!(parsed["openapi"].as_str().unwrap().starts_with("3."));
+	}
+
+	#[rstest]
+	#[case("")]
+	#[case("api/docs")]
+	#[case("/")]
+	#[case("//")]
+	#[case("///")]
+	#[case("/api//docs")]
+	#[case("/api/docs//")]
+	#[case("/api/docs?version=1")]
+	#[case("/api/docs#section")]
+	#[case("/api/{docs}")]
+	#[case("/api/docs}")]
+	#[case("/api/my docs")]
+	#[case("/api/docs\t")]
+	#[case("/api/docs\n")]
+	#[case("/api/docs\0")]
+	fn test_endpoints_validate_rejects_invalid_paths(#[case] invalid: &str) {
+		// Arrange
+		let endpoints = OpenApiEndpoints::new().swagger_path(invalid);
+
+		// Act
+		let err = endpoints.validate().unwrap_err();
+
+		// Assert
+		assert!(
+			matches!(
+				err,
+				SchemaError::InvalidEndpointPath {
+					field: "swagger_path",
+					ref path,
+					..
+				} if path == invalid
+			),
+			"expected InvalidEndpointPath for swagger_path `{invalid}`, got: {err:?}"
+		);
+	}
+
+	#[rstest]
+	fn test_endpoints_validate_reports_invalid_field_names() {
+		// Arrange
+		let bad_json = OpenApiEndpoints::new().json_path("no-leading-slash");
+		let bad_redoc = OpenApiEndpoints::new().redoc_path("/");
+
+		// Act
+		let json_err = bad_json.validate().unwrap_err();
+		let redoc_err = bad_redoc.validate().unwrap_err();
+
+		// Assert
+		assert!(matches!(
+			json_err,
+			SchemaError::InvalidEndpointPath {
+				field: "json_path",
+				..
+			}
+		));
+		assert!(matches!(
+			redoc_err,
+			SchemaError::InvalidEndpointPath {
+				field: "redoc_path",
+				..
+			}
+		));
+	}
+
+	#[rstest]
+	#[case("/docs", "/docs", "/redoc", "json_path", "swagger_path", "/docs")]
+	#[case("/docs/", "/docs", "/redoc", "json_path", "swagger_path", "/docs")]
+	#[case("/spec", "/docs", "/spec/", "json_path", "redoc_path", "/spec")]
+	#[case("/spec", "/ui", "/ui/", "swagger_path", "redoc_path", "/ui")]
+	fn test_endpoints_validate_rejects_duplicate_paths(
+		#[case] json: &str,
+		#[case] swagger: &str,
+		#[case] redoc: &str,
+		#[case] expected_first: &'static str,
+		#[case] expected_second: &'static str,
+		#[case] expected_path: &str,
+	) {
+		// Arrange
+		let endpoints = OpenApiEndpoints::new()
+			.json_path(json)
+			.swagger_path(swagger)
+			.redoc_path(redoc);
+
+		// Act
+		let err = endpoints.validate().unwrap_err();
+
+		// Assert
+		assert!(
+			matches!(
+				err,
+				SchemaError::DuplicateEndpointPath {
+					first_field,
+					second_field,
+					ref path,
+				} if first_field == expected_first
+					&& second_field == expected_second
+					&& path == expected_path
+			),
+			"unexpected error: {err:?}"
+		);
+	}
+
+	#[rstest]
+	fn test_wrap_with_rejects_collision_with_documented_server_router_endpoint() {
+		// Arrange: DocsEndpoint is mounted at `/custom-docs/` (trailing slash)
+		let router = ServerRouter::new().endpoint(|| DocsEndpoint);
+		let endpoints = OpenApiEndpoints::new().swagger_path("/custom-docs");
+
+		// Act
+		let err = OpenApiRouter::wrap_with(router, endpoints)
+			.err()
+			.expect("collision should fail");
+
+		// Assert
+		assert!(
+			matches!(
+				err,
+				SchemaError::EndpointRouteCollision {
+					endpoint_field: "swagger_path",
+					ref path,
+				} if path == "/custom-docs"
+			),
+			"unexpected error: {err:?}"
+		);
+	}
+
+	#[rstest]
+	fn test_wrap_with_rejects_collision_with_raw_handler_for_method_on_server_router() {
+		// Arrange
+		let router = ServerRouter::new().handler_for_method(
+			"/docs/openapi.json/",
+			hyper::Method::GET,
+			DummyHandler,
+		);
+		let endpoints = OpenApiEndpoints::new().json_path("/docs/openapi.json");
+
+		// Act
+		let err = OpenApiRouter::wrap_with(Arc::new(router), endpoints)
+			.err()
+			.expect("collision should fail");
+
+		// Assert
+		assert!(
+			matches!(
+				err,
+				SchemaError::EndpointRouteCollision {
+					endpoint_field: "json_path",
+					ref path,
+				} if path == "/docs/openapi.json"
+			),
+			"unexpected error: {err:?}"
+		);
+	}
+
+	#[rstest]
+	fn test_wrap_with_rejects_collision_on_unified_router() {
+		// Arrange
+		let router = UnifiedRouter::new().server(|server| {
+			server.endpoint(|| DocsEndpoint).handler_for_method(
+				"/manual-redoc",
+				hyper::Method::GET,
+				DummyHandler,
+			)
+		});
+		let documented_collision = OpenApiEndpoints::new().swagger_path("/custom-docs");
+		let raw_collision = OpenApiEndpoints::new().redoc_path("/manual-redoc/");
+
+		// Act
+		let doc_err = OpenApiRouter::wrap_with(router, documented_collision)
+			.err()
+			.expect("documented collision should fail");
+		let router2 = UnifiedRouter::new().server(|server| {
+			server.handler_for_method("/manual-redoc", hyper::Method::GET, DummyHandler)
+		});
+		let raw_err = OpenApiRouter::wrap_with(router2, raw_collision)
+			.err()
+			.expect("raw collision should fail");
+
+		// Assert
+		assert!(matches!(
+			doc_err,
+			SchemaError::EndpointRouteCollision {
+				endpoint_field: "swagger_path",
+				ref path,
+			} if path == "/custom-docs"
+		));
+		assert!(matches!(
+			raw_err,
+			SchemaError::EndpointRouteCollision {
+				endpoint_field: "redoc_path",
+				ref path,
+			} if path == "/manual-redoc"
+		));
+	}
+
+	#[rstest]
+	#[tokio::test]
+	async fn test_wrap_with_allows_parameterized_routes_and_prioritizes_docs() {
+		// Arrange
+		let router = ServerRouter::new()
+			.handler_for_method("/{slug}", hyper::Method::GET, DummyHandler)
+			.handler_for_method("/api/{resource}", hyper::Method::GET, DummyHandler);
+		let endpoints = OpenApiEndpoints::new()
+			.json_path("/api/schema.json")
+			.swagger_path("/docs")
+			.redoc_path("/api/reference");
+		let wrapped = OpenApiRouter::wrap_with(router, endpoints).unwrap();
+
+		// Act
+		let swagger_resp = wrapped
+			.handle(Request::builder().uri("/docs").build().unwrap())
+			.await
+			.unwrap();
+		let redoc_resp = wrapped
+			.handle(Request::builder().uri("/api/reference").build().unwrap())
+			.await
+			.unwrap();
+		let other_resp = wrapped
+			.handle(Request::builder().uri("/api/other").build().unwrap())
+			.await
+			.unwrap();
+
+		// Assert
+		assert_eq!(swagger_resp.status, StatusCode::OK);
+		assert!(
+			String::from_utf8(swagger_resp.body.to_vec())
+				.unwrap()
+				.contains(r#"url: "/api/schema.json""#)
+		);
+		assert_eq!(redoc_resp.status, StatusCode::OK);
+		assert!(
+			String::from_utf8(redoc_resp.body.to_vec())
+				.unwrap()
+				.contains(r#"<redoc spec-url="/api/schema.json"></redoc>"#)
+		);
+		assert_eq!(other_resp.status, StatusCode::OK);
+		assert_eq!(
+			String::from_utf8(other_resp.body.to_vec()).unwrap(),
+			"Hello from inner handler"
+		);
+	}
+
+	#[rstest]
+	#[case("/docs/openapi.json")]
+	#[case("/docs")]
+	#[case("/docs/redoc")]
+	#[tokio::test]
+	async fn test_disabled_and_auth_guard_apply_to_custom_paths(#[case] path: &str) {
+		// Arrange
+		let endpoints = OpenApiEndpoints::new()
+			.json_path("/docs/openapi.json")
+			.swagger_path("/docs")
+			.redoc_path("/docs/redoc");
+		let disabled = OpenApiRouter::wrap_with(DummyHandler, endpoints.clone())
+			.unwrap()
+			.enabled(false);
+		let guarded = OpenApiRouter::wrap_with(DummyHandler, endpoints)
+			.unwrap()
+			.auth_guard(|req| {
+				req.headers
+					.get("X-Docs-Token")
+					.and_then(|v| v.to_str().ok())
+					== Some("ok")
+			});
+
+		// Act
+		let disabled_resp = disabled
+			.handle(Request::builder().uri(path).build().unwrap())
+			.await
+			.unwrap();
+		let disabled_default_resp = disabled
+			.handle(Request::builder().uri("/api/docs").build().unwrap())
+			.await
+			.unwrap();
+		let denied_resp = guarded
+			.handle(Request::builder().uri(path).build().unwrap())
+			.await
+			.unwrap();
+		let allowed_resp = guarded
+			.handle(
+				Request::builder()
+					.uri(path)
+					.header("X-Docs-Token", "ok")
+					.build()
+					.unwrap(),
+			)
+			.await
+			.unwrap();
+
+		// Assert
+		assert_eq!(disabled_resp.status, StatusCode::NOT_FOUND);
+		assert_eq!(disabled_default_resp.status, StatusCode::OK);
+		assert_eq!(
+			String::from_utf8(disabled_default_resp.body.to_vec()).unwrap(),
+			"Hello from inner handler"
+		);
+		assert_eq!(denied_resp.status, StatusCode::FORBIDDEN);
+		assert_eq!(allowed_resp.status, StatusCode::OK);
 	}
 }
