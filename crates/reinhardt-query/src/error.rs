@@ -2106,7 +2106,8 @@ fn validate_privilege_backend(
 			{
 				return Err(unsupported("user@host grantees", backend));
 			}
-			if object_type == ObjectType::Table
+			if backend == "PostgreSQL"
+				&& object_type == ObjectType::Table
 				&& privileges
 					.iter()
 					.any(|spec| spec.privilege() == Privilege::Create)
@@ -2228,6 +2229,14 @@ pub(crate) fn validate_alter_default_privileges_for_backend(
 		_ => return Err(unsupported("ALTER DEFAULT PRIVILEGES", backend)),
 	}
 	statement.validate().map_err(invalid_privilege_statement)?;
+	if backend == "PostgreSQL"
+		&& statement.object == Some(crate::dcl::DefaultPrivilegeObject::Tables)
+		&& statement
+			.privileges
+			.contains(&crate::dcl::Privilege::Create)
+	{
+		return Err(unsupported("CREATE privilege on TABLE", backend));
+	}
 	if backend == "CockroachDB"
 		&& statement.object == Some(crate::dcl::DefaultPrivilegeObject::Functions)
 	{

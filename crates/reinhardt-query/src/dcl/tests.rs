@@ -1720,13 +1720,6 @@ mod create_role_statement_tests {
 			})
 		);
 		assert_eq!(
-			CockroachDBQueryBuilder::new().build_grant_checked(&grant_stmt),
-			Err(QueryBuildError::UnsupportedBackendFeature {
-				feature: "CREATE privilege on TABLE",
-				backend: "CockroachDB",
-			})
-		);
-		assert_eq!(
 			PostgresQueryBuilder.build_revoke_checked(&revoke_stmt),
 			Err(QueryBuildError::UnsupportedBackendFeature {
 				feature: "CREATE privilege on TABLE",
@@ -1734,15 +1727,50 @@ mod create_role_statement_tests {
 			})
 		);
 
+		let (crdb_grant_sql, crdb_grant_vals) = CockroachDBQueryBuilder::new()
+			.build_grant_checked(&grant_stmt)
+			.expect("CockroachDB permits table-level CREATE privilege");
+		assert_eq!(crdb_grant_sql, r#"GRANT CREATE ON TABLE "t" TO "app""#);
+		assert!(crdb_grant_vals.is_empty());
+		assert_eq!(
+			CockroachDBQueryBuilder::new().build_grant(&grant_stmt),
+			(
+				r#"GRANT CREATE ON TABLE "t" TO "app""#.to_string(),
+				crdb_grant_vals
+			)
+		);
+
+		let (crdb_revoke_sql, crdb_revoke_vals) = CockroachDBQueryBuilder::new()
+			.build_revoke_checked(&revoke_stmt)
+			.expect("CockroachDB permits revoking table-level CREATE privilege");
+		assert_eq!(crdb_revoke_sql, r#"REVOKE CREATE ON TABLE "t" FROM "app""#);
+		assert!(crdb_revoke_vals.is_empty());
+		assert_eq!(
+			CockroachDBQueryBuilder::new().build_revoke(&revoke_stmt),
+			(
+				r#"REVOKE CREATE ON TABLE "t" FROM "app""#.to_string(),
+				crdb_revoke_vals
+			)
+		);
+
 		let default_privs = Query::alter_default_privileges()
 			.on(DefaultPrivilegeObject::Tables)
 			.grant([Privilege::Create])
 			.to("app");
-		assert!(
-			PostgresQueryBuilder
-				.build_alter_default_privileges_checked(&default_privs)
-				.is_err(),
-			"ALTER DEFAULT PRIVILEGES ON TABLES must still reject CREATE"
+		assert_eq!(
+			PostgresQueryBuilder.build_alter_default_privileges_checked(&default_privs),
+			Err(QueryBuildError::UnsupportedBackendFeature {
+				feature: "CREATE privilege on TABLE",
+				backend: "PostgreSQL",
+			})
 		);
+		let (crdb_def_sql, crdb_def_vals) = CockroachDBQueryBuilder::new()
+			.build_alter_default_privileges_checked(&default_privs)
+			.expect("CockroachDB permits default CREATE privilege ON TABLES");
+		assert_eq!(
+			crdb_def_sql,
+			r#"ALTER DEFAULT PRIVILEGES GRANT CREATE ON TABLES TO "app""#
+		);
+		assert!(crdb_def_vals.is_empty());
 	}
 }

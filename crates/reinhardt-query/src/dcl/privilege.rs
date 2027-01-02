@@ -127,8 +127,8 @@ impl Privilege {
 	/// ```
 	pub fn is_valid_for_object(&self, object_type: ObjectType) -> bool {
 		match (self, object_type) {
-			// TABLE privileges (union across PostgreSQL/CockroachDB and MySQL;
-			// table-level CREATE is MySQL-only and rejected by PostgreSQL/CockroachDB checked builders)
+			// TABLE privileges (union across PostgreSQL, CockroachDB, and MySQL;
+			// table-level CREATE is supported by MySQL and CockroachDB and rejected by PostgreSQL checked builders)
 			(Privilege::Select, ObjectType::Table) => true,
 			(Privilege::Insert, ObjectType::Table) => true,
 			(Privilege::Update, ObjectType::Table) => true,
