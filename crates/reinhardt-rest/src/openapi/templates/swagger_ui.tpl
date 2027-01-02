@@ -46,7 +46,7 @@
     <script>
       window.onload = function () {
         window.ui = SwaggerUIBundle({
-          url: "{{ spec_url }}",
+          url: "{{ spec_url | js_string | safe }}",
           dom_id: "#swagger-ui",
           deepLinking: true,
           presets: [SwaggerUIBundle.presets.apis, SwaggerUIStandalonePreset],

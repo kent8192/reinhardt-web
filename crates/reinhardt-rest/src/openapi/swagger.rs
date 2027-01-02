@@ -17,9 +17,68 @@ const SWAGGER_FAVICON_PNG: &[u8] = include_bytes!("../../assets/swagger.png");
 /// Embedded favicon for Redoc UI (loaded at compile time)
 const REDOC_FAVICON_PNG: &[u8] = include_bytes!("../../assets/redoc.png");
 
+/// Escape HTML text and quoted-attribute special characters while preserving `/`.
+fn escape_html(input: &str) -> String {
+	let mut escaped = String::with_capacity(input.len());
+	for ch in input.chars() {
+		match ch {
+			'&' => escaped.push_str("&amp;"),
+			'<' => escaped.push_str("&lt;"),
+			'>' => escaped.push_str("&gt;"),
+			'"' => escaped.push_str("&quot;"),
+			'\'' => escaped.push_str("&#x27;"),
+			_ => escaped.push(ch),
+		}
+	}
+	escaped
+}
+
+/// Escape string contents for embedding inside a double-quoted JavaScript string literal
+/// within an HTML `<script>` element.
+fn escape_js_string(input: &str) -> String {
+	use std::fmt::Write as _;
+
+	let mut escaped = String::with_capacity(input.len());
+	for ch in input.chars() {
+		match ch {
+			'\\' => escaped.push_str("\\\\"),
+			'"' => escaped.push_str("\\\""),
+			'\'' => escaped.push_str("\\u0027"),
+			'<' => escaped.push_str("\\u003c"),
+			'>' => escaped.push_str("\\u003e"),
+			'&' => escaped.push_str("\\u0026"),
+			'\n' => escaped.push_str("\\n"),
+			'\r' => escaped.push_str("\\r"),
+			'\t' => escaped.push_str("\\t"),
+			'\u{0008}' => escaped.push_str("\\b"),
+			'\u{000C}' => escaped.push_str("\\f"),
+			'\u{2028}' => escaped.push_str("\\u2028"),
+			'\u{2029}' => escaped.push_str("\\u2029"),
+			c if c.is_control() => {
+				let _ = write!(escaped, "\\u{:04x}", c as u32);
+			}
+			_ => escaped.push(ch),
+		}
+	}
+	escaped
+}
+
+fn js_string_filter(
+	value: &tera::Value,
+	_args: &std::collections::HashMap<String, tera::Value>,
+) -> tera::Result<tera::Value> {
+	let raw = value
+		.as_str()
+		.ok_or_else(|| tera::Error::msg("`js_string` filter expects a string value"))?;
+	Ok(tera::Value::String(escape_js_string(raw)))
+}
+
 /// Lazy-initialized Tera instance
 static TEMPLATES: Lazy<Tera> = Lazy::new(|| {
 	let mut tera = Tera::default();
+	tera.autoescape_on(vec![".html", ".tpl"]);
+	tera.set_escape_fn(escape_html);
+	tera.register_filter("js_string", js_string_filter);
 
 	// Add embedded templates
 	tera.add_raw_template("swagger_ui.tpl", include_str!("templates/swagger_ui.tpl"))
@@ -395,6 +454,64 @@ mod tests {
 		assert_eq!(ui.spec_url(), "/docs/openapi.json");
 		assert!(html.contains(r#"<redoc spec-url="/docs/openapi.json"></redoc>"#));
 		assert!(!html.contains("/api/openapi.json"));
+	}
+
+	#[rstest]
+	fn test_swagger_ui_render_escapes_spec_url_and_title_for_output_contexts() {
+		// Arrange
+		let info = Info::new("Test </title><script>alert(1)</script> & API", "1.0.0");
+		let schema = OpenApiSchema::new(info, PathsBuilder::new().build());
+		let raw_spec_url = "/docs/a\"b\\c'd.json?x=1&y=2</script>\n\u{2028}";
+		let ui = SwaggerUI::new(schema).with_spec_url(raw_spec_url);
+
+		// Act
+		let html = ui.render_html().unwrap();
+
+		// Assert
+		assert!(
+			html.contains(
+				"<title>Test &lt;/title&gt;&lt;script&gt;alert(1)&lt;/script&gt; &amp; API - Swagger UI</title>"
+			),
+			"HTML title should be escaped, got:\n{html}"
+		);
+		let url_line = html
+			.lines()
+			.find_map(|line| line.trim().strip_prefix("url: "))
+			.and_then(|rest| rest.strip_suffix(','))
+			.expect("Swagger UI HTML must contain `url: ...,` initializer line");
+		assert!(
+			!url_line.contains("</script>") && !url_line.contains('<') && !url_line.contains('>'),
+			"JS string literal must not contain raw angle brackets: {url_line}"
+		);
+		let decoded: String = serde_json::from_str(url_line)
+			.expect("`url` initializer must be a valid string literal");
+		assert_eq!(decoded, raw_spec_url);
+	}
+
+	#[rstest]
+	fn test_redoc_render_escapes_spec_url_and_title_for_html_contexts() {
+		// Arrange
+		let info = Info::new("Test <API> & \"Docs\"", "1.0.0");
+		let schema = OpenApiSchema::new(info, PathsBuilder::new().build());
+		let raw_spec_url = r#"/docs/a"b'c.json?x=1&y=<2>"#;
+		let ui = RedocUI::new(schema).with_spec_url(raw_spec_url);
+
+		// Act
+		let html = ui.render_html().unwrap();
+
+		// Assert
+		assert!(
+			html.contains(
+				"<title>Test &lt;API&gt; &amp; &quot;Docs&quot; - API Documentation</title>"
+			),
+			"HTML title should be escaped, got:\n{html}"
+		);
+		assert!(
+			html.contains(
+				r#"<redoc spec-url="/docs/a&quot;b&#x27;c.json?x=1&amp;y=&lt;2&gt;"></redoc>"#
+			),
+			"Redoc spec-url attribute should be HTML-escaped, got:\n{html}"
+		);
 	}
 
 	#[rstest]

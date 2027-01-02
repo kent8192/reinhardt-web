@@ -91,8 +91,10 @@ impl OpenApiSettings {
 	/// Validate and normalize a single OpenAPI documentation endpoint path.
 	///
 	/// Rejects empty strings, paths without a leading `/`, the root path `/`,
-	/// empty segments (`//`), and query, fragment, template, whitespace, or
-	/// control characters. Strips a single trailing `/` when present.
+	/// empty segments (`//`), dot segments (`.` or `..`, including
+	/// percent-encoded forms), query/fragment/template/whitespace/control
+	/// characters, and any characters or percent-encodings outside valid
+	/// RFC 3986 URI path segments. Strips a single trailing `/` when present.
 	pub fn normalize_endpoint_path(field: &str, raw: &str) -> Result<String, ValidationError> {
 		if raw.is_empty() {
 			return Err(ValidationError::InvalidValue {
@@ -136,6 +138,13 @@ impl OpenApiSettings {
 			return Err(ValidationError::InvalidValue {
 				key: field.to_string(),
 				message: "endpoint path must not contain dot segments (`.` or `..`)".to_string(),
+			});
+		}
+
+		if !has_valid_uri_path_chars(raw) {
+			return Err(ValidationError::InvalidValue {
+				key: field.to_string(),
+				message: "endpoint path contains unsupported URI path characters or invalid percent-encoding".to_string(),
 			});
 		}
 
@@ -266,6 +275,63 @@ fn is_dot_segment(segment: &str) -> bool {
 		}
 	}
 	normalized.as_slice() == b"." || normalized.as_slice() == b".."
+}
+
+fn has_valid_uri_path_chars(path: &str) -> bool {
+	let bytes = path.as_bytes();
+	let mut idx = 0;
+	while idx < bytes.len() {
+		match bytes[idx] {
+			b'/'
+			| b'A'..=b'Z'
+			| b'a'..=b'z'
+			| b'0'..=b'9'
+			| b'-'
+			| b'.'
+			| b'_'
+			| b'~'
+			| b'!'
+			| b'$'
+			| b'&'
+			| b'\''
+			| b'('
+			| b')'
+			| b'*'
+			| b'+'
+			| b','
+			| b';'
+			| b'='
+			| b':'
+			| b'@' => {
+				idx += 1;
+			}
+			b'%' => {
+				if idx + 2 >= bytes.len() {
+					return false;
+				}
+				let (Some(hi), Some(lo)) = (hex_nibble(bytes[idx + 1]), hex_nibble(bytes[idx + 2]))
+				else {
+					return false;
+				};
+				let decoded = (hi << 4) | lo;
+				if matches!(decoded, 0x00..=0x1F | 0x7F | b'/' | b'\\') {
+					return false;
+				}
+				idx += 3;
+			}
+			_ => return false,
+		}
+	}
+	true
+}
+
+fn hex_nibble(byte: u8) -> Option<u8> {
+	match byte {
+		b'0'..=b'9' => Some(byte - b'0'),
+		b'a'..=b'f' => Some(byte - b'a' + 10),
+		b'A'..=b'F' => Some(byte - b'A' + 10),
+		_ => None,
+	}
 }
 
 #[cfg(test)]
@@ -509,6 +575,46 @@ redoc_path = "/custom/redoc"
 	#[case(
 		"/api/docs\0",
 		"endpoint path must not contain query, fragment, template, whitespace, or control characters"
+	)]
+	#[case(
+		"/docs/a\"b.json",
+		"endpoint path contains unsupported URI path characters or invalid percent-encoding"
+	)]
+	#[case(
+		"/docs/a<b.json",
+		"endpoint path contains unsupported URI path characters or invalid percent-encoding"
+	)]
+	#[case(
+		"/docs/a>b.json",
+		"endpoint path contains unsupported URI path characters or invalid percent-encoding"
+	)]
+	#[case(
+		"/docs/a\\b.json",
+		"endpoint path contains unsupported URI path characters or invalid percent-encoding"
+	)]
+	#[case(
+		"/docs/100%.json",
+		"endpoint path contains unsupported URI path characters or invalid percent-encoding"
+	)]
+	#[case(
+		"/docs/%2g.json",
+		"endpoint path contains unsupported URI path characters or invalid percent-encoding"
+	)]
+	#[case(
+		"/docs%2fopenapi.json",
+		"endpoint path contains unsupported URI path characters or invalid percent-encoding"
+	)]
+	#[case(
+		"/docs%5copenapi.json",
+		"endpoint path contains unsupported URI path characters or invalid percent-encoding"
+	)]
+	#[case(
+		"/docs%00openapi.json",
+		"endpoint path contains unsupported URI path characters or invalid percent-encoding"
+	)]
+	#[case(
+		"/docs/仕様.json",
+		"endpoint path contains unsupported URI path characters or invalid percent-encoding"
 	)]
 	fn test_normalize_endpoint_path_rejects_invalid(
 		#[case] raw: &str,

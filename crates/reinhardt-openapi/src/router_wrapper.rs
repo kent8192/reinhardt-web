@@ -119,8 +119,10 @@ impl OpenApiEndpoints {
 	/// Validate and normalize all configured documentation endpoint paths.
 	///
 	/// Each path must be non-empty, start with `'/'`, not be root `"/"`, and
-	/// contain no empty segments (`"//"`), query (`'?'`), fragment (`'#'`),
-	/// brace (`'{'` or `'}'`), whitespace, or control characters. A single
+	/// contain no empty segments (`"//"`), dot segments (`"."` or `".."`,
+	/// including percent-encoded forms), query (`'?'`), fragment (`'#'`),
+	/// brace (`'{'` or `'}'`), whitespace, control characters, or characters /
+	/// percent-encodings outside valid RFC 3986 URI path segments. A single
 	/// trailing `'/'` is stripped during normalization, and all three
 	/// normalized paths must be distinct.
 	///
@@ -231,8 +233,73 @@ fn normalize_endpoint_path(
 			reason: "path must not contain dot segments ('.' or '..')".to_string(),
 		});
 	}
+	if !has_valid_uri_path_chars(raw) {
+		return Err(SchemaError::InvalidEndpointPath {
+			field,
+			path: raw.to_string(),
+			reason: "path contains unsupported URI path characters or invalid percent-encoding"
+				.to_string(),
+		});
+	}
 
 	Ok(raw.strip_suffix('/').unwrap_or(raw).to_string())
+}
+
+fn has_valid_uri_path_chars(path: &str) -> bool {
+	let bytes = path.as_bytes();
+	let mut idx = 0;
+	while idx < bytes.len() {
+		match bytes[idx] {
+			b'/'
+			| b'A'..=b'Z'
+			| b'a'..=b'z'
+			| b'0'..=b'9'
+			| b'-'
+			| b'.'
+			| b'_'
+			| b'~'
+			| b'!'
+			| b'$'
+			| b'&'
+			| b'\''
+			| b'('
+			| b')'
+			| b'*'
+			| b'+'
+			| b','
+			| b';'
+			| b'='
+			| b':'
+			| b'@' => {
+				idx += 1;
+			}
+			b'%' => {
+				if idx + 2 >= bytes.len() {
+					return false;
+				}
+				let (Some(hi), Some(lo)) = (hex_nibble(bytes[idx + 1]), hex_nibble(bytes[idx + 2]))
+				else {
+					return false;
+				};
+				let decoded = (hi << 4) | lo;
+				if matches!(decoded, 0x00..=0x1F | 0x7F | b'/' | b'\\') {
+					return false;
+				}
+				idx += 3;
+			}
+			_ => return false,
+		}
+	}
+	true
+}
+
+fn hex_nibble(byte: u8) -> Option<u8> {
+	match byte {
+		b'0'..=b'9' => Some(byte - b'0'),
+		b'a'..=b'f' => Some(byte - b'a' + 10),
+		b'A'..=b'F' => Some(byte - b'A' + 10),
+		_ => None,
+	}
 }
 
 fn has_dot_segment(path: &str) -> bool {
@@ -1484,6 +1551,52 @@ mod tests {
 
 	#[rstest]
 	#[tokio::test]
+	async fn test_wrap_with_subdelim_json_path_escapes_swagger_js_and_redoc_html() {
+		// Arrange
+		let raw_json_path = "/docs/v1&v2/o'reilly.json";
+		let endpoints = OpenApiEndpoints::new()
+			.json_path(raw_json_path)
+			.swagger_path("/docs/swagger")
+			.redoc_path("/docs/redoc");
+		let wrapped = OpenApiRouter::wrap_with(DummyHandler, endpoints).unwrap();
+
+		// Act
+		let json_resp = wrapped
+			.handle(Request::builder().uri(raw_json_path).build().unwrap())
+			.await
+			.unwrap();
+		let swagger_resp = wrapped
+			.handle(Request::builder().uri("/docs/swagger").build().unwrap())
+			.await
+			.unwrap();
+		let redoc_resp = wrapped
+			.handle(Request::builder().uri("/docs/redoc").build().unwrap())
+			.await
+			.unwrap();
+
+		// Assert
+		assert_eq!(json_resp.status, StatusCode::OK);
+		assert_eq!(swagger_resp.status, StatusCode::OK);
+		let swagger_html = String::from_utf8(swagger_resp.body.to_vec()).unwrap();
+		let url_line = swagger_html
+			.lines()
+			.find_map(|line| line.trim().strip_prefix("url: "))
+			.and_then(|rest| rest.strip_suffix(','))
+			.expect("Swagger UI HTML must contain `url: ...,` initializer line");
+		assert_eq!(url_line, r#""/docs/v1\u0026v2/o\u0027reilly.json""#);
+		let decoded: String = serde_json::from_str(url_line).unwrap();
+		assert_eq!(decoded, raw_json_path);
+
+		assert_eq!(redoc_resp.status, StatusCode::OK);
+		let redoc_html = String::from_utf8(redoc_resp.body.to_vec()).unwrap();
+		assert!(
+			redoc_html.contains(r#"<redoc spec-url="/docs/v1&amp;v2/o&#x27;reilly.json"></redoc>"#),
+			"Redoc spec-url should HTML-escape `&` and `'`, got:\n{redoc_html}"
+		);
+	}
+
+	#[rstest]
+	#[tokio::test]
 	async fn test_trailing_slash_normalization_on_config_and_requests() {
 		// Arrange
 		let endpoints = OpenApiEndpoints::new()
@@ -1600,6 +1713,16 @@ mod tests {
 	#[case("/api/docs\t")]
 	#[case("/api/docs\n")]
 	#[case("/api/docs\0")]
+	#[case("/docs/a\"b.json")]
+	#[case("/docs/a<b.json")]
+	#[case("/docs/a>b.json")]
+	#[case("/docs/a\\b.json")]
+	#[case("/docs/100%.json")]
+	#[case("/docs/%2g.json")]
+	#[case("/docs%2fopenapi.json")]
+	#[case("/docs%5copenapi.json")]
+	#[case("/docs%00openapi.json")]
+	#[case("/docs/仕様.json")]
 	fn test_endpoints_validate_rejects_invalid_paths(#[case] invalid: &str) {
 		// Arrange
 		let endpoints = OpenApiEndpoints::new().swagger_path(invalid);
