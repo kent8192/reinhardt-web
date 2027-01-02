@@ -102,14 +102,24 @@ impl FilesystemRepository {
 		// verify the resolved path stays within root_dir.
 		// When directories don't exist yet (e.g., during save), the component-level
 		// validation above is sufficient to prevent traversal.
-		if let (Ok(canonical_root), Some(parent)) = (self.root_dir.canonicalize(), path.parent())
-			&& let Ok(canonical_parent) = parent.canonicalize()
-			&& !canonical_parent.starts_with(&canonical_root)
-		{
-			return Err(MigrationError::PathTraversal(format!(
-				"Resolved path escapes migration root directory: {}",
-				path.display()
-			)));
+		if let Ok(canonical_root) = self.root_dir.canonicalize() {
+			if let Some(parent) = path.parent()
+				&& let Ok(canonical_parent) = parent.canonicalize()
+				&& !canonical_parent.starts_with(&canonical_root)
+			{
+				return Err(MigrationError::PathTraversal(format!(
+					"Resolved path escapes migration root directory: {}",
+					path.display()
+				)));
+			}
+			if let Ok(canonical_path) = path.canonicalize()
+				&& !canonical_path.starts_with(&canonical_root)
+			{
+				return Err(MigrationError::PathTraversal(format!(
+					"Resolved path escapes migration root directory: {}",
+					path.display()
+				)));
+			}
 		}
 
 		Ok(path)
@@ -362,6 +372,13 @@ impl MigrationRepository for FilesystemRepository {
 
 			// Extract name from filename
 			if let Some(name) = path.file_stem().and_then(|s| s.to_str()) {
+				let path = match self.migration_path(app_label, name) {
+					Ok(validated_path) => validated_path,
+					Err(e) => {
+						eprintln!("Warning: Failed to load migration {}: {}", name, e);
+						continue;
+					}
+				};
 				let content = match tokio::fs::read_to_string(&path).await {
 					Ok(content) => content,
 					Err(e) => {
@@ -862,5 +879,69 @@ pub fn migration() -> Migration {
 			matches!(list_err, MigrationError::InvalidMigration(ref message) if message.contains("UnknownOp")),
 			"expected list() InvalidMigration mentioning UnknownOp, got: {list_err}"
 		);
+	}
+
+	#[cfg(unix)]
+	#[rstest]
+	#[tokio::test]
+	#[serial(filesystem_repository)]
+	async fn test_filesystem_repository_list_excludes_symlinked_paths_outside_root() {
+		// Arrange
+		let root_dir = TempDir::new().unwrap();
+		let outside_dir = TempDir::new().unwrap();
+		let outside_app_dir = outside_dir.path().join("external_app");
+		tokio::fs::create_dir_all(&outside_app_dir).await.unwrap();
+		let valid_migration_src = r#"
+use reinhardt_db::migrations::prelude::*;
+
+pub fn migration() -> Migration {
+	Migration {
+		app_label: "external_app".to_string(),
+		name: "0001_initial".to_string(),
+		operations: vec![],
+		dependencies: vec![],
+		atomic: true,
+		replaces: vec![],
+	}
+}
+"#;
+		let outside_file = outside_app_dir.join("0001_initial.rs");
+		tokio::fs::write(&outside_file, valid_migration_src)
+			.await
+			.unwrap();
+
+		std::os::unix::fs::symlink(&outside_app_dir, root_dir.path().join("external_app")).unwrap();
+
+		let in_root_app_dir = root_dir.path().join("polls");
+		tokio::fs::create_dir_all(&in_root_app_dir).await.unwrap();
+		std::os::unix::fs::symlink(&outside_file, in_root_app_dir.join("0001_escaped.rs")).unwrap();
+
+		let mut repo = FilesystemRepository::new(root_dir.path());
+		repo.save(&create_test_migration("polls", "0002_in_root"))
+			.await
+			.unwrap();
+
+		// Act
+		let symlink_dir_get = repo.get("external_app", "0001_initial").await;
+		let symlink_dir_list = repo.list("external_app").await.unwrap();
+		let symlink_file_get = repo.get("polls", "0001_escaped").await;
+		let symlink_file_list = repo.list("polls").await.unwrap();
+
+		// Assert
+		assert!(
+			matches!(symlink_dir_get, Err(MigrationError::PathTraversal(_))),
+			"expected PathTraversal for symlinked app dir in get(), got: {symlink_dir_get:?}"
+		);
+		assert!(
+			symlink_dir_list.is_empty(),
+			"expected symlinked app dir to be excluded from list(), got {} migrations",
+			symlink_dir_list.len()
+		);
+		assert!(
+			matches!(symlink_file_get, Err(MigrationError::PathTraversal(_))),
+			"expected PathTraversal for symlinked migration file in get(), got: {symlink_file_get:?}"
+		);
+		assert_eq!(symlink_file_list.len(), 1);
+		assert_eq!(symlink_file_list[0].name, "0002_in_root");
 	}
 }
