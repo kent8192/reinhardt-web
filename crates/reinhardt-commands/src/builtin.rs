@@ -2148,8 +2148,10 @@ fn makemigrations_operation_description(operation: &reinhardt_db::migrations::Op
 
 	match operation {
 		Operation::CreateTable { name, .. } => format!("Create model {}", name),
-		Operation::DropTable { name } => format!("Delete model {}", name),
-		Operation::RenameTable { old_name, new_name } => {
+		Operation::DropTable { name, .. } => format!("Delete model {}", name),
+		Operation::RenameTable {
+			old_name, new_name, ..
+		} => {
 			format!("Rename model {} to {}", old_name, new_name)
 		}
 		Operation::AddColumn { table, column, .. } => {
@@ -2165,6 +2167,7 @@ fn makemigrations_operation_description(operation: &reinhardt_db::migrations::Op
 			table,
 			old_name,
 			new_name,
+			..
 		} => format!("Rename field {} to {} on {}", old_name, new_name, table),
 		Operation::CreateIndex {
 			table,
@@ -2180,18 +2183,23 @@ fn makemigrations_operation_description(operation: &reinhardt_db::migrations::Op
 				columns.join(", ")
 			)
 		}
-		Operation::DropIndex { table, columns } => {
+		Operation::DropIndex { table, columns, .. } => {
 			format!("Remove index on {} ({})", table, columns.join(", "))
 		}
 		Operation::AddConstraint { table, .. } => format!("Add constraint on {}", table),
-		Operation::AddConstraintDefinition { table, constraint } => {
+		Operation::AddConstraintDefinition {
+			table, constraint, ..
+		} => {
 			format!("Add constraint {} on {}", constraint.name(), table)
 		}
 		Operation::DropConstraint {
 			table,
 			constraint_name,
+			..
 		} => format!("Remove constraint {} from {}", constraint_name, table),
-		Operation::DropConstraintDefinition { table, constraint } => {
+		Operation::DropConstraintDefinition {
+			table, constraint, ..
+		} => {
 			format!("Remove constraint {} from {}", constraint.name(), table)
 		}
 		Operation::RunSQL { .. } => "Execute custom SQL".to_string(),
@@ -3159,7 +3167,7 @@ fn add_reused_table_name_dependencies_with_history(
 				.operations
 				.iter()
 				.filter_map(|operation| match operation {
-					Operation::DropTable { name } => Some((
+					Operation::DropTable { name, .. } => Some((
 						migration.app_label.clone(),
 						migration.name.clone(),
 						name.clone(),
@@ -7362,17 +7370,17 @@ mod tests {
 		let warning = AutodetectorWarning::EnumDomainDataMigrationRequired {
 			table: "jobs".to_string(),
 			column: "status".to_string(),
-			old_domain: FieldDomain::Enum {
-				repr: ModelEnumRepr::String,
-				values: vec![
-					ModelEnumValue::String("queued".to_string()),
-					ModelEnumValue::String("running".to_string()),
+			old_domain: FieldDomain::from(FieldDomain::enum_domain(
+				ModelEnumRepr::String,
+				vec![
+					ModelEnumValue::string("queued".to_string()),
+					ModelEnumValue::string("running".to_string()),
 				],
-			},
-			new_domain: FieldDomain::Enum {
-				repr: ModelEnumRepr::String,
-				values: vec![ModelEnumValue::String("queued".to_string())],
-			},
+			)),
+			new_domain: FieldDomain::from(FieldDomain::enum_domain(
+				ModelEnumRepr::String,
+				vec![ModelEnumValue::string("queued".to_string())],
+			)),
 		};
 		let mut reported = Vec::new();
 
@@ -7451,11 +7459,15 @@ mod tests {
 		let mut old_audit_entry = ModelState::new("audit", "Entry");
 		old_audit_entry.fields.insert(
 			"legacy_code".to_string(),
-			FieldState::new("legacy_code", FieldType::VarChar(255), false),
+			FieldState::new(
+				"legacy_code",
+				FieldType::from(FieldType::varchar(255)),
+				false,
+			),
 		);
 		old_audit_entry.fields.insert(
 			"old_code".to_string(),
-			FieldState::new("old_code", FieldType::VarChar(255), false),
+			FieldState::new("old_code", FieldType::from(FieldType::varchar(255)), false),
 		);
 		from_state.add_model(old_audit_entry);
 
@@ -7464,7 +7476,7 @@ mod tests {
 		let mut new_audit_entry = ModelState::new("audit", "Entry");
 		new_audit_entry.fields.insert(
 			"code".to_string(),
-			FieldState::new("code", FieldType::VarChar(255), false),
+			FieldState::new("code", FieldType::from(FieldType::varchar(255)), false),
 		);
 		target_state.add_model(new_audit_entry);
 
@@ -7478,19 +7490,11 @@ mod tests {
 		use reinhardt_db::migrations::{Migration, Operation};
 
 		let mut producer =
-			Migration::new("0007_rename_user", "accounts").add_operation(Operation::RenameTable {
-				old_name: "user".to_string(),
-				new_name: "account".to_string(),
-			});
-		let mut consumer =
-			Migration::new("0001_initial", "profiles").add_operation(Operation::CreateTable {
-				name: "user".to_string(),
-				columns: Vec::new(),
-				constraints: Vec::new(),
-				without_rowid: None,
-				interleave_in_parent: None,
-				partition: None,
-			});
+			Migration::new("0007_rename_user", "accounts").add_operation(Operation::from(
+				Operation::rename_table("user".to_string(), "account".to_string()),
+			));
+		let mut consumer = Migration::new("0001_initial", "profiles")
+			.add_operation(Operation::from(Operation::create_table("user".to_string())));
 
 		add_reused_table_name_dependencies_with_history(&mut [&mut producer, &mut consumer], &[])
 			.unwrap();
@@ -7507,15 +7511,13 @@ mod tests {
 		use reinhardt_db::migrations::{Migration, Operation};
 
 		let mut producer =
-			Migration::new("0007_rename_user", "accounts").add_operation(Operation::RenameTable {
-				old_name: "users".to_string(),
-				new_name: "user".to_string(),
-			});
+			Migration::new("0007_rename_user", "accounts").add_operation(Operation::from(
+				Operation::rename_table("users".to_string(), "user".to_string()),
+			));
 		let mut consumer =
-			Migration::new("0004_archive", "archive").add_operation(Operation::RenameTable {
-				old_name: "archive_users".to_string(),
-				new_name: "users".to_string(),
-			});
+			Migration::new("0004_archive", "archive").add_operation(Operation::from(
+				Operation::rename_table("archive_users".to_string(), "users".to_string()),
+			));
 
 		add_reused_table_name_dependencies_with_history(&mut [&mut producer, &mut consumer], &[])
 			.unwrap();
@@ -7531,24 +7533,19 @@ mod tests {
 	fn move_model_table_rename_frees_a_reused_name() {
 		use reinhardt_db::migrations::{Migration, Operation};
 
-		let mut producer =
-			Migration::new("0003_move", "archive").add_operation(Operation::MoveModel {
-				model_name: "User".to_string(),
-				from_app: "accounts".to_string(),
-				to_app: "archive".to_string(),
-				rename_table: true,
-				old_table_name: Some("users".to_string()),
-				new_table_name: Some("archived_users".to_string()),
-			});
-		let mut consumer =
-			Migration::new("0001_initial", "profiles").add_operation(Operation::CreateTable {
-				name: "users".to_string(),
-				columns: Vec::new(),
-				constraints: Vec::new(),
-				without_rowid: None,
-				interleave_in_parent: None,
-				partition: None,
-			});
+		let mut producer = Migration::new("0003_move", "archive").add_operation(Operation::from(
+			Operation::move_model(
+				"User".to_string(),
+				"accounts".to_string(),
+				"archive".to_string(),
+			)
+			.with_rename_table(true)
+			.with_old_table_name("users".to_string())
+			.with_new_table_name("archived_users".to_string()),
+		));
+		let mut consumer = Migration::new("0001_initial", "profiles").add_operation(
+			Operation::from(Operation::create_table("users".to_string())),
+		);
 
 		add_reused_table_name_dependencies_with_history(&mut [&mut producer, &mut consumer], &[])
 			.unwrap();
@@ -7564,19 +7561,11 @@ mod tests {
 	fn cross_app_created_table_depends_on_the_drop_that_frees_its_name() {
 		use reinhardt_db::migrations::{Migration, Operation};
 
-		let mut producer =
-			Migration::new("0004_remove_legacy", "accounts").add_operation(Operation::DropTable {
-				name: "legacy".to_string(),
-			});
-		let mut consumer =
-			Migration::new("0001_initial", "archive").add_operation(Operation::CreateTable {
-				name: "legacy".to_string(),
-				columns: Vec::new(),
-				constraints: Vec::new(),
-				without_rowid: None,
-				interleave_in_parent: None,
-				partition: None,
-			});
+		let mut producer = Migration::new("0004_remove_legacy", "accounts")
+			.add_operation(Operation::from(Operation::drop_table("legacy".to_string())));
+		let mut consumer = Migration::new("0001_initial", "archive").add_operation(
+			Operation::from(Operation::create_table("legacy".to_string())),
+		);
 
 		add_reused_table_name_dependencies_with_history(&mut [&mut producer, &mut consumer], &[])
 			.unwrap();
@@ -7593,19 +7582,12 @@ mod tests {
 		use reinhardt_db::migrations::{Migration, Operation};
 
 		let historical =
-			Migration::new("0002_rename_user", "accounts").add_operation(Operation::RenameTable {
-				old_name: "users".to_string(),
-				new_name: "accounts_user".to_string(),
-			});
-		let mut consumer =
-			Migration::new("0001_initial", "profiles").add_operation(Operation::CreateTable {
-				name: "users".to_string(),
-				columns: Vec::new(),
-				constraints: Vec::new(),
-				without_rowid: None,
-				interleave_in_parent: None,
-				partition: None,
-			});
+			Migration::new("0002_rename_user", "accounts").add_operation(Operation::from(
+				Operation::rename_table("users".to_string(), "accounts_user".to_string()),
+			));
+		let mut consumer = Migration::new("0001_initial", "profiles").add_operation(
+			Operation::from(Operation::create_table("users".to_string())),
+		);
 
 		add_reused_table_name_dependencies_with_history(&mut [&mut consumer], &[historical])
 			.unwrap();
@@ -7621,16 +7603,12 @@ mod tests {
 	fn cross_app_table_name_swaps_are_rejected_before_adding_a_cycle() {
 		use reinhardt_db::migrations::{Migration, Operation};
 
-		let mut accounts =
-			Migration::new("0002_swap", "accounts").add_operation(Operation::RenameTable {
-				old_name: "users".to_string(),
-				new_name: "accounts_users".to_string(),
-			});
-		let mut archive =
-			Migration::new("0002_swap", "archive").add_operation(Operation::RenameTable {
-				old_name: "accounts_users".to_string(),
-				new_name: "users".to_string(),
-			});
+		let mut accounts = Migration::new("0002_swap", "accounts").add_operation(Operation::from(
+			Operation::rename_table("users".to_string(), "accounts_users".to_string()),
+		));
+		let mut archive = Migration::new("0002_swap", "archive").add_operation(Operation::from(
+			Operation::rename_table("accounts_users".to_string(), "users".to_string()),
+		));
 
 		let error = add_reused_table_name_dependencies_with_history(
 			&mut [&mut accounts, &mut archive],
@@ -9862,7 +9840,8 @@ name = "db.sqlite3"
 		);
 		metadata.add_field(
 			"name".to_string(),
-			FieldMetadata::new(FieldType::VarChar(100)).with_param("max_length", "100"),
+			FieldMetadata::new(FieldType::from(FieldType::varchar(100)))
+				.with_param("max_length", "100"),
 		);
 		registry.register_model(metadata);
 
@@ -9932,7 +9911,7 @@ name = "db.sqlite3"
 			target.add_field("tenant".into(), int().with_param("db_column", "owner_id"));
 			target.add_field(
 				"code".into(),
-				FieldMetadata::new(FieldType::VarChar(32))
+				FieldMetadata::new(FieldType::from(FieldType::varchar(32)))
 					.with_rust_type::<String>()
 					.with_param("db_column", "external_code"),
 			);
@@ -10176,7 +10155,8 @@ name = "db.sqlite3"
 		);
 		metadata.add_field(
 			"email".to_string(),
-			FieldMetadata::new(FieldType::VarChar(255)).with_param("max_length", "255"),
+			FieldMetadata::new(FieldType::from(FieldType::varchar(255)))
+				.with_param("max_length", "255"),
 		);
 		registry.register_model(metadata);
 
@@ -10208,14 +10188,14 @@ name = "db.sqlite3"
 		let warning = AutodetectorWarning::EnumDomainDataMigrationRequired {
 			table: "jobs".to_string(),
 			column: "status".to_string(),
-			old_domain: FieldDomain::Enum {
-				repr: ModelEnumRepr::String,
-				values: vec![ModelEnumValue::String("running".to_string())],
-			},
-			new_domain: FieldDomain::Enum {
-				repr: ModelEnumRepr::String,
-				values: vec![ModelEnumValue::String("queued".to_string())],
-			},
+			old_domain: FieldDomain::from(FieldDomain::enum_domain(
+				ModelEnumRepr::String,
+				vec![ModelEnumValue::string("running".to_string())],
+			)),
+			new_domain: FieldDomain::from(FieldDomain::enum_domain(
+				ModelEnumRepr::String,
+				vec![ModelEnumValue::string("queued".to_string())],
+			)),
 		};
 
 		let message = super::format_makemigrations_warning(&warning);
@@ -10231,18 +10211,18 @@ name = "db.sqlite3"
 	fn makemigrations_describes_typed_constraint_operations_for_people() {
 		use reinhardt_db::migrations::{Constraint, Operation};
 
-		let constraint = Constraint::Unique {
-			name: "jobs_code_key".to_string(),
-			columns: vec!["code".to_string()],
-		};
-		let add = Operation::AddConstraintDefinition {
-			table: "jobs".to_string(),
-			constraint: constraint.clone(),
-		};
-		let drop = Operation::DropConstraintDefinition {
-			table: "jobs".to_string(),
+		let constraint = Constraint::from(Constraint::unique(
+			"jobs_code_key".to_string(),
+			vec!["code".to_string()],
+		));
+		let add = Operation::from(Operation::add_constraint_definition(
+			"jobs".to_string(),
+			constraint.clone(),
+		));
+		let drop = Operation::from(Operation::drop_constraint_definition(
+			"jobs".to_string(),
 			constraint,
-		};
+		));
 
 		assert_eq!(
 			super::makemigrations_operation_description(&add),

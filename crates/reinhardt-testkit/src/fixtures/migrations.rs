@@ -48,17 +48,10 @@
 //! //
 //! //     // Define schema using Operation enum
 //! //     let schema = vec![
-//! //         Operation::CreateTable {
-//! //             name: "users".to_string(),
-//! //             columns: vec![
-//! //                 ColumnDefinition::new("id", FieldType::Serial).primary_key(),
-//! //                 ColumnDefinition::new("name", FieldType::Text),
-//! //             ],
-//! //             constraints: vec![],
-//! //             without_rowid: None,
-//! //             interleave_in_parent: None,
-//! //             partition: None,
-//! //         },
+//! //         Operation::from(Operation::create_table("users").with_columns(vec![
+//! //             ColumnDefinition::new("id", FieldType::Integer).with_primary_key(true),
+//! //             ColumnDefinition::new("name", FieldType::Text),
+//! //         ])),
 //! //     ];
 //! //
 //! //     // Apply schema
@@ -398,17 +391,10 @@ pub type MigrationExecutorFixture = (
 ///     let mut creator = postgres_table_creator.await;
 ///
 ///     let schema = vec![
-///         Operation::CreateTable {
-///             name: "users".to_string(),
-///             columns: vec![
-///                 ColumnDefinition::new("id", FieldType::Integer),
-///                 ColumnDefinition::new("name", FieldType::Text),
-///             ],
-///             constraints: vec![],
-///             without_rowid: None,
-///             interleave_in_parent: None,
-///             partition: None,
-///         },
+///         Operation::from(Operation::create_table("users").with_columns(vec![
+///             ColumnDefinition::new("id", FieldType::Integer),
+///             ColumnDefinition::new("name", FieldType::Text),
+///         ])),
 ///     ];
 ///
 ///     creator.apply(schema).await.unwrap();
@@ -454,17 +440,10 @@ impl PostgresTableCreator {
 	/// # use reinhardt_db::migrations::{Operation, ColumnDefinition, FieldType};
 	/// # async fn example(mut creator: PostgresTableCreator) {
 	/// let schema = vec![
-	///     Operation::CreateTable {
-	///         name: "products".to_string(),
-	///         columns: vec![
-	///             ColumnDefinition::new("id", FieldType::Integer),
-	///             ColumnDefinition::new("name", FieldType::Text),
-	///         ],
-	///         constraints: vec![],
-	///         without_rowid: None,
-	///         interleave_in_parent: None,
-	///         partition: None,
-	///     },
+	///     Operation::from(Operation::create_table("products").with_columns(vec![
+	///         ColumnDefinition::new("id", FieldType::Integer),
+	///         ColumnDefinition::new("name", FieldType::Text),
+	///     ])),
 	/// ];
 	///
 	/// creator.apply(schema).await.unwrap();
@@ -676,16 +655,9 @@ pub async fn migration_executor(
 ///     let mut creator = postgres_table_creator.await;
 ///
 ///     let schema = vec![
-///         Operation::CreateTable {
-///             name: "test_table".to_string(),
-///             columns: vec![
-///                 ColumnDefinition::new("id", FieldType::Integer),
-///             ],
-///             constraints: vec![],
-///             without_rowid: None,
-///             interleave_in_parent: None,
-///             partition: None,
-///         },
+///         Operation::from(Operation::create_table("test_table").with_columns(vec![
+///             ColumnDefinition::new("id", FieldType::Integer),
+///         ])),
 ///     ];
 ///
 ///     creator.apply(schema).await.unwrap();
@@ -756,17 +728,12 @@ mod tests {
 			let mut creator = postgres_table_creator.await;
 
 			// Define schema directly in test
-			let schema = vec![Operation::CreateTable {
-				name: "fixture_test_table".to_string(),
-				columns: vec![
+			let schema = vec![Operation::from(
+				Operation::create_table("fixture_test_table".to_string()).with_columns(vec![
 					ColumnDefinition::new("id", FieldType::Integer),
 					ColumnDefinition::new("value", FieldType::Text),
-				],
-				constraints: vec![],
-				without_rowid: None,
-				interleave_in_parent: None,
-				partition: None,
-			}];
+				]),
+			)];
 
 			// Apply schema
 			creator.apply(schema).await.unwrap();

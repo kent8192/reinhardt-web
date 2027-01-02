@@ -84,8 +84,8 @@ mod tests {
 	fn model_registry_with_alias(alias: Option<&str>) -> ModelRegistry {
 		let registry = ModelRegistry::new();
 		let mut model = ModelMetadata::new("media", "Asset", "media_asset");
-		let mut field =
-			FieldMetadata::new(FieldType::VarChar(255)).with_param("model_field_type", "file");
+		let mut field = FieldMetadata::new(FieldType::from(FieldType::varchar(255)))
+			.with_param("model_field_type", "file");
 		if let Some(alias) = alias {
 			field = field.with_param("file_storage", alias);
 		}

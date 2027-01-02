@@ -4649,7 +4649,7 @@ mod tests {
 			second.optional_dependencies.push(OptionalDependency::new(
 				"audit",
 				"0001_initial",
-				DependencyCondition::SettingEnabled(setting_key.to_string()),
+				DependencyCondition::setting_enabled(setting_key.to_string()),
 			));
 		}
 

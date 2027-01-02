@@ -1456,7 +1456,9 @@ mod file_lifecycle_tests {
 	#[test]
 	fn image_metadata_builds_dimension_validation_policy() {
 		let metadata = reinhardt_db::migrations::FieldMetadata::new(
-			reinhardt_db::migrations::FieldType::VarChar(255),
+			reinhardt_db::migrations::FieldType::from(
+				reinhardt_db::migrations::FieldType::varchar(255),
+			),
 		)
 		.with_param("model_field_type", "image")
 		.with_param("upload_to", "images")

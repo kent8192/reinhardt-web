@@ -117,7 +117,7 @@ pub fn field_info_to_column_definition(
 	#[cfg(feature = "pgvector")]
 	let field_type = match field_info.storage_kind {
 		Some(reinhardt_db::orm::DatabaseStorageKind::Vector(dimensions)) => {
-			FieldType::Vector { dimensions }
+			FieldType::from(FieldType::vector(dimensions))
 		}
 		_ => field_type_string_to_field_type(&field_info.field_type, &attributes)
 			.map_err(SchemaError::FieldConversion)?,
@@ -385,15 +385,14 @@ pub fn relation_info_to_constraint(
 				source_table_name, fk_column, referenced_table
 			);
 
-			Some(Constraint::ForeignKey {
-				name: constraint_name,
-				columns: vec![fk_column],
+			Some(Constraint::from(Constraint::foreign_key(
+				constraint_name,
+				vec![fk_column],
 				referenced_table,
-				referenced_columns: vec!["id".to_string()],
+				vec!["id".to_string()],
 				on_delete,
 				on_update,
-				deferrable: None,
-			})
+			)))
 		}
 		RelationshipType::OneToOne => {
 			let referenced_table =
@@ -410,15 +409,14 @@ pub fn relation_info_to_constraint(
 				source_table_name, fk_column, referenced_table
 			);
 
-			Some(Constraint::OneToOne {
-				name: constraint_name,
-				column: fk_column,
+			Some(Constraint::from(Constraint::one_to_one(
+				constraint_name,
+				fk_column,
 				referenced_table,
-				referenced_column: "id".to_string(),
+				"id".to_string(),
 				on_delete,
 				on_update,
-				deferrable: None,
-			})
+			)))
 		}
 		// OneToMany and ManyToMany don't create FK constraints on the source table
 		RelationshipType::OneToMany | RelationshipType::ManyToMany => None,
@@ -542,16 +540,16 @@ fn model_constraints_to_operations(constraints: &[ConstraintInfo]) -> Vec<Constr
 	constraints
 		.iter()
 		.filter_map(|constraint| match constraint.constraint_type {
-			ConstraintType::Check => Some(Constraint::Check {
-				name: constraint.name.clone(),
-				expression: normalize_check_expression(&constraint.definition),
-			}),
+			ConstraintType::Check => Some(Constraint::from(Constraint::check(
+				constraint.name.clone(),
+				normalize_check_expression(&constraint.definition),
+			))),
 			ConstraintType::Unique => {
 				let definition = constraint.definition.trim();
 				if definition.contains(" WHERE ") {
 					return None;
 				}
-				let columns = definition
+				let columns: Vec<String> = definition
 					.strip_prefix("UNIQUE (")
 					.and_then(|value| value.split(')').next())
 					.map(|value| {
@@ -560,10 +558,10 @@ fn model_constraints_to_operations(constraints: &[ConstraintInfo]) -> Vec<Constr
 							.map(|column| column.trim().to_string())
 							.collect()
 					})?;
-				Some(Constraint::Unique {
-					name: constraint.name.clone(),
+				Some(Constraint::from(Constraint::unique(
+					constraint.name.clone(),
 					columns,
-				})
+				)))
 			}
 			ConstraintType::ForeignKey => None,
 		})
@@ -603,26 +601,26 @@ fn model_index_operations(model: &ModelSchemaInfo) -> Vec<Operation> {
 
 	indexes
 		.into_iter()
-		.map(|index| Operation::CreateIndex {
-			table: model.table_name.clone(),
-			columns: index
-				.fields
-				.into_iter()
-				.map(|name| {
-					model
+		.map(|index| {
+			let mut __builder = Operation::create_index(model.table_name.clone())
+				.with_columns(
+					index
 						.fields
-						.iter()
-						.find(|field| field.name == name)
-						.map_or(name, |field| field.db_column_name().to_string())
-				})
-				.collect(),
-			unique: index.unique,
-			index_type: None,
-			where_clause: index.condition,
-			concurrently: false,
-			expressions: None,
-			mysql_options: None,
-			operator_class: None,
+						.into_iter()
+						.map(|name| {
+							model
+								.fields
+								.iter()
+								.find(|field| field.name == name)
+								.map_or(name, |field| field.db_column_name().to_string())
+						})
+						.collect::<Vec<_>>(),
+				)
+				.with_unique(index.unique);
+			if let Some(__val) = index.condition {
+				__builder = __builder.with_where_clause(__val);
+			}
+			Operation::from(__builder)
 		})
 		.collect()
 }
@@ -674,45 +672,40 @@ fn many_to_many_operations(model_infos: &[ModelSchemaInfo]) -> Result<Vec<Operat
 			target_definition.primary_key = false;
 			target_definition.auto_increment = false;
 
-			operations.push(Operation::CreateTable {
-				name: through_table.clone(),
-				columns: vec![
-					ColumnDefinition::new("id", reinhardt_db::migrations::FieldType::Integer)
-						.with_not_null(true)
-						.with_unique(false)
-						.with_primary_key(true)
-						.with_auto_increment(true),
-					source_definition,
-					target_definition,
-				],
-				constraints: vec![
-					Constraint::ForeignKey {
-						name: format!("{}_{}_fk", through_table, source_column),
-						columns: vec![source_column.clone()],
-						referenced_table: source.table_name.clone(),
-						referenced_columns: vec![source_pk.db_column_name().to_string()],
-						on_delete: ForeignKeyAction::Cascade,
-						on_update: ForeignKeyAction::Cascade,
-						deferrable: None,
-					},
-					Constraint::ForeignKey {
-						name: format!("{}_{}_fk", through_table, target_column),
-						columns: vec![target_column.clone()],
-						referenced_table: target_table,
-						referenced_columns: vec![target_pk.db_column_name().to_string()],
-						on_delete: ForeignKeyAction::Cascade,
-						on_update: ForeignKeyAction::Cascade,
-						deferrable: None,
-					},
-					Constraint::Unique {
-						name: format!("{}_unique", through_table),
-						columns: vec![source_column, target_column],
-					},
-				],
-				without_rowid: None,
-				interleave_in_parent: None,
-				partition: None,
-			});
+			operations.push(Operation::from(
+				Operation::create_table(through_table.clone())
+					.with_columns(vec![
+						ColumnDefinition::new("id", reinhardt_db::migrations::FieldType::Integer)
+							.with_not_null(true)
+							.with_unique(false)
+							.with_primary_key(true)
+							.with_auto_increment(true),
+						source_definition,
+						target_definition,
+					])
+					.with_constraints(vec![
+						Constraint::from(Constraint::foreign_key(
+							format!("{}_{}_fk", through_table, source_column),
+							vec![source_column.clone()],
+							source.table_name.clone(),
+							vec![source_pk.db_column_name().to_string()],
+							ForeignKeyAction::Cascade,
+							ForeignKeyAction::Cascade,
+						)),
+						Constraint::from(Constraint::foreign_key(
+							format!("{}_{}_fk", through_table, target_column),
+							vec![target_column.clone()],
+							target_table,
+							vec![target_pk.db_column_name().to_string()],
+							ForeignKeyAction::Cascade,
+							ForeignKeyAction::Cascade,
+						)),
+						Constraint::from(Constraint::unique(
+							format!("{}_unique", through_table),
+							vec![source_column, target_column],
+						)),
+					]),
+			));
 		}
 	}
 
@@ -778,14 +771,11 @@ pub fn create_table_operation_from_model_with_context<M: Model>(
 		.collect();
 	constraints.extend(model_constraints_to_operations(&M::constraint_metadata()));
 
-	Ok(Operation::CreateTable {
-		name: table_name,
-		columns,
-		constraints,
-		without_rowid: None,
-		interleave_in_parent: None,
-		partition: None,
-	})
+	Ok(Operation::from(
+		Operation::create_table(table_name)
+			.with_columns(columns)
+			.with_constraints(constraints),
+	))
 }
 
 /// Create a Migration containing CreateTable for a single model
@@ -883,14 +873,11 @@ pub fn create_table_operations_from_models(
 				.collect();
 			constraints.extend(model_constraints_to_operations(&info.constraints));
 
-			operations.push(Operation::CreateTable {
-				name: info.table_name.clone(),
-				columns,
-				constraints,
-				without_rowid: None,
-				interleave_in_parent: None,
-				partition: None,
-			});
+			operations.push(Operation::from(
+				Operation::create_table(info.table_name.clone())
+					.with_columns(columns)
+					.with_constraints(constraints),
+			));
 		}
 	}
 	operations.extend(many_to_many_operations(&model_infos)?);
@@ -1080,7 +1067,7 @@ mod tests {
 
 		assert_eq!(
 			column.type_definition,
-			FieldType::Vector { dimensions: 1536 }
+			FieldType::from(FieldType::vector(1536))
 		);
 	}
 

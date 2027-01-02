@@ -633,11 +633,11 @@ fn validate_list_editable(admin: &dyn ModelAdmin) -> AdminResult<()> {
 				"Field '{field}' is a relation and cannot be list_editable"
 			)));
 		}
-		if let DbFieldType::Array(inner) = &metadata.field_type {
+		if let DbFieldType::Array { 0: inner, .. } = &metadata.field_type {
 			if matches!(
 				inner.as_ref(),
-				DbFieldType::Char(_)
-					| DbFieldType::VarChar(_)
+				DbFieldType::Char { .. }
+					| DbFieldType::VarChar { .. }
 					| DbFieldType::Text
 					| DbFieldType::TinyText
 					| DbFieldType::MediumText
@@ -655,7 +655,9 @@ fn validate_list_editable(admin: &dyn ModelAdmin) -> AdminResult<()> {
 				| DbFieldType::Float
 				| DbFieldType::Double
 				| DbFieldType::Uuid => true,
-				DbFieldType::Custom(name) => matches!(name.as_str(), "u8" | "u16" | "u32"),
+				DbFieldType::Custom { 0: name, .. } => {
+					matches!(name.as_str(), "u8" | "u16" | "u32")
+				}
 				_ => false,
 			};
 			if !supported {
@@ -1369,11 +1371,11 @@ mod tests {
 			("id", FieldMetadata::new(FieldType::Integer)),
 			(
 				"owner",
-				FieldMetadata::new(FieldType::ForeignKey {
-					to_table: "accounts".to_string(),
-					to_field: "id".to_string(),
-					on_delete: reinhardt_db::migrations::ForeignKeyAction::Cascade,
-				}),
+				FieldMetadata::new(FieldType::from(FieldType::foreign_key(
+					"accounts".to_string(),
+					"id".to_string(),
+					reinhardt_db::migrations::ForeignKeyAction::Cascade,
+				))),
 			),
 		]);
 		let site = AdminSite::new("Admin");
@@ -1400,7 +1402,9 @@ mod tests {
 			("id", FieldMetadata::new(FieldType::Integer)),
 			(
 				"tags",
-				FieldMetadata::new(FieldType::Array(Box::new(FieldType::VarChar(32)))),
+				FieldMetadata::new(FieldType::from(FieldType::array(FieldType::from(
+					FieldType::varchar(32),
+				)))),
 			),
 		]);
 		let site = AdminSite::new("Admin");

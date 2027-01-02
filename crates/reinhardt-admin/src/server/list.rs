@@ -395,7 +395,7 @@ pub async fn get_list_action_metadata(
 #[cfg(server)]
 fn editable_form_spec(metadata: &FieldMetadata) -> crate::types::FormFieldSpec {
 	match &metadata.field_type {
-		DbFieldType::Json | DbFieldType::Jsonb | DbFieldType::Array(_) => {
+		DbFieldType::Json | DbFieldType::Jsonb | DbFieldType::Array { .. } => {
 			return crate::types::FormFieldSpec::Json;
 		}
 		DbFieldType::Decimal { .. } => {
@@ -981,10 +981,7 @@ mod tests {
 
 	#[rstest]
 	fn inline_fields_use_type_appropriate_controls() {
-		let decimal = FieldMetadata::new(DbFieldType::Decimal {
-			precision: 30,
-			scale: 10,
-		});
+		let decimal = FieldMetadata::new(DbFieldType::from(DbFieldType::decimal(30, 10)));
 
 		let decimal_form_spec = editable_form_spec(&decimal);
 		let time_form_spec = editable_form_spec(&FieldMetadata::new(DbFieldType::Time));
