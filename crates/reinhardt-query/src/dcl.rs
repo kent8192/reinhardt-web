@@ -90,18 +90,27 @@
 //!
 //! # Database Support
 //!
-//! | Feature | PostgreSQL | MySQL | SQLite |
-//! |---------|-----------|-------|--------|
-//! | CREATE/DROP/ALTER ROLE | ✓ | ✓ | ✗ (panics) |
-//! | CREATE/DROP/ALTER USER | ✓ | ✓ | ✗ (panics) |
-//! | RENAME USER | ✗ (use ALTER ROLE) | ✓ | ✗ (panics) |
-//! | SET ROLE | ✓ | ✓ | ✗ (panics) |
-//! | RESET ROLE | ✓ | ✗ (panics) | ✗ (panics) |
-//! | SET DEFAULT ROLE | ✗ (panics) | ✓ | ✗ (panics) |
-//! | GRANT/REVOKE | ✓ | ✓ | ✗ (panics) |
+//! All 15 DCL statement builders provide checked `build_*_checked` methods on
+//! [`crate::backend::QueryBuilder`] (and directly on each backend builder) that
+//! return [`crate::QueryBuildError`] when a statement is invalid or uses a
+//! feature unsupported by the selected backend. The infallible `build_*`
+//! methods delegate to `build_*_checked` and panic on error.
 //!
-//! SQLite does not support DCL operations. Attempting to use DCL builders
-//! with `` `SqliteQueryBuilder` `` will panic with a descriptive error message.
+//! | Feature | PostgreSQL | CockroachDB | MySQL | SQLite |
+//! |---------|-----------|-------------|-------|--------|
+//! | CREATE/DROP ROLE | ✓ | ✓ | ✓ | ✗ |
+//! | ALTER ROLE | ✓ | ✓ (no `RENAME TO`) | ✗ | ✗ |
+//! | CREATE/DROP/ALTER USER | ✓ | ✓ | ✓ | ✗ |
+//! | RENAME USER | ✗ | ✗ | ✓ | ✗ |
+//! | SET ROLE | ✓ (`named`, `NONE`) | ✓ (`named`, `NONE`) | ✓ | ✗ |
+//! | RESET ROLE | ✓ | ✓ | ✗ | ✗ |
+//! | SET DEFAULT ROLE | ✗ | ✗ | ✓ | ✗ |
+//! | GRANT/REVOKE | ✓ | ✓ | ✓ | ✗ |
+//! | ALTER DEFAULT PRIVILEGES | ✓ | ✓ (no `FUNCTIONS`) | ✗ | ✗ |
+//!
+//! SQLite does not support DCL operations. Checked builders return
+//! `QueryBuildError::UnsupportedBackendFeature`; infallible builders panic with
+//! the same diagnostic message.
 
 mod alter_default_privileges;
 mod alter_role;
@@ -121,10 +130,12 @@ mod reset_role;
 mod revoke;
 mod revoke_role;
 mod role_attributes;
+mod role_grantee;
 mod role_specification;
 mod set_default_role;
 mod set_role;
 mod user_options;
+mod user_target;
 
 /// Validate that a name is not empty or whitespace only.
 pub(crate) fn validate_name(name: &str, field_description: &str) -> Result<(), String> {
@@ -133,6 +144,15 @@ pub(crate) fn validate_name(name: &str, field_description: &str) -> Result<(), S
 			"{} cannot be empty or whitespace only",
 			field_description
 		));
+	}
+	Ok(())
+}
+
+/// Validate a host-scoped MySQL account username, allowing `""` for anonymous
+/// accounts (`''@'host'`) while rejecting whitespace-only names.
+pub(crate) fn validate_account_username(name: &str, field_description: &str) -> Result<(), String> {
+	if !name.is_empty() && name.trim().is_empty() {
+		return Err(format!("{} cannot be whitespace only", field_description));
 	}
 	Ok(())
 }
@@ -182,7 +202,7 @@ pub use drop_user::DropUserStatement;
 pub use grant::GrantStatement;
 pub use grant_role::GrantRoleStatement;
 pub use grantee::Grantee;
-pub use object::ObjectType;
+pub use object::{IntoObjectName, IntoObjectNamePart, ObjectName, ObjectType};
 pub use privilege::Privilege;
 pub use privilege_spec::PrivilegeSpec;
 pub use rename_user::RenameUserStatement;
@@ -190,7 +210,9 @@ pub use reset_role::ResetRoleStatement;
 pub use revoke::RevokeStatement;
 pub use revoke_role::RevokeRoleStatement;
 pub use role_attributes::RoleAttribute;
+pub use role_grantee::{IntoRoleGrantee, RoleGrantee};
 pub use role_specification::{DropBehavior, RoleSpecification};
 pub use set_default_role::{DefaultRoleSpec, SetDefaultRoleStatement};
 pub use set_role::{RoleTarget, SetRoleStatement};
 pub use user_options::UserOption;
+pub use user_target::{IntoUserTarget, UserTarget};

@@ -56,7 +56,7 @@ fn test_reset_role_debug() {
 // ============================================================================
 
 #[rstest]
-#[should_panic(expected = "RESET ROLE is not supported by MySQL")]
+#[should_panic(expected = "RESET ROLE is not supported by the MySQL backend")]
 fn test_mysql_panics() {
 	let builder = MySqlQueryBuilder::new();
 	let stmt = ResetRoleStatement::new();
@@ -65,7 +65,7 @@ fn test_mysql_panics() {
 }
 
 #[rstest]
-#[should_panic(expected = "SQLite does not support RESET ROLE statement")]
+#[should_panic(expected = "RESET ROLE is not supported by the SQLite backend")]
 fn test_sqlite_panics() {
 	let builder = SqliteQueryBuilder::new();
 	let stmt = ResetRoleStatement::new();

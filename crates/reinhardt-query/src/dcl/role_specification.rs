@@ -3,14 +3,16 @@
 //! This module provides types for specifying roles and users in GRANT/REVOKE
 //! role membership statements.
 
-/// Role specification for GRANT/REVOKE role membership
+/// Role specification for DCL `GRANTED BY` and `FOR ROLE` clauses
 ///
-/// Represents a role or user that can be granted or revoked role membership.
+/// Represents a single database role identifier or SQL role keyword.
+/// Named roles are always rendered as a single quoted identifier and are never
+/// split on `@`.
 ///
 /// # PostgreSQL Support
 ///
 /// PostgreSQL supports all variants:
-/// - `RoleName`: Regular role name
+/// - `RoleName`: Regular role name (quoted identifier)
 /// - `CurrentRole`: Special keyword `CURRENT_ROLE`
 /// - `CurrentUser`: Special keyword `CURRENT_USER`
 /// - `SessionUser`: Special keyword `SESSION_USER`
@@ -18,7 +20,7 @@
 /// # MySQL Support
 ///
 /// MySQL supports:
-/// - `RoleName`: Regular role name or `'user'@'host'` format
+/// - `RoleName`: Regular role name (quoted identifier)
 /// - `CurrentUser`: Special keyword `CURRENT_USER`
 ///
 /// MySQL does not support `CurrentRole` or `SessionUser`.
@@ -36,15 +38,10 @@
 /// let current_role = RoleSpecification::current_role();
 /// let current_user = RoleSpecification::current_user();
 /// let session_user = RoleSpecification::session_user();
-///
-/// // MySQL user@host format
-/// let mysql_user = RoleSpecification::new("'alice'@'localhost'");
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum RoleSpecification {
-	/// Regular role name
-	///
-	/// For MySQL, this can include the `'user'@'host'` format.
+	/// Regular role name (always rendered as a single quoted identifier)
 	RoleName(String),
 
 	/// PostgreSQL: `CURRENT_ROLE` keyword
@@ -66,7 +63,7 @@ impl RoleSpecification {
 	///
 	/// # Arguments
 	///
-	/// * `name` - The role name (can be `'user'@'host'` format for MySQL)
+	/// * `name` - The role name (never split on `@`)
 	///
 	/// # Examples
 	///
@@ -74,7 +71,6 @@ impl RoleSpecification {
 	/// use reinhardt_query::dcl::RoleSpecification;
 	///
 	/// let role = RoleSpecification::new("developer");
-	/// let mysql_user = RoleSpecification::new("'alice'@'localhost'");
 	/// ```
 	pub fn new(name: impl Into<String>) -> Self {
 		Self::RoleName(name.into())
@@ -122,6 +118,24 @@ impl RoleSpecification {
 	/// ```
 	pub fn session_user() -> Self {
 		Self::SessionUser
+	}
+}
+
+impl From<&str> for RoleSpecification {
+	fn from(name: &str) -> Self {
+		Self::RoleName(name.to_string())
+	}
+}
+
+impl From<String> for RoleSpecification {
+	fn from(name: String) -> Self {
+		Self::RoleName(name)
+	}
+}
+
+impl From<&String> for RoleSpecification {
+	fn from(name: &String) -> Self {
+		Self::RoleName(name.clone())
 	}
 }
 

@@ -11,7 +11,7 @@
 //! - Code coverage target: 96%
 //! - Total tests: ~20
 
-use crate::dcl::DropUserStatement;
+use crate::dcl::{DropUserStatement, UserTarget};
 use rstest::rstest;
 
 // ============================================================================
@@ -30,15 +30,17 @@ fn test_drop_user_new() {
 fn test_drop_single_user(#[case] user_name: &str) {
 	let stmt = DropUserStatement::new().user(user_name);
 	assert_eq!(stmt.user_names.len(), 1);
-	assert_eq!(stmt.user_names[0], user_name);
+	assert_eq!(stmt.user_names[0], UserTarget::user(user_name));
 }
 
 #[rstest]
 fn test_drop_multiple_users() {
 	let stmt = DropUserStatement::new().user("user1").user("user2");
 	assert_eq!(stmt.user_names.len(), 2);
-	assert!(stmt.user_names.contains(&String::from("user1")));
-	assert!(stmt.user_names.contains(&String::from("user2")));
+	assert_eq!(
+		stmt.user_names,
+		vec![UserTarget::user("user1"), UserTarget::user("user2")]
+	);
 }
 
 #[rstest]
@@ -50,8 +52,11 @@ fn test_drop_user_with_if_exists() {
 #[rstest]
 fn test_drop_user_with_users_method() {
 	let users = vec!["user1".to_string(), "user2".to_string()];
-	let stmt = DropUserStatement::new().users(users.clone());
-	assert_eq!(stmt.user_names, users);
+	let stmt = DropUserStatement::new().users(users);
+	assert_eq!(
+		stmt.user_names,
+		vec![UserTarget::user("user1"), UserTarget::user("user2")]
+	);
 }
 
 // ============================================================================

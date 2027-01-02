@@ -11,7 +11,7 @@
 //!     .attribute(RoleAttribute::CreateDb);
 //! ```
 
-use super::{RoleAttribute, UserOption, validate_name};
+use super::{RoleAttribute, role_attributes::validate_role_attributes, validate_name};
 
 /// ALTER ROLE statement builder
 ///
@@ -22,8 +22,7 @@ use super::{RoleAttribute, UserOption, validate_name};
 ///
 /// let stmt = AlterRoleStatement::new()
 ///     .role("app_user")
-///     .attribute(RoleAttribute::CreateDb)
-///     .rename_to("new_user");
+///     .attribute(RoleAttribute::CreateDb);
 /// ```
 #[derive(Debug, Clone, Default)]
 pub struct AlterRoleStatement {
@@ -31,8 +30,6 @@ pub struct AlterRoleStatement {
 	pub role_name: String,
 	/// PostgreSQL role attributes
 	pub attributes: Vec<RoleAttribute>,
-	/// MySQL user options
-	pub options: Vec<UserOption>,
 	/// New role name (RENAME TO)
 	pub rename_to: Option<String>,
 }
@@ -98,38 +95,6 @@ impl AlterRoleStatement {
 		self
 	}
 
-	/// Add a single user option (MySQL)
-	///
-	/// # Examples
-	///
-	/// ```
-	/// use reinhardt_query::dcl::{AlterRoleStatement, UserOption};
-	///
-	/// let stmt = AlterRoleStatement::new()
-	///     .role("app_user")
-	///     .option(UserOption::AccountLock);
-	/// ```
-	pub fn option(mut self, opt: UserOption) -> Self {
-		self.options.push(opt);
-		self
-	}
-
-	/// Set all user options at once (MySQL)
-	///
-	/// # Examples
-	///
-	/// ```
-	/// use reinhardt_query::dcl::{AlterRoleStatement, UserOption};
-	///
-	/// let stmt = AlterRoleStatement::new()
-	///     .role("app_user")
-	///     .options(vec![UserOption::AccountLock, UserOption::PasswordExpire]);
-	/// ```
-	pub fn options(mut self, opts: Vec<UserOption>) -> Self {
-		self.options = opts;
-		self
-	}
-
 	/// Set the new role name (RENAME TO)
 	///
 	/// # Examples
@@ -150,8 +115,10 @@ impl AlterRoleStatement {
 	///
 	/// # Validation Rules
 	///
-	/// 1. Role name cannot be empty
-	/// 2. At least one attribute, option, or rename must be specified
+	/// 1. Role name cannot be empty or whitespace only
+	/// 2. At least one attribute or rename must be specified
+	/// 3. `RENAME TO` cannot be combined with role attributes in one statement
+	/// 4. New role name (when set) and nested role membership lists must be valid
 	///
 	/// # Examples
 	///
@@ -175,9 +142,19 @@ impl AlterRoleStatement {
 	/// ```
 	pub fn validate(&self) -> Result<(), String> {
 		validate_name(&self.role_name, "Role name")?;
-		if self.attributes.is_empty() && self.options.is_empty() && self.rename_to.is_none() {
-			return Err("At least one attribute, option, or rename must be specified".to_string());
+		if self.attributes.is_empty() && self.rename_to.is_none() {
+			return Err("At least one attribute or rename must be specified".to_string());
 		}
+		if self.rename_to.is_some() && !self.attributes.is_empty() {
+			return Err(
+				"ALTER ROLE cannot combine RENAME TO with role attributes in one statement"
+					.to_string(),
+			);
+		}
+		if let Some(new_name) = &self.rename_to {
+			validate_name(new_name, "New role name")?;
+		}
+		validate_role_attributes(&self.attributes)?;
 		Ok(())
 	}
 }

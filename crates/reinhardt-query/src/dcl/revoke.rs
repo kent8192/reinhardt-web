@@ -1,7 +1,7 @@
 //! REVOKE statement builder
 
-use super::{Grantee, ObjectType, Privilege, PrivilegeSpec};
-use crate::types::{DynIden, IntoIden};
+use super::{Grantee, IntoObjectName, ObjectName, ObjectType, Privilege, PrivilegeSpec};
+use crate::types::IntoIden;
 
 /// REVOKE statement builder
 ///
@@ -25,7 +25,7 @@ pub struct RevokeStatement {
 	/// Type of object (TABLE, DATABASE, etc.)
 	pub object_type: ObjectType,
 	/// List of object names
-	pub objects: Vec<DynIden>,
+	pub objects: Vec<ObjectName>,
 	/// List of grantees (users/roles)
 	pub grantees: Vec<Grantee>,
 	/// CASCADE flag (PostgreSQL-specific)
@@ -125,14 +125,21 @@ impl RevokeStatement {
 	}
 
 	/// Add a single object
-	pub fn object<T: IntoIden>(mut self, object: T) -> Self {
-		self.objects.push(object.into_iden());
+	pub fn object<T: IntoObjectName>(mut self, object: T) -> Self {
+		self.objects.push(object.into_object_name());
 		self
 	}
 
 	/// Set all objects at once
-	pub fn objects(mut self, objects: Vec<DynIden>) -> Self {
-		self.objects = objects;
+	pub fn objects<I, T>(mut self, objects: I) -> Self
+	where
+		I: IntoIterator<Item = T>,
+		T: IntoObjectName,
+	{
+		self.objects = objects
+			.into_iter()
+			.map(IntoObjectName::into_object_name)
+			.collect();
 		self
 	}
 
@@ -147,13 +154,18 @@ impl RevokeStatement {
 	///     .privilege(Privilege::Insert)
 	///     .from_table("users");
 	/// ```
-	pub fn from_table<T: IntoIden>(mut self, table: T) -> Self {
+	pub fn from_table<T: IntoObjectName>(mut self, table: T) -> Self {
 		self.object_type = ObjectType::Table;
-		self.objects.push(table.into_iden());
+		self.objects.push(table.into_object_name());
 		self
 	}
 
-	/// Convenience method: Revoke from DATABASE objects
+	/// Convenience method: Revoke from literal DATABASE objects
+	///
+	/// On MySQL with `partial_revokes` disabled (the default), `%`, `_`, and `\`
+	/// in `database` are escaped so the revoke targets only that literal database.
+	/// Use [`RevokeStatement::from_database_pattern`] for intentional MySQL
+	/// wildcard revokes.
 	///
 	/// # Examples
 	///
@@ -164,9 +176,32 @@ impl RevokeStatement {
 	///     .privilege(Privilege::Create)
 	///     .from_database("mydb");
 	/// ```
-	pub fn from_database<T: IntoIden>(mut self, database: T) -> Self {
+	pub fn from_database<T: IntoObjectName>(mut self, database: T) -> Self {
 		self.object_type = ObjectType::Database;
-		self.objects.push(database.into_iden());
+		self.objects.push(database.into_object_name());
+		self
+	}
+
+	/// Convenience method: Revoke from a MySQL DATABASE wildcard pattern (e.g., `"tenant_%"`)
+	///
+	/// Preserves unescaped `%` and `_` wildcards in MySQL database-level revokes.
+	/// Rejected on non-MySQL backends and on MySQL builders configured with
+	/// `with_partial_revokes(true)`.
+	///
+	/// # Examples
+	///
+	/// ```
+	/// use reinhardt_query::dcl::{RevokeStatement, Privilege};
+	///
+	/// let stmt = RevokeStatement::new()
+	///     .privilege(Privilege::Select)
+	///     .from_database_pattern("tenant_%")
+	///     .from("app_role");
+	/// assert!(stmt.validate().is_ok());
+	/// ```
+	pub fn from_database_pattern<S: Into<String>>(mut self, pattern: S) -> Self {
+		self.object_type = ObjectType::Database;
+		self.objects.push(ObjectName::database_pattern(pattern));
 		self
 	}
 
@@ -181,93 +216,93 @@ impl RevokeStatement {
 	///     .privilege(Privilege::Usage)
 	///     .from_schema("public");
 	/// ```
-	pub fn from_schema<T: IntoIden>(mut self, schema: T) -> Self {
+	pub fn from_schema<T: IntoObjectName>(mut self, schema: T) -> Self {
 		self.object_type = ObjectType::Schema;
-		self.objects.push(schema.into_iden());
+		self.objects.push(schema.into_object_name());
 		self
 	}
 
 	/// Convenience method: Revoke from SEQUENCE objects (PostgreSQL)
-	pub fn from_sequence<T: IntoIden>(mut self, sequence: T) -> Self {
+	pub fn from_sequence<T: IntoObjectName>(mut self, sequence: T) -> Self {
 		self.object_type = ObjectType::Sequence;
-		self.objects.push(sequence.into_iden());
+		self.objects.push(sequence.into_object_name());
 		self
 	}
 
 	/// Convenience method: Revoke from FUNCTION objects (PostgreSQL)
-	pub fn from_function<T: IntoIden>(mut self, function: T) -> Self {
+	pub fn from_function<T: IntoObjectName>(mut self, function: T) -> Self {
 		self.object_type = ObjectType::Function;
-		self.objects.push(function.into_iden());
+		self.objects.push(function.into_object_name());
 		self
 	}
 
 	/// Convenience method: Revoke from PROCEDURE objects (PostgreSQL)
-	pub fn from_procedure<T: IntoIden>(mut self, procedure: T) -> Self {
+	pub fn from_procedure<T: IntoObjectName>(mut self, procedure: T) -> Self {
 		self.object_type = ObjectType::Procedure;
-		self.objects.push(procedure.into_iden());
+		self.objects.push(procedure.into_object_name());
 		self
 	}
 
 	/// Convenience method: Revoke from ROUTINE objects (PostgreSQL)
-	pub fn from_routine<T: IntoIden>(mut self, routine: T) -> Self {
+	pub fn from_routine<T: IntoObjectName>(mut self, routine: T) -> Self {
 		self.object_type = ObjectType::Routine;
-		self.objects.push(routine.into_iden());
+		self.objects.push(routine.into_object_name());
 		self
 	}
 
 	/// Convenience method: Revoke from TYPE objects (PostgreSQL)
-	pub fn from_type<T: IntoIden>(mut self, type_name: T) -> Self {
+	pub fn from_type<T: IntoObjectName>(mut self, type_name: T) -> Self {
 		self.object_type = ObjectType::Type;
-		self.objects.push(type_name.into_iden());
+		self.objects.push(type_name.into_object_name());
 		self
 	}
 
 	/// Convenience method: Revoke from DOMAIN objects (PostgreSQL)
-	pub fn from_domain<T: IntoIden>(mut self, domain: T) -> Self {
+	pub fn from_domain<T: IntoObjectName>(mut self, domain: T) -> Self {
 		self.object_type = ObjectType::Domain;
-		self.objects.push(domain.into_iden());
+		self.objects.push(domain.into_object_name());
 		self
 	}
 
 	/// Convenience method: Revoke from FOREIGN DATA WRAPPER objects (PostgreSQL)
-	pub fn from_foreign_data_wrapper<T: IntoIden>(mut self, fdw: T) -> Self {
+	pub fn from_foreign_data_wrapper<T: IntoObjectName>(mut self, fdw: T) -> Self {
 		self.object_type = ObjectType::ForeignDataWrapper;
-		self.objects.push(fdw.into_iden());
+		self.objects.push(fdw.into_object_name());
 		self
 	}
 
 	/// Convenience method: Revoke from FOREIGN SERVER objects (PostgreSQL)
-	pub fn from_foreign_server<T: IntoIden>(mut self, server: T) -> Self {
+	pub fn from_foreign_server<T: IntoObjectName>(mut self, server: T) -> Self {
 		self.object_type = ObjectType::ForeignServer;
-		self.objects.push(server.into_iden());
+		self.objects.push(server.into_object_name());
 		self
 	}
 
 	/// Convenience method: Revoke from LANGUAGE objects (PostgreSQL)
-	pub fn from_language<T: IntoIden>(mut self, language: T) -> Self {
+	pub fn from_language<T: IntoObjectName>(mut self, language: T) -> Self {
 		self.object_type = ObjectType::Language;
-		self.objects.push(language.into_iden());
+		self.objects.push(language.into_object_name());
 		self
 	}
 
 	/// Convenience method: Revoke from LARGE OBJECT objects (PostgreSQL)
-	pub fn from_large_object<T: IntoIden>(mut self, lobj: T) -> Self {
+	pub fn from_large_object<T: IntoObjectName>(mut self, lobj: T) -> Self {
 		self.object_type = ObjectType::LargeObject;
-		self.objects.push(lobj.into_iden());
+		self.objects.push(lobj.into_object_name());
 		self
 	}
 
 	/// Convenience method: Revoke from TABLESPACE objects (PostgreSQL)
-	pub fn from_tablespace<T: IntoIden>(mut self, tablespace: T) -> Self {
+	pub fn from_tablespace<T: IntoObjectName>(mut self, tablespace: T) -> Self {
 		self.object_type = ObjectType::Tablespace;
-		self.objects.push(tablespace.into_iden());
+		self.objects.push(tablespace.into_object_name());
 		self
 	}
 
 	/// Convenience method: Revoke from PARAMETER objects (PostgreSQL)
-	pub fn from_parameter<T: IntoIden>(mut self, parameter: T) -> Self {
+	pub fn from_parameter<T: IntoObjectName>(mut self, parameter: T) -> Self {
 		self.object_type = ObjectType::Parameter;
-		self.objects.push(parameter.into_iden());
+		self.objects.push(parameter.into_object_name());
 		self
 	}
 
@@ -382,7 +417,12 @@ impl RevokeStatement {
 			self.objects.len(),
 		)?;
 
-		super::privilege_spec::validate_objects_and_grantees(&self.objects, &self.grantees, None)
+		super::privilege_spec::validate_objects_and_grantees(
+			self.object_type,
+			&self.objects,
+			&self.grantees,
+			None,
+		)
 	}
 }
 

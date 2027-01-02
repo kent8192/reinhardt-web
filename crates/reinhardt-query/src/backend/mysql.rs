@@ -49,54 +49,139 @@ use crate::{
 /// MySQL has the following limitations compared to PostgreSQL:
 /// - RETURNING clause is not supported (will panic if used)
 /// - FULL OUTER JOIN is not supported (will panic if used in future implementations)
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct MySqlQueryBuilder;
 
-/// Parse a MySQL user identifier into (user, host) parts.
+/// Mode-configured MySQL query builder for session or server settings that alter
+/// SQL string-literal escaping (`NO_BACKSLASH_ESCAPES`) or database-level
+/// privilege wildcard interpretation (`partial_revokes`).
 ///
-/// If no `@` is present, defaults host to `%`.
-fn parse_user_host(user_name: &str) -> (String, String) {
-	let parts: Vec<&str> = user_name.splitn(2, '@').collect();
-	if parts.len() == 2 {
-		// Only strip quotes that form a complete pair (both leading AND trailing)
-		// to avoid stripping data characters that happen to be single quotes.
-		// For example, "admin'" should keep the trailing quote (it's part of the username),
-		// while "'admin'" should strip both (they're wrapper quotes).
-		let user = strip_matched_quotes(parts[0]);
-		let host = strip_matched_quotes(parts[1]);
-		(user.to_string(), host.to_string())
+/// Construct via [`MySqlQueryBuilder::with_no_backslash_escapes`],
+/// [`MySqlQueryBuilder::with_partial_revokes`], or
+/// [`ConfiguredMySqlQueryBuilder::new`]. Defaults match a standard MySQL 8.0
+/// installation (`no_backslash_escapes = false`, `partial_revokes = false`).
+///
+/// # WASM/Native API Parity (`P2`)
+///
+/// Driver-free SQL AST construction and rendering behave identically on native
+/// targets and `wasm32-unknown-unknown`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ConfiguredMySqlQueryBuilder {
+	no_backslash_escapes: bool,
+	partial_revokes: bool,
+}
+
+/// Quote a single component (`user` or `host`) of a MySQL account name.
+///
+/// Components containing a backslash are quoted as MySQL backtick identifiers
+/// (doubling embedded backticks) so backslashes and single quotes are preserved
+/// regardless of `NO_BACKSLASH_ESCAPES` or `ANSI_QUOTES`. Components without
+/// backslashes use `'...'` (doubling embedded single quotes), which is likewise
+/// `sql_mode`-independent and permits `''` for anonymous usernames.
+fn format_mysql_account_part(part: &str) -> String {
+	if part.contains('\\') {
+		format!("`{}`", part.replace('`', "``"))
 	} else {
-		(user_name.to_string(), "%".to_string())
+		format!("'{}'", part.replace('\'', "''"))
 	}
 }
 
-/// Strip single quotes only when they form a matched pair (both leading and trailing).
-///
-/// This prevents stripping data characters that happen to be single quotes
-/// while still handling the MySQL `'user'@'host'` quoted format correctly.
-fn strip_matched_quotes(s: &str) -> &str {
-	s.strip_prefix('\'')
-		.and_then(|inner| inner.strip_suffix('\''))
-		.unwrap_or(s)
+/// Format a MySQL account specification (`'user'@'host'`, or backtick-quoted
+/// components when backslashes are present).
+fn format_mysql_account(user: &str, host: &str) -> String {
+	format!(
+		"{}@{}",
+		format_mysql_account_part(user),
+		format_mysql_account_part(host)
+	)
 }
 
-/// Format a MySQL user identifier as `'user'@'host'`.
+/// Format a MySQL single-quoted string literal, respecting `NO_BACKSLASH_ESCAPES`.
+fn format_mysql_string_literal(value: &str, no_backslash_escapes: bool) -> String {
+	if no_backslash_escapes {
+		format!("'{}'", value.replace('\'', "''"))
+	} else {
+		format!("'{}'", value.replace('\\', "\\\\").replace('\'', "''"))
+	}
+}
+
+/// Format a MySQL database-level `ON <db>.*` target.
 ///
-/// Single quotes in user and host parts are escaped by doubling them
-/// to prevent SQL injection.
-fn format_mysql_user(user_name: &str) -> String {
-	let (user, host) = parse_user_host(user_name);
-	format!(
-		"'{}'@'{}'",
-		user.replace('\'', "''"),
-		host.replace('\'', "''")
-	)
+/// When `partial_revokes` is disabled (the MySQL 8.0 default), literal database
+/// names ([`crate::dcl::ObjectName::Unqualified`]) escape `\`, `%`, and `_` so
+/// `_` and `%` cannot match unintended sibling databases, while explicit
+/// [`crate::dcl::ObjectName::DatabasePattern`] targets preserve wildcard
+/// characters. When `partial_revokes` is enabled, MySQL interprets `%` and `_`
+/// literally at the database level, so literal database names use ordinary
+/// backtick quoting.
+fn format_mysql_database_target(obj: &crate::dcl::ObjectName, partial_revokes: bool) -> String {
+	match obj {
+		crate::dcl::ObjectName::Unqualified(name) => {
+			let raw = name.to_string();
+			if partial_revokes {
+				format!("`{}`", raw.replace('`', "``"))
+			} else {
+				let mut escaped = String::with_capacity(raw.len() + 2);
+				escaped.push('`');
+				for ch in raw.chars() {
+					match ch {
+						'`' => escaped.push_str("``"),
+						'\\' => escaped.push_str("\\\\"),
+						'%' => escaped.push_str("\\%"),
+						'_' => escaped.push_str("\\_"),
+						other => escaped.push(other),
+					}
+				}
+				escaped.push('`');
+				escaped
+			}
+		}
+		crate::dcl::ObjectName::DatabasePattern(pattern) => {
+			debug_assert!(
+				!partial_revokes,
+				"validated MySQL GRANT/REVOKE rejects DatabasePattern when partial_revokes is enabled"
+			);
+			format!("`{}`", pattern.replace('`', "``"))
+		}
+		crate::dcl::ObjectName::Qualified(_, _) => {
+			unreachable!("validated DATABASE target cannot be schema-qualified")
+		}
+	}
+}
+
+/// Format a [`crate::dcl::UserTarget`] as a MySQL `'user'@'host'` account
+/// specification, defaulting hostless targets to `'%'`.
+fn format_mysql_user_target(target: &crate::dcl::UserTarget) -> String {
+	match target {
+		crate::dcl::UserTarget::User(name) => format_mysql_account(name, "%"),
+		crate::dcl::UserTarget::Account { user, host } => format_mysql_account(user, host),
+	}
 }
 
 impl MySqlQueryBuilder {
 	/// Create a new MySQL query builder
 	pub fn new() -> Self {
 		Self
+	}
+
+	/// Return a mode-configured MySQL query builder that formats string literals
+	/// for sessions with (`enabled = true`) or without (`enabled = false`)
+	/// `NO_BACKSLASH_ESCAPES` in `sql_mode`.
+	pub const fn with_no_backslash_escapes(self, enabled: bool) -> ConfiguredMySqlQueryBuilder {
+		ConfiguredMySqlQueryBuilder {
+			no_backslash_escapes: enabled,
+			partial_revokes: false,
+		}
+	}
+
+	/// Return a mode-configured MySQL query builder that renders database-level
+	/// `GRANT` and `REVOKE` targets for servers with (`enabled = true`) or
+	/// without (`enabled = false`) MySQL `partial_revokes` enabled.
+	pub const fn with_partial_revokes(self, enabled: bool) -> ConfiguredMySqlQueryBuilder {
+		ConfiguredMySqlQueryBuilder {
+			no_backslash_escapes: false,
+			partial_revokes: enabled,
+		}
 	}
 
 	fn write_datetime_in_zone(
@@ -196,8 +281,8 @@ impl MySqlQueryBuilder {
 		&self,
 		statement: &crate::dcl::GrantStatement,
 	) -> Result<(String, Values), crate::QueryBuildError> {
-		crate::error::validate_grant_for_backend(statement, "MySQL")?;
-		Ok(self.build_grant(statement))
+		crate::error::validate_grant_for_backend_with_options(statement, "MySQL", false)?;
+		Ok(self.render_grant(statement, false))
 	}
 
 	/// Build a REVOKE statement after validating it for MySQL.
@@ -205,8 +290,8 @@ impl MySqlQueryBuilder {
 		&self,
 		statement: &crate::dcl::RevokeStatement,
 	) -> Result<(String, Values), crate::QueryBuildError> {
-		crate::error::validate_revoke_for_backend(statement, "MySQL")?;
-		Ok(self.build_revoke(statement))
+		crate::error::validate_revoke_for_backend_with_options(statement, "MySQL", false)?;
+		Ok(self.render_revoke(statement, false))
 	}
 
 	/// Build an ALTER DEFAULT PRIVILEGES statement after validating it for MySQL.
@@ -215,7 +300,115 @@ impl MySqlQueryBuilder {
 		statement: &crate::dcl::AlterDefaultPrivilegesStatement,
 	) -> Result<(String, Values), crate::QueryBuildError> {
 		crate::error::validate_alter_default_privileges_for_backend(statement, "MySQL")?;
-		Ok(self.build_alter_default_privileges(statement))
+		unreachable!("validate_alter_default_privileges_for_backend always rejects MySQL")
+	}
+
+	/// Build a GRANT role membership statement after validating it for MySQL.
+	pub fn build_grant_role_checked(
+		&self,
+		statement: &crate::dcl::GrantRoleStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		crate::error::validate_grant_role_for_backend(statement, "MySQL")?;
+		Ok(self.render_grant_role(statement))
+	}
+
+	/// Build a REVOKE role membership statement after validating it for MySQL.
+	pub fn build_revoke_role_checked(
+		&self,
+		statement: &crate::dcl::RevokeRoleStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		crate::error::validate_revoke_role_for_backend(statement, "MySQL")?;
+		Ok(self.render_revoke_role(statement))
+	}
+
+	/// Build a CREATE ROLE statement after validating it for MySQL.
+	pub fn build_create_role_checked(
+		&self,
+		statement: &crate::dcl::CreateRoleStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		crate::error::validate_create_role_for_backend(statement, "MySQL")?;
+		Ok(self.render_create_role(statement))
+	}
+
+	/// Build a DROP ROLE statement after validating it for MySQL.
+	pub fn build_drop_role_checked(
+		&self,
+		statement: &crate::dcl::DropRoleStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		crate::error::validate_drop_role_for_backend(statement, "MySQL")?;
+		Ok(self.render_drop_role(statement))
+	}
+
+	/// Build an ALTER ROLE statement after validating it for MySQL.
+	pub fn build_alter_role_checked(
+		&self,
+		statement: &crate::dcl::AlterRoleStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		crate::error::validate_alter_role_for_backend(statement, "MySQL")?;
+		unreachable!("validate_alter_role_for_backend always rejects MySQL")
+	}
+
+	/// Build a CREATE USER statement after validating it for MySQL.
+	pub fn build_create_user_checked(
+		&self,
+		statement: &crate::dcl::CreateUserStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		crate::error::validate_create_user_for_backend(statement, "MySQL")?;
+		Ok(self.render_create_user(statement, false))
+	}
+
+	/// Build a DROP USER statement after validating it for MySQL.
+	pub fn build_drop_user_checked(
+		&self,
+		statement: &crate::dcl::DropUserStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		crate::error::validate_drop_user_for_backend(statement, "MySQL")?;
+		Ok(self.render_drop_user(statement))
+	}
+
+	/// Build an ALTER USER statement after validating it for MySQL.
+	pub fn build_alter_user_checked(
+		&self,
+		statement: &crate::dcl::AlterUserStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		crate::error::validate_alter_user_for_backend(statement, "MySQL")?;
+		Ok(self.render_alter_user(statement, false))
+	}
+
+	/// Build a RENAME USER statement after validating it for MySQL.
+	pub fn build_rename_user_checked(
+		&self,
+		statement: &crate::dcl::RenameUserStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		crate::error::validate_rename_user_for_backend(statement, "MySQL")?;
+		Ok(self.render_rename_user(statement))
+	}
+
+	/// Build a SET ROLE statement after validating it for MySQL.
+	pub fn build_set_role_checked(
+		&self,
+		statement: &crate::dcl::SetRoleStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		crate::error::validate_set_role_for_backend(statement, "MySQL")?;
+		Ok(self.render_set_role(statement))
+	}
+
+	/// Build a RESET ROLE statement after validating it for MySQL.
+	pub fn build_reset_role_checked(
+		&self,
+		statement: &crate::dcl::ResetRoleStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		crate::error::validate_reset_role_for_backend(statement, "MySQL")?;
+		unreachable!("validate_reset_role_for_backend always rejects MySQL")
+	}
+
+	/// Build a SET DEFAULT ROLE statement after validating it for MySQL.
+	pub fn build_set_default_role_checked(
+		&self,
+		statement: &crate::dcl::SetDefaultRoleStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		crate::error::validate_set_default_role_for_backend(statement, "MySQL")?;
+		Ok(self.render_set_default_role(statement))
 	}
 
 	/// Build a SELECT statement after rejecting PostgreSQL-only vector features.
@@ -2751,888 +2944,109 @@ impl QueryBuilder for MySqlQueryBuilder {
 		writer.finish()
 	}
 
-	fn build_grant(&self, stmt: &crate::dcl::GrantStatement) -> (String, Values) {
-		use crate::dcl::Grantee;
-
-		let mut writer = SqlWriter::new();
-
-		// GRANT keyword
-		writer.push("GRANT");
-		writer.push_space();
-
-		// Privileges, each optionally limited to columns
-		writer.push_list(&stmt.privileges, ", ", |w, spec| {
-			w.push(spec.privilege().as_sql());
-			if let Some(columns) = spec.columns() {
-				w.push(" (");
-				w.push_list(columns, ", ", |w, column| {
-					w.push_identifier(&column.to_string(), |s| self.escape_iden(s));
-				});
-				w.push(")");
-			}
-		});
-
-		// ON clause
-		writer.push_keyword("ON");
-		writer.push_space();
-		writer.push(stmt.object_type.as_sql());
-		writer.push_space();
-
-		// Objects
-		writer.push_list(&stmt.objects, ", ", |w, obj| {
-			w.push_identifier(&obj.to_string(), |s| self.escape_iden(s));
-		});
-
-		// TO clause
-		writer.push_keyword("TO");
-		writer.push_space();
-
-		// Grantees
-		writer.push_list(&stmt.grantees, ", ", |w, grantee| {
-			match grantee {
-				Grantee::Role(name) => {
-					w.push_identifier(name, |s| self.escape_iden(s));
-				}
-				Grantee::User(username, host) => {
-					// MySQL-specific: 'username'@'host' format
-					w.push_identifier(username, |s| self.escape_iden(s));
-					w.push("@");
-					w.push_identifier(host, |s| self.escape_iden(s));
-				}
-				Grantee::Public => {
-					w.push("PUBLIC");
-				}
-				Grantee::CurrentRole => {
-					w.push("CURRENT_ROLE");
-				}
-				Grantee::CurrentUser => {
-					w.push("CURRENT_USER");
-				}
-				Grantee::SessionUser => {
-					w.push("SESSION_USER");
-				}
-			}
-		});
-
-		// WITH GRANT OPTION
-		if stmt.with_grant_option {
-			writer.push_keyword("WITH GRANT OPTION");
-		}
-
-		// GRANTED BY clause - NOT SUPPORTED in MySQL
-		if stmt.granted_by.is_some() {
-			// Silently ignore - MySQL doesn't support GRANTED BY
-		}
-
-		writer.finish()
-	}
-
-	fn build_revoke(&self, stmt: &crate::dcl::RevokeStatement) -> (String, Values) {
-		use crate::dcl::Grantee;
-
-		let mut writer = SqlWriter::new();
-
-		// REVOKE keyword
-		writer.push("REVOKE");
-		writer.push_space();
-
-		// GRANT OPTION FOR (if specified)
-		if stmt.grant_option_for {
-			writer.push("GRANT OPTION FOR");
-			writer.push_space();
-		}
-
-		// Privileges, each optionally limited to columns
-		writer.push_list(&stmt.privileges, ", ", |w, spec| {
-			w.push(spec.privilege().as_sql());
-			if let Some(columns) = spec.columns() {
-				w.push(" (");
-				w.push_list(columns, ", ", |w, column| {
-					w.push_identifier(&column.to_string(), |s| self.escape_iden(s));
-				});
-				w.push(")");
-			}
-		});
-
-		// ON clause
-		writer.push_keyword("ON");
-		writer.push_space();
-		writer.push(stmt.object_type.as_sql());
-		writer.push_space();
-
-		// Objects
-		writer.push_list(&stmt.objects, ", ", |w, obj| {
-			w.push_identifier(&obj.to_string(), |s| self.escape_iden(s));
-		});
-
-		// FROM clause
-		writer.push_keyword("FROM");
-		writer.push_space();
-
-		// Grantees
-		writer.push_list(&stmt.grantees, ", ", |w, grantee| {
-			match grantee {
-				Grantee::Role(name) => {
-					w.push_identifier(name, |s| self.escape_iden(s));
-				}
-				Grantee::User(username, host) => {
-					// MySQL-specific: 'username'@'host' format
-					w.push_identifier(username, |s| self.escape_iden(s));
-					w.push("@");
-					w.push_identifier(host, |s| self.escape_iden(s));
-				}
-				Grantee::Public => {
-					w.push("PUBLIC");
-				}
-				Grantee::CurrentRole => {
-					w.push("CURRENT_ROLE");
-				}
-				Grantee::CurrentUser => {
-					w.push("CURRENT_USER");
-				}
-				Grantee::SessionUser => {
-					w.push("SESSION_USER");
-				}
-			}
-		});
-
-		// CASCADE is NOT SUPPORTED in MySQL REVOKE
-		// Silently ignore cascade flag
-
-		writer.finish()
-	}
-
-	fn build_alter_default_privileges(
+	fn build_grant_checked(
 		&self,
-		_stmt: &crate::dcl::AlterDefaultPrivilegesStatement,
-	) -> (String, Values) {
-		panic!(
-			"MySQL does not support ALTER DEFAULT PRIVILEGES; use build_alter_default_privileges_checked to get an error"
-		);
+		stmt: &crate::dcl::GrantStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		Self::build_grant_checked(self, stmt)
 	}
 
-	fn build_grant_role(&self, stmt: &crate::dcl::GrantRoleStatement) -> (String, Values) {
-		let mut writer = SqlWriter::new();
-
-		// GRANT keyword
-		writer.push("GRANT");
-		writer.push_space();
-
-		// Roles (comma-separated list)
-		writer.push_list(&stmt.roles, ", ", |w, role| {
-			w.push_identifier(role, |s| self.escape_iden(s));
-		});
-
-		// TO clause
-		writer.push_keyword("TO");
-		writer.push_space();
-
-		// Grantees
-		writer.push_list(&stmt.grantees, ", ", |w, grantee| {
-			w.push(&Self::format_role_specification(grantee));
-		});
-
-		// WITH ADMIN OPTION
-		if stmt.with_admin_option {
-			writer.push_keyword("WITH ADMIN OPTION");
-		}
-
-		// GRANTED BY is NOT SUPPORTED in MySQL
-		// Silently ignore granted_by field
-
-		writer.finish()
+	fn build_revoke_checked(
+		&self,
+		stmt: &crate::dcl::RevokeStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		Self::build_revoke_checked(self, stmt)
 	}
 
-	fn build_revoke_role(&self, stmt: &crate::dcl::RevokeRoleStatement) -> (String, Values) {
-		let mut writer = SqlWriter::new();
-
-		// REVOKE keyword
-		writer.push("REVOKE");
-		writer.push_space();
-
-		// ADMIN OPTION FOR
-		if stmt.admin_option_for {
-			writer.push("ADMIN OPTION FOR");
-			writer.push_space();
-		}
-
-		// Roles (comma-separated list)
-		writer.push_list(&stmt.roles, ", ", |w, role| {
-			w.push_identifier(role, |s| self.escape_iden(s));
-		});
-
-		// FROM clause
-		writer.push_keyword("FROM");
-		writer.push_space();
-
-		// Grantees
-		writer.push_list(&stmt.grantees, ", ", |w, grantee| {
-			w.push(&Self::format_role_specification(grantee));
-		});
-
-		// GRANTED BY is NOT SUPPORTED in MySQL
-		// Silently ignore granted_by field
-
-		// CASCADE / RESTRICT is NOT SUPPORTED in MySQL
-		// Silently ignore drop_behavior field
-
-		writer.finish()
+	fn build_alter_default_privileges_checked(
+		&self,
+		stmt: &crate::dcl::AlterDefaultPrivilegesStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		Self::build_alter_default_privileges_checked(self, stmt)
 	}
 
-	fn build_create_role(&self, stmt: &crate::dcl::CreateRoleStatement) -> (String, Values) {
-		use crate::dcl::UserOption;
-		use crate::value::Value;
-
-		let mut writer = SqlWriter::new();
-
-		// CREATE ROLE keyword
-		writer.push("CREATE ROLE");
-		writer.push_space();
-
-		// IF NOT EXISTS clause (MySQL specific)
-		if stmt.if_not_exists {
-			writer.push("IF NOT EXISTS");
-			writer.push_space();
-		}
-
-		// Role name
-		writer.push_identifier(&stmt.role_name, |s| self.escape_iden(s));
-
-		// MySQL user options
-		for option in &stmt.options {
-			writer.push_space();
-			match option {
-				UserOption::Password(pwd) => {
-					writer.push("IDENTIFIED BY");
-					writer.push_space();
-					writer.push_value(Value::String(Some(Box::new(pwd.clone()))), |_i| {
-						self.placeholder(0)
-					});
-				}
-				UserOption::AuthPlugin { plugin, by, as_ } => {
-					writer.push("IDENTIFIED WITH");
-					writer.push_space();
-					writer.push(plugin);
-					if let Some(auth) = by {
-						writer.push_space();
-						writer.push("BY");
-						writer.push_space();
-						writer.push_value(Value::String(Some(Box::new(auth.clone()))), |_i| {
-							self.placeholder(0)
-						});
-					} else if let Some(auth) = as_ {
-						writer.push_space();
-						writer.push("AS");
-						writer.push_space();
-						writer.push_value(Value::String(Some(Box::new(auth.clone()))), |_i| {
-							self.placeholder(0)
-						});
-					}
-				}
-				UserOption::AccountLock => {
-					writer.push("ACCOUNT LOCK");
-				}
-				UserOption::AccountUnlock => {
-					writer.push("ACCOUNT UNLOCK");
-				}
-				UserOption::PasswordExpire => {
-					writer.push("PASSWORD EXPIRE");
-				}
-				UserOption::PasswordExpireDefault => {
-					writer.push("PASSWORD EXPIRE DEFAULT");
-				}
-				UserOption::PasswordExpireNever => {
-					writer.push("PASSWORD EXPIRE NEVER");
-				}
-				UserOption::PasswordExpireInterval(days) => {
-					writer.push("PASSWORD EXPIRE INTERVAL");
-					writer.push_space();
-					writer.push(&days.to_string());
-					writer.push_space();
-					writer.push("DAY");
-				}
-				UserOption::PasswordHistoryDefault => {
-					writer.push("PASSWORD HISTORY DEFAULT");
-				}
-				UserOption::PasswordHistory(count) => {
-					writer.push("PASSWORD HISTORY");
-					writer.push_space();
-					writer.push(&count.to_string());
-				}
-				UserOption::PasswordReuseIntervalDefault => {
-					writer.push("PASSWORD REUSE INTERVAL DEFAULT");
-				}
-				UserOption::PasswordReuseInterval(days) => {
-					writer.push("PASSWORD REUSE INTERVAL");
-					writer.push_space();
-					writer.push(&days.to_string());
-					writer.push_space();
-					writer.push("DAY");
-				}
-				UserOption::PasswordRequireCurrentDefault => {
-					writer.push("PASSWORD REQUIRE CURRENT DEFAULT");
-				}
-				UserOption::PasswordRequireCurrentOptional => {
-					writer.push("PASSWORD REQUIRE CURRENT OPTIONAL");
-				}
-				UserOption::PasswordRequireCurrent => {
-					writer.push("PASSWORD REQUIRE CURRENT");
-				}
-				UserOption::FailedLoginAttempts(count) => {
-					writer.push("FAILED_LOGIN_ATTEMPTS");
-					writer.push_space();
-					writer.push(&count.to_string());
-				}
-				UserOption::PasswordLockTime(days) => {
-					writer.push("PASSWORD_LOCK_TIME");
-					writer.push_space();
-					writer.push(&days.to_string());
-				}
-				UserOption::PasswordLockTimeUnbounded => {
-					writer.push("PASSWORD_LOCK_TIME UNBOUNDED");
-				}
-				UserOption::Comment(text) => {
-					writer.push("COMMENT");
-					writer.push_space();
-					writer.push("'");
-					writer.push(text);
-					writer.push("'");
-				}
-				UserOption::Attribute(json) => {
-					writer.push("ATTRIBUTE");
-					writer.push_space();
-					writer.push("'");
-					writer.push(json);
-					writer.push("'");
-				}
-			}
-		}
-
-		writer.finish()
+	fn build_grant_role_checked(
+		&self,
+		stmt: &crate::dcl::GrantRoleStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		Self::build_grant_role_checked(self, stmt)
 	}
 
-	fn build_drop_role(&self, stmt: &crate::dcl::DropRoleStatement) -> (String, Values) {
-		let mut writer = SqlWriter::new();
-
-		// DROP ROLE keyword
-		writer.push("DROP ROLE");
-		writer.push_space();
-
-		// IF EXISTS clause
-		if stmt.if_exists {
-			writer.push("IF EXISTS");
-			writer.push_space();
-		}
-
-		// Role names (comma-separated)
-		writer.push_list(&stmt.role_names, ", ", |w, role_name| {
-			w.push_identifier(role_name, |s| self.escape_iden(s));
-		});
-
-		writer.finish()
+	fn build_revoke_role_checked(
+		&self,
+		stmt: &crate::dcl::RevokeRoleStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		Self::build_revoke_role_checked(self, stmt)
 	}
 
-	fn build_alter_role(&self, stmt: &crate::dcl::AlterRoleStatement) -> (String, Values) {
-		use crate::dcl::UserOption;
-		use crate::value::Value;
-
-		let mut writer = SqlWriter::new();
-
-		// ALTER ROLE keyword (MySQL doesn't support ALTER ROLE, only ALTER USER)
-		// But we'll implement it for consistency
-		writer.push("ALTER ROLE");
-		writer.push_space();
-
-		// Role name
-		writer.push_identifier(&stmt.role_name, |s| self.escape_iden(s));
-
-		// MySQL user options (same as CREATE ROLE)
-		for option in &stmt.options {
-			writer.push_space();
-			match option {
-				UserOption::Password(pwd) => {
-					writer.push("IDENTIFIED BY");
-					writer.push_space();
-					writer.push_value(Value::String(Some(Box::new(pwd.clone()))), |_i| {
-						self.placeholder(0)
-					});
-				}
-				UserOption::AuthPlugin { plugin, by, as_ } => {
-					writer.push("IDENTIFIED WITH");
-					writer.push_space();
-					writer.push(plugin);
-					if let Some(auth) = by {
-						writer.push_space();
-						writer.push("BY");
-						writer.push_space();
-						writer.push_value(Value::String(Some(Box::new(auth.clone()))), |_i| {
-							self.placeholder(0)
-						});
-					} else if let Some(auth) = as_ {
-						writer.push_space();
-						writer.push("AS");
-						writer.push_space();
-						writer.push_value(Value::String(Some(Box::new(auth.clone()))), |_i| {
-							self.placeholder(0)
-						});
-					}
-				}
-				UserOption::AccountLock => {
-					writer.push("ACCOUNT LOCK");
-				}
-				UserOption::AccountUnlock => {
-					writer.push("ACCOUNT UNLOCK");
-				}
-				UserOption::PasswordExpire => {
-					writer.push("PASSWORD EXPIRE");
-				}
-				UserOption::PasswordExpireDefault => {
-					writer.push("PASSWORD EXPIRE DEFAULT");
-				}
-				UserOption::PasswordExpireNever => {
-					writer.push("PASSWORD EXPIRE NEVER");
-				}
-				UserOption::PasswordExpireInterval(days) => {
-					writer.push("PASSWORD EXPIRE INTERVAL");
-					writer.push_space();
-					writer.push(&days.to_string());
-					writer.push_space();
-					writer.push("DAY");
-				}
-				UserOption::PasswordHistoryDefault => {
-					writer.push("PASSWORD HISTORY DEFAULT");
-				}
-				UserOption::PasswordHistory(count) => {
-					writer.push("PASSWORD HISTORY");
-					writer.push_space();
-					writer.push(&count.to_string());
-				}
-				UserOption::PasswordReuseIntervalDefault => {
-					writer.push("PASSWORD REUSE INTERVAL DEFAULT");
-				}
-				UserOption::PasswordReuseInterval(days) => {
-					writer.push("PASSWORD REUSE INTERVAL");
-					writer.push_space();
-					writer.push(&days.to_string());
-					writer.push_space();
-					writer.push("DAY");
-				}
-				UserOption::PasswordRequireCurrentDefault => {
-					writer.push("PASSWORD REQUIRE CURRENT DEFAULT");
-				}
-				UserOption::PasswordRequireCurrentOptional => {
-					writer.push("PASSWORD REQUIRE CURRENT OPTIONAL");
-				}
-				UserOption::PasswordRequireCurrent => {
-					writer.push("PASSWORD REQUIRE CURRENT");
-				}
-				UserOption::FailedLoginAttempts(count) => {
-					writer.push("FAILED_LOGIN_ATTEMPTS");
-					writer.push_space();
-					writer.push(&count.to_string());
-				}
-				UserOption::PasswordLockTime(days) => {
-					writer.push("PASSWORD_LOCK_TIME");
-					writer.push_space();
-					writer.push(&days.to_string());
-				}
-				UserOption::PasswordLockTimeUnbounded => {
-					writer.push("PASSWORD_LOCK_TIME UNBOUNDED");
-				}
-				UserOption::Comment(text) => {
-					writer.push("COMMENT");
-					writer.push_space();
-					writer.push("'");
-					writer.push(text);
-					writer.push("'");
-				}
-				UserOption::Attribute(json) => {
-					writer.push("ATTRIBUTE");
-					writer.push_space();
-					writer.push("'");
-					writer.push(json);
-					writer.push("'");
-				}
-			}
-		}
-
-		writer.finish()
+	fn build_create_role_checked(
+		&self,
+		stmt: &crate::dcl::CreateRoleStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		Self::build_create_role_checked(self, stmt)
 	}
 
-	fn build_create_user(&self, stmt: &crate::dcl::CreateUserStatement) -> (String, Values) {
-		use crate::dcl::UserOption;
-		use crate::value::Value;
-
-		let mut writer = SqlWriter::new();
-
-		// CREATE USER keyword
-		writer.push("CREATE USER");
-		writer.push_space();
-
-		// IF NOT EXISTS
-		if stmt.if_not_exists {
-			writer.push("IF NOT EXISTS");
-			writer.push_space();
-		}
-
-		// User name (with optional @host)
-		writer.push(&format_mysql_user(&stmt.user_name));
-
-		// User options (same as CREATE ROLE)
-		for option in &stmt.options {
-			writer.push_space();
-			match option {
-				UserOption::Password(pwd) => {
-					writer.push("IDENTIFIED BY");
-					writer.push_space();
-					writer.push_value(Value::String(Some(Box::new(pwd.clone()))), |_i| {
-						self.placeholder(0)
-					});
-				}
-				UserOption::AuthPlugin { plugin, by, as_ } => {
-					writer.push("IDENTIFIED WITH");
-					writer.push_space();
-					writer.push(plugin);
-					if let Some(auth) = by {
-						writer.push_space();
-						writer.push("BY");
-						writer.push_space();
-						writer.push_value(Value::String(Some(Box::new(auth.clone()))), |_i| {
-							self.placeholder(0)
-						});
-					} else if let Some(auth) = as_ {
-						writer.push_space();
-						writer.push("AS");
-						writer.push_space();
-						writer.push_value(Value::String(Some(Box::new(auth.clone()))), |_i| {
-							self.placeholder(0)
-						});
-					}
-				}
-				UserOption::AccountLock => writer.push("ACCOUNT LOCK"),
-				UserOption::AccountUnlock => writer.push("ACCOUNT UNLOCK"),
-				UserOption::PasswordExpire => writer.push("PASSWORD EXPIRE"),
-				UserOption::PasswordExpireDefault => writer.push("PASSWORD EXPIRE DEFAULT"),
-				UserOption::PasswordExpireNever => writer.push("PASSWORD EXPIRE NEVER"),
-				UserOption::PasswordExpireInterval(days) => {
-					writer.push("PASSWORD EXPIRE INTERVAL");
-					writer.push_space();
-					writer.push(&days.to_string());
-					writer.push_space();
-					writer.push("DAY");
-				}
-				UserOption::PasswordHistoryDefault => writer.push("PASSWORD HISTORY DEFAULT"),
-				UserOption::PasswordHistory(count) => {
-					writer.push("PASSWORD HISTORY");
-					writer.push_space();
-					writer.push(&count.to_string());
-				}
-				UserOption::PasswordReuseIntervalDefault => {
-					writer.push("PASSWORD REUSE INTERVAL DEFAULT")
-				}
-				UserOption::PasswordReuseInterval(days) => {
-					writer.push("PASSWORD REUSE INTERVAL");
-					writer.push_space();
-					writer.push(&days.to_string());
-					writer.push_space();
-					writer.push("DAY");
-				}
-				UserOption::PasswordRequireCurrentDefault => {
-					writer.push("PASSWORD REQUIRE CURRENT DEFAULT")
-				}
-				UserOption::PasswordRequireCurrentOptional => {
-					writer.push("PASSWORD REQUIRE CURRENT OPTIONAL")
-				}
-				UserOption::PasswordRequireCurrent => writer.push("PASSWORD REQUIRE CURRENT"),
-				UserOption::FailedLoginAttempts(count) => {
-					writer.push("FAILED_LOGIN_ATTEMPTS");
-					writer.push_space();
-					writer.push(&count.to_string());
-				}
-				UserOption::PasswordLockTime(days) => {
-					writer.push("PASSWORD_LOCK_TIME");
-					writer.push_space();
-					writer.push(&days.to_string());
-				}
-				UserOption::PasswordLockTimeUnbounded => {
-					writer.push("PASSWORD_LOCK_TIME UNBOUNDED")
-				}
-				UserOption::Comment(text) => {
-					writer.push("COMMENT");
-					writer.push_space();
-					writer.push("'");
-					writer.push(text);
-					writer.push("'");
-				}
-				UserOption::Attribute(json) => {
-					writer.push("ATTRIBUTE");
-					writer.push_space();
-					writer.push("'");
-					writer.push(json);
-					writer.push("'");
-				}
-			}
-		}
-
-		// DEFAULT ROLE clause
-		if !stmt.default_roles.is_empty() {
-			writer.push_space();
-			writer.push("DEFAULT ROLE");
-			writer.push_space();
-			writer.push_list(&stmt.default_roles, ", ", |w, role| {
-				w.push_identifier(role, |s| self.escape_iden(s));
-			});
-		}
-
-		writer.finish()
+	fn build_drop_role_checked(
+		&self,
+		stmt: &crate::dcl::DropRoleStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		Self::build_drop_role_checked(self, stmt)
 	}
 
-	fn build_drop_user(&self, stmt: &crate::dcl::DropUserStatement) -> (String, Values) {
-		let mut writer = SqlWriter::new();
-
-		// DROP USER keyword
-		writer.push("DROP USER");
-		writer.push_space();
-
-		// IF EXISTS
-		if stmt.if_exists {
-			writer.push("IF EXISTS");
-			writer.push_space();
-		}
-
-		// User names (comma-separated)
-		writer.push_list(&stmt.user_names, ", ", |w, user| {
-			w.push(&format_mysql_user(user));
-		});
-
-		writer.finish()
+	fn build_alter_role_checked(
+		&self,
+		stmt: &crate::dcl::AlterRoleStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		Self::build_alter_role_checked(self, stmt)
 	}
 
-	fn build_alter_user(&self, stmt: &crate::dcl::AlterUserStatement) -> (String, Values) {
-		use crate::dcl::UserOption;
-		use crate::value::Value;
-
-		let mut writer = SqlWriter::new();
-
-		// ALTER USER keyword
-		writer.push("ALTER USER");
-		writer.push_space();
-
-		// IF EXISTS
-		if stmt.if_exists {
-			writer.push("IF EXISTS");
-			writer.push_space();
-		}
-
-		// User name (with optional @host)
-		writer.push(&format_mysql_user(&stmt.user_name));
-
-		// User options (same as ALTER ROLE)
-		for option in &stmt.options {
-			writer.push_space();
-			match option {
-				UserOption::Password(pwd) => {
-					writer.push("IDENTIFIED BY");
-					writer.push_space();
-					writer.push_value(Value::String(Some(Box::new(pwd.clone()))), |_i| {
-						self.placeholder(0)
-					});
-				}
-				UserOption::AuthPlugin { plugin, by, as_ } => {
-					writer.push("IDENTIFIED WITH");
-					writer.push_space();
-					writer.push(plugin);
-					if let Some(auth) = by {
-						writer.push_space();
-						writer.push("BY");
-						writer.push_space();
-						writer.push_value(Value::String(Some(Box::new(auth.clone()))), |_i| {
-							self.placeholder(0)
-						});
-					} else if let Some(auth) = as_ {
-						writer.push_space();
-						writer.push("AS");
-						writer.push_space();
-						writer.push_value(Value::String(Some(Box::new(auth.clone()))), |_i| {
-							self.placeholder(0)
-						});
-					}
-				}
-				UserOption::AccountLock => writer.push("ACCOUNT LOCK"),
-				UserOption::AccountUnlock => writer.push("ACCOUNT UNLOCK"),
-				UserOption::PasswordExpire => writer.push("PASSWORD EXPIRE"),
-				UserOption::PasswordExpireDefault => writer.push("PASSWORD EXPIRE DEFAULT"),
-				UserOption::PasswordExpireNever => writer.push("PASSWORD EXPIRE NEVER"),
-				UserOption::PasswordExpireInterval(days) => {
-					writer.push("PASSWORD EXPIRE INTERVAL");
-					writer.push_space();
-					writer.push(&days.to_string());
-					writer.push_space();
-					writer.push("DAY");
-				}
-				UserOption::PasswordHistoryDefault => writer.push("PASSWORD HISTORY DEFAULT"),
-				UserOption::PasswordHistory(count) => {
-					writer.push("PASSWORD HISTORY");
-					writer.push_space();
-					writer.push(&count.to_string());
-				}
-				UserOption::PasswordReuseIntervalDefault => {
-					writer.push("PASSWORD REUSE INTERVAL DEFAULT")
-				}
-				UserOption::PasswordReuseInterval(days) => {
-					writer.push("PASSWORD REUSE INTERVAL");
-					writer.push_space();
-					writer.push(&days.to_string());
-					writer.push_space();
-					writer.push("DAY");
-				}
-				UserOption::PasswordRequireCurrentDefault => {
-					writer.push("PASSWORD REQUIRE CURRENT DEFAULT")
-				}
-				UserOption::PasswordRequireCurrentOptional => {
-					writer.push("PASSWORD REQUIRE CURRENT OPTIONAL")
-				}
-				UserOption::PasswordRequireCurrent => writer.push("PASSWORD REQUIRE CURRENT"),
-				UserOption::FailedLoginAttempts(count) => {
-					writer.push("FAILED_LOGIN_ATTEMPTS");
-					writer.push_space();
-					writer.push(&count.to_string());
-				}
-				UserOption::PasswordLockTime(days) => {
-					writer.push("PASSWORD_LOCK_TIME");
-					writer.push_space();
-					writer.push(&days.to_string());
-				}
-				UserOption::PasswordLockTimeUnbounded => {
-					writer.push("PASSWORD_LOCK_TIME UNBOUNDED")
-				}
-				UserOption::Comment(text) => {
-					writer.push("COMMENT");
-					writer.push_space();
-					writer.push("'");
-					writer.push(text);
-					writer.push("'");
-				}
-				UserOption::Attribute(json) => {
-					writer.push("ATTRIBUTE");
-					writer.push_space();
-					writer.push("'");
-					writer.push(json);
-					writer.push("'");
-				}
-			}
-		}
-
-		// DEFAULT ROLE clause
-		if !stmt.default_roles.is_empty() {
-			writer.push_space();
-			writer.push("DEFAULT ROLE");
-			writer.push_space();
-			writer.push_list(&stmt.default_roles, ", ", |w, role| {
-				w.push_identifier(role, |s| self.escape_iden(s));
-			});
-		}
-
-		writer.finish()
+	fn build_create_user_checked(
+		&self,
+		stmt: &crate::dcl::CreateUserStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		Self::build_create_user_checked(self, stmt)
 	}
 
-	fn build_rename_user(&self, stmt: &crate::dcl::RenameUserStatement) -> (String, Values) {
-		let mut writer = SqlWriter::new();
-
-		// RENAME USER keyword
-		writer.push("RENAME USER");
-		writer.push_space();
-
-		// Rename pairs (comma-separated)
-		writer.push_list(&stmt.renames, ", ", |w, (old, new)| {
-			w.push(&format_mysql_user(old));
-			w.push_space();
-			w.push("TO");
-			w.push_space();
-			w.push(&format_mysql_user(new));
-		});
-
-		writer.finish()
+	fn build_drop_user_checked(
+		&self,
+		stmt: &crate::dcl::DropUserStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		Self::build_drop_user_checked(self, stmt)
 	}
 
-	fn build_set_role(&self, stmt: &crate::dcl::SetRoleStatement) -> (String, Values) {
-		use crate::dcl::RoleTarget;
-
-		let mut writer = SqlWriter::new();
-
-		writer.push("SET ROLE");
-		writer.push_space();
-
-		match &stmt.target {
-			Some(RoleTarget::Named(name)) => {
-				writer.push_identifier(name, |s| self.escape_iden(s));
-			}
-			Some(RoleTarget::None) => {
-				writer.push("NONE");
-			}
-			Some(RoleTarget::All) => {
-				writer.push("ALL");
-			}
-			Some(RoleTarget::AllExcept(roles)) => {
-				writer.push("ALL EXCEPT");
-				writer.push_space();
-				writer.push_list(roles, ", ", |w, role| {
-					w.push_identifier(role, |s| self.escape_iden(s));
-				});
-			}
-			Some(RoleTarget::Default) => {
-				writer.push("DEFAULT");
-			}
-			None => {
-				panic!("SET ROLE requires a role target");
-			}
-		}
-
-		writer.finish()
+	fn build_alter_user_checked(
+		&self,
+		stmt: &crate::dcl::AlterUserStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		Self::build_alter_user_checked(self, stmt)
 	}
 
-	fn build_reset_role(&self, _stmt: &crate::dcl::ResetRoleStatement) -> (String, Values) {
-		panic!("RESET ROLE is not supported by MySQL (PostgreSQL only)");
+	fn build_rename_user_checked(
+		&self,
+		stmt: &crate::dcl::RenameUserStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		Self::build_rename_user_checked(self, stmt)
 	}
 
-	fn build_set_default_role(
+	fn build_set_role_checked(
+		&self,
+		stmt: &crate::dcl::SetRoleStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		Self::build_set_role_checked(self, stmt)
+	}
+
+	fn build_reset_role_checked(
+		&self,
+		stmt: &crate::dcl::ResetRoleStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		Self::build_reset_role_checked(self, stmt)
+	}
+
+	fn build_set_default_role_checked(
 		&self,
 		stmt: &crate::dcl::SetDefaultRoleStatement,
-	) -> (String, Values) {
-		use crate::dcl::DefaultRoleSpec;
-
-		let mut writer = SqlWriter::new();
-
-		writer.push("SET DEFAULT ROLE");
-		writer.push_space();
-
-		match &stmt.role_spec {
-			Some(DefaultRoleSpec::RoleList(roles)) => {
-				writer.push_list(roles, ", ", |w, role| {
-					w.push_identifier(role, |s| self.escape_iden(s));
-				});
-			}
-			Some(DefaultRoleSpec::All) => {
-				writer.push("ALL");
-			}
-			Some(DefaultRoleSpec::None) => {
-				writer.push("NONE");
-			}
-			None => {
-				panic!("SET DEFAULT ROLE requires a role specification");
-			}
-		}
-
-		writer.push_space();
-		writer.push("TO");
-		writer.push_space();
-
-		// User names (comma-separated)
-		writer.push_list(&stmt.user_names, ", ", |w, user| {
-			w.push(&format_mysql_user(user));
-		});
-
-		writer.finish()
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		Self::build_set_default_role_checked(self, stmt)
 	}
 
 	fn escape_identifier(&self, ident: &str) -> String {
@@ -4148,42 +3562,1080 @@ impl MySqlQueryBuilder {
 }
 
 impl MySqlQueryBuilder {
-	/// Format a role specification for MySQL
-	///
-	/// User specifications (containing `@`) are formatted via
-	/// [`format_mysql_user`] as `'user'@'host'`. Plain role names are
-	/// quoted with backticks. Special role keywords (`CURRENT_USER`)
-	/// are returned as borrowed `&str` to avoid allocation.
-	///
-	/// # Arguments
-	///
-	/// * `spec` - The role specification to format
-	///
-	/// # Returns
-	///
-	/// The SQL representation of the role specification as `Cow<'_, str>`
-	fn format_role_specification(
-		spec: &crate::dcl::RoleSpecification,
-	) -> std::borrow::Cow<'_, str> {
-		use crate::dcl::RoleSpecification;
-		use std::borrow::Cow;
+	fn render_grant(
+		&self,
+		stmt: &crate::dcl::GrantStatement,
+		partial_revokes: bool,
+	) -> (String, Values) {
+		let mut writer = SqlWriter::new();
 
-		match spec {
-			RoleSpecification::RoleName(name) => {
-				if name.contains('@') {
-					// User specification (e.g. "alice@localhost") -> 'alice'@'localhost'
-					Cow::Owned(format_mysql_user(name))
-				} else {
-					// Plain role name -> backtick-quoted identifier
-					Cow::Owned(format!("`{}`", name.replace('`', "``")))
+		writer.push("GRANT");
+		writer.push_space();
+		self.push_privilege_specs(&mut writer, &stmt.privileges);
+		self.push_on_clause(
+			&mut writer,
+			stmt.object_type,
+			&stmt.objects,
+			partial_revokes,
+		);
+
+		writer.push_keyword("TO");
+		writer.push_space();
+		writer.push_list(&stmt.grantees, ", ", |w, grantee| {
+			self.push_grantee(w, grantee);
+		});
+
+		if stmt.with_grant_option {
+			writer.push_keyword("WITH GRANT OPTION");
+		}
+
+		writer.finish()
+	}
+
+	fn render_revoke(
+		&self,
+		stmt: &crate::dcl::RevokeStatement,
+		partial_revokes: bool,
+	) -> (String, Values) {
+		let mut writer = SqlWriter::new();
+
+		writer.push("REVOKE");
+		writer.push_space();
+		self.push_privilege_specs(&mut writer, &stmt.privileges);
+		self.push_on_clause(
+			&mut writer,
+			stmt.object_type,
+			&stmt.objects,
+			partial_revokes,
+		);
+
+		writer.push_keyword("FROM");
+		writer.push_space();
+		writer.push_list(&stmt.grantees, ", ", |w, grantee| {
+			self.push_grantee(w, grantee);
+		});
+
+		writer.finish()
+	}
+
+	fn render_grant_role(&self, stmt: &crate::dcl::GrantRoleStatement) -> (String, Values) {
+		let mut writer = SqlWriter::new();
+
+		writer.push("GRANT");
+		writer.push_space();
+		writer.push_list(&stmt.roles, ", ", |w, role| {
+			w.push_identifier(role, |s| self.escape_iden(s));
+		});
+
+		writer.push_keyword("TO");
+		writer.push_space();
+		writer.push_list(&stmt.grantees, ", ", |w, grantee| {
+			self.push_role_grantee(w, grantee);
+		});
+
+		if stmt.with_admin_option {
+			writer.push_keyword("WITH ADMIN OPTION");
+		}
+
+		writer.finish()
+	}
+
+	fn render_revoke_role(&self, stmt: &crate::dcl::RevokeRoleStatement) -> (String, Values) {
+		let mut writer = SqlWriter::new();
+
+		writer.push("REVOKE");
+		writer.push_space();
+		if stmt.admin_option_for {
+			writer.push("ADMIN OPTION FOR");
+			writer.push_space();
+		}
+
+		writer.push_list(&stmt.roles, ", ", |w, role| {
+			w.push_identifier(role, |s| self.escape_iden(s));
+		});
+
+		writer.push_keyword("FROM");
+		writer.push_space();
+		writer.push_list(&stmt.grantees, ", ", |w, grantee| {
+			self.push_role_grantee(w, grantee);
+		});
+
+		writer.finish()
+	}
+
+	fn render_create_role(&self, stmt: &crate::dcl::CreateRoleStatement) -> (String, Values) {
+		let mut writer = SqlWriter::new();
+
+		writer.push("CREATE ROLE");
+		writer.push_space();
+		if stmt.if_not_exists {
+			writer.push("IF NOT EXISTS");
+			writer.push_space();
+		}
+		writer.push_identifier(&stmt.role_name, |s| self.escape_iden(s));
+
+		writer.finish()
+	}
+
+	fn render_drop_role(&self, stmt: &crate::dcl::DropRoleStatement) -> (String, Values) {
+		let mut writer = SqlWriter::new();
+
+		writer.push("DROP ROLE");
+		writer.push_space();
+		if stmt.if_exists {
+			writer.push("IF EXISTS");
+			writer.push_space();
+		}
+		writer.push_list(&stmt.role_names, ", ", |w, role_name| {
+			w.push_identifier(role_name, |s| self.escape_iden(s));
+		});
+
+		writer.finish()
+	}
+
+	fn render_create_user(
+		&self,
+		stmt: &crate::dcl::CreateUserStatement,
+		no_backslash_escapes: bool,
+	) -> (String, Values) {
+		let mut writer = SqlWriter::new();
+
+		writer.push("CREATE USER");
+		writer.push_space();
+		if stmt.if_not_exists {
+			writer.push("IF NOT EXISTS");
+			writer.push_space();
+		}
+		writer.push(&format_mysql_user_target(&stmt.user_name));
+		self.push_user_options(&mut writer, &stmt.options, no_backslash_escapes);
+
+		if !stmt.default_roles.is_empty() {
+			writer.push_space();
+			writer.push("DEFAULT ROLE");
+			writer.push_space();
+			writer.push_list(&stmt.default_roles, ", ", |w, role| {
+				w.push_identifier(role, |s| self.escape_iden(s));
+			});
+		}
+
+		writer.finish()
+	}
+
+	fn render_drop_user(&self, stmt: &crate::dcl::DropUserStatement) -> (String, Values) {
+		let mut writer = SqlWriter::new();
+
+		writer.push("DROP USER");
+		writer.push_space();
+		if stmt.if_exists {
+			writer.push("IF EXISTS");
+			writer.push_space();
+		}
+		writer.push_list(&stmt.user_names, ", ", |w, user| {
+			w.push(&format_mysql_user_target(user));
+		});
+
+		writer.finish()
+	}
+
+	fn render_alter_user(
+		&self,
+		stmt: &crate::dcl::AlterUserStatement,
+		no_backslash_escapes: bool,
+	) -> (String, Values) {
+		let mut writer = SqlWriter::new();
+
+		writer.push("ALTER USER");
+		writer.push_space();
+		if stmt.if_exists {
+			writer.push("IF EXISTS");
+			writer.push_space();
+		}
+		writer.push(&format_mysql_user_target(&stmt.user_name));
+		self.push_user_options(&mut writer, &stmt.options, no_backslash_escapes);
+
+		if !stmt.default_roles.is_empty() {
+			writer.push_space();
+			writer.push("DEFAULT ROLE");
+			writer.push_space();
+			writer.push_list(&stmt.default_roles, ", ", |w, role| {
+				w.push_identifier(role, |s| self.escape_iden(s));
+			});
+		}
+
+		writer.finish()
+	}
+
+	fn render_rename_user(&self, stmt: &crate::dcl::RenameUserStatement) -> (String, Values) {
+		let mut writer = SqlWriter::new();
+
+		writer.push("RENAME USER");
+		writer.push_space();
+		writer.push_list(&stmt.renames, ", ", |w, (old, new)| {
+			w.push(&format_mysql_user_target(old));
+			w.push_space();
+			w.push("TO");
+			w.push_space();
+			w.push(&format_mysql_user_target(new));
+		});
+
+		writer.finish()
+	}
+
+	fn render_set_role(&self, stmt: &crate::dcl::SetRoleStatement) -> (String, Values) {
+		use crate::dcl::RoleTarget;
+
+		let mut writer = SqlWriter::new();
+		writer.push("SET ROLE");
+		writer.push_space();
+
+		match &stmt.target {
+			Some(RoleTarget::Named(name)) => {
+				writer.push_identifier(name, |s| self.escape_iden(s));
+			}
+			Some(RoleTarget::None) => writer.push("NONE"),
+			Some(RoleTarget::All) => writer.push("ALL"),
+			Some(RoleTarget::AllExcept(roles)) => {
+				writer.push("ALL EXCEPT");
+				writer.push_space();
+				writer.push_list(roles, ", ", |w, role| {
+					w.push_identifier(role, |s| self.escape_iden(s));
+				});
+			}
+			Some(RoleTarget::Default) => writer.push("DEFAULT"),
+			None => unreachable!("validated SET ROLE always specifies a target"),
+		}
+
+		writer.finish()
+	}
+
+	fn render_set_default_role(
+		&self,
+		stmt: &crate::dcl::SetDefaultRoleStatement,
+	) -> (String, Values) {
+		use crate::dcl::DefaultRoleSpec;
+
+		let mut writer = SqlWriter::new();
+		writer.push("SET DEFAULT ROLE");
+		writer.push_space();
+
+		match &stmt.role_spec {
+			Some(DefaultRoleSpec::RoleList(roles)) => {
+				writer.push_list(roles, ", ", |w, role| {
+					w.push_identifier(role, |s| self.escape_iden(s));
+				});
+			}
+			Some(DefaultRoleSpec::All) => writer.push("ALL"),
+			Some(DefaultRoleSpec::None) => writer.push("NONE"),
+			None => unreachable!("validated SET DEFAULT ROLE always specifies a role spec"),
+		}
+
+		writer.push_space();
+		writer.push("TO");
+		writer.push_space();
+		writer.push_list(&stmt.user_names, ", ", |w, user| {
+			w.push(&format_mysql_user_target(user));
+		});
+
+		writer.finish()
+	}
+
+	/// Write a DCL [`crate::dcl::ObjectName`], quoting each identifier part separately.
+	fn push_object_name(&self, writer: &mut SqlWriter, obj: &crate::dcl::ObjectName) {
+		match obj {
+			crate::dcl::ObjectName::Unqualified(name) => {
+				writer.push_identifier(&name.to_string(), |s| self.escape_iden(s));
+			}
+			crate::dcl::ObjectName::Qualified(namespace, name) => {
+				writer.push_identifier(&namespace.to_string(), |s| self.escape_iden(s));
+				writer.push(".");
+				writer.push_identifier(&name.to_string(), |s| self.escape_iden(s));
+			}
+			crate::dcl::ObjectName::DatabasePattern(_) => {
+				unreachable!("validated non-DATABASE target rejects DatabasePattern")
+			}
+		}
+	}
+
+	/// Write GRANT/REVOKE privileges, each followed by its column list.
+	fn push_privilege_specs(&self, writer: &mut SqlWriter, specs: &[crate::dcl::PrivilegeSpec]) {
+		writer.push_list(specs, ", ", |w, spec| {
+			w.push(spec.privilege().as_sql());
+			if let Some(columns) = spec.columns() {
+				w.push(" (");
+				w.push_list(columns, ", ", |w, column| {
+					w.push_identifier(&column.to_string(), |s| self.escape_iden(s));
+				});
+				w.push(")");
+			}
+		});
+	}
+
+	/// Write the MySQL `ON` clause for GRANT / REVOKE statements.
+	///
+	/// Database-level privileges render as ``ON `db`.*`` without a `DATABASE`
+	/// keyword; table, function, and procedure targets include their object keyword.
+	fn push_on_clause(
+		&self,
+		writer: &mut SqlWriter,
+		object_type: crate::dcl::ObjectType,
+		objects: &[crate::dcl::ObjectName],
+		partial_revokes: bool,
+	) {
+		writer.push_keyword("ON");
+		writer.push_space();
+		if object_type == crate::dcl::ObjectType::Database {
+			writer.push_list(objects, ", ", |w, obj| {
+				w.push(&format_mysql_database_target(obj, partial_revokes));
+				w.push(".*");
+			});
+		} else {
+			writer.push(object_type.as_sql());
+			writer.push_space();
+			writer.push_list(objects, ", ", |w, obj| {
+				self.push_object_name(w, obj);
+			});
+		}
+	}
+
+	/// Write a privilege grantee for MySQL GRANT / REVOKE.
+	fn push_grantee(&self, writer: &mut SqlWriter, grantee: &crate::dcl::Grantee) {
+		use crate::dcl::Grantee;
+
+		match grantee {
+			Grantee::Role(name) => writer.push_identifier(name, |s| self.escape_iden(s)),
+			Grantee::User(username, host) => writer.push(&format_mysql_account(username, host)),
+			Grantee::CurrentUser => writer.push("CURRENT_USER"),
+			Grantee::Public | Grantee::CurrentRole | Grantee::SessionUser => {
+				unreachable!(
+					"validated MySQL GRANT/REVOKE rejects PUBLIC, CURRENT_ROLE, and SESSION_USER"
+				)
+			}
+		}
+	}
+
+	/// Write a role membership grantee for MySQL GRANT / REVOKE role.
+	fn push_role_grantee(&self, writer: &mut SqlWriter, grantee: &crate::dcl::RoleGrantee) {
+		use crate::dcl::RoleGrantee;
+
+		match grantee {
+			RoleGrantee::Role(name) => writer.push_identifier(name, |s| self.escape_iden(s)),
+			RoleGrantee::User(username, host) => writer.push(&format_mysql_account(username, host)),
+			RoleGrantee::CurrentUser => writer.push("CURRENT_USER"),
+			RoleGrantee::CurrentRole | RoleGrantee::SessionUser => {
+				unreachable!(
+					"validated MySQL role grant/revoke rejects CURRENT_ROLE and SESSION_USER"
+				)
+			}
+		}
+	}
+
+	/// Write MySQL user options for CREATE USER / ALTER USER.
+	fn push_user_options(
+		&self,
+		writer: &mut SqlWriter,
+		options: &[crate::dcl::UserOption],
+		no_backslash_escapes: bool,
+	) {
+		use crate::dcl::UserOption;
+		use crate::value::Value;
+
+		for option in options {
+			writer.push_space();
+			match option {
+				UserOption::Password(pwd) => {
+					writer.push("IDENTIFIED BY");
+					writer.push_space();
+					writer.push_value(Value::String(Some(Box::new(pwd.clone()))), |_i| {
+						self.placeholder(0)
+					});
+				}
+				UserOption::AuthPlugin { plugin, by, as_ } => {
+					writer.push("IDENTIFIED WITH");
+					writer.push_space();
+					writer.push(&format_mysql_string_literal(plugin, no_backslash_escapes));
+					if let Some(auth) = by {
+						writer.push_space();
+						writer.push("BY");
+						writer.push_space();
+						writer.push_value(Value::String(Some(Box::new(auth.clone()))), |_i| {
+							self.placeholder(0)
+						});
+					} else if let Some(auth) = as_ {
+						writer.push_space();
+						writer.push("AS");
+						writer.push_space();
+						writer.push_value(Value::String(Some(Box::new(auth.clone()))), |_i| {
+							self.placeholder(0)
+						});
+					}
+				}
+				UserOption::AccountLock => writer.push("ACCOUNT LOCK"),
+				UserOption::AccountUnlock => writer.push("ACCOUNT UNLOCK"),
+				UserOption::PasswordExpire => writer.push("PASSWORD EXPIRE"),
+				UserOption::PasswordExpireDefault => writer.push("PASSWORD EXPIRE DEFAULT"),
+				UserOption::PasswordExpireNever => writer.push("PASSWORD EXPIRE NEVER"),
+				UserOption::PasswordExpireInterval(days) => {
+					writer.push("PASSWORD EXPIRE INTERVAL");
+					writer.push_space();
+					writer.push(&days.to_string());
+					writer.push_space();
+					writer.push("DAY");
+				}
+				UserOption::PasswordHistoryDefault => writer.push("PASSWORD HISTORY DEFAULT"),
+				UserOption::PasswordHistory(count) => {
+					writer.push("PASSWORD HISTORY");
+					writer.push_space();
+					writer.push(&count.to_string());
+				}
+				UserOption::PasswordReuseIntervalDefault => {
+					writer.push("PASSWORD REUSE INTERVAL DEFAULT");
+				}
+				UserOption::PasswordReuseInterval(days) => {
+					writer.push("PASSWORD REUSE INTERVAL");
+					writer.push_space();
+					writer.push(&days.to_string());
+					writer.push_space();
+					writer.push("DAY");
+				}
+				UserOption::PasswordRequireCurrentDefault => {
+					writer.push("PASSWORD REQUIRE CURRENT DEFAULT");
+				}
+				UserOption::PasswordRequireCurrentOptional => {
+					writer.push("PASSWORD REQUIRE CURRENT OPTIONAL");
+				}
+				UserOption::PasswordRequireCurrent => writer.push("PASSWORD REQUIRE CURRENT"),
+				UserOption::FailedLoginAttempts(count) => {
+					writer.push("FAILED_LOGIN_ATTEMPTS");
+					writer.push_space();
+					writer.push(&count.to_string());
+				}
+				UserOption::PasswordLockTime(days) => {
+					writer.push("PASSWORD_LOCK_TIME");
+					writer.push_space();
+					writer.push(&days.to_string());
+				}
+				UserOption::PasswordLockTimeUnbounded => {
+					writer.push("PASSWORD_LOCK_TIME UNBOUNDED");
+				}
+				UserOption::Comment(text) => {
+					writer.push("COMMENT");
+					writer.push_space();
+					writer.push(&format_mysql_string_literal(text, no_backslash_escapes));
+				}
+				UserOption::Attribute(json) => {
+					writer.push("ATTRIBUTE");
+					writer.push_space();
+					writer.push(&format_mysql_string_literal(json, no_backslash_escapes));
 				}
 			}
-			// MySQL does not support CURRENT_ROLE or SESSION_USER
-			// Use CURRENT_USER as fallback
-			RoleSpecification::CurrentRole => Cow::Borrowed("CURRENT_USER"),
-			RoleSpecification::CurrentUser => Cow::Borrowed("CURRENT_USER"),
-			RoleSpecification::SessionUser => Cow::Borrowed("CURRENT_USER"),
 		}
+	}
+}
+
+impl ConfiguredMySqlQueryBuilder {
+	/// Create a MySQL query builder with default MySQL 8.0 mode settings
+	/// (`no_backslash_escapes = false`, `partial_revokes = false`).
+	pub const fn new() -> Self {
+		Self {
+			no_backslash_escapes: false,
+			partial_revokes: false,
+		}
+	}
+
+	/// Configure whether the target MySQL session enables `NO_BACKSLASH_ESCAPES`.
+	pub const fn with_no_backslash_escapes(mut self, enabled: bool) -> Self {
+		self.no_backslash_escapes = enabled;
+		self
+	}
+
+	/// Configure whether the target MySQL server enables `partial_revokes`.
+	pub const fn with_partial_revokes(mut self, enabled: bool) -> Self {
+		self.partial_revokes = enabled;
+		self
+	}
+
+	/// Return whether `NO_BACKSLASH_ESCAPES` formatting is enabled.
+	pub const fn no_backslash_escapes(&self) -> bool {
+		self.no_backslash_escapes
+	}
+
+	/// Return whether `partial_revokes` database-grant rendering is enabled.
+	pub const fn partial_revokes(&self) -> bool {
+		self.partial_revokes
+	}
+
+	/// Build a GRANT statement after validating it for MySQL and `partial_revokes`.
+	pub fn build_grant_checked(
+		&self,
+		statement: &crate::dcl::GrantStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		crate::error::validate_grant_for_backend_with_options(
+			statement,
+			"MySQL",
+			self.partial_revokes,
+		)?;
+		Ok(MySqlQueryBuilder.render_grant(statement, self.partial_revokes))
+	}
+
+	/// Build a REVOKE statement after validating it for MySQL and `partial_revokes`.
+	pub fn build_revoke_checked(
+		&self,
+		statement: &crate::dcl::RevokeStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		crate::error::validate_revoke_for_backend_with_options(
+			statement,
+			"MySQL",
+			self.partial_revokes,
+		)?;
+		Ok(MySqlQueryBuilder.render_revoke(statement, self.partial_revokes))
+	}
+
+	/// Build an ALTER DEFAULT PRIVILEGES statement after validating it for MySQL.
+	pub fn build_alter_default_privileges_checked(
+		&self,
+		statement: &crate::dcl::AlterDefaultPrivilegesStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		MySqlQueryBuilder.build_alter_default_privileges_checked(statement)
+	}
+
+	/// Build a GRANT role membership statement after validating it for MySQL.
+	pub fn build_grant_role_checked(
+		&self,
+		statement: &crate::dcl::GrantRoleStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		MySqlQueryBuilder.build_grant_role_checked(statement)
+	}
+
+	/// Build a REVOKE role membership statement after validating it for MySQL.
+	pub fn build_revoke_role_checked(
+		&self,
+		statement: &crate::dcl::RevokeRoleStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		MySqlQueryBuilder.build_revoke_role_checked(statement)
+	}
+
+	/// Build a CREATE ROLE statement after validating it for MySQL.
+	pub fn build_create_role_checked(
+		&self,
+		statement: &crate::dcl::CreateRoleStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		MySqlQueryBuilder.build_create_role_checked(statement)
+	}
+
+	/// Build a DROP ROLE statement after validating it for MySQL.
+	pub fn build_drop_role_checked(
+		&self,
+		statement: &crate::dcl::DropRoleStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		MySqlQueryBuilder.build_drop_role_checked(statement)
+	}
+
+	/// Build an ALTER ROLE statement after validating it for MySQL.
+	pub fn build_alter_role_checked(
+		&self,
+		statement: &crate::dcl::AlterRoleStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		MySqlQueryBuilder.build_alter_role_checked(statement)
+	}
+
+	/// Build a CREATE USER statement after validating it for MySQL, formatting
+	/// inline string options according to `no_backslash_escapes`.
+	pub fn build_create_user_checked(
+		&self,
+		statement: &crate::dcl::CreateUserStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		crate::error::validate_create_user_for_backend(statement, "MySQL")?;
+		Ok(MySqlQueryBuilder.render_create_user(statement, self.no_backslash_escapes))
+	}
+
+	/// Build a DROP USER statement after validating it for MySQL.
+	pub fn build_drop_user_checked(
+		&self,
+		statement: &crate::dcl::DropUserStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		MySqlQueryBuilder.build_drop_user_checked(statement)
+	}
+
+	/// Build an ALTER USER statement after validating it for MySQL, formatting
+	/// inline string options according to `no_backslash_escapes`.
+	pub fn build_alter_user_checked(
+		&self,
+		statement: &crate::dcl::AlterUserStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		crate::error::validate_alter_user_for_backend(statement, "MySQL")?;
+		Ok(MySqlQueryBuilder.render_alter_user(statement, self.no_backslash_escapes))
+	}
+
+	/// Build a RENAME USER statement after validating it for MySQL.
+	pub fn build_rename_user_checked(
+		&self,
+		statement: &crate::dcl::RenameUserStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		MySqlQueryBuilder.build_rename_user_checked(statement)
+	}
+
+	/// Build a SET ROLE statement after validating it for MySQL.
+	pub fn build_set_role_checked(
+		&self,
+		statement: &crate::dcl::SetRoleStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		MySqlQueryBuilder.build_set_role_checked(statement)
+	}
+
+	/// Build a RESET ROLE statement after validating it for MySQL.
+	pub fn build_reset_role_checked(
+		&self,
+		statement: &crate::dcl::ResetRoleStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		MySqlQueryBuilder.build_reset_role_checked(statement)
+	}
+
+	/// Build a SET DEFAULT ROLE statement after validating it for MySQL.
+	pub fn build_set_default_role_checked(
+		&self,
+		statement: &crate::dcl::SetDefaultRoleStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		MySqlQueryBuilder.build_set_default_role_checked(statement)
+	}
+
+	/// Build a typed ANALYZE statement after checking backend capabilities.
+	pub fn build_analyze_checked(
+		&self,
+		statement: &crate::query::AnalyzeStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		MySqlQueryBuilder.build_analyze_checked(statement)
+	}
+
+	/// Build a SELECT statement after rejecting PostgreSQL-only vector features.
+	pub fn build_select_checked(
+		&self,
+		stmt: &SelectStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		MySqlQueryBuilder.build_select_checked(stmt)
+	}
+
+	/// Build a CREATE TABLE statement after rejecting PostgreSQL-only vector features.
+	pub fn build_create_table_checked(
+		&self,
+		stmt: &CreateTableStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		MySqlQueryBuilder.build_create_table_checked(stmt)
+	}
+
+	/// Build a CREATE INDEX statement after rejecting PostgreSQL-only vector features.
+	pub fn build_create_index_checked(
+		&self,
+		stmt: &CreateIndexStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		MySqlQueryBuilder.build_create_index_checked(stmt)
+	}
+
+	/// Build an INSERT statement after rejecting PostgreSQL-only vector features.
+	pub fn build_insert_checked(
+		&self,
+		stmt: &InsertStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		MySqlQueryBuilder.build_insert_checked(stmt)
+	}
+
+	/// Build an UPDATE statement after rejecting PostgreSQL-only vector features.
+	pub fn build_update_checked(
+		&self,
+		stmt: &UpdateStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		MySqlQueryBuilder.build_update_checked(stmt)
+	}
+
+	/// Build a DELETE statement after rejecting PostgreSQL-only vector features.
+	pub fn build_delete_checked(
+		&self,
+		stmt: &DeleteStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		MySqlQueryBuilder.build_delete_checked(stmt)
+	}
+
+	/// Build an ALTER TABLE statement after rejecting PostgreSQL-only vector features.
+	pub fn build_alter_table_checked(
+		&self,
+		stmt: &AlterTableStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		MySqlQueryBuilder.build_alter_table_checked(stmt)
+	}
+
+	/// Return [`crate::QueryBuildError::UnsupportedBackendFeature`]: MySQL has no row security policies.
+	pub fn build_create_policy_checked(
+		&self,
+		stmt: &crate::query::CreatePolicyStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		MySqlQueryBuilder.build_create_policy_checked(stmt)
+	}
+
+	/// Return [`crate::QueryBuildError::UnsupportedBackendFeature`]: MySQL has no row security policies.
+	pub fn build_alter_policy_checked(
+		&self,
+		stmt: &crate::query::AlterPolicyStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		MySqlQueryBuilder.build_alter_policy_checked(stmt)
+	}
+
+	/// Return [`crate::QueryBuildError::UnsupportedBackendFeature`]: MySQL has no row security policies.
+	pub fn build_drop_policy_checked(
+		&self,
+		stmt: &crate::query::DropPolicyStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		MySqlQueryBuilder.build_drop_policy_checked(stmt)
+	}
+}
+
+impl QueryBuilder for ConfiguredMySqlQueryBuilder {
+	fn build_select(&self, stmt: &SelectStatement) -> (String, Values) {
+		MySqlQueryBuilder.build_select(stmt)
+	}
+
+	fn build_insert(&self, stmt: &InsertStatement) -> (String, Values) {
+		MySqlQueryBuilder.build_insert(stmt)
+	}
+
+	fn build_update(&self, stmt: &UpdateStatement) -> (String, Values) {
+		MySqlQueryBuilder.build_update(stmt)
+	}
+
+	fn build_delete(&self, stmt: &DeleteStatement) -> (String, Values) {
+		MySqlQueryBuilder.build_delete(stmt)
+	}
+
+	fn build_create_database(
+		&self,
+		stmt: &crate::query::CreateDatabaseStatement,
+	) -> (String, Values) {
+		MySqlQueryBuilder.build_create_database(stmt)
+	}
+
+	fn build_alter_database(
+		&self,
+		stmt: &crate::query::AlterDatabaseStatement,
+	) -> (String, Values) {
+		MySqlQueryBuilder.build_alter_database(stmt)
+	}
+
+	fn build_drop_database(&self, stmt: &crate::query::DropDatabaseStatement) -> (String, Values) {
+		MySqlQueryBuilder.build_drop_database(stmt)
+	}
+
+	fn build_create_table(&self, stmt: &CreateTableStatement) -> (String, Values) {
+		MySqlQueryBuilder.build_create_table(stmt)
+	}
+
+	fn build_alter_table(&self, stmt: &AlterTableStatement) -> (String, Values) {
+		MySqlQueryBuilder.build_alter_table(stmt)
+	}
+
+	fn build_drop_table(&self, stmt: &DropTableStatement) -> (String, Values) {
+		MySqlQueryBuilder.build_drop_table(stmt)
+	}
+
+	fn build_create_index(&self, stmt: &CreateIndexStatement) -> (String, Values) {
+		MySqlQueryBuilder.build_create_index(stmt)
+	}
+
+	fn build_drop_index(&self, stmt: &DropIndexStatement) -> (String, Values) {
+		MySqlQueryBuilder.build_drop_index(stmt)
+	}
+
+	fn build_create_view(&self, stmt: &CreateViewStatement) -> (String, Values) {
+		MySqlQueryBuilder.build_create_view(stmt)
+	}
+
+	fn build_drop_view(&self, stmt: &DropViewStatement) -> (String, Values) {
+		MySqlQueryBuilder.build_drop_view(stmt)
+	}
+
+	fn build_truncate_table(&self, stmt: &TruncateTableStatement) -> (String, Values) {
+		MySqlQueryBuilder.build_truncate_table(stmt)
+	}
+
+	fn build_create_trigger(&self, stmt: &CreateTriggerStatement) -> (String, Values) {
+		MySqlQueryBuilder.build_create_trigger(stmt)
+	}
+
+	fn build_create_policy(&self, stmt: &crate::query::CreatePolicyStatement) -> (String, Values) {
+		MySqlQueryBuilder.build_create_policy(stmt)
+	}
+
+	fn build_alter_policy(&self, stmt: &crate::query::AlterPolicyStatement) -> (String, Values) {
+		MySqlQueryBuilder.build_alter_policy(stmt)
+	}
+
+	fn build_drop_policy(&self, stmt: &crate::query::DropPolicyStatement) -> (String, Values) {
+		MySqlQueryBuilder.build_drop_policy(stmt)
+	}
+
+	fn build_drop_trigger(&self, stmt: &DropTriggerStatement) -> (String, Values) {
+		MySqlQueryBuilder.build_drop_trigger(stmt)
+	}
+
+	fn build_alter_index(&self, stmt: &AlterIndexStatement) -> (String, Values) {
+		MySqlQueryBuilder.build_alter_index(stmt)
+	}
+
+	fn build_reindex(&self, stmt: &ReindexStatement) -> (String, Values) {
+		MySqlQueryBuilder.build_reindex(stmt)
+	}
+
+	fn build_optimize_table(&self, stmt: &OptimizeTableStatement) -> (String, Values) {
+		MySqlQueryBuilder.build_optimize_table(stmt)
+	}
+
+	fn build_repair_table(&self, stmt: &RepairTableStatement) -> (String, Values) {
+		MySqlQueryBuilder.build_repair_table(stmt)
+	}
+
+	fn build_check_table(&self, stmt: &CheckTableStatement) -> (String, Values) {
+		MySqlQueryBuilder.build_check_table(stmt)
+	}
+
+	fn build_create_function(
+		&self,
+		stmt: &crate::query::CreateFunctionStatement,
+	) -> (String, Values) {
+		MySqlQueryBuilder.build_create_function(stmt)
+	}
+
+	fn build_alter_function(
+		&self,
+		stmt: &crate::query::AlterFunctionStatement,
+	) -> (String, Values) {
+		MySqlQueryBuilder.build_alter_function(stmt)
+	}
+
+	fn build_drop_function(&self, stmt: &crate::query::DropFunctionStatement) -> (String, Values) {
+		MySqlQueryBuilder.build_drop_function(stmt)
+	}
+
+	fn build_grant_checked(
+		&self,
+		stmt: &crate::dcl::GrantStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		Self::build_grant_checked(self, stmt)
+	}
+
+	fn build_revoke_checked(
+		&self,
+		stmt: &crate::dcl::RevokeStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		Self::build_revoke_checked(self, stmt)
+	}
+
+	fn build_alter_default_privileges_checked(
+		&self,
+		stmt: &crate::dcl::AlterDefaultPrivilegesStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		Self::build_alter_default_privileges_checked(self, stmt)
+	}
+
+	fn build_grant_role_checked(
+		&self,
+		stmt: &crate::dcl::GrantRoleStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		Self::build_grant_role_checked(self, stmt)
+	}
+
+	fn build_revoke_role_checked(
+		&self,
+		stmt: &crate::dcl::RevokeRoleStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		Self::build_revoke_role_checked(self, stmt)
+	}
+
+	fn build_create_role_checked(
+		&self,
+		stmt: &crate::dcl::CreateRoleStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		Self::build_create_role_checked(self, stmt)
+	}
+
+	fn build_drop_role_checked(
+		&self,
+		stmt: &crate::dcl::DropRoleStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		Self::build_drop_role_checked(self, stmt)
+	}
+
+	fn build_alter_role_checked(
+		&self,
+		stmt: &crate::dcl::AlterRoleStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		Self::build_alter_role_checked(self, stmt)
+	}
+
+	fn build_create_user_checked(
+		&self,
+		stmt: &crate::dcl::CreateUserStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		Self::build_create_user_checked(self, stmt)
+	}
+
+	fn build_drop_user_checked(
+		&self,
+		stmt: &crate::dcl::DropUserStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		Self::build_drop_user_checked(self, stmt)
+	}
+
+	fn build_alter_user_checked(
+		&self,
+		stmt: &crate::dcl::AlterUserStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		Self::build_alter_user_checked(self, stmt)
+	}
+
+	fn build_rename_user_checked(
+		&self,
+		stmt: &crate::dcl::RenameUserStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		Self::build_rename_user_checked(self, stmt)
+	}
+
+	fn build_set_role_checked(
+		&self,
+		stmt: &crate::dcl::SetRoleStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		Self::build_set_role_checked(self, stmt)
+	}
+
+	fn build_reset_role_checked(
+		&self,
+		stmt: &crate::dcl::ResetRoleStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		Self::build_reset_role_checked(self, stmt)
+	}
+
+	fn build_set_default_role_checked(
+		&self,
+		stmt: &crate::dcl::SetDefaultRoleStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		Self::build_set_default_role_checked(self, stmt)
+	}
+
+	fn escape_identifier(&self, ident: &str) -> String {
+		MySqlQueryBuilder.escape_identifier(ident)
+	}
+
+	fn format_placeholder(&self, index: usize) -> String {
+		MySqlQueryBuilder.format_placeholder(index)
+	}
+
+	fn build_create_schema(&self, stmt: &crate::query::CreateSchemaStatement) -> (String, Values) {
+		MySqlQueryBuilder.build_create_schema(stmt)
+	}
+
+	fn build_alter_schema(&self, stmt: &crate::query::AlterSchemaStatement) -> (String, Values) {
+		MySqlQueryBuilder.build_alter_schema(stmt)
+	}
+
+	fn build_drop_schema(&self, stmt: &crate::query::DropSchemaStatement) -> (String, Values) {
+		MySqlQueryBuilder.build_drop_schema(stmt)
+	}
+
+	fn build_create_sequence(
+		&self,
+		stmt: &crate::query::CreateSequenceStatement,
+	) -> (String, Values) {
+		MySqlQueryBuilder.build_create_sequence(stmt)
+	}
+
+	fn build_alter_sequence(
+		&self,
+		stmt: &crate::query::AlterSequenceStatement,
+	) -> (String, Values) {
+		MySqlQueryBuilder.build_alter_sequence(stmt)
+	}
+
+	fn build_drop_sequence(&self, stmt: &crate::query::DropSequenceStatement) -> (String, Values) {
+		MySqlQueryBuilder.build_drop_sequence(stmt)
+	}
+
+	fn build_comment(&self, stmt: &crate::query::CommentStatement) -> (String, Values) {
+		MySqlQueryBuilder.build_comment(stmt)
+	}
+
+	fn build_analyze(&self, statement: &crate::query::AnalyzeStatement) -> (String, Values) {
+		MySqlQueryBuilder.build_analyze(statement)
+	}
+
+	fn build_vacuum(&self, stmt: &crate::query::VacuumStatement) -> (String, Values) {
+		MySqlQueryBuilder.build_vacuum(stmt)
+	}
+
+	fn build_create_materialized_view(
+		&self,
+		stmt: &crate::query::CreateMaterializedViewStatement,
+	) -> (String, Values) {
+		MySqlQueryBuilder.build_create_materialized_view(stmt)
+	}
+
+	fn build_alter_materialized_view(
+		&self,
+		stmt: &crate::query::AlterMaterializedViewStatement,
+	) -> (String, Values) {
+		MySqlQueryBuilder.build_alter_materialized_view(stmt)
+	}
+
+	fn build_drop_materialized_view(
+		&self,
+		stmt: &crate::query::DropMaterializedViewStatement,
+	) -> (String, Values) {
+		MySqlQueryBuilder.build_drop_materialized_view(stmt)
+	}
+
+	fn build_refresh_materialized_view(
+		&self,
+		stmt: &crate::query::RefreshMaterializedViewStatement,
+	) -> (String, Values) {
+		MySqlQueryBuilder.build_refresh_materialized_view(stmt)
+	}
+
+	fn build_create_procedure(
+		&self,
+		stmt: &crate::query::CreateProcedureStatement,
+	) -> (String, Values) {
+		MySqlQueryBuilder.build_create_procedure(stmt)
+	}
+
+	fn build_alter_procedure(
+		&self,
+		stmt: &crate::query::AlterProcedureStatement,
+	) -> (String, Values) {
+		MySqlQueryBuilder.build_alter_procedure(stmt)
+	}
+
+	fn build_drop_procedure(
+		&self,
+		stmt: &crate::query::DropProcedureStatement,
+	) -> (String, Values) {
+		MySqlQueryBuilder.build_drop_procedure(stmt)
+	}
+
+	fn build_create_type(&self, stmt: &crate::query::CreateTypeStatement) -> (String, Values) {
+		MySqlQueryBuilder.build_create_type(stmt)
+	}
+
+	fn build_alter_type(&self, stmt: &crate::query::AlterTypeStatement) -> (String, Values) {
+		MySqlQueryBuilder.build_alter_type(stmt)
+	}
+
+	fn build_drop_type(&self, stmt: &crate::query::DropTypeStatement) -> (String, Values) {
+		MySqlQueryBuilder.build_drop_type(stmt)
+	}
+}
+
+impl crate::query::QueryBuilderTrait for ConfiguredMySqlQueryBuilder {
+	fn placeholder(&self) -> (&str, bool) {
+		("?", false)
+	}
+
+	fn quote_char(&self) -> char {
+		'`'
 	}
 }
 
@@ -8103,7 +8555,7 @@ mod tests {
 		let (sql, values) = builder.build_grant(&stmt);
 		assert_eq!(
 			sql,
-			"GRANT SELECT ON TABLE `users` TO `app_user`@`localhost`"
+			"GRANT SELECT ON TABLE `users` TO 'app_user'@'localhost'"
 		);
 		assert!(values.is_empty());
 	}
@@ -8160,7 +8612,7 @@ mod tests {
 			.to("app_user");
 
 		let (sql, values) = builder.build_grant(&stmt);
-		assert_eq!(sql, "GRANT CREATE ON DATABASE `mydb` TO `app_user`");
+		assert_eq!(sql, "GRANT CREATE ON `mydb`.* TO `app_user`");
 		assert!(values.is_empty());
 	}
 
@@ -8192,13 +8644,14 @@ mod tests {
 		let (sql, values) = builder.build_revoke(&stmt);
 		assert_eq!(
 			sql,
-			"REVOKE SELECT ON TABLE `users` FROM `app_user`@`localhost`"
+			"REVOKE SELECT ON TABLE `users` FROM 'app_user'@'localhost'"
 		);
 		assert!(values.is_empty());
 	}
 
 	#[test]
-	fn test_revoke_grant_option_for() {
+	fn test_revoke_grant_option_for_rejected() {
+		use crate::QueryBuildError;
 		use crate::dcl::{Privilege, RevokeStatement};
 
 		let builder = MySqlQueryBuilder::new();
@@ -8208,12 +8661,14 @@ mod tests {
 			.from("app_user")
 			.grant_option_for(true);
 
-		let (sql, values) = builder.build_revoke(&stmt);
+		let result = builder.build_revoke_checked(&stmt);
 		assert_eq!(
-			sql,
-			"REVOKE GRANT OPTION FOR SELECT ON TABLE `users` FROM `app_user`"
+			result,
+			Err(QueryBuildError::UnsupportedBackendFeature {
+				feature: "REVOKE GRANT OPTION FOR",
+				backend: "MySQL",
+			})
 		);
-		assert!(values.is_empty());
 	}
 
 	#[test]
@@ -8265,26 +8720,22 @@ mod tests {
 	}
 
 	#[test]
-	fn test_create_role_with_options() {
-		use crate::dcl::{CreateRoleStatement, UserOption};
-		use crate::value::Value;
+	fn test_create_role_rejects_postgres_attributes() {
+		use crate::QueryBuildError;
+		use crate::dcl::{CreateRoleStatement, RoleAttribute};
 
 		let builder = MySqlQueryBuilder::new();
 		let stmt = CreateRoleStatement::new()
 			.role("app_role")
-			.option(UserOption::Password("secret".to_string()))
-			.option(UserOption::AccountLock)
-			.option(UserOption::Comment("Application role".to_string()));
+			.attribute(RoleAttribute::Login);
 
-		let (sql, values) = builder.build_create_role(&stmt);
+		let result = builder.build_create_role_checked(&stmt);
 		assert_eq!(
-			sql,
-			"CREATE ROLE `app_role` IDENTIFIED BY ? ACCOUNT LOCK COMMENT 'Application role'"
-		);
-		assert_eq!(values.len(), 1);
-		assert_eq!(
-			values[0],
-			Value::String(Some(Box::new("secret".to_string())))
+			result,
+			Err(QueryBuildError::UnsupportedBackendFeature {
+				feature: "PostgreSQL role attributes",
+				backend: "MySQL",
+			})
 		);
 	}
 
@@ -8328,21 +8779,23 @@ mod tests {
 	}
 
 	#[test]
-	fn test_alter_role_with_options() {
-		use crate::dcl::{AlterRoleStatement, UserOption};
+	fn test_alter_role_rejected_checked() {
+		use crate::QueryBuildError;
+		use crate::dcl::{AlterRoleStatement, RoleAttribute};
 
 		let builder = MySqlQueryBuilder::new();
 		let stmt = AlterRoleStatement::new()
 			.role("app_role")
-			.option(UserOption::AccountUnlock)
-			.option(UserOption::PasswordExpireNever);
+			.attribute(RoleAttribute::Login);
 
-		let (sql, values) = builder.build_alter_role(&stmt);
+		let result = builder.build_alter_role_checked(&stmt);
 		assert_eq!(
-			sql,
-			"ALTER ROLE `app_role` ACCOUNT UNLOCK PASSWORD EXPIRE NEVER"
+			result,
+			Err(QueryBuildError::UnsupportedBackendFeature {
+				feature: "ALTER ROLE",
+				backend: "MySQL",
+			})
 		);
-		assert!(values.is_empty());
 	}
 
 	// CREATE USER tests
@@ -8351,7 +8804,7 @@ mod tests {
 		use crate::dcl::CreateUserStatement;
 
 		let builder = MySqlQueryBuilder::new();
-		let stmt = CreateUserStatement::new().user("app_user@localhost");
+		let stmt = CreateUserStatement::new().user(("app_user", "localhost"));
 
 		let (sql, values) = builder.build_create_user(&stmt);
 		assert_eq!(sql, "CREATE USER 'app_user'@'localhost'");
@@ -8411,7 +8864,7 @@ mod tests {
 		use crate::dcl::DropUserStatement;
 
 		let builder = MySqlQueryBuilder::new();
-		let stmt = DropUserStatement::new().user("app_user@localhost");
+		let stmt = DropUserStatement::new().user(("app_user", "localhost"));
 
 		let (sql, values) = builder.build_drop_user(&stmt);
 		assert_eq!(sql, "DROP USER 'app_user'@'localhost'");
@@ -8465,7 +8918,8 @@ mod tests {
 		use crate::dcl::RenameUserStatement;
 
 		let builder = MySqlQueryBuilder::new();
-		let stmt = RenameUserStatement::new().rename("old_user@localhost", "new_user@localhost");
+		let stmt =
+			RenameUserStatement::new().rename(("old_user", "localhost"), ("new_user", "localhost"));
 
 		let (sql, values) = builder.build_rename_user(&stmt);
 		assert_eq!(
@@ -8544,7 +8998,7 @@ mod tests {
 
 	// RESET ROLE panic test
 	#[test]
-	#[should_panic(expected = "RESET ROLE is not supported by MySQL")]
+	#[should_panic(expected = "RESET ROLE is not supported by the MySQL backend")]
 	fn test_reset_role_panics() {
 		use crate::dcl::ResetRoleStatement;
 
@@ -8562,7 +9016,7 @@ mod tests {
 		let builder = MySqlQueryBuilder::new();
 		let stmt = SetDefaultRoleStatement::new()
 			.roles(DefaultRoleSpec::All)
-			.user("app_user@localhost");
+			.user(("app_user", "localhost"));
 
 		let (sql, values) = builder.build_set_default_role(&stmt);
 		assert_eq!(sql, "SET DEFAULT ROLE ALL TO 'app_user'@'localhost'");
@@ -8695,90 +9149,369 @@ mod tests {
 	}
 
 	#[rstest]
-	fn test_format_mysql_user_simple() {
+	fn test_format_mysql_account_simple() {
 		// Arrange & Act
-		let result = format_mysql_user("admin@localhost");
+		let result = format_mysql_account("admin", "localhost");
 
 		// Assert
 		assert_eq!(result, "'admin'@'localhost'");
 	}
 
 	#[rstest]
-	fn test_format_mysql_user_escapes_single_quotes_in_user() {
-		// Arrange - user name with single quote in user part
-		// parse_user_host splits on first '@': user="admin'", host="'localhost"
-		// Both single quotes are preserved as data and escaped by doubling
-		let result = format_mysql_user("admin'@'localhost");
+	fn test_format_mysql_account_escapes_single_quotes_in_user() {
+		// Arrange & Act
+		let result = format_mysql_account("admin'", "'localhost");
 
-		// Act & Assert - single quotes in both user and host parts must be escaped
+		// Assert - single quotes in both user and host parts must be escaped
 		assert_eq!(result, "'admin'''@'''localhost'");
 	}
 
 	#[rstest]
-	fn test_format_mysql_user_escapes_single_quotes_in_host() {
-		// Arrange - host with single quote injection
-		let result = format_mysql_user("admin@host'; DROP USER root; --");
-
-		// Act & Assert
-		assert_eq!(result, "'admin'@'host''; DROP USER root; --'");
-	}
-
-	#[rstest]
-	fn test_format_mysql_user_no_host() {
+	fn test_format_mysql_account_escapes_single_quotes_in_host() {
 		// Arrange & Act
-		let result = format_mysql_user("admin");
-
-		// Assert - default host is '%'
-		assert_eq!(result, "'admin'@'%'");
-	}
-
-	#[rstest]
-	fn test_format_role_specification_escapes_backticks() {
-		// Arrange
-		let spec = crate::dcl::RoleSpecification::RoleName("my`role".to_string());
-
-		// Act
-		let result = MySqlQueryBuilder::format_role_specification(&spec);
-
-		// Assert - backticks must be escaped by doubling
-		assert_eq!(result, "`my``role`");
-	}
-
-	#[rstest]
-	fn test_format_role_specification_current_user() {
-		// Arrange
-		let spec = crate::dcl::RoleSpecification::CurrentUser;
-
-		// Act
-		let result = MySqlQueryBuilder::format_role_specification(&spec);
+		let result = format_mysql_account("admin", "host'; DROP USER root; --");
 
 		// Assert
-		assert_eq!(result, "CURRENT_USER");
+		assert_eq!(result, "'admin'@'host''; DROP USER root; --'");
 	}
 
 	#[rstest]
-	fn test_format_role_specification_user_spec() {
-		// Arrange - user specification with @ should use format_mysql_user
-		let spec = crate::dcl::RoleSpecification::RoleName("alice@localhost".to_string());
+	fn test_format_mysql_user_target_hostless_preserves_at_sign() {
+		// Arrange
+		let plain = crate::dcl::UserTarget::user("admin");
+		let with_at = crate::dcl::UserTarget::user("admin@localhost");
 
 		// Act
-		let result = MySqlQueryBuilder::format_role_specification(&spec);
+		let plain_sql = format_mysql_user_target(&plain);
+		let with_at_sql = format_mysql_user_target(&with_at);
 
-		// Assert - should produce quoted user spec, not backtick-quoted identifier
-		assert_eq!(result, "'alice'@'localhost'");
+		// Assert - hostless targets default host to '%' and never split on '@'
+		assert_eq!(plain_sql, "'admin'@'%'");
+		assert_eq!(with_at_sql, "'admin@localhost'@'%'");
 	}
 
 	#[rstest]
-	fn test_format_role_specification_user_spec_with_injection() {
-		// Arrange - user spec with single quotes in host should be escaped
-		let spec =
-			crate::dcl::RoleSpecification::RoleName("admin@host'; DROP USER root; --".to_string());
+	fn test_grant_role_escapes_backticks_in_role_grantee() {
+		// Arrange
+		let builder = MySqlQueryBuilder::new();
+		let stmt = crate::dcl::GrantRoleStatement::new()
+			.role("dev")
+			.to("my`role");
 
 		// Act
-		let result = MySqlQueryBuilder::format_role_specification(&spec);
+		let (sql, values) = builder.build_grant_role_checked(&stmt).unwrap();
+
+		// Assert - backticks must be escaped by doubling
+		assert_eq!(sql, "GRANT `dev` TO `my``role`");
+		assert!(values.is_empty());
+	}
+
+	#[rstest]
+	fn test_grant_role_current_user() {
+		// Arrange
+		let builder = MySqlQueryBuilder::new();
+		let stmt = crate::dcl::GrantRoleStatement::new()
+			.role("dev")
+			.to(crate::dcl::RoleGrantee::current_user());
+
+		// Act
+		let (sql, values) = builder.build_grant_role_checked(&stmt).unwrap();
+
+		// Assert
+		assert_eq!(sql, "GRANT `dev` TO CURRENT_USER");
+		assert!(values.is_empty());
+	}
+
+	#[rstest]
+	fn test_grant_role_tuple_user_account_and_injection_escaping() {
+		// Arrange
+		let builder = MySqlQueryBuilder::new();
+		let stmt = crate::dcl::GrantRoleStatement::new()
+			.role("dev")
+			.to(("alice", "localhost"))
+			.to(("admin", "host'; DROP USER root; --"));
+
+		// Act
+		let (sql, values) = builder.build_grant_role_checked(&stmt).unwrap();
 
 		// Assert - single quotes in host must be escaped by doubling
-		assert_eq!(result, "'admin'@'host''; DROP USER root; --'");
+		assert_eq!(
+			sql,
+			"GRANT `dev` TO 'alice'@'localhost', 'admin'@'host''; DROP USER root; --'"
+		);
+		assert!(values.is_empty());
+	}
+
+	#[rstest]
+	fn test_format_mysql_account_preserves_backslashes_and_backslash_quotes() {
+		// Arrange
+		let builder = MySqlQueryBuilder::new();
+		let grant_stmt = Query::grant()
+			.privilege(crate::dcl::Privilege::Select)
+			.on_table("users")
+			.grantee(crate::dcl::Grantee::user(r"al\ice", "localhost"))
+			.grantee(crate::dcl::Grantee::user(
+				r"al\'ice",
+				r"host\'; DROP USER root; --",
+			))
+			.grantee(crate::dcl::Grantee::user("al\\`ice", "localhost"));
+		let revoke_stmt = Query::revoke()
+			.privilege(crate::dcl::Privilege::Select)
+			.from_table("users")
+			.grantee(crate::dcl::Grantee::user(r"al\ice", "localhost"));
+		let grant_role_stmt = crate::dcl::GrantRoleStatement::new()
+			.role("dev")
+			.to((r"al\ice", "localhost"));
+		let create_user_stmt = Query::create_user()
+			.user((r"al\ice", "localhost"))
+			.option(crate::dcl::UserOption::Comment(r"c:\dir\'q".to_string()))
+			.option(crate::dcl::UserOption::Attribute(
+				r#"{"p":"a\'b"}"#.to_string(),
+			));
+
+		// Act
+		let (grant_sql, _) = builder.build_grant(&grant_stmt);
+		let (revoke_sql, _) = builder.build_revoke(&revoke_stmt);
+		let (grant_role_sql, _) = builder.build_grant_role(&grant_role_stmt);
+		let (create_user_sql, _) = builder.build_create_user(&create_user_stmt);
+
+		// Assert
+		assert_eq!(
+			grant_sql,
+			"GRANT SELECT ON TABLE `users` TO `al\\ice`@'localhost', `al\\'ice`@`host\\'; DROP USER root; --`, `al\\``ice`@'localhost'"
+		);
+		assert_eq!(
+			revoke_sql,
+			"REVOKE SELECT ON TABLE `users` FROM `al\\ice`@'localhost'"
+		);
+		assert_eq!(grant_role_sql, "GRANT `dev` TO `al\\ice`@'localhost'");
+		assert_eq!(
+			create_user_sql,
+			r#"CREATE USER `al\ice`@'localhost' COMMENT 'c:\\dir\\''q' ATTRIBUTE '{"p":"a\\''b"}'"#
+		);
+	}
+
+	#[rstest]
+	fn test_mysql_grant_and_revoke_all_privileges_on_function_and_procedure() {
+		// Arrange
+		let builder = MySqlQueryBuilder::new();
+		let grant_fn = Query::grant()
+			.privilege(crate::dcl::Privilege::All)
+			.on_function("calc_tax")
+			.to("app_role");
+		let grant_proc = Query::grant()
+			.privilege(crate::dcl::Privilege::All)
+			.on_procedure("refresh_stats")
+			.to("app_role");
+		let revoke_fn = Query::revoke()
+			.privilege(crate::dcl::Privilege::All)
+			.from_function("calc_tax")
+			.from("app_role");
+		let revoke_proc = Query::revoke()
+			.privilege(crate::dcl::Privilege::All)
+			.from_procedure("refresh_stats")
+			.from("app_role");
+
+		// Act
+		let (grant_fn_sql, _) = builder.build_grant(&grant_fn);
+		let (grant_proc_sql, _) = builder.build_grant(&grant_proc);
+		let (revoke_fn_sql, _) = builder.build_revoke(&revoke_fn);
+		let (revoke_proc_sql, _) = builder.build_revoke(&revoke_proc);
+
+		// Assert
+		assert_eq!(
+			grant_fn_sql,
+			"GRANT ALL PRIVILEGES ON FUNCTION `calc_tax` TO `app_role`"
+		);
+		assert_eq!(
+			grant_proc_sql,
+			"GRANT ALL PRIVILEGES ON PROCEDURE `refresh_stats` TO `app_role`"
+		);
+		assert_eq!(
+			revoke_fn_sql,
+			"REVOKE ALL PRIVILEGES ON FUNCTION `calc_tax` FROM `app_role`"
+		);
+		assert_eq!(
+			revoke_proc_sql,
+			"REVOKE ALL PRIVILEGES ON PROCEDURE `refresh_stats` FROM `app_role`"
+		);
+	}
+
+	#[rstest]
+	fn test_mysql_anonymous_account_allowed_for_host_scoped_targets_only() {
+		// Arrange
+		let builder = MySqlQueryBuilder::new();
+		let drop_anon = Query::drop_user().user(("", "localhost"));
+		let rename_anon =
+			Query::rename_user().rename(("", "localhost"), ("legacy_anon", "localhost"));
+		let grant_anon = Query::grant()
+			.privilege(crate::dcl::Privilege::Select)
+			.on_database("app")
+			.grantee(crate::dcl::Grantee::user("", "localhost"));
+		let grant_role_anon = crate::dcl::GrantRoleStatement::new()
+			.role("reader")
+			.to(("", "localhost"));
+		let drop_hostless_empty = Query::drop_user().user("");
+		let drop_whitespace_account = Query::drop_user().user(("   ", "localhost"));
+		let drop_empty_host = Query::drop_user().user(("", ""));
+
+		// Act
+		let (drop_sql, _) = builder.build_drop_user_checked(&drop_anon).unwrap();
+		let (rename_sql, _) = builder.build_rename_user_checked(&rename_anon).unwrap();
+		let (grant_sql, _) = builder.build_grant_checked(&grant_anon).unwrap();
+		let (grant_role_sql, _) = builder.build_grant_role_checked(&grant_role_anon).unwrap();
+		let hostless_err = builder.build_drop_user_checked(&drop_hostless_empty);
+		let whitespace_err = builder.build_drop_user_checked(&drop_whitespace_account);
+		let empty_host_err = builder.build_drop_user_checked(&drop_empty_host);
+
+		// Assert
+		assert_eq!(drop_sql, "DROP USER ''@'localhost'");
+		assert_eq!(
+			rename_sql,
+			"RENAME USER ''@'localhost' TO 'legacy_anon'@'localhost'"
+		);
+		assert_eq!(grant_sql, "GRANT SELECT ON `app`.* TO ''@'localhost'");
+		assert_eq!(grant_role_sql, "GRANT `reader` TO ''@'localhost'");
+		assert!(hostless_err.is_err());
+		assert!(whitespace_err.is_err());
+		assert!(empty_host_err.is_err());
+	}
+
+	#[rstest]
+	fn test_mysql_database_grant_escapes_literal_wildcards_by_default() {
+		// Arrange
+		let builder = MySqlQueryBuilder::new();
+		let grant_literal = Query::grant()
+			.privilege(crate::dcl::Privilege::Select)
+			.on_database(r"tenant_1%a\b`c")
+			.to("app_role");
+		let revoke_literal = Query::revoke()
+			.privilege(crate::dcl::Privilege::Select)
+			.from_database("tenant_1")
+			.from("app_role");
+
+		// Act
+		let (grant_sql, _) = builder.build_grant_checked(&grant_literal).unwrap();
+		let (revoke_sql, _) = builder.build_revoke_checked(&revoke_literal).unwrap();
+
+		// Assert
+		assert_eq!(
+			grant_sql,
+			r"GRANT SELECT ON `tenant\_1\%a\\b``c`.* TO `app_role`"
+		);
+		assert_eq!(
+			revoke_sql,
+			r"REVOKE SELECT ON `tenant\_1`.* FROM `app_role`"
+		);
+	}
+
+	#[rstest]
+	fn test_mysql_database_pattern_and_partial_revokes_modes() {
+		// Arrange
+		let default_builder = MySqlQueryBuilder::new();
+		let partial_builder = MySqlQueryBuilder::new().with_partial_revokes(true);
+		let grant_literal = Query::grant()
+			.privilege(crate::dcl::Privilege::Select)
+			.on_database("tenant_1")
+			.to("app_role");
+		let grant_pattern = Query::grant()
+			.privilege(crate::dcl::Privilege::Select)
+			.on_database_pattern("tenant_%")
+			.to("app_role");
+		let revoke_pattern = Query::revoke()
+			.privilege(crate::dcl::Privilege::Select)
+			.from_database_pattern("tenant_%")
+			.from("app_role");
+
+		// Act
+		let (default_pattern_grant, _) =
+			default_builder.build_grant_checked(&grant_pattern).unwrap();
+		let (default_pattern_revoke, _) = default_builder
+			.build_revoke_checked(&revoke_pattern)
+			.unwrap();
+		let (partial_literal_grant, _) =
+			partial_builder.build_grant_checked(&grant_literal).unwrap();
+		let partial_pattern_err = partial_builder.build_grant_checked(&grant_pattern);
+		let partial_revoke_pattern_err = partial_builder.build_revoke_checked(&revoke_pattern);
+
+		// Assert
+		assert_eq!(
+			default_pattern_grant,
+			"GRANT SELECT ON `tenant_%`.* TO `app_role`"
+		);
+		assert_eq!(
+			default_pattern_revoke,
+			"REVOKE SELECT ON `tenant_%`.* FROM `app_role`"
+		);
+		assert_eq!(
+			partial_literal_grant,
+			"GRANT SELECT ON `tenant_1`.* TO `app_role`"
+		);
+		assert_eq!(
+			partial_pattern_err,
+			Err(crate::QueryBuildError::UnsupportedBackendFeature {
+				feature: "database wildcard patterns with partial_revokes enabled",
+				backend: "MySQL",
+			})
+		);
+		assert_eq!(
+			partial_revoke_pattern_err,
+			Err(crate::QueryBuildError::UnsupportedBackendFeature {
+				feature: "database wildcard patterns with partial_revokes enabled",
+				backend: "MySQL",
+			})
+		);
+	}
+
+	#[rstest]
+	fn test_mysql_user_options_respect_no_backslash_escapes_mode() {
+		// Arrange
+		let default_builder = MySqlQueryBuilder::new();
+		let no_bs_builder = MySqlQueryBuilder::new().with_no_backslash_escapes(true);
+		let create_stmt = Query::create_user()
+			.user(("alice", "localhost"))
+			.option(crate::dcl::UserOption::AuthPlugin {
+				plugin: r"plug\in'1".to_string(),
+				by: None,
+				as_: None,
+			})
+			.option(crate::dcl::UserOption::Comment(r"c:\dir\'q".to_string()))
+			.option(crate::dcl::UserOption::Attribute(
+				r#"{"note":"a\nb","path":"c:\\d","q":"'"}"#.to_string(),
+			));
+		let alter_stmt = Query::alter_user()
+			.user(("alice", "localhost"))
+			.option(crate::dcl::UserOption::Comment(r"one\slash".to_string()));
+
+		// Act
+		let (default_create, _) = default_builder
+			.build_create_user_checked(&create_stmt)
+			.unwrap();
+		let (no_bs_create, _) = no_bs_builder
+			.build_create_user_checked(&create_stmt)
+			.unwrap();
+		let (default_alter, _) = default_builder
+			.build_alter_user_checked(&alter_stmt)
+			.unwrap();
+		let (no_bs_alter, _) = no_bs_builder.build_alter_user_checked(&alter_stmt).unwrap();
+
+		// Assert
+		assert_eq!(
+			default_create,
+			r#"CREATE USER 'alice'@'localhost' IDENTIFIED WITH 'plug\\in''1' COMMENT 'c:\\dir\\''q' ATTRIBUTE '{"note":"a\\nb","path":"c:\\\\d","q":"''"}'"#
+		);
+		assert_eq!(
+			no_bs_create,
+			r#"CREATE USER 'alice'@'localhost' IDENTIFIED WITH 'plug\in''1' COMMENT 'c:\dir\''q' ATTRIBUTE '{"note":"a\nb","path":"c:\\d","q":"''"}'"#
+		);
+		assert_eq!(
+			default_alter,
+			r"ALTER USER 'alice'@'localhost' COMMENT 'one\\slash'"
+		);
+		assert_eq!(
+			no_bs_alter,
+			r"ALTER USER 'alice'@'localhost' COMMENT 'one\slash'"
+		);
 	}
 
 	#[cfg(feature = "pgvector")]

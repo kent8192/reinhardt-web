@@ -19,20 +19,18 @@
 //! MySQL example:
 //!
 //! ```
-//! use reinhardt_query::dcl::{CreateRoleStatement, UserOption};
+//! use reinhardt_query::dcl::CreateRoleStatement;
 //!
 //! let stmt = CreateRoleStatement::new()
 //!     .role("app_role")
-//!     .if_not_exists(true)
-//!     .option(UserOption::Comment("Application role".to_string()));
+//!     .if_not_exists(true);
 //! ```
 
-use super::{RoleAttribute, UserOption, validate_name};
+use super::{RoleAttribute, role_attributes::validate_role_attributes, validate_name};
 
 /// CREATE ROLE statement builder
 ///
 /// This struct provides a fluent API for building CREATE ROLE statements.
-/// It supports both PostgreSQL attributes and MySQL options.
 ///
 /// # PostgreSQL
 ///
@@ -41,8 +39,8 @@ use super::{RoleAttribute, UserOption, validate_name};
 ///
 /// # MySQL
 ///
-/// MySQL CREATE ROLE supports IF NOT EXISTS clause and user options.
-/// Use the `` `if_not_exists()` `` and `` `option()` `` methods.
+/// MySQL CREATE ROLE supports the `IF NOT EXISTS` clause.
+/// Use the `` `if_not_exists()` `` method.
 ///
 /// # Examples
 ///
@@ -70,12 +68,11 @@ use super::{RoleAttribute, UserOption, validate_name};
 /// Create a role with IF NOT EXISTS (MySQL):
 ///
 /// ```
-/// use reinhardt_query::dcl::{CreateRoleStatement, UserOption};
+/// use reinhardt_query::dcl::CreateRoleStatement;
 ///
 /// let stmt = CreateRoleStatement::new()
 ///     .role("app_role")
-///     .if_not_exists(true)
-///     .option(UserOption::Comment("My application role".to_string()));
+///     .if_not_exists(true);
 /// ```
 #[derive(Debug, Clone, Default)]
 pub struct CreateRoleStatement {
@@ -85,8 +82,6 @@ pub struct CreateRoleStatement {
 	pub if_not_exists: bool,
 	/// PostgreSQL role attributes
 	pub attributes: Vec<RoleAttribute>,
-	/// MySQL user options
-	pub options: Vec<UserOption>,
 }
 
 impl CreateRoleStatement {
@@ -171,46 +166,12 @@ impl CreateRoleStatement {
 		self
 	}
 
-	/// Add a single MySQL user option
-	///
-	/// # Examples
-	///
-	/// ```
-	/// use reinhardt_query::dcl::{CreateRoleStatement, UserOption};
-	///
-	/// let stmt = CreateRoleStatement::new()
-	///     .role("app_role")
-	///     .option(UserOption::Comment("Application role".to_string()));
-	/// ```
-	pub fn option(mut self, opt: UserOption) -> Self {
-		self.options.push(opt);
-		self
-	}
-
-	/// Set all MySQL user options at once
-	///
-	/// # Examples
-	///
-	/// ```
-	/// use reinhardt_query::dcl::{CreateRoleStatement, UserOption};
-	///
-	/// let stmt = CreateRoleStatement::new()
-	///     .role("app_role")
-	///     .options(vec![
-	///         UserOption::Comment("Application role".to_string()),
-	///         UserOption::AccountLock,
-	///     ]);
-	/// ```
-	pub fn options(mut self, opts: Vec<UserOption>) -> Self {
-		self.options = opts;
-		self
-	}
-
 	/// Validate the CREATE ROLE statement
 	///
 	/// # Validation Rules
 	///
-	/// 1. Role name cannot be empty
+	/// 1. Role name cannot be empty or whitespace only
+	/// 2. Nested role membership attribute lists must be non-empty with valid names
 	///
 	/// # Examples
 	///
@@ -231,6 +192,7 @@ impl CreateRoleStatement {
 	/// ```
 	pub fn validate(&self) -> Result<(), String> {
 		validate_name(&self.role_name, "Role name")?;
+		validate_role_attributes(&self.attributes)?;
 		Ok(())
 	}
 }

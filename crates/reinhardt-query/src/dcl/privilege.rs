@@ -115,7 +115,7 @@ impl Privilege {
 	/// Checks if this privilege is valid for the given object type
 	///
 	/// Different object types support different privileges. For example,
-	/// `SELECT` is valid for tables but not for databases.
+	/// `CONNECT` is valid for databases but not for tables.
 	///
 	/// # Examples
 	///
@@ -127,21 +127,31 @@ impl Privilege {
 	/// ```
 	pub fn is_valid_for_object(&self, object_type: ObjectType) -> bool {
 		match (self, object_type) {
-			// TABLE privileges
+			// TABLE privileges (union across PostgreSQL, CockroachDB, and MySQL;
+			// table-level CREATE is supported by MySQL and CockroachDB and rejected by PostgreSQL checked builders)
 			(Privilege::Select, ObjectType::Table) => true,
 			(Privilege::Insert, ObjectType::Table) => true,
 			(Privilege::Update, ObjectType::Table) => true,
 			(Privilege::Delete, ObjectType::Table) => true,
 			(Privilege::References, ObjectType::Table) => true,
+			(Privilege::Create, ObjectType::Table) => true,
 			(Privilege::Truncate, ObjectType::Table) => true,
 			(Privilege::Trigger, ObjectType::Table) => true,
 			(Privilege::Maintain, ObjectType::Table) => true,
 			(Privilege::All, ObjectType::Table) => true,
 
-			// DATABASE privileges
+			// DATABASE privileges (union across PostgreSQL/CockroachDB and MySQL;
+			// backend-specific restrictions are enforced in checked builders)
 			(Privilege::Create, ObjectType::Database) => true,
 			(Privilege::Connect, ObjectType::Database) => true,
 			(Privilege::Temporary, ObjectType::Database) => true,
+			(Privilege::Select, ObjectType::Database) => true,
+			(Privilege::Insert, ObjectType::Database) => true,
+			(Privilege::Update, ObjectType::Database) => true,
+			(Privilege::Delete, ObjectType::Database) => true,
+			(Privilege::References, ObjectType::Database) => true,
+			(Privilege::Trigger, ObjectType::Database) => true,
+			(Privilege::Execute, ObjectType::Database) => true,
 			(Privilege::All, ObjectType::Database) => true,
 
 			// SCHEMA privileges
@@ -149,10 +159,14 @@ impl Privilege {
 			(Privilege::Usage, ObjectType::Schema) => true,
 			(Privilege::All, ObjectType::Schema) => true,
 
-			// SEQUENCE privileges
+			// SEQUENCE privileges (union across PostgreSQL and CockroachDB;
+			// CREATE, INSERT, and DELETE on sequences are CockroachDB-only and rejected by PostgreSQL checked builders)
 			(Privilege::Usage, ObjectType::Sequence) => true,
 			(Privilege::Select, ObjectType::Sequence) => true,
 			(Privilege::Update, ObjectType::Sequence) => true,
+			(Privilege::Create, ObjectType::Sequence) => true,
+			(Privilege::Insert, ObjectType::Sequence) => true,
+			(Privilege::Delete, ObjectType::Sequence) => true,
 			(Privilege::All, ObjectType::Sequence) => true,
 
 			// FUNCTION privileges

@@ -175,7 +175,7 @@ impl SqliteQueryBuilder {
 		statement: &crate::dcl::GrantStatement,
 	) -> Result<(String, Values), crate::QueryBuildError> {
 		crate::error::validate_grant_for_backend(statement, "SQLite")?;
-		Ok(self.build_grant(statement))
+		unreachable!("validate_grant_for_backend always rejects SQLite")
 	}
 
 	/// Build a REVOKE statement after validating it for SQLite.
@@ -184,7 +184,7 @@ impl SqliteQueryBuilder {
 		statement: &crate::dcl::RevokeStatement,
 	) -> Result<(String, Values), crate::QueryBuildError> {
 		crate::error::validate_revoke_for_backend(statement, "SQLite")?;
-		Ok(self.build_revoke(statement))
+		unreachable!("validate_revoke_for_backend always rejects SQLite")
 	}
 
 	/// Build an ALTER DEFAULT PRIVILEGES statement after validating it for SQLite.
@@ -193,7 +193,115 @@ impl SqliteQueryBuilder {
 		statement: &crate::dcl::AlterDefaultPrivilegesStatement,
 	) -> Result<(String, Values), crate::QueryBuildError> {
 		crate::error::validate_alter_default_privileges_for_backend(statement, "SQLite")?;
-		Ok(self.build_alter_default_privileges(statement))
+		unreachable!("validate_alter_default_privileges_for_backend always rejects SQLite")
+	}
+
+	/// Build a GRANT role membership statement after validating it for SQLite.
+	pub fn build_grant_role_checked(
+		&self,
+		statement: &crate::dcl::GrantRoleStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		crate::error::validate_grant_role_for_backend(statement, "SQLite")?;
+		unreachable!("validate_grant_role_for_backend always rejects SQLite")
+	}
+
+	/// Build a REVOKE role membership statement after validating it for SQLite.
+	pub fn build_revoke_role_checked(
+		&self,
+		statement: &crate::dcl::RevokeRoleStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		crate::error::validate_revoke_role_for_backend(statement, "SQLite")?;
+		unreachable!("validate_revoke_role_for_backend always rejects SQLite")
+	}
+
+	/// Build a CREATE ROLE statement after validating it for SQLite.
+	pub fn build_create_role_checked(
+		&self,
+		statement: &crate::dcl::CreateRoleStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		crate::error::validate_create_role_for_backend(statement, "SQLite")?;
+		unreachable!("validate_create_role_for_backend always rejects SQLite")
+	}
+
+	/// Build a DROP ROLE statement after validating it for SQLite.
+	pub fn build_drop_role_checked(
+		&self,
+		statement: &crate::dcl::DropRoleStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		crate::error::validate_drop_role_for_backend(statement, "SQLite")?;
+		unreachable!("validate_drop_role_for_backend always rejects SQLite")
+	}
+
+	/// Build an ALTER ROLE statement after validating it for SQLite.
+	pub fn build_alter_role_checked(
+		&self,
+		statement: &crate::dcl::AlterRoleStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		crate::error::validate_alter_role_for_backend(statement, "SQLite")?;
+		unreachable!("validate_alter_role_for_backend always rejects SQLite")
+	}
+
+	/// Build a CREATE USER statement after validating it for SQLite.
+	pub fn build_create_user_checked(
+		&self,
+		statement: &crate::dcl::CreateUserStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		crate::error::validate_create_user_for_backend(statement, "SQLite")?;
+		unreachable!("validate_create_user_for_backend always rejects SQLite")
+	}
+
+	/// Build a DROP USER statement after validating it for SQLite.
+	pub fn build_drop_user_checked(
+		&self,
+		statement: &crate::dcl::DropUserStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		crate::error::validate_drop_user_for_backend(statement, "SQLite")?;
+		unreachable!("validate_drop_user_for_backend always rejects SQLite")
+	}
+
+	/// Build an ALTER USER statement after validating it for SQLite.
+	pub fn build_alter_user_checked(
+		&self,
+		statement: &crate::dcl::AlterUserStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		crate::error::validate_alter_user_for_backend(statement, "SQLite")?;
+		unreachable!("validate_alter_user_for_backend always rejects SQLite")
+	}
+
+	/// Build a RENAME USER statement after validating it for SQLite.
+	pub fn build_rename_user_checked(
+		&self,
+		statement: &crate::dcl::RenameUserStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		crate::error::validate_rename_user_for_backend(statement, "SQLite")?;
+		unreachable!("validate_rename_user_for_backend always rejects SQLite")
+	}
+
+	/// Build a SET ROLE statement after validating it for SQLite.
+	pub fn build_set_role_checked(
+		&self,
+		statement: &crate::dcl::SetRoleStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		crate::error::validate_set_role_for_backend(statement, "SQLite")?;
+		unreachable!("validate_set_role_for_backend always rejects SQLite")
+	}
+
+	/// Build a RESET ROLE statement after validating it for SQLite.
+	pub fn build_reset_role_checked(
+		&self,
+		statement: &crate::dcl::ResetRoleStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		crate::error::validate_reset_role_for_backend(statement, "SQLite")?;
+		unreachable!("validate_reset_role_for_backend always rejects SQLite")
+	}
+
+	/// Build a SET DEFAULT ROLE statement after validating it for SQLite.
+	pub fn build_set_default_role_checked(
+		&self,
+		statement: &crate::dcl::SetDefaultRoleStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		crate::error::validate_set_default_role_for_backend(statement, "SQLite")?;
+		unreachable!("validate_set_default_role_for_backend always rejects SQLite")
 	}
 
 	/// Build a SELECT statement after rejecting PostgreSQL-only vector features.
@@ -2427,80 +2535,109 @@ impl QueryBuilder for SqliteQueryBuilder {
 		)
 	}
 
-	fn build_grant(&self, _stmt: &crate::dcl::GrantStatement) -> (String, Values) {
-		panic!(
-			"SQLite does not support DCL (GRANT/REVOKE) statements. Use file-based permissions instead."
-		);
-	}
-
-	fn build_revoke(&self, _stmt: &crate::dcl::RevokeStatement) -> (String, Values) {
-		panic!(
-			"SQLite does not support DCL (GRANT/REVOKE) statements. Use file-based permissions instead."
-		);
-	}
-
-	fn build_alter_default_privileges(
+	fn build_grant_checked(
 		&self,
-		_stmt: &crate::dcl::AlterDefaultPrivilegesStatement,
-	) -> (String, Values) {
-		panic!(
-			"SQLite does not support ALTER DEFAULT PRIVILEGES; use build_alter_default_privileges_checked to get an error"
-		);
+		stmt: &crate::dcl::GrantStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		Self::build_grant_checked(self, stmt)
 	}
 
-	fn build_grant_role(&self, _stmt: &crate::dcl::GrantRoleStatement) -> (String, Values) {
-		panic!(
-			"SQLite does not support DCL (GRANT role) statements. Use file-based permissions instead."
-		);
-	}
-
-	fn build_revoke_role(&self, _stmt: &crate::dcl::RevokeRoleStatement) -> (String, Values) {
-		panic!(
-			"SQLite does not support DCL (REVOKE role) statements. Use file-based permissions instead."
-		);
-	}
-
-	fn build_create_role(&self, _stmt: &crate::dcl::CreateRoleStatement) -> (String, Values) {
-		panic!("SQLite does not support CREATE ROLE statement")
-	}
-
-	fn build_drop_role(&self, _stmt: &crate::dcl::DropRoleStatement) -> (String, Values) {
-		panic!("SQLite does not support DROP ROLE statement")
-	}
-
-	fn build_alter_role(&self, _stmt: &crate::dcl::AlterRoleStatement) -> (String, Values) {
-		panic!("SQLite does not support ALTER ROLE statement")
-	}
-
-	fn build_create_user(&self, _stmt: &crate::dcl::CreateUserStatement) -> (String, Values) {
-		panic!("SQLite does not support CREATE USER statement")
-	}
-
-	fn build_drop_user(&self, _stmt: &crate::dcl::DropUserStatement) -> (String, Values) {
-		panic!("SQLite does not support DROP USER statement")
-	}
-
-	fn build_alter_user(&self, _stmt: &crate::dcl::AlterUserStatement) -> (String, Values) {
-		panic!("SQLite does not support ALTER USER statement")
-	}
-
-	fn build_rename_user(&self, _stmt: &crate::dcl::RenameUserStatement) -> (String, Values) {
-		panic!("SQLite does not support RENAME USER statement")
-	}
-
-	fn build_set_role(&self, _stmt: &crate::dcl::SetRoleStatement) -> (String, Values) {
-		panic!("SQLite does not support SET ROLE statement")
-	}
-
-	fn build_reset_role(&self, _stmt: &crate::dcl::ResetRoleStatement) -> (String, Values) {
-		panic!("SQLite does not support RESET ROLE statement")
-	}
-
-	fn build_set_default_role(
+	fn build_revoke_checked(
 		&self,
-		_stmt: &crate::dcl::SetDefaultRoleStatement,
-	) -> (String, Values) {
-		panic!("SQLite does not support SET DEFAULT ROLE statement")
+		stmt: &crate::dcl::RevokeStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		Self::build_revoke_checked(self, stmt)
+	}
+
+	fn build_alter_default_privileges_checked(
+		&self,
+		stmt: &crate::dcl::AlterDefaultPrivilegesStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		Self::build_alter_default_privileges_checked(self, stmt)
+	}
+
+	fn build_grant_role_checked(
+		&self,
+		stmt: &crate::dcl::GrantRoleStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		Self::build_grant_role_checked(self, stmt)
+	}
+
+	fn build_revoke_role_checked(
+		&self,
+		stmt: &crate::dcl::RevokeRoleStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		Self::build_revoke_role_checked(self, stmt)
+	}
+
+	fn build_create_role_checked(
+		&self,
+		stmt: &crate::dcl::CreateRoleStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		Self::build_create_role_checked(self, stmt)
+	}
+
+	fn build_drop_role_checked(
+		&self,
+		stmt: &crate::dcl::DropRoleStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		Self::build_drop_role_checked(self, stmt)
+	}
+
+	fn build_alter_role_checked(
+		&self,
+		stmt: &crate::dcl::AlterRoleStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		Self::build_alter_role_checked(self, stmt)
+	}
+
+	fn build_create_user_checked(
+		&self,
+		stmt: &crate::dcl::CreateUserStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		Self::build_create_user_checked(self, stmt)
+	}
+
+	fn build_drop_user_checked(
+		&self,
+		stmt: &crate::dcl::DropUserStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		Self::build_drop_user_checked(self, stmt)
+	}
+
+	fn build_alter_user_checked(
+		&self,
+		stmt: &crate::dcl::AlterUserStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		Self::build_alter_user_checked(self, stmt)
+	}
+
+	fn build_rename_user_checked(
+		&self,
+		stmt: &crate::dcl::RenameUserStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		Self::build_rename_user_checked(self, stmt)
+	}
+
+	fn build_set_role_checked(
+		&self,
+		stmt: &crate::dcl::SetRoleStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		Self::build_set_role_checked(self, stmt)
+	}
+
+	fn build_reset_role_checked(
+		&self,
+		stmt: &crate::dcl::ResetRoleStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		Self::build_reset_role_checked(self, stmt)
+	}
+
+	fn build_set_default_role_checked(
+		&self,
+		stmt: &crate::dcl::SetDefaultRoleStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		Self::build_set_default_role_checked(self, stmt)
 	}
 
 	fn escape_identifier(&self, ident: &str) -> String {
@@ -6217,7 +6354,7 @@ mod tests {
 	// SQLite does not support DCL - these tests verify panic behavior
 
 	#[test]
-	#[should_panic(expected = "SQLite does not support DCL")]
+	#[should_panic(expected = "GRANT and REVOKE is not supported by the SQLite backend")]
 	fn test_grant_panics() {
 		use crate::dcl::{GrantStatement, Privilege};
 
@@ -6227,12 +6364,11 @@ mod tests {
 			.on_table("users")
 			.to("app_user");
 
-		// Should panic with "SQLite does not support DCL" message
 		let _ = builder.build_grant(&stmt);
 	}
 
 	#[test]
-	#[should_panic(expected = "SQLite does not support DCL")]
+	#[should_panic(expected = "GRANT and REVOKE is not supported by the SQLite backend")]
 	fn test_revoke_panics() {
 		use crate::dcl::{Privilege, RevokeStatement};
 
@@ -6242,48 +6378,44 @@ mod tests {
 			.from_table("users")
 			.from("app_user");
 
-		// Should panic with "SQLite does not support DCL" message
 		let _ = builder.build_revoke(&stmt);
 	}
 
 	#[test]
-	#[should_panic(expected = "SQLite does not support CREATE ROLE statement")]
+	#[should_panic(expected = "CREATE ROLE is not supported by the SQLite backend")]
 	fn test_create_role_panics() {
 		use crate::dcl::CreateRoleStatement;
 
 		let builder = SqliteQueryBuilder::new();
 		let stmt = CreateRoleStatement::new().role("developer");
 
-		// Should panic with "SQLite does not support CREATE ROLE statement" message
 		let _ = builder.build_create_role(&stmt);
 	}
 
 	#[test]
-	#[should_panic(expected = "SQLite does not support DROP ROLE statement")]
+	#[should_panic(expected = "DROP ROLE is not supported by the SQLite backend")]
 	fn test_drop_role_panics() {
 		use crate::dcl::DropRoleStatement;
 
 		let builder = SqliteQueryBuilder::new();
 		let stmt = DropRoleStatement::new().role("old_role");
 
-		// Should panic with "SQLite does not support DROP ROLE statement" message
 		let _ = builder.build_drop_role(&stmt);
 	}
 
 	#[test]
-	#[should_panic(expected = "SQLite does not support ALTER ROLE statement")]
+	#[should_panic(expected = "ALTER ROLE is not supported by the SQLite backend")]
 	fn test_alter_role_panics() {
 		use crate::dcl::AlterRoleStatement;
 
 		let builder = SqliteQueryBuilder::new();
 		let stmt = AlterRoleStatement::new().role("developer");
 
-		// Should panic with "SQLite does not support ALTER ROLE statement" message
 		let _ = builder.build_alter_role(&stmt);
 	}
 
 	#[test]
-	#[should_panic(expected = "SQLite does not support CREATE USER statement")]
+	#[should_panic(expected = "CREATE USER is not supported by the SQLite backend")]
 	fn test_create_user_panics() {
 		use crate::dcl::CreateUserStatement;
 
@@ -6294,7 +6426,7 @@ mod tests {
 	}
 
 	#[test]
-	#[should_panic(expected = "SQLite does not support DROP USER statement")]
+	#[should_panic(expected = "DROP USER is not supported by the SQLite backend")]
 	fn test_drop_user_panics() {
 		use crate::dcl::DropUserStatement;
 
@@ -6305,7 +6437,7 @@ mod tests {
 	}
 
 	#[test]
-	#[should_panic(expected = "SQLite does not support ALTER USER statement")]
+	#[should_panic(expected = "ALTER USER is not supported by the SQLite backend")]
 	fn test_alter_user_panics() {
 		use crate::dcl::AlterUserStatement;
 
@@ -6316,7 +6448,7 @@ mod tests {
 	}
 
 	#[test]
-	#[should_panic(expected = "SQLite does not support RENAME USER statement")]
+	#[should_panic(expected = "RENAME USER is not supported by the SQLite backend")]
 	fn test_rename_user_panics() {
 		use crate::dcl::RenameUserStatement;
 
@@ -6327,7 +6459,7 @@ mod tests {
 	}
 
 	#[test]
-	#[should_panic(expected = "SQLite does not support SET ROLE statement")]
+	#[should_panic(expected = "SET ROLE is not supported by the SQLite backend")]
 	fn test_set_role_panics() {
 		use crate::dcl::{RoleTarget, SetRoleStatement};
 
@@ -6338,7 +6470,7 @@ mod tests {
 	}
 
 	#[test]
-	#[should_panic(expected = "SQLite does not support RESET ROLE statement")]
+	#[should_panic(expected = "RESET ROLE is not supported by the SQLite backend")]
 	fn test_reset_role_panics() {
 		use crate::dcl::ResetRoleStatement;
 
@@ -6349,7 +6481,7 @@ mod tests {
 	}
 
 	#[test]
-	#[should_panic(expected = "SQLite does not support SET DEFAULT ROLE statement")]
+	#[should_panic(expected = "SET DEFAULT ROLE is not supported by the SQLite backend")]
 	fn test_set_default_role_panics() {
 		use crate::dcl::{DefaultRoleSpec, SetDefaultRoleStatement};
 

@@ -2,7 +2,7 @@
 //!
 //! This module provides a type-safe builder for `REVOKE role FROM user` statements.
 
-use super::{DropBehavior, RoleSpecification};
+use super::{DropBehavior, IntoRoleGrantee, RoleGrantee, RoleSpecification, validate_name};
 
 /// REVOKE role membership statement builder
 ///
@@ -93,7 +93,7 @@ pub struct RevokeRoleStatement {
 	pub roles: Vec<String>,
 
 	/// Grantees (users/roles to lose the role membership)
-	pub grantees: Vec<RoleSpecification>,
+	pub grantees: Vec<RoleGrantee>,
 
 	/// `ADMIN OPTION FOR` flag
 	///
@@ -183,15 +183,16 @@ impl RevokeRoleStatement {
 	/// # Examples
 	///
 	/// ```
-	/// use reinhardt_query::dcl::{RevokeRoleStatement, RoleSpecification};
+	/// use reinhardt_query::dcl::{RevokeRoleStatement, RoleGrantee};
 	///
 	/// let stmt = RevokeRoleStatement::new()
-	///     .from(RoleSpecification::new("alice"));
+	///     .from(RoleGrantee::role("alice"))
+	///     .from(("bob", "localhost"));
 	///
-	/// assert_eq!(stmt.grantees.len(), 1);
+	/// assert_eq!(stmt.grantees.len(), 2);
 	/// ```
-	pub fn from(mut self, grantee: RoleSpecification) -> Self {
-		self.grantees.push(grantee);
+	pub fn from(mut self, grantee: impl IntoRoleGrantee) -> Self {
+		self.grantees.push(grantee.into_role_grantee());
 		self
 	}
 
@@ -204,21 +205,23 @@ impl RevokeRoleStatement {
 	/// # Examples
 	///
 	/// ```
-	/// use reinhardt_query::dcl::{RevokeRoleStatement, RoleSpecification};
+	/// use reinhardt_query::dcl::{RevokeRoleStatement, RoleGrantee};
 	///
 	/// let stmt = RevokeRoleStatement::new()
 	///     .from_all(vec![
-	///         RoleSpecification::new("alice"),
-	///         RoleSpecification::new("bob"),
+	///         RoleGrantee::role("alice"),
+	///         RoleGrantee::role("bob"),
 	///     ]);
 	///
 	/// assert_eq!(stmt.grantees.len(), 2);
 	/// ```
-	pub fn from_all<I>(mut self, grantees: I) -> Self
+	pub fn from_all<I, G>(mut self, grantees: I) -> Self
 	where
-		I: IntoIterator<Item = RoleSpecification>,
+		I: IntoIterator<Item = G>,
+		G: IntoRoleGrantee,
 	{
-		self.grantees.extend(grantees);
+		self.grantees
+			.extend(grantees.into_iter().map(IntoRoleGrantee::into_role_grantee));
 		self
 	}
 
@@ -259,8 +262,8 @@ impl RevokeRoleStatement {
 	///
 	/// assert!(stmt.granted_by.is_some());
 	/// ```
-	pub fn granted_by(mut self, grantor: RoleSpecification) -> Self {
-		self.granted_by = Some(grantor);
+	pub fn granted_by(mut self, grantor: impl Into<RoleSpecification>) -> Self {
+		self.granted_by = Some(grantor.into());
 		self
 	}
 
@@ -340,13 +343,19 @@ impl RevokeRoleStatement {
 		}
 
 		for role in &self.roles {
-			if role.is_empty() {
-				return Err("Role name cannot be empty".to_string());
-			}
+			validate_name(role, "Role name")?;
 		}
 
 		if self.grantees.is_empty() {
 			return Err("At least one grantee must be specified".to_string());
+		}
+
+		for grantee in &self.grantees {
+			grantee.validate()?;
+		}
+
+		if let Some(RoleSpecification::RoleName(grantor)) = &self.granted_by {
+			validate_name(grantor, "Grantor role name")?;
 		}
 
 		Ok(())

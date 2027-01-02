@@ -202,7 +202,7 @@ impl PostgresQueryBuilder {
 		statement: &crate::dcl::GrantStatement,
 	) -> Result<(String, Values), crate::QueryBuildError> {
 		crate::error::validate_grant_for_backend(statement, "PostgreSQL")?;
-		Ok(self.build_grant(statement))
+		Ok(self.render_grant(statement))
 	}
 
 	/// Build a REVOKE statement after validating it for PostgreSQL.
@@ -211,7 +211,7 @@ impl PostgresQueryBuilder {
 		statement: &crate::dcl::RevokeStatement,
 	) -> Result<(String, Values), crate::QueryBuildError> {
 		crate::error::validate_revoke_for_backend(statement, "PostgreSQL")?;
-		Ok(self.build_revoke(statement))
+		Ok(self.render_revoke(statement))
 	}
 
 	/// Build an ALTER DEFAULT PRIVILEGES statement after validating it.
@@ -220,7 +220,115 @@ impl PostgresQueryBuilder {
 		statement: &crate::dcl::AlterDefaultPrivilegesStatement,
 	) -> Result<(String, Values), crate::QueryBuildError> {
 		crate::error::validate_alter_default_privileges_for_backend(statement, "PostgreSQL")?;
-		Ok(self.build_alter_default_privileges(statement))
+		Ok(self.render_alter_default_privileges(statement))
+	}
+
+	/// Build a GRANT role membership statement after validating it for PostgreSQL.
+	pub fn build_grant_role_checked(
+		&self,
+		statement: &crate::dcl::GrantRoleStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		crate::error::validate_grant_role_for_backend(statement, "PostgreSQL")?;
+		Ok(self.render_grant_role(statement))
+	}
+
+	/// Build a REVOKE role membership statement after validating it for PostgreSQL.
+	pub fn build_revoke_role_checked(
+		&self,
+		statement: &crate::dcl::RevokeRoleStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		crate::error::validate_revoke_role_for_backend(statement, "PostgreSQL")?;
+		Ok(self.render_revoke_role(statement))
+	}
+
+	/// Build a CREATE ROLE statement after validating it for PostgreSQL.
+	pub fn build_create_role_checked(
+		&self,
+		statement: &crate::dcl::CreateRoleStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		crate::error::validate_create_role_for_backend(statement, "PostgreSQL")?;
+		Ok(self.render_create_role(statement))
+	}
+
+	/// Build a DROP ROLE statement after validating it for PostgreSQL.
+	pub fn build_drop_role_checked(
+		&self,
+		statement: &crate::dcl::DropRoleStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		crate::error::validate_drop_role_for_backend(statement, "PostgreSQL")?;
+		Ok(self.render_drop_role(statement))
+	}
+
+	/// Build an ALTER ROLE statement after validating it for PostgreSQL.
+	pub fn build_alter_role_checked(
+		&self,
+		statement: &crate::dcl::AlterRoleStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		crate::error::validate_alter_role_for_backend(statement, "PostgreSQL")?;
+		Ok(self.render_alter_role(statement))
+	}
+
+	/// Build a CREATE USER statement after validating it for PostgreSQL.
+	pub fn build_create_user_checked(
+		&self,
+		statement: &crate::dcl::CreateUserStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		crate::error::validate_create_user_for_backend(statement, "PostgreSQL")?;
+		Ok(self.render_create_user(statement))
+	}
+
+	/// Build a DROP USER statement after validating it for PostgreSQL.
+	pub fn build_drop_user_checked(
+		&self,
+		statement: &crate::dcl::DropUserStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		crate::error::validate_drop_user_for_backend(statement, "PostgreSQL")?;
+		Ok(self.render_drop_user(statement))
+	}
+
+	/// Build an ALTER USER statement after validating it for PostgreSQL.
+	pub fn build_alter_user_checked(
+		&self,
+		statement: &crate::dcl::AlterUserStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		crate::error::validate_alter_user_for_backend(statement, "PostgreSQL")?;
+		Ok(self.render_alter_user(statement))
+	}
+
+	/// Build a RENAME USER statement after validating it for PostgreSQL.
+	pub fn build_rename_user_checked(
+		&self,
+		statement: &crate::dcl::RenameUserStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		crate::error::validate_rename_user_for_backend(statement, "PostgreSQL")?;
+		unreachable!("validate_rename_user_for_backend always rejects PostgreSQL")
+	}
+
+	/// Build a SET ROLE statement after validating it for PostgreSQL.
+	pub fn build_set_role_checked(
+		&self,
+		statement: &crate::dcl::SetRoleStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		crate::error::validate_set_role_for_backend(statement, "PostgreSQL")?;
+		Ok(self.render_set_role(statement))
+	}
+
+	/// Build a RESET ROLE statement after validating it for PostgreSQL.
+	pub fn build_reset_role_checked(
+		&self,
+		statement: &crate::dcl::ResetRoleStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		crate::error::validate_reset_role_for_backend(statement, "PostgreSQL")?;
+		Ok(self.render_reset_role(statement))
+	}
+
+	/// Build a SET DEFAULT ROLE statement after validating it for PostgreSQL.
+	pub fn build_set_default_role_checked(
+		&self,
+		statement: &crate::dcl::SetDefaultRoleStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		crate::error::validate_set_default_role_for_backend(statement, "PostgreSQL")?;
+		unreachable!("validate_set_default_role_for_backend always rejects PostgreSQL")
 	}
 
 	/// Build a SELECT statement through the checked query-building API.
@@ -3802,628 +3910,109 @@ impl QueryBuilder for PostgresQueryBuilder {
 		writer.finish()
 	}
 
-	fn build_grant(&self, stmt: &crate::dcl::GrantStatement) -> (String, Values) {
-		use crate::dcl::Grantee;
-
-		let mut writer = SqlWriter::new();
-
-		// GRANT keyword
-		writer.push("GRANT");
-		writer.push_space();
-
-		// Privileges, each optionally limited to columns
-		self.push_privilege_specs(&mut writer, &stmt.privileges);
-
-		// ON clause
-		writer.push_keyword("ON");
-		writer.push_space();
-		writer.push(stmt.object_type.as_sql());
-		writer.push_space();
-
-		// Objects
-		writer.push_list(&stmt.objects, ", ", |w, obj| {
-			w.push_identifier(&obj.to_string(), |s| self.escape_iden(s));
-		});
-
-		// TO clause
-		writer.push_keyword("TO");
-		writer.push_space();
-
-		// Grantees
-		writer.push_list(&stmt.grantees, ", ", |w, grantee| {
-			match grantee {
-				Grantee::Role(name) => {
-					w.push_identifier(name, |s| self.escape_iden(s));
-				}
-				Grantee::User(_, _) => {
-					// MySQL-specific, not supported in PostgreSQL
-					w.push_identifier("(UNSUPPORTED_USER)", |s| self.escape_iden(s));
-				}
-				Grantee::Public => {
-					w.push("PUBLIC");
-				}
-				Grantee::CurrentRole => {
-					w.push("CURRENT_ROLE");
-				}
-				Grantee::CurrentUser => {
-					w.push("CURRENT_USER");
-				}
-				Grantee::SessionUser => {
-					w.push("SESSION_USER");
-				}
-			}
-		});
-
-		// WITH GRANT OPTION
-		if stmt.with_grant_option {
-			writer.push_keyword("WITH GRANT OPTION");
-		}
-
-		// GRANTED BY clause
-		if let Some(grantor) = &stmt.granted_by {
-			writer.push_keyword("GRANTED BY");
-			writer.push_space();
-			match grantor {
-				Grantee::Role(name) => {
-					writer.push_identifier(name, |s| self.escape_iden(s));
-				}
-				Grantee::User(_, _) => {
-					writer.push_identifier("(UNSUPPORTED_USER)", |s| self.escape_iden(s));
-				}
-				Grantee::Public => {
-					writer.push("PUBLIC");
-				}
-				Grantee::CurrentRole => {
-					writer.push("CURRENT_ROLE");
-				}
-				Grantee::CurrentUser => {
-					writer.push("CURRENT_USER");
-				}
-				Grantee::SessionUser => {
-					writer.push("SESSION_USER");
-				}
-			}
-		}
-
-		writer.finish()
+	fn build_grant_checked(
+		&self,
+		stmt: &crate::dcl::GrantStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		Self::build_grant_checked(self, stmt)
 	}
 
-	fn build_revoke(&self, stmt: &crate::dcl::RevokeStatement) -> (String, Values) {
-		use crate::dcl::Grantee;
-
-		let mut writer = SqlWriter::new();
-
-		// REVOKE keyword
-		writer.push("REVOKE");
-		writer.push_space();
-
-		// GRANT OPTION FOR (if specified)
-		if stmt.grant_option_for {
-			writer.push("GRANT OPTION FOR");
-			writer.push_space();
-		}
-
-		// Privileges, each optionally limited to columns
-		self.push_privilege_specs(&mut writer, &stmt.privileges);
-
-		// ON clause
-		writer.push_keyword("ON");
-		writer.push_space();
-		writer.push(stmt.object_type.as_sql());
-		writer.push_space();
-
-		// Objects
-		writer.push_list(&stmt.objects, ", ", |w, obj| {
-			w.push_identifier(&obj.to_string(), |s| self.escape_iden(s));
-		});
-
-		// FROM clause
-		writer.push_keyword("FROM");
-		writer.push_space();
-
-		// Grantees
-		writer.push_list(&stmt.grantees, ", ", |w, grantee| {
-			match grantee {
-				Grantee::Role(name) => {
-					w.push_identifier(name, |s| self.escape_iden(s));
-				}
-				Grantee::User(_, _) => {
-					// MySQL-specific, not supported in PostgreSQL
-					w.push_identifier("(UNSUPPORTED_USER)", |s| self.escape_iden(s));
-				}
-				Grantee::Public => {
-					w.push("PUBLIC");
-				}
-				Grantee::CurrentRole => {
-					w.push("CURRENT_ROLE");
-				}
-				Grantee::CurrentUser => {
-					w.push("CURRENT_USER");
-				}
-				Grantee::SessionUser => {
-					w.push("SESSION_USER");
-				}
-			}
-		});
-
-		// CASCADE / RESTRICT
-		if stmt.cascade {
-			writer.push_keyword("CASCADE");
-		}
-
-		writer.finish()
+	fn build_revoke_checked(
+		&self,
+		stmt: &crate::dcl::RevokeStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		Self::build_revoke_checked(self, stmt)
 	}
 
-	fn build_alter_default_privileges(
+	fn build_alter_default_privileges_checked(
 		&self,
 		stmt: &crate::dcl::AlterDefaultPrivilegesStatement,
-	) -> (String, Values) {
-		use crate::dcl::DefaultPrivilegeAction;
-
-		let object = stmt.object.unwrap_or_else(|| {
-			panic!("ALTER DEFAULT PRIVILEGES requires an object kind; call `on(...)`")
-		});
-		let mut writer = SqlWriter::new();
-		writer.push("ALTER DEFAULT PRIVILEGES");
-
-		if !stmt.target_roles.is_empty() {
-			writer.push_keyword("FOR ROLE");
-			writer.push_space();
-			writer.push_list(&stmt.target_roles, ", ", |w, role| {
-				self.push_role_specification(w, role);
-			});
-		}
-
-		if !stmt.schemas.is_empty() {
-			writer.push_keyword("IN SCHEMA");
-			writer.push_space();
-			writer.push_list(&stmt.schemas, ", ", |w, schema| {
-				w.push_identifier(&schema.to_string(), |s| self.escape_iden(s));
-			});
-		}
-
-		match stmt.action {
-			DefaultPrivilegeAction::Grant { .. } => writer.push_keyword("GRANT"),
-			DefaultPrivilegeAction::Revoke {
-				grant_option_for, ..
-			} => {
-				writer.push_keyword("REVOKE");
-				if grant_option_for {
-					writer.push_keyword("GRANT OPTION FOR");
-				}
-			}
-		}
-		writer.push_space();
-		writer.push_list(&stmt.privileges, ", ", |w, privilege| {
-			w.push(privilege.as_sql());
-		});
-
-		writer.push_keyword("ON");
-		writer.push_space();
-		writer.push(object.as_sql());
-
-		match stmt.action {
-			DefaultPrivilegeAction::Grant { .. } => writer.push_keyword("TO"),
-			DefaultPrivilegeAction::Revoke { .. } => writer.push_keyword("FROM"),
-		}
-		writer.push_space();
-		writer.push_list(&stmt.grantees, ", ", |w, grantee| {
-			self.push_default_privilege_grantee(w, grantee);
-		});
-
-		match stmt.action {
-			DefaultPrivilegeAction::Grant {
-				with_grant_option: true,
-			} => writer.push_keyword("WITH GRANT OPTION"),
-			DefaultPrivilegeAction::Revoke { cascade: true, .. } => {
-				writer.push_keyword("CASCADE");
-			}
-			_ => {}
-		}
-
-		writer.finish()
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		Self::build_alter_default_privileges_checked(self, stmt)
 	}
 
-	fn build_grant_role(&self, stmt: &crate::dcl::GrantRoleStatement) -> (String, Values) {
-		let mut writer = SqlWriter::new();
-
-		// GRANT keyword
-		writer.push("GRANT");
-		writer.push_space();
-
-		// Roles (comma-separated list)
-		writer.push_list(&stmt.roles, ", ", |w, role| {
-			w.push_identifier(role, |s| self.escape_iden(s));
-		});
-
-		// TO clause
-		writer.push_keyword("TO");
-		writer.push_space();
-
-		// Grantees
-		writer.push_list(&stmt.grantees, ", ", |w, grantee| {
-			w.push(Self::format_role_specification(grantee));
-		});
-
-		// WITH ADMIN OPTION
-		if stmt.with_admin_option {
-			writer.push_keyword("WITH ADMIN OPTION");
-		}
-
-		// GRANTED BY
-		if let Some(ref grantor) = stmt.granted_by {
-			writer.push_keyword("GRANTED BY");
-			writer.push_space();
-			writer.push(Self::format_role_specification(grantor));
-		}
-
-		writer.finish()
-	}
-
-	fn build_revoke_role(&self, stmt: &crate::dcl::RevokeRoleStatement) -> (String, Values) {
-		use crate::dcl::DropBehavior;
-
-		let mut writer = SqlWriter::new();
-
-		// REVOKE keyword
-		writer.push("REVOKE");
-		writer.push_space();
-
-		// ADMIN OPTION FOR
-		if stmt.admin_option_for {
-			writer.push("ADMIN OPTION FOR");
-			writer.push_space();
-		}
-
-		// Roles (comma-separated list)
-		writer.push_list(&stmt.roles, ", ", |w, role| {
-			w.push_identifier(role, |s| self.escape_iden(s));
-		});
-
-		// FROM clause
-		writer.push_keyword("FROM");
-		writer.push_space();
-
-		// Grantees
-		writer.push_list(&stmt.grantees, ", ", |w, grantee| {
-			w.push(Self::format_role_specification(grantee));
-		});
-
-		// GRANTED BY
-		if let Some(ref grantor) = stmt.granted_by {
-			writer.push_keyword("GRANTED BY");
-			writer.push_space();
-			writer.push(Self::format_role_specification(grantor));
-		}
-
-		// CASCADE / RESTRICT
-		if let Some(behavior) = stmt.drop_behavior {
-			match behavior {
-				DropBehavior::Cascade => writer.push_keyword("CASCADE"),
-				DropBehavior::Restrict => writer.push_keyword("RESTRICT"),
-			}
-		}
-
-		writer.finish()
-	}
-
-	fn build_create_role(&self, stmt: &crate::dcl::CreateRoleStatement) -> (String, Values) {
-		use crate::dcl::RoleAttribute;
-		use crate::value::Value;
-
-		let mut writer = SqlWriter::new();
-
-		// CREATE ROLE keyword
-		writer.push("CREATE ROLE");
-		writer.push_space();
-
-		// Role name
-		writer.push_identifier(&stmt.role_name, |s| self.escape_iden(s));
-
-		// WITH keyword (optional but commonly used)
-		if !stmt.attributes.is_empty() {
-			writer.push_keyword("WITH");
-		}
-
-		// Attributes
-		for attr in &stmt.attributes {
-			writer.push_space();
-			match attr {
-				RoleAttribute::SuperUser => writer.push("SUPERUSER"),
-				RoleAttribute::NoSuperUser => writer.push("NOSUPERUSER"),
-				RoleAttribute::CreateDb => writer.push("CREATEDB"),
-				RoleAttribute::NoCreateDb => writer.push("NOCREATEDB"),
-				RoleAttribute::CreateRole => writer.push("CREATEROLE"),
-				RoleAttribute::NoCreateRole => writer.push("NOCREATEROLE"),
-				RoleAttribute::Inherit => writer.push("INHERIT"),
-				RoleAttribute::NoInherit => writer.push("NOINHERIT"),
-				RoleAttribute::Login => writer.push("LOGIN"),
-				RoleAttribute::NoLogin => writer.push("NOLOGIN"),
-				RoleAttribute::Replication => writer.push("REPLICATION"),
-				RoleAttribute::NoReplication => writer.push("NOREPLICATION"),
-				RoleAttribute::BypassRls => writer.push("BYPASSRLS"),
-				RoleAttribute::NoBypassRls => writer.push("NOBYPASSRLS"),
-				RoleAttribute::ConnectionLimit(limit) => {
-					writer.push("CONNECTION LIMIT");
-					writer.push_space();
-					writer.push(&limit.to_string());
-				}
-				RoleAttribute::Password(pwd) => {
-					writer.push("PASSWORD");
-					writer.push_space();
-					writer.push_value(Value::String(Some(Box::new(pwd.clone()))), |i| {
-						self.placeholder(i)
-					});
-				}
-				RoleAttribute::EncryptedPassword(pwd) => {
-					writer.push("ENCRYPTED PASSWORD");
-					writer.push_space();
-					writer.push_value(Value::String(Some(Box::new(pwd.clone()))), |i| {
-						self.placeholder(i)
-					});
-				}
-				RoleAttribute::UnencryptedPassword(pwd) => {
-					writer.push("UNENCRYPTED PASSWORD");
-					writer.push_space();
-					writer.push_value(Value::String(Some(Box::new(pwd.clone()))), |i| {
-						self.placeholder(i)
-					});
-				}
-				RoleAttribute::ValidUntil(timestamp) => {
-					// PostgreSQL VALID UNTIL requires a string constant (Sconst),
-					// not a bind parameter. Use inline literal with single-quote escaping.
-					let escaped = timestamp.replace('\'', "''");
-					writer.push("VALID UNTIL");
-					writer.push_space();
-					writer.push(&format!("'{}'", escaped));
-				}
-				RoleAttribute::InRole(roles) => {
-					writer.push("IN ROLE");
-					writer.push_space();
-					writer.push_list(roles, ", ", |w, role| {
-						w.push_identifier(role, |s| self.escape_iden(s));
-					});
-				}
-				RoleAttribute::Role(roles) => {
-					writer.push("ROLE");
-					writer.push_space();
-					writer.push_list(roles, ", ", |w, role| {
-						w.push_identifier(role, |s| self.escape_iden(s));
-					});
-				}
-				RoleAttribute::Admin(roles) => {
-					writer.push("ADMIN");
-					writer.push_space();
-					writer.push_list(roles, ", ", |w, role| {
-						w.push_identifier(role, |s| self.escape_iden(s));
-					});
-				}
-			}
-		}
-
-		writer.finish()
-	}
-
-	fn build_drop_role(&self, stmt: &crate::dcl::DropRoleStatement) -> (String, Values) {
-		let mut writer = SqlWriter::new();
-
-		// DROP ROLE keyword
-		writer.push("DROP ROLE");
-		writer.push_space();
-
-		// IF EXISTS clause
-		if stmt.if_exists {
-			writer.push("IF EXISTS");
-			writer.push_space();
-		}
-
-		// Role names (comma-separated)
-		writer.push_list(&stmt.role_names, ", ", |w, role_name| {
-			w.push_identifier(role_name, |s| self.escape_iden(s));
-		});
-
-		writer.finish()
-	}
-
-	fn build_alter_role(&self, stmt: &crate::dcl::AlterRoleStatement) -> (String, Values) {
-		use crate::dcl::RoleAttribute;
-		use crate::value::Value;
-
-		let mut writer = SqlWriter::new();
-
-		// Check for RENAME TO (special case in PostgreSQL)
-		if let Some(ref new_name) = stmt.rename_to {
-			writer.push("ALTER ROLE");
-			writer.push_space();
-			writer.push_identifier(&stmt.role_name, |s| self.escape_iden(s));
-			writer.push_keyword("RENAME TO");
-			writer.push_space();
-			writer.push_identifier(new_name, |s| self.escape_iden(s));
-			return writer.finish();
-		}
-
-		// ALTER ROLE keyword
-		writer.push("ALTER ROLE");
-		writer.push_space();
-
-		// Role name
-		writer.push_identifier(&stmt.role_name, |s| self.escape_iden(s));
-
-		// WITH keyword (optional but commonly used)
-		if !stmt.attributes.is_empty() {
-			writer.push_keyword("WITH");
-		}
-
-		// Attributes (same as CREATE ROLE)
-		for attr in &stmt.attributes {
-			writer.push_space();
-			match attr {
-				RoleAttribute::SuperUser => writer.push("SUPERUSER"),
-				RoleAttribute::NoSuperUser => writer.push("NOSUPERUSER"),
-				RoleAttribute::CreateDb => writer.push("CREATEDB"),
-				RoleAttribute::NoCreateDb => writer.push("NOCREATEDB"),
-				RoleAttribute::CreateRole => writer.push("CREATEROLE"),
-				RoleAttribute::NoCreateRole => writer.push("NOCREATEROLE"),
-				RoleAttribute::Inherit => writer.push("INHERIT"),
-				RoleAttribute::NoInherit => writer.push("NOINHERIT"),
-				RoleAttribute::Login => writer.push("LOGIN"),
-				RoleAttribute::NoLogin => writer.push("NOLOGIN"),
-				RoleAttribute::Replication => writer.push("REPLICATION"),
-				RoleAttribute::NoReplication => writer.push("NOREPLICATION"),
-				RoleAttribute::BypassRls => writer.push("BYPASSRLS"),
-				RoleAttribute::NoBypassRls => writer.push("NOBYPASSRLS"),
-				RoleAttribute::ConnectionLimit(limit) => {
-					writer.push("CONNECTION LIMIT");
-					writer.push_space();
-					writer.push(&limit.to_string());
-				}
-				RoleAttribute::Password(pwd) => {
-					writer.push("PASSWORD");
-					writer.push_space();
-					writer.push_value(Value::String(Some(Box::new(pwd.clone()))), |i| {
-						self.placeholder(i)
-					});
-				}
-				RoleAttribute::EncryptedPassword(pwd) => {
-					writer.push("ENCRYPTED PASSWORD");
-					writer.push_space();
-					writer.push_value(Value::String(Some(Box::new(pwd.clone()))), |i| {
-						self.placeholder(i)
-					});
-				}
-				RoleAttribute::UnencryptedPassword(pwd) => {
-					writer.push("UNENCRYPTED PASSWORD");
-					writer.push_space();
-					writer.push_value(Value::String(Some(Box::new(pwd.clone()))), |i| {
-						self.placeholder(i)
-					});
-				}
-				RoleAttribute::ValidUntil(timestamp) => {
-					// PostgreSQL VALID UNTIL requires a string constant (Sconst),
-					// not a bind parameter. Use inline literal with single-quote escaping.
-					let escaped = timestamp.replace('\'', "''");
-					writer.push("VALID UNTIL");
-					writer.push_space();
-					writer.push(&format!("'{}'", escaped));
-				}
-				RoleAttribute::InRole(roles) => {
-					writer.push("IN ROLE");
-					writer.push_space();
-					writer.push_list(roles, ", ", |w, role| {
-						w.push_identifier(role, |s| self.escape_iden(s));
-					});
-				}
-				RoleAttribute::Role(roles) => {
-					writer.push("ROLE");
-					writer.push_space();
-					writer.push_list(roles, ", ", |w, role| {
-						w.push_identifier(role, |s| self.escape_iden(s));
-					});
-				}
-				RoleAttribute::Admin(roles) => {
-					writer.push("ADMIN");
-					writer.push_space();
-					writer.push_list(roles, ", ", |w, role| {
-						w.push_identifier(role, |s| self.escape_iden(s));
-					});
-				}
-			}
-		}
-
-		writer.finish()
-	}
-
-	fn build_create_user(&self, stmt: &crate::dcl::CreateUserStatement) -> (String, Values) {
-		use crate::dcl::{CreateRoleStatement, RoleAttribute};
-
-		// PostgreSQL CREATE USER is CREATE ROLE WITH LOGIN
-		let mut create_role = CreateRoleStatement::new()
-			.role(&stmt.user_name)
-			.attribute(RoleAttribute::Login);
-
-		// Add all attributes from CREATE USER
-		for attr in &stmt.attributes {
-			create_role = create_role.attribute(attr.clone());
-		}
-
-		// Use build_create_role to generate the SQL
-		self.build_create_role(&create_role)
-	}
-
-	fn build_drop_user(&self, stmt: &crate::dcl::DropUserStatement) -> (String, Values) {
-		use crate::dcl::DropRoleStatement;
-
-		// PostgreSQL DROP USER is DROP ROLE
-		let mut drop_role = DropRoleStatement::new();
-		drop_role.role_names = stmt.user_names.clone();
-		drop_role.if_exists = stmt.if_exists;
-
-		// Use build_drop_role to generate the SQL
-		self.build_drop_role(&drop_role)
-	}
-
-	fn build_alter_user(&self, stmt: &crate::dcl::AlterUserStatement) -> (String, Values) {
-		use crate::dcl::AlterRoleStatement;
-
-		// PostgreSQL ALTER USER is ALTER ROLE
-		let mut alter_role = AlterRoleStatement::new().role(&stmt.user_name);
-
-		// Add all attributes from ALTER USER
-		for attr in &stmt.attributes {
-			alter_role = alter_role.attribute(attr.clone());
-		}
-
-		// Use build_alter_role to generate the SQL
-		self.build_alter_role(&alter_role)
-	}
-
-	fn build_rename_user(&self, _stmt: &crate::dcl::RenameUserStatement) -> (String, Values) {
-		panic!("RENAME USER is not supported by PostgreSQL. Use ALTER USER ... RENAME TO instead.");
-	}
-
-	fn build_set_role(&self, stmt: &crate::dcl::SetRoleStatement) -> (String, Values) {
-		use crate::dcl::RoleTarget;
-
-		let mut writer = SqlWriter::new();
-
-		writer.push("SET ROLE");
-		writer.push_space();
-
-		match &stmt.target {
-			Some(RoleTarget::Named(name)) => {
-				writer.push_identifier(name, |s| self.escape_iden(s));
-			}
-			Some(RoleTarget::None) => {
-				writer.push("NONE");
-			}
-			Some(RoleTarget::All) => {
-				panic!("SET ROLE ALL is not supported by PostgreSQL (MySQL only)");
-			}
-			Some(RoleTarget::AllExcept(_)) => {
-				panic!("SET ROLE ALL EXCEPT is not supported by PostgreSQL (MySQL only)");
-			}
-			Some(RoleTarget::Default) => {
-				panic!("SET ROLE DEFAULT is not supported by PostgreSQL (MySQL only)");
-			}
-			None => {
-				panic!("SET ROLE requires a role target");
-			}
-		}
-
-		writer.finish()
-	}
-
-	fn build_reset_role(&self, _stmt: &crate::dcl::ResetRoleStatement) -> (String, Values) {
-		let mut writer = SqlWriter::new();
-		writer.push("RESET ROLE");
-		writer.finish()
-	}
-
-	fn build_set_default_role(
+	fn build_grant_role_checked(
 		&self,
-		_stmt: &crate::dcl::SetDefaultRoleStatement,
-	) -> (String, Values) {
-		panic!("SET DEFAULT ROLE is not supported by PostgreSQL (MySQL only)");
+		stmt: &crate::dcl::GrantRoleStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		Self::build_grant_role_checked(self, stmt)
+	}
+
+	fn build_revoke_role_checked(
+		&self,
+		stmt: &crate::dcl::RevokeRoleStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		Self::build_revoke_role_checked(self, stmt)
+	}
+
+	fn build_create_role_checked(
+		&self,
+		stmt: &crate::dcl::CreateRoleStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		Self::build_create_role_checked(self, stmt)
+	}
+
+	fn build_drop_role_checked(
+		&self,
+		stmt: &crate::dcl::DropRoleStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		Self::build_drop_role_checked(self, stmt)
+	}
+
+	fn build_alter_role_checked(
+		&self,
+		stmt: &crate::dcl::AlterRoleStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		Self::build_alter_role_checked(self, stmt)
+	}
+
+	fn build_create_user_checked(
+		&self,
+		stmt: &crate::dcl::CreateUserStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		Self::build_create_user_checked(self, stmt)
+	}
+
+	fn build_drop_user_checked(
+		&self,
+		stmt: &crate::dcl::DropUserStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		Self::build_drop_user_checked(self, stmt)
+	}
+
+	fn build_alter_user_checked(
+		&self,
+		stmt: &crate::dcl::AlterUserStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		Self::build_alter_user_checked(self, stmt)
+	}
+
+	fn build_rename_user_checked(
+		&self,
+		stmt: &crate::dcl::RenameUserStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		Self::build_rename_user_checked(self, stmt)
+	}
+
+	fn build_set_role_checked(
+		&self,
+		stmt: &crate::dcl::SetRoleStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		Self::build_set_role_checked(self, stmt)
+	}
+
+	fn build_reset_role_checked(
+		&self,
+		stmt: &crate::dcl::ResetRoleStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		Self::build_reset_role_checked(self, stmt)
+	}
+
+	fn build_set_default_role_checked(
+		&self,
+		stmt: &crate::dcl::SetDefaultRoleStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		Self::build_set_default_role_checked(self, stmt)
 	}
 
 	fn escape_identifier(&self, ident: &str) -> String {
@@ -5952,9 +5541,398 @@ impl PostgresQueryBuilder {
 	///
 	/// * `spec` - The role specification to format
 	///
-	/// # Returns
-	///
-	/// The SQL representation of the role specification
+	pub(super) fn render_grant(&self, stmt: &crate::dcl::GrantStatement) -> (String, Values) {
+		let mut writer = SqlWriter::new();
+
+		writer.push("GRANT");
+		writer.push_space();
+		self.push_privilege_specs(&mut writer, &stmt.privileges);
+
+		writer.push_keyword("ON");
+		writer.push_space();
+		writer.push(stmt.object_type.as_sql());
+		writer.push_space();
+		writer.push_list(&stmt.objects, ", ", |w, obj| {
+			self.push_object_name(w, obj);
+		});
+
+		writer.push_keyword("TO");
+		writer.push_space();
+		writer.push_list(&stmt.grantees, ", ", |w, grantee| {
+			self.push_grantee(w, grantee);
+		});
+
+		if stmt.with_grant_option {
+			writer.push_keyword("WITH GRANT OPTION");
+		}
+
+		if let Some(grantor) = &stmt.granted_by {
+			writer.push_keyword("GRANTED BY");
+			writer.push_space();
+			self.push_role_specification(&mut writer, grantor);
+		}
+
+		writer.finish()
+	}
+
+	pub(super) fn render_revoke(&self, stmt: &crate::dcl::RevokeStatement) -> (String, Values) {
+		let mut writer = SqlWriter::new();
+
+		writer.push("REVOKE");
+		writer.push_space();
+		if stmt.grant_option_for {
+			writer.push("GRANT OPTION FOR");
+			writer.push_space();
+		}
+
+		self.push_privilege_specs(&mut writer, &stmt.privileges);
+
+		writer.push_keyword("ON");
+		writer.push_space();
+		writer.push(stmt.object_type.as_sql());
+		writer.push_space();
+		writer.push_list(&stmt.objects, ", ", |w, obj| {
+			self.push_object_name(w, obj);
+		});
+
+		writer.push_keyword("FROM");
+		writer.push_space();
+		writer.push_list(&stmt.grantees, ", ", |w, grantee| {
+			self.push_grantee(w, grantee);
+		});
+
+		if stmt.cascade {
+			writer.push_keyword("CASCADE");
+		}
+
+		writer.finish()
+	}
+
+	pub(super) fn render_alter_default_privileges(
+		&self,
+		stmt: &crate::dcl::AlterDefaultPrivilegesStatement,
+	) -> (String, Values) {
+		use crate::dcl::DefaultPrivilegeAction;
+
+		let Some(object) = stmt.object else {
+			unreachable!("validated ALTER DEFAULT PRIVILEGES always sets an object kind")
+		};
+		let mut writer = SqlWriter::new();
+		writer.push("ALTER DEFAULT PRIVILEGES");
+
+		if !stmt.target_roles.is_empty() {
+			writer.push_keyword("FOR ROLE");
+			writer.push_space();
+			writer.push_list(&stmt.target_roles, ", ", |w, role| {
+				self.push_role_specification(w, role);
+			});
+		}
+
+		if !stmt.schemas.is_empty() {
+			writer.push_keyword("IN SCHEMA");
+			writer.push_space();
+			writer.push_list(&stmt.schemas, ", ", |w, schema| {
+				w.push_identifier(&schema.to_string(), |s| self.escape_iden(s));
+			});
+		}
+
+		match stmt.action {
+			DefaultPrivilegeAction::Grant { .. } => writer.push_keyword("GRANT"),
+			DefaultPrivilegeAction::Revoke {
+				grant_option_for, ..
+			} => {
+				writer.push_keyword("REVOKE");
+				if grant_option_for {
+					writer.push_keyword("GRANT OPTION FOR");
+				}
+			}
+		}
+		writer.push_space();
+		writer.push_list(&stmt.privileges, ", ", |w, privilege| {
+			w.push(privilege.as_sql());
+		});
+
+		writer.push_keyword("ON");
+		writer.push_space();
+		writer.push(object.as_sql());
+
+		match stmt.action {
+			DefaultPrivilegeAction::Grant { .. } => writer.push_keyword("TO"),
+			DefaultPrivilegeAction::Revoke { .. } => writer.push_keyword("FROM"),
+		}
+		writer.push_space();
+		writer.push_list(&stmt.grantees, ", ", |w, grantee| {
+			self.push_grantee(w, grantee);
+		});
+
+		match stmt.action {
+			DefaultPrivilegeAction::Grant {
+				with_grant_option: true,
+			} => writer.push_keyword("WITH GRANT OPTION"),
+			DefaultPrivilegeAction::Revoke { cascade: true, .. } => {
+				writer.push_keyword("CASCADE");
+			}
+			_ => {}
+		}
+
+		writer.finish()
+	}
+
+	pub(super) fn render_grant_role(
+		&self,
+		stmt: &crate::dcl::GrantRoleStatement,
+	) -> (String, Values) {
+		let mut writer = SqlWriter::new();
+
+		writer.push("GRANT");
+		writer.push_space();
+		writer.push_list(&stmt.roles, ", ", |w, role| {
+			w.push_identifier(role, |s| self.escape_iden(s));
+		});
+
+		writer.push_keyword("TO");
+		writer.push_space();
+		writer.push_list(&stmt.grantees, ", ", |w, grantee| {
+			self.push_role_grantee(w, grantee);
+		});
+
+		if stmt.with_admin_option {
+			writer.push_keyword("WITH ADMIN OPTION");
+		}
+
+		if let Some(ref grantor) = stmt.granted_by {
+			writer.push_keyword("GRANTED BY");
+			writer.push_space();
+			self.push_role_specification(&mut writer, grantor);
+		}
+
+		writer.finish()
+	}
+
+	pub(super) fn render_revoke_role(
+		&self,
+		stmt: &crate::dcl::RevokeRoleStatement,
+	) -> (String, Values) {
+		use crate::dcl::DropBehavior;
+
+		let mut writer = SqlWriter::new();
+
+		writer.push("REVOKE");
+		writer.push_space();
+		if stmt.admin_option_for {
+			writer.push("ADMIN OPTION FOR");
+			writer.push_space();
+		}
+
+		writer.push_list(&stmt.roles, ", ", |w, role| {
+			w.push_identifier(role, |s| self.escape_iden(s));
+		});
+
+		writer.push_keyword("FROM");
+		writer.push_space();
+		writer.push_list(&stmt.grantees, ", ", |w, grantee| {
+			self.push_role_grantee(w, grantee);
+		});
+
+		if let Some(ref grantor) = stmt.granted_by {
+			writer.push_keyword("GRANTED BY");
+			writer.push_space();
+			self.push_role_specification(&mut writer, grantor);
+		}
+
+		if let Some(behavior) = stmt.drop_behavior {
+			match behavior {
+				DropBehavior::Cascade => writer.push_keyword("CASCADE"),
+				DropBehavior::Restrict => writer.push_keyword("RESTRICT"),
+			}
+		}
+
+		writer.finish()
+	}
+
+	pub(super) fn render_create_role(
+		&self,
+		stmt: &crate::dcl::CreateRoleStatement,
+	) -> (String, Values) {
+		let mut writer = SqlWriter::new();
+
+		writer.push("CREATE ROLE");
+		writer.push_space();
+		if stmt.if_not_exists {
+			writer.push("IF NOT EXISTS");
+			writer.push_space();
+		}
+		writer.push_identifier(&stmt.role_name, |s| self.escape_iden(s));
+
+		if !stmt.attributes.is_empty() {
+			writer.push_keyword("WITH");
+			self.push_role_attributes(&mut writer, &stmt.attributes);
+		}
+
+		writer.finish()
+	}
+
+	pub(super) fn render_drop_role(
+		&self,
+		stmt: &crate::dcl::DropRoleStatement,
+	) -> (String, Values) {
+		let mut writer = SqlWriter::new();
+
+		writer.push("DROP ROLE");
+		writer.push_space();
+		if stmt.if_exists {
+			writer.push("IF EXISTS");
+			writer.push_space();
+		}
+
+		writer.push_list(&stmt.role_names, ", ", |w, role_name| {
+			w.push_identifier(role_name, |s| self.escape_iden(s));
+		});
+
+		writer.finish()
+	}
+
+	pub(super) fn render_alter_role(
+		&self,
+		stmt: &crate::dcl::AlterRoleStatement,
+	) -> (String, Values) {
+		let mut writer = SqlWriter::new();
+
+		if let Some(ref new_name) = stmt.rename_to {
+			writer.push("ALTER ROLE");
+			writer.push_space();
+			writer.push_identifier(&stmt.role_name, |s| self.escape_iden(s));
+			writer.push_keyword("RENAME TO");
+			writer.push_space();
+			writer.push_identifier(new_name, |s| self.escape_iden(s));
+			return writer.finish();
+		}
+
+		writer.push("ALTER ROLE");
+		writer.push_space();
+		writer.push_identifier(&stmt.role_name, |s| self.escape_iden(s));
+
+		if !stmt.attributes.is_empty() {
+			writer.push_keyword("WITH");
+			self.push_role_attributes(&mut writer, &stmt.attributes);
+		}
+
+		writer.finish()
+	}
+
+	pub(super) fn render_create_user(
+		&self,
+		stmt: &crate::dcl::CreateUserStatement,
+	) -> (String, Values) {
+		use crate::dcl::{CreateRoleStatement, RoleAttribute, UserTarget};
+
+		let UserTarget::User(user_name) = &stmt.user_name else {
+			unreachable!("validated PostgreSQL/CockroachDB CREATE USER rejects user@host accounts")
+		};
+
+		let mut create_role = CreateRoleStatement::new()
+			.role(user_name)
+			.if_not_exists(stmt.if_not_exists)
+			.attribute(RoleAttribute::Login);
+		for attr in &stmt.attributes {
+			create_role = create_role.attribute(attr.clone());
+		}
+
+		self.render_create_role(&create_role)
+	}
+
+	pub(super) fn render_drop_user(
+		&self,
+		stmt: &crate::dcl::DropUserStatement,
+	) -> (String, Values) {
+		use crate::dcl::{DropRoleStatement, UserTarget};
+
+		let mut drop_role = DropRoleStatement::new();
+		drop_role.role_names = stmt
+			.user_names
+			.iter()
+			.map(|target| match target {
+				UserTarget::User(name) => name.clone(),
+				UserTarget::Account { .. } => {
+					unreachable!(
+						"validated PostgreSQL/CockroachDB DROP USER rejects user@host accounts"
+					)
+				}
+			})
+			.collect();
+		drop_role.if_exists = stmt.if_exists;
+
+		self.render_drop_role(&drop_role)
+	}
+
+	pub(super) fn render_alter_user(
+		&self,
+		stmt: &crate::dcl::AlterUserStatement,
+	) -> (String, Values) {
+		use crate::dcl::{AlterRoleStatement, UserTarget};
+
+		let UserTarget::User(user_name) = &stmt.user_name else {
+			unreachable!("validated PostgreSQL/CockroachDB ALTER USER rejects user@host accounts")
+		};
+
+		let mut alter_role = AlterRoleStatement::new().role(user_name);
+		for attr in &stmt.attributes {
+			alter_role = alter_role.attribute(attr.clone());
+		}
+
+		self.render_alter_role(&alter_role)
+	}
+
+	pub(super) fn render_set_role(&self, stmt: &crate::dcl::SetRoleStatement) -> (String, Values) {
+		use crate::dcl::RoleTarget;
+
+		let mut writer = SqlWriter::new();
+		writer.push("SET ROLE");
+		writer.push_space();
+
+		match &stmt.target {
+			Some(RoleTarget::Named(name)) => {
+				writer.push_identifier(name, |s| self.escape_iden(s));
+			}
+			Some(RoleTarget::None) => {
+				writer.push("NONE");
+			}
+			_ => {
+				unreachable!("validated PostgreSQL/CockroachDB SET ROLE only accepts Named or None")
+			}
+		}
+
+		writer.finish()
+	}
+
+	pub(super) fn render_reset_role(
+		&self,
+		_stmt: &crate::dcl::ResetRoleStatement,
+	) -> (String, Values) {
+		let mut writer = SqlWriter::new();
+		writer.push("RESET ROLE");
+		writer.finish()
+	}
+
+	/// Write a DCL [`crate::dcl::ObjectName`], quoting each identifier part separately.
+	fn push_object_name(&self, writer: &mut SqlWriter, obj: &crate::dcl::ObjectName) {
+		match obj {
+			crate::dcl::ObjectName::Unqualified(name) => {
+				writer.push_identifier(&name.to_string(), |s| self.escape_iden(s));
+			}
+			crate::dcl::ObjectName::Qualified(namespace, name) => {
+				writer.push_identifier(&namespace.to_string(), |s| self.escape_iden(s));
+				writer.push(".");
+				writer.push_identifier(&name.to_string(), |s| self.escape_iden(s));
+			}
+			crate::dcl::ObjectName::DatabasePattern(_) => {
+				unreachable!(
+					"validated PostgreSQL/CockroachDB GRANT/REVOKE rejects database wildcard patterns"
+				)
+			}
+		}
+	}
+
 	/// Write GRANT/REVOKE privileges, each followed by its column list.
 	fn push_privilege_specs(&self, writer: &mut SqlWriter, specs: &[crate::dcl::PrivilegeSpec]) {
 		writer.push_list(specs, ", ", |w, spec| {
@@ -5987,12 +5965,25 @@ impl PostgresQueryBuilder {
 		}
 	}
 
-	/// Write an ALTER DEFAULT PRIVILEGES grantee.
-	fn push_default_privilege_grantee(
-		&self,
-		writer: &mut SqlWriter,
-		grantee: &crate::dcl::Grantee,
-	) {
+	/// Write a role membership grantee, quoting role names.
+	fn push_role_grantee(&self, writer: &mut SqlWriter, grantee: &crate::dcl::RoleGrantee) {
+		use crate::dcl::RoleGrantee;
+
+		match grantee {
+			RoleGrantee::Role(name) => writer.push_identifier(name, |s| self.escape_iden(s)),
+			RoleGrantee::CurrentRole => writer.push("CURRENT_ROLE"),
+			RoleGrantee::CurrentUser => writer.push("CURRENT_USER"),
+			RoleGrantee::SessionUser => writer.push("SESSION_USER"),
+			RoleGrantee::User(_, _) => {
+				unreachable!(
+					"validated PostgreSQL/CockroachDB role grant/revoke rejects user@host grantees"
+				)
+			}
+		}
+	}
+
+	/// Write a privilege grantee, quoting role names.
+	fn push_grantee(&self, writer: &mut SqlWriter, grantee: &crate::dcl::Grantee) {
 		use crate::dcl::Grantee;
 
 		match grantee {
@@ -6001,20 +5992,94 @@ impl PostgresQueryBuilder {
 			Grantee::CurrentRole => writer.push("CURRENT_ROLE"),
 			Grantee::CurrentUser => writer.push("CURRENT_USER"),
 			Grantee::SessionUser => writer.push("SESSION_USER"),
-			Grantee::User(_, _) => panic!(
-				"ALTER DEFAULT PRIVILEGES cannot grant to a MySQL user@host grantee; use build_alter_default_privileges_checked to get an error"
-			),
+			Grantee::User(_, _) => {
+				unreachable!("validated PostgreSQL/CockroachDB DCL rejects user@host grantees")
+			}
 		}
 	}
 
-	fn format_role_specification(spec: &crate::dcl::RoleSpecification) -> &str {
-		use crate::dcl::RoleSpecification;
+	/// Write PostgreSQL role attributes for CREATE ROLE / ALTER ROLE.
+	fn push_role_attributes(
+		&self,
+		writer: &mut SqlWriter,
+		attributes: &[crate::dcl::RoleAttribute],
+	) {
+		use crate::dcl::RoleAttribute;
+		use crate::value::Value;
 
-		match spec {
-			RoleSpecification::RoleName(name) => name,
-			RoleSpecification::CurrentRole => "CURRENT_ROLE",
-			RoleSpecification::CurrentUser => "CURRENT_USER",
-			RoleSpecification::SessionUser => "SESSION_USER",
+		for attr in attributes {
+			writer.push_space();
+			match attr {
+				RoleAttribute::SuperUser => writer.push("SUPERUSER"),
+				RoleAttribute::NoSuperUser => writer.push("NOSUPERUSER"),
+				RoleAttribute::CreateDb => writer.push("CREATEDB"),
+				RoleAttribute::NoCreateDb => writer.push("NOCREATEDB"),
+				RoleAttribute::CreateRole => writer.push("CREATEROLE"),
+				RoleAttribute::NoCreateRole => writer.push("NOCREATEROLE"),
+				RoleAttribute::Inherit => writer.push("INHERIT"),
+				RoleAttribute::NoInherit => writer.push("NOINHERIT"),
+				RoleAttribute::Login => writer.push("LOGIN"),
+				RoleAttribute::NoLogin => writer.push("NOLOGIN"),
+				RoleAttribute::Replication => writer.push("REPLICATION"),
+				RoleAttribute::NoReplication => writer.push("NOREPLICATION"),
+				RoleAttribute::BypassRls => writer.push("BYPASSRLS"),
+				RoleAttribute::NoBypassRls => writer.push("NOBYPASSRLS"),
+				RoleAttribute::ConnectionLimit(limit) => {
+					writer.push("CONNECTION LIMIT");
+					writer.push_space();
+					writer.push(&limit.to_string());
+				}
+				RoleAttribute::Password(pwd) => {
+					writer.push("PASSWORD");
+					writer.push_space();
+					writer.push_value(Value::String(Some(Box::new(pwd.clone()))), |i| {
+						self.placeholder(i)
+					});
+				}
+				RoleAttribute::EncryptedPassword(pwd) => {
+					writer.push("ENCRYPTED PASSWORD");
+					writer.push_space();
+					writer.push_value(Value::String(Some(Box::new(pwd.clone()))), |i| {
+						self.placeholder(i)
+					});
+				}
+				RoleAttribute::UnencryptedPassword(pwd) => {
+					writer.push("UNENCRYPTED PASSWORD");
+					writer.push_space();
+					writer.push_value(Value::String(Some(Box::new(pwd.clone()))), |i| {
+						self.placeholder(i)
+					});
+				}
+				RoleAttribute::ValidUntil(timestamp) => {
+					// PostgreSQL VALID UNTIL requires a string constant (Sconst),
+					// not a bind parameter. Use inline literal with single-quote escaping.
+					let escaped = timestamp.replace('\'', "''");
+					writer.push("VALID UNTIL");
+					writer.push_space();
+					writer.push(&format!("'{}'", escaped));
+				}
+				RoleAttribute::InRole(roles) => {
+					writer.push("IN ROLE");
+					writer.push_space();
+					writer.push_list(roles, ", ", |w, role| {
+						w.push_identifier(role, |s| self.escape_iden(s));
+					});
+				}
+				RoleAttribute::Role(roles) => {
+					writer.push("ROLE");
+					writer.push_space();
+					writer.push_list(roles, ", ", |w, role| {
+						w.push_identifier(role, |s| self.escape_iden(s));
+					});
+				}
+				RoleAttribute::Admin(roles) => {
+					writer.push("ADMIN");
+					writer.push_space();
+					writer.push_list(roles, ", ", |w, role| {
+						w.push_identifier(role, |s| self.escape_iden(s));
+					});
+				}
+			}
 		}
 	}
 }
@@ -10877,14 +10942,14 @@ mod tests {
 
 	#[test]
 	fn test_grant_with_granted_by() {
-		use crate::dcl::{GrantStatement, Grantee, Privilege};
+		use crate::dcl::{GrantStatement, Privilege, RoleSpecification};
 
 		let builder = PostgresQueryBuilder::new();
 		let stmt = GrantStatement::new()
 			.privilege(Privilege::Select)
 			.on_table("users")
 			.to("app_user")
-			.granted_by(Grantee::role("admin"));
+			.granted_by(RoleSpecification::new("admin"));
 
 		let (sql, values) = builder.build_grant(&stmt);
 		assert_eq!(
@@ -10989,7 +11054,7 @@ mod tests {
 
 	#[test]
 	fn test_grant_complex() {
-		use crate::dcl::{GrantStatement, Grantee, Privilege};
+		use crate::dcl::{GrantStatement, Grantee, Privilege, RoleSpecification};
 
 		let builder = PostgresQueryBuilder::new();
 		let stmt = GrantStatement::new()
@@ -11003,14 +11068,13 @@ mod tests {
 			.grantee(Grantee::role("app_user"))
 			.grantee(Grantee::role("readonly_user"))
 			.with_grant_option(true)
-			.granted_by(Grantee::role("admin"));
+			.granted_by(RoleSpecification::new("admin"));
 
 		let (sql, values) = builder.build_grant(&stmt);
-		assert!(sql.starts_with("GRANT SELECT, INSERT, UPDATE ON TABLE"));
-		assert!(sql.contains(r#""users", "posts""#));
-		assert!(sql.contains(r#"TO "app_user", "readonly_user""#));
-		assert!(sql.contains("WITH GRANT OPTION"));
-		assert!(sql.contains(r#"GRANTED BY "admin""#));
+		assert_eq!(
+			sql,
+			r#"GRANT SELECT, INSERT, UPDATE ON TABLE "users", "posts" TO "app_user", "readonly_user" WITH GRANT OPTION GRANTED BY "admin""#
+		);
 		assert!(values.is_empty());
 	}
 
@@ -11392,7 +11456,7 @@ mod tests {
 
 	// RENAME USER panic test
 	#[test]
-	#[should_panic(expected = "RENAME USER is not supported by PostgreSQL")]
+	#[should_panic(expected = "RENAME USER is not supported by the PostgreSQL backend")]
 	fn test_rename_user_panics() {
 		use crate::dcl::RenameUserStatement;
 
@@ -11428,7 +11492,7 @@ mod tests {
 	}
 
 	#[test]
-	#[should_panic(expected = "SET ROLE ALL is not supported by PostgreSQL")]
+	#[should_panic(expected = "SET ROLE ALL/DEFAULT is not supported by the PostgreSQL backend")]
 	fn test_set_role_all_panics() {
 		use crate::dcl::{RoleTarget, SetRoleStatement};
 
@@ -11453,7 +11517,7 @@ mod tests {
 
 	// SET DEFAULT ROLE panic test
 	#[test]
-	#[should_panic(expected = "SET DEFAULT ROLE is not supported by PostgreSQL")]
+	#[should_panic(expected = "SET DEFAULT ROLE is not supported by the PostgreSQL backend")]
 	fn test_set_default_role_panics() {
 		use crate::dcl::{DefaultRoleSpec, SetDefaultRoleStatement};
 

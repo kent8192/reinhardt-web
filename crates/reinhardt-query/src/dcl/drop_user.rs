@@ -29,9 +29,11 @@
 //! use reinhardt_query::dcl::DropUserStatement;
 //!
 //! let stmt = DropUserStatement::new()
-//!     .user("app_user@localhost")
+//!     .user(("app_user", "localhost"))
 //!     .if_exists(true);
 //! ```
+
+use super::{IntoUserTarget, UserTarget};
 
 /// DROP USER statement builder
 ///
@@ -65,13 +67,13 @@
 /// use reinhardt_query::dcl::DropUserStatement;
 ///
 /// let stmt = DropUserStatement::new()
-///     .users(vec!["user1@localhost".to_string(), "user2@localhost".to_string()])
+///     .users([("user1", "localhost"), ("user2", "localhost")])
 ///     .if_exists(true);
 /// ```
 #[derive(Debug, Clone, Default)]
 pub struct DropUserStatement {
-	/// User names (with optional @host for MySQL)
-	pub user_names: Vec<String>,
+	/// Target user accounts (hostless or MySQL host-scoped)
+	pub user_names: Vec<UserTarget>,
 	/// IF EXISTS clause
 	pub if_exists: bool,
 }
@@ -107,10 +109,10 @@ impl DropUserStatement {
 	/// use reinhardt_query::dcl::DropUserStatement;
 	///
 	/// let stmt = DropUserStatement::new()
-	///     .user("app_user@localhost");
+	///     .user(("app_user", "localhost"));
 	/// ```
-	pub fn user(mut self, name: impl Into<String>) -> Self {
-		self.user_names.push(name.into());
+	pub fn user(mut self, target: impl IntoUserTarget) -> Self {
+		self.user_names.push(target.into_user_target());
 		self
 	}
 
@@ -122,10 +124,17 @@ impl DropUserStatement {
 	/// use reinhardt_query::dcl::DropUserStatement;
 	///
 	/// let stmt = DropUserStatement::new()
-	///     .users(vec!["user1".to_string(), "user2".to_string()]);
+	///     .users(["user1", "user2"]);
 	/// ```
-	pub fn users(mut self, names: Vec<String>) -> Self {
-		self.user_names = names;
+	pub fn users<I, U>(mut self, targets: I) -> Self
+	where
+		I: IntoIterator<Item = U>,
+		U: IntoUserTarget,
+	{
+		self.user_names = targets
+			.into_iter()
+			.map(IntoUserTarget::into_user_target)
+			.collect();
 		self
 	}
 
@@ -172,15 +181,8 @@ impl DropUserStatement {
 		if self.user_names.is_empty() {
 			return Err("At least one user must be specified".to_string());
 		}
-		// Validate each user name is non-empty after trimming whitespace
-		for (idx, user_name) in self.user_names.iter().enumerate() {
-			let trimmed = user_name.trim();
-			if trimmed.is_empty() {
-				return Err(format!(
-					"User name at index {} cannot be empty or whitespace only",
-					idx
-				));
-			}
+		for user_name in &self.user_names {
+			user_name.validate("User name")?;
 		}
 		Ok(())
 	}
@@ -201,7 +203,7 @@ mod tests {
 	fn test_drop_user_basic() {
 		let stmt = DropUserStatement::new().user("app_user");
 		assert_eq!(stmt.user_names.len(), 1);
-		assert_eq!(stmt.user_names[0], "app_user");
+		assert_eq!(stmt.user_names[0], UserTarget::user("app_user"));
 		assert!(stmt.validate().is_ok());
 	}
 

@@ -66,15 +66,27 @@ mod privilege_tests {
 
 	#[test]
 	fn test_privilege_valid_for_database() {
+		// PostgreSQL & CockroachDB database privileges
 		assert!(Privilege::Create.is_valid_for_object(ObjectType::Database));
 		assert!(Privilege::Connect.is_valid_for_object(ObjectType::Database));
 		assert!(Privilege::Temporary.is_valid_for_object(ObjectType::Database));
 		assert!(Privilege::All.is_valid_for_object(ObjectType::Database));
 
-		// Invalid for database
-		assert!(!Privilege::Select.is_valid_for_object(ObjectType::Database));
-		assert!(!Privilege::Insert.is_valid_for_object(ObjectType::Database));
+		// MySQL database-level (`ON db.*`) privileges
+		assert!(Privilege::Select.is_valid_for_object(ObjectType::Database));
+		assert!(Privilege::Insert.is_valid_for_object(ObjectType::Database));
+		assert!(Privilege::Update.is_valid_for_object(ObjectType::Database));
+		assert!(Privilege::Delete.is_valid_for_object(ObjectType::Database));
+		assert!(Privilege::References.is_valid_for_object(ObjectType::Database));
+		assert!(Privilege::Trigger.is_valid_for_object(ObjectType::Database));
+		assert!(Privilege::Execute.is_valid_for_object(ObjectType::Database));
+
+		// Invalid on all backends for database
 		assert!(!Privilege::Truncate.is_valid_for_object(ObjectType::Database));
+		assert!(!Privilege::Maintain.is_valid_for_object(ObjectType::Database));
+		assert!(!Privilege::Usage.is_valid_for_object(ObjectType::Database));
+		assert!(!Privilege::Set.is_valid_for_object(ObjectType::Database));
+		assert!(!Privilege::AlterSystem.is_valid_for_object(ObjectType::Database));
 	}
 
 	#[test]
@@ -94,11 +106,14 @@ mod privilege_tests {
 		assert!(Privilege::Usage.is_valid_for_object(ObjectType::Sequence));
 		assert!(Privilege::Select.is_valid_for_object(ObjectType::Sequence));
 		assert!(Privilege::Update.is_valid_for_object(ObjectType::Sequence));
+		assert!(Privilege::Create.is_valid_for_object(ObjectType::Sequence));
+		assert!(Privilege::Insert.is_valid_for_object(ObjectType::Sequence));
+		assert!(Privilege::Delete.is_valid_for_object(ObjectType::Sequence));
 		assert!(Privilege::All.is_valid_for_object(ObjectType::Sequence));
 
 		// Invalid for sequence
-		assert!(!Privilege::Insert.is_valid_for_object(ObjectType::Sequence));
-		assert!(!Privilege::Delete.is_valid_for_object(ObjectType::Sequence));
+		assert!(!Privilege::Truncate.is_valid_for_object(ObjectType::Sequence));
+		assert!(!Privilege::References.is_valid_for_object(ObjectType::Sequence));
 		assert!(!Privilege::Connect.is_valid_for_object(ObjectType::Sequence));
 	}
 
@@ -412,9 +427,9 @@ mod grant_statement_tests {
 			.privilege(Privilege::Select)
 			.on_table("users")
 			.to("app_user")
-			.granted_by(Grantee::role("admin"));
+			.granted_by("admin");
 
-		assert!(stmt.granted_by.is_some());
+		assert_eq!(stmt.granted_by, Some(RoleSpecification::new("admin")));
 	}
 
 	#[test]
@@ -611,14 +626,8 @@ mod revoke_statement_tests {
 		]);
 
 		assert_eq!(stmt.grantees.len(), 2);
-		assert_eq!(
-			stmt.grantees[0],
-			RoleSpecification::RoleName("alice".to_string())
-		);
-		assert_eq!(
-			stmt.grantees[1],
-			RoleSpecification::RoleName("bob".to_string())
-		);
+		assert_eq!(stmt.grantees[0], RoleGrantee::role("alice"));
+		assert_eq!(stmt.grantees[1], RoleGrantee::role("bob"));
 	}
 
 	#[test]
@@ -764,7 +773,7 @@ mod revoke_statement_tests {
 			.to(RoleSpecification::new("alice"));
 
 		let (sql, values) = builder.build_grant_role(&stmt);
-		assert_eq!(sql, r#"GRANT "developer" TO alice"#);
+		assert_eq!(sql, r#"GRANT "developer" TO "alice""#);
 		assert!(values.is_empty());
 	}
 
@@ -779,8 +788,7 @@ mod revoke_statement_tests {
 			.to(RoleSpecification::new("bob"));
 
 		let (sql, values) = builder.build_grant_role(&stmt);
-		assert!(sql.contains(r#"GRANT "developer", "analyst""#));
-		assert!(sql.contains("TO alice, bob"));
+		assert_eq!(sql, r#"GRANT "developer", "analyst" TO "alice", "bob""#);
 		assert!(values.is_empty());
 	}
 
@@ -795,8 +803,7 @@ mod revoke_statement_tests {
 			.with_admin_option();
 
 		let (sql, values) = builder.build_grant_role(&stmt);
-		assert!(sql.contains(r#"GRANT "developer" TO alice"#));
-		assert!(sql.contains("WITH ADMIN OPTION"));
+		assert_eq!(sql, r#"GRANT "developer" TO "alice" WITH ADMIN OPTION"#);
 		assert!(values.is_empty());
 	}
 
@@ -811,8 +818,10 @@ mod revoke_statement_tests {
 			.granted_by(RoleSpecification::current_user());
 
 		let (sql, values) = builder.build_grant_role(&stmt);
-		assert!(sql.contains(r#"GRANT "developer" TO alice"#));
-		assert!(sql.contains("GRANTED BY CURRENT_USER"));
+		assert_eq!(
+			sql,
+			r#"GRANT "developer" TO "alice" GRANTED BY CURRENT_USER"#
+		);
 		assert!(values.is_empty());
 	}
 
@@ -826,7 +835,7 @@ mod revoke_statement_tests {
 			.to(RoleSpecification::current_role());
 
 		let (sql, values) = builder.build_grant_role(&stmt);
-		assert!(sql.contains(r#"GRANT "developer" TO CURRENT_ROLE"#));
+		assert_eq!(sql, r#"GRANT "developer" TO CURRENT_ROLE"#);
 		assert!(values.is_empty());
 	}
 
@@ -840,7 +849,7 @@ mod revoke_statement_tests {
 			.from(RoleSpecification::new("alice"));
 
 		let (sql, values) = builder.build_revoke_role(&stmt);
-		assert_eq!(sql, r#"REVOKE "developer" FROM alice"#);
+		assert_eq!(sql, r#"REVOKE "developer" FROM "alice""#);
 		assert!(values.is_empty());
 	}
 
@@ -855,7 +864,7 @@ mod revoke_statement_tests {
 			.admin_option_for();
 
 		let (sql, values) = builder.build_revoke_role(&stmt);
-		assert!(sql.contains(r#"REVOKE ADMIN OPTION FOR "developer" FROM alice"#));
+		assert_eq!(sql, r#"REVOKE ADMIN OPTION FOR "developer" FROM "alice""#);
 		assert!(values.is_empty());
 	}
 
@@ -870,8 +879,7 @@ mod revoke_statement_tests {
 			.cascade();
 
 		let (sql, values) = builder.build_revoke_role(&stmt);
-		assert!(sql.contains(r#"REVOKE "developer" FROM alice"#));
-		assert!(sql.contains("CASCADE"));
+		assert_eq!(sql, r#"REVOKE "developer" FROM "alice" CASCADE"#);
 		assert!(values.is_empty());
 	}
 
@@ -886,8 +894,7 @@ mod revoke_statement_tests {
 			.restrict();
 
 		let (sql, values) = builder.build_revoke_role(&stmt);
-		assert!(sql.contains(r#"REVOKE "developer" FROM alice"#));
-		assert!(sql.contains("RESTRICT"));
+		assert_eq!(sql, r#"REVOKE "developer" FROM "alice" RESTRICT"#);
 		assert!(values.is_empty());
 	}
 
@@ -902,8 +909,10 @@ mod revoke_statement_tests {
 			.granted_by(RoleSpecification::session_user());
 
 		let (sql, values) = builder.build_revoke_role(&stmt);
-		assert!(sql.contains(r#"REVOKE "developer" FROM alice"#));
-		assert!(sql.contains("GRANTED BY SESSION_USER"));
+		assert_eq!(
+			sql,
+			r#"REVOKE "developer" FROM "alice" GRANTED BY SESSION_USER"#
+		);
 		assert!(values.is_empty());
 	}
 
@@ -1367,10 +1376,10 @@ mod revoke_statement_tests {
 		let builder = MySqlQueryBuilder::new();
 		let stmt = GrantRoleStatement::new()
 			.role("developer")
-			.to(RoleSpecification::new("'alice'@'localhost'"));
+			.to(("alice", "localhost"));
 
 		let (sql, values) = builder.build_grant_role(&stmt);
-		assert!(sql.contains(r#"GRANT `developer` TO 'alice'@'localhost'"#));
+		assert_eq!(sql, "GRANT `developer` TO 'alice'@'localhost'");
 		assert!(values.is_empty());
 	}
 
@@ -1381,10 +1390,10 @@ mod revoke_statement_tests {
 		let builder = MySqlQueryBuilder::new();
 		let stmt = RevokeRoleStatement::new()
 			.role("developer")
-			.from(RoleSpecification::new("'alice'@'localhost'"));
+			.from(("alice", "localhost"));
 
 		let (sql, values) = builder.build_revoke_role(&stmt);
-		assert!(sql.contains(r#"REVOKE `developer` FROM 'alice'@'localhost'"#));
+		assert_eq!(sql, "REVOKE `developer` FROM 'alice'@'localhost'");
 		assert!(values.is_empty());
 	}
 
@@ -1393,7 +1402,7 @@ mod revoke_statement_tests {
 	// ========================================
 
 	#[test]
-	#[should_panic(expected = "SQLite does not support DCL (GRANT role)")]
+	#[should_panic(expected = "GRANT role is not supported by the SQLite backend")]
 	fn test_sqlite_grant_role_panics() {
 		use crate::backend::{QueryBuilder, SqliteQueryBuilder};
 
@@ -1406,7 +1415,7 @@ mod revoke_statement_tests {
 	}
 
 	#[test]
-	#[should_panic(expected = "SQLite does not support DCL (REVOKE role)")]
+	#[should_panic(expected = "REVOKE role is not supported by the SQLite backend")]
 	fn test_sqlite_revoke_role_panics() {
 		use crate::backend::{QueryBuilder, SqliteQueryBuilder};
 
@@ -1557,7 +1566,6 @@ mod create_role_statement_tests {
 		assert!(stmt.role_name.is_empty());
 		assert!(!stmt.if_not_exists);
 		assert!(stmt.attributes.is_empty());
-		assert!(stmt.options.is_empty());
 	}
 
 	#[test]
@@ -1608,12 +1616,247 @@ mod create_role_statement_tests {
 	}
 
 	#[test]
-	fn test_create_role_with_options() {
-		let stmt = CreateRoleStatement::new().role("app_role").options(vec![
-			UserOption::Comment("App role".to_string()),
-			UserOption::AccountLock,
-		]);
+	fn test_cockroachdb_conditional_account_creation_and_postgres_rejection() {
+		use crate::QueryBuildError;
+		use crate::backend::{CockroachDBQueryBuilder, PostgresQueryBuilder, QueryBuilder};
+		use crate::query::Query;
 
-		assert_eq!(stmt.options.len(), 2);
+		let role_stmt = Query::create_role().role("app_role").if_not_exists(true);
+		let (role_sql, role_vals) = CockroachDBQueryBuilder::new()
+			.build_create_role_checked(&role_stmt)
+			.expect("CockroachDB supports CREATE ROLE IF NOT EXISTS");
+		assert_eq!(role_sql, r#"CREATE ROLE IF NOT EXISTS "app_role""#);
+		assert!(role_vals.is_empty());
+		assert_eq!(
+			CockroachDBQueryBuilder::new().build_create_role(&role_stmt),
+			(
+				r#"CREATE ROLE IF NOT EXISTS "app_role""#.to_string(),
+				role_vals
+			)
+		);
+		assert_eq!(
+			PostgresQueryBuilder.build_create_role_checked(&role_stmt),
+			Err(QueryBuildError::UnsupportedBackendFeature {
+				feature: "CREATE ROLE IF NOT EXISTS",
+				backend: "PostgreSQL",
+			})
+		);
+
+		let user_stmt = Query::create_user().user("app_user").if_not_exists(true);
+		let (user_sql, user_vals) = CockroachDBQueryBuilder::new()
+			.build_create_user_checked(&user_stmt)
+			.expect("CockroachDB supports CREATE USER IF NOT EXISTS");
+		assert_eq!(
+			user_sql,
+			r#"CREATE ROLE IF NOT EXISTS "app_user" WITH LOGIN"#
+		);
+		assert!(user_vals.is_empty());
+		assert_eq!(
+			CockroachDBQueryBuilder::new().build_create_user(&user_stmt),
+			(
+				r#"CREATE ROLE IF NOT EXISTS "app_user" WITH LOGIN"#.to_string(),
+				user_vals
+			)
+		);
+		assert_eq!(
+			PostgresQueryBuilder.build_create_user_checked(&user_stmt),
+			Err(QueryBuildError::UnsupportedBackendFeature {
+				feature: "CREATE USER IF NOT EXISTS",
+				backend: "PostgreSQL",
+			})
+		);
+	}
+
+	#[test]
+	fn test_mysql_table_level_create_privilege_allowed_while_postgres_rejects() {
+		use crate::QueryBuildError;
+		use crate::backend::{
+			CockroachDBQueryBuilder, MySqlQueryBuilder, PostgresQueryBuilder, QueryBuilder,
+		};
+		use crate::dcl::{DefaultPrivilegeObject, ObjectType, Privilege, PrivilegeSpec};
+		use crate::query::Query;
+
+		assert!(Privilege::Create.is_valid_for_object(ObjectType::Table));
+		assert!(
+			PrivilegeSpec::on_columns(Privilege::Create, ["id"])
+				.validate_for_object(ObjectType::Table)
+				.is_err(),
+			"column-level CREATE must remain invalid"
+		);
+
+		let grant_stmt = Query::grant()
+			.privilege(Privilege::Create)
+			.on_table("t")
+			.to("app");
+		let (grant_sql, grant_vals) = MySqlQueryBuilder
+			.build_grant_checked(&grant_stmt)
+			.expect("MySQL permits table-level CREATE privilege");
+		assert_eq!(grant_sql, "GRANT CREATE ON TABLE `t` TO `app`");
+		assert!(grant_vals.is_empty());
+		assert_eq!(
+			MySqlQueryBuilder.build_grant(&grant_stmt),
+			("GRANT CREATE ON TABLE `t` TO `app`".to_string(), grant_vals)
+		);
+
+		let revoke_stmt = Query::revoke()
+			.privilege(Privilege::Create)
+			.from_table("t")
+			.from("app");
+		let (revoke_sql, revoke_vals) = MySqlQueryBuilder
+			.build_revoke_checked(&revoke_stmt)
+			.expect("MySQL permits revoking table-level CREATE privilege");
+		assert_eq!(revoke_sql, "REVOKE CREATE ON TABLE `t` FROM `app`");
+		assert!(revoke_vals.is_empty());
+		assert_eq!(
+			MySqlQueryBuilder.build_revoke(&revoke_stmt),
+			(
+				"REVOKE CREATE ON TABLE `t` FROM `app`".to_string(),
+				revoke_vals
+			)
+		);
+
+		assert_eq!(
+			PostgresQueryBuilder.build_grant_checked(&grant_stmt),
+			Err(QueryBuildError::UnsupportedBackendFeature {
+				feature: "CREATE privilege on TABLE",
+				backend: "PostgreSQL",
+			})
+		);
+		assert_eq!(
+			PostgresQueryBuilder.build_revoke_checked(&revoke_stmt),
+			Err(QueryBuildError::UnsupportedBackendFeature {
+				feature: "CREATE privilege on TABLE",
+				backend: "PostgreSQL",
+			})
+		);
+
+		let (crdb_grant_sql, crdb_grant_vals) = CockroachDBQueryBuilder::new()
+			.build_grant_checked(&grant_stmt)
+			.expect("CockroachDB permits table-level CREATE privilege");
+		assert_eq!(crdb_grant_sql, r#"GRANT CREATE ON TABLE "t" TO "app""#);
+		assert!(crdb_grant_vals.is_empty());
+		assert_eq!(
+			CockroachDBQueryBuilder::new().build_grant(&grant_stmt),
+			(
+				r#"GRANT CREATE ON TABLE "t" TO "app""#.to_string(),
+				crdb_grant_vals
+			)
+		);
+
+		let (crdb_revoke_sql, crdb_revoke_vals) = CockroachDBQueryBuilder::new()
+			.build_revoke_checked(&revoke_stmt)
+			.expect("CockroachDB permits revoking table-level CREATE privilege");
+		assert_eq!(crdb_revoke_sql, r#"REVOKE CREATE ON TABLE "t" FROM "app""#);
+		assert!(crdb_revoke_vals.is_empty());
+		assert_eq!(
+			CockroachDBQueryBuilder::new().build_revoke(&revoke_stmt),
+			(
+				r#"REVOKE CREATE ON TABLE "t" FROM "app""#.to_string(),
+				crdb_revoke_vals
+			)
+		);
+
+		let default_privs = Query::alter_default_privileges()
+			.on(DefaultPrivilegeObject::Tables)
+			.grant([Privilege::Create])
+			.to("app");
+		assert_eq!(
+			PostgresQueryBuilder.build_alter_default_privileges_checked(&default_privs),
+			Err(QueryBuildError::UnsupportedBackendFeature {
+				feature: "CREATE privilege on TABLE",
+				backend: "PostgreSQL",
+			})
+		);
+		let (crdb_def_sql, crdb_def_vals) = CockroachDBQueryBuilder::new()
+			.build_alter_default_privileges_checked(&default_privs)
+			.expect("CockroachDB permits default CREATE privilege ON TABLES");
+		assert_eq!(
+			crdb_def_sql,
+			r#"ALTER DEFAULT PRIVILEGES GRANT CREATE ON TABLES TO "app""#
+		);
+		assert!(crdb_def_vals.is_empty());
+	}
+
+	#[test]
+	fn test_cockroachdb_sequence_create_insert_delete_privileges_and_postgres_rejection() {
+		use crate::QueryBuildError;
+		use crate::backend::{CockroachDBQueryBuilder, PostgresQueryBuilder, QueryBuilder};
+		use crate::dcl::{DefaultPrivilegeObject, ObjectType, Privilege};
+		use crate::query::Query;
+
+		for privilege in [Privilege::Create, Privilege::Insert, Privilege::Delete] {
+			assert!(privilege.is_valid_for_object(ObjectType::Sequence));
+
+			let grant_stmt = Query::grant()
+				.privilege(privilege)
+				.on_sequence("seq")
+				.to("app");
+			let expected_grant =
+				format!(r#"GRANT {} ON SEQUENCE "seq" TO "app""#, privilege.as_sql());
+			let (crdb_grant_sql, crdb_grant_vals) = CockroachDBQueryBuilder::new()
+				.build_grant_checked(&grant_stmt)
+				.expect("CockroachDB supports CREATE/INSERT/DELETE on sequences");
+			assert_eq!(crdb_grant_sql, expected_grant);
+			assert!(crdb_grant_vals.is_empty());
+			assert_eq!(
+				CockroachDBQueryBuilder::new().build_grant(&grant_stmt),
+				(expected_grant, crdb_grant_vals)
+			);
+			assert_eq!(
+				PostgresQueryBuilder.build_grant_checked(&grant_stmt),
+				Err(QueryBuildError::UnsupportedBackendFeature {
+					feature: "CREATE, INSERT, and DELETE privileges on SEQUENCE",
+					backend: "PostgreSQL",
+				})
+			);
+
+			let revoke_stmt = Query::revoke()
+				.privilege(privilege)
+				.from_sequence("seq")
+				.from("app");
+			let expected_revoke = format!(
+				r#"REVOKE {} ON SEQUENCE "seq" FROM "app""#,
+				privilege.as_sql()
+			);
+			let (crdb_revoke_sql, crdb_revoke_vals) = CockroachDBQueryBuilder::new()
+				.build_revoke_checked(&revoke_stmt)
+				.expect("CockroachDB supports revoking CREATE/INSERT/DELETE on sequences");
+			assert_eq!(crdb_revoke_sql, expected_revoke);
+			assert!(crdb_revoke_vals.is_empty());
+			assert_eq!(
+				CockroachDBQueryBuilder::new().build_revoke(&revoke_stmt),
+				(expected_revoke, crdb_revoke_vals)
+			);
+			assert_eq!(
+				PostgresQueryBuilder.build_revoke_checked(&revoke_stmt),
+				Err(QueryBuildError::UnsupportedBackendFeature {
+					feature: "CREATE, INSERT, and DELETE privileges on SEQUENCE",
+					backend: "PostgreSQL",
+				})
+			);
+
+			let default_privs = Query::alter_default_privileges()
+				.on(DefaultPrivilegeObject::Sequences)
+				.grant([privilege])
+				.to("app");
+			assert_eq!(
+				PostgresQueryBuilder.build_alter_default_privileges_checked(&default_privs),
+				Err(QueryBuildError::UnsupportedBackendFeature {
+					feature: "CREATE, INSERT, and DELETE privileges on SEQUENCE",
+					backend: "PostgreSQL",
+				})
+			);
+			let (crdb_def_sql, crdb_def_vals) = CockroachDBQueryBuilder::new()
+				.build_alter_default_privileges_checked(&default_privs)
+				.expect("CockroachDB supports default CREATE/INSERT/DELETE ON SEQUENCES");
+			assert_eq!(
+				crdb_def_sql,
+				format!(
+					r#"ALTER DEFAULT PRIVILEGES GRANT {} ON SEQUENCES TO "app""#,
+					privilege.as_sql()
+				)
+			);
+			assert!(crdb_def_vals.is_empty());
+		}
 	}
 }

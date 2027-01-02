@@ -13,7 +13,7 @@
 //! - Total tests: ~25
 
 use crate::backend::{MySqlQueryBuilder, PostgresQueryBuilder, QueryBuilder, SqliteQueryBuilder};
-use crate::dcl::RenameUserStatement;
+use crate::dcl::{RenameUserStatement, UserTarget};
 use rstest::rstest;
 
 // ============================================================================
@@ -29,19 +29,26 @@ fn test_rename_user_new() {
 
 #[rstest]
 fn test_rename_single_user() {
-	let stmt = RenameUserStatement::new().rename("old_user@localhost", "new_user@localhost");
+	let stmt =
+		RenameUserStatement::new().rename(("old_user", "localhost"), ("new_user", "localhost"));
 
 	assert_eq!(stmt.renames.len(), 1);
-	assert_eq!(stmt.renames[0].0, "old_user@localhost");
-	assert_eq!(stmt.renames[0].1, "new_user@localhost");
+	assert_eq!(
+		stmt.renames[0].0,
+		UserTarget::account("old_user", "localhost")
+	);
+	assert_eq!(
+		stmt.renames[0].1,
+		UserTarget::account("new_user", "localhost")
+	);
 }
 
 #[rstest]
 fn test_rename_multiple_users() {
 	let stmt = RenameUserStatement::new()
-		.rename("user1@localhost", "new1@localhost")
-		.rename("user2@localhost", "new2@localhost")
-		.rename("user3@localhost", "new3@localhost");
+		.rename(("user1", "localhost"), ("new1", "localhost"))
+		.rename(("user2", "localhost"), ("new2", "localhost"))
+		.rename(("user3", "localhost"), ("new3", "localhost"));
 
 	assert_eq!(stmt.renames.len(), 3);
 }
@@ -52,9 +59,15 @@ fn test_rename_user_renames_method() {
 		("old1".to_string(), "new1".to_string()),
 		("old2".to_string(), "new2".to_string()),
 	];
-	let stmt = RenameUserStatement::new().renames(renames.clone());
+	let stmt = RenameUserStatement::new().renames(renames);
 
-	assert_eq!(stmt.renames, renames);
+	assert_eq!(
+		stmt.renames,
+		vec![
+			(UserTarget::user("old1"), UserTarget::user("new1")),
+			(UserTarget::user("old2"), UserTarget::user("new2")),
+		]
+	);
 	assert!(stmt.validate().is_ok());
 }
 
@@ -180,16 +193,16 @@ fn test_name_length(#[case] length: usize, #[case] _desc: &str) {
 	let new_name = "b".repeat(length);
 	let stmt = RenameUserStatement::new().rename(old_name.clone(), new_name.clone());
 
-	assert_eq!(stmt.renames[0].0, old_name);
-	assert_eq!(stmt.renames[0].1, new_name);
+	assert_eq!(stmt.renames[0].0, UserTarget::user(old_name));
+	assert_eq!(stmt.renames[0].1, UserTarget::user(new_name));
 }
 
 #[rstest]
 fn test_very_long_name() {
 	let name = "a".repeat(256);
-	let stmt = RenameUserStatement::new().rename(name.clone(), name);
+	let stmt = RenameUserStatement::new().rename(name.clone(), name.clone());
 
-	assert_eq!(stmt.renames[0].0.len(), 256);
+	assert_eq!(stmt.renames[0].0, UserTarget::user(name));
 }
 
 #[rstest]
@@ -225,19 +238,21 @@ fn test_many_renames() {
 // ============================================================================
 
 #[rstest]
-#[should_panic(expected = "RENAME USER is not supported by PostgreSQL")]
+#[should_panic(expected = "RENAME USER is not supported by the PostgreSQL backend")]
 fn test_postgres_panics() {
 	let builder = PostgresQueryBuilder::new();
-	let stmt = RenameUserStatement::new().rename("old_user@localhost", "new_user@localhost");
+	let stmt =
+		RenameUserStatement::new().rename(("old_user", "localhost"), ("new_user", "localhost"));
 
 	builder.build_rename_user(&stmt);
 }
 
 #[rstest]
-#[should_panic(expected = "SQLite does not support RENAME USER")]
+#[should_panic(expected = "RENAME USER is not supported by the SQLite backend")]
 fn test_sqlite_panics() {
 	let builder = SqliteQueryBuilder::new();
-	let stmt = RenameUserStatement::new().rename("old_user@localhost", "new_user@localhost");
+	let stmt =
+		RenameUserStatement::new().rename(("old_user", "localhost"), ("new_user", "localhost"));
 
 	builder.build_rename_user(&stmt);
 }
@@ -261,13 +276,14 @@ fn test_postgres_panic_message() {
 #[rstest]
 fn test_mysql_rename_single_user() {
 	let builder = MySqlQueryBuilder::new();
-	let stmt = RenameUserStatement::new().rename("old_user@localhost", "new_user@localhost");
+	let stmt =
+		RenameUserStatement::new().rename(("old_user", "localhost"), ("new_user", "localhost"));
 
 	let (sql, values) = builder.build_rename_user(&stmt);
 
 	assert_eq!(
 		sql,
-		r#"RENAME USER 'old_user'@'localhost' TO 'new_user'@'localhost'"#
+		"RENAME USER 'old_user'@'localhost' TO 'new_user'@'localhost'"
 	);
 	assert!(values.is_empty());
 }
@@ -276,27 +292,30 @@ fn test_mysql_rename_single_user() {
 fn test_mysql_rename_multiple_users() {
 	let builder = MySqlQueryBuilder::new();
 	let stmt = RenameUserStatement::new()
-		.rename("user1@localhost", "new1@localhost")
-		.rename("user2@localhost", "new2@localhost")
-		.rename("user3@localhost", "new3@localhost");
+		.rename(("user1", "localhost"), ("new1", "localhost"))
+		.rename(("user2", "localhost"), ("new2", "localhost"))
+		.rename(("user3", "localhost"), ("new3", "localhost"));
 
 	let (sql, values) = builder.build_rename_user(&stmt);
 
-	assert!(sql.contains(r#"RENAME USER"#));
-	assert!(sql.contains("'user1'@'localhost' TO 'new1'@'localhost'"));
-	assert!(sql.contains("'user2'@'localhost' TO 'new2'@'localhost'"));
-	assert!(sql.contains("'user3'@'localhost' TO 'new3'@'localhost'"));
+	assert_eq!(
+		sql,
+		"RENAME USER 'user1'@'localhost' TO 'new1'@'localhost', 'user2'@'localhost' TO 'new2'@'localhost', 'user3'@'localhost' TO 'new3'@'localhost'"
+	);
 	assert!(values.is_empty());
 }
 
 #[rstest]
 fn test_mysql_rename_with_ip_host() {
 	let builder = MySqlQueryBuilder::new();
-	let stmt = RenameUserStatement::new().rename("user@'192.168.1.1'", "new_user@'192.168.1.1'");
+	let stmt =
+		RenameUserStatement::new().rename(("user", "192.168.1.1"), ("new_user", "192.168.1.1"));
 
 	let (sql, values) = builder.build_rename_user(&stmt);
 
-	assert!(sql.contains(r#"RENAME USER"#));
-	assert!(sql.contains("'user'@'192.168.1.1' TO 'new_user'@'192.168.1.1'"));
+	assert_eq!(
+		sql,
+		"RENAME USER 'user'@'192.168.1.1' TO 'new_user'@'192.168.1.1'"
+	);
 	assert!(values.is_empty());
 }

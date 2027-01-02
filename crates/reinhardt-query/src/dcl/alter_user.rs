@@ -33,13 +33,16 @@
 //! use reinhardt_query::dcl::{AlterUserStatement, UserOption};
 //!
 //! let stmt = AlterUserStatement::new()
-//!     .user("app_user@localhost")
+//!     .user(("app_user", "localhost"))
 //!     .if_exists(true)
 //!     .default_role(vec!["app_role".to_string()])
 //!     .option(UserOption::AccountUnlock);
 //! ```
 
-use super::{RoleAttribute, UserOption, validate_name};
+use super::{
+	IntoUserTarget, RoleAttribute, UserOption, UserTarget,
+	role_attributes::validate_role_attributes, user_options::validate_user_options, validate_name,
+};
 
 /// ALTER USER statement builder
 ///
@@ -76,15 +79,15 @@ use super::{RoleAttribute, UserOption, validate_name};
 /// use reinhardt_query::dcl::{AlterUserStatement, UserOption};
 ///
 /// let stmt = AlterUserStatement::new()
-///     .user("app_user@localhost")
+///     .user(("app_user", "localhost"))
 ///     .if_exists(true)
 ///     .default_role(vec!["app_role".to_string()])
 ///     .option(UserOption::AccountUnlock);
 /// ```
 #[derive(Debug, Clone, Default)]
 pub struct AlterUserStatement {
-	/// User name (with optional @host for MySQL)
-	pub user_name: String,
+	/// Target user account (hostless or MySQL host-scoped)
+	pub user_name: UserTarget,
 	/// IF EXISTS clause (MySQL only)
 	pub if_exists: bool,
 	/// PostgreSQL role attributes (PostgreSQL only)
@@ -126,10 +129,10 @@ impl AlterUserStatement {
 	/// use reinhardt_query::dcl::AlterUserStatement;
 	///
 	/// let stmt = AlterUserStatement::new()
-	///     .user("app_user@localhost");
+	///     .user(("app_user", "localhost"));
 	/// ```
-	pub fn user(mut self, name: impl Into<String>) -> Self {
-		self.user_name = name.into();
+	pub fn user(mut self, target: impl IntoUserTarget) -> Self {
+		self.user_name = target.into_user_target();
 		self
 	}
 
@@ -193,7 +196,7 @@ impl AlterUserStatement {
 	/// use reinhardt_query::dcl::AlterUserStatement;
 	///
 	/// let stmt = AlterUserStatement::new()
-	///     .user("app_user@localhost")
+	///     .user(("app_user", "localhost"))
 	///     .default_role(vec!["app_role".to_string(), "admin_role".to_string()]);
 	/// ```
 	pub fn default_role(mut self, roles: Vec<String>) -> Self {
@@ -262,11 +265,16 @@ impl AlterUserStatement {
 	/// assert!(stmt.validate().is_err());
 	/// ```
 	pub fn validate(&self) -> Result<(), String> {
-		validate_name(&self.user_name, "User name")?;
-		if self.attributes.is_empty() && self.default_roles.is_empty() && self.options.is_empty() {
+		self.user_name.validate("User name")?;
+		if self.attributes.is_empty() && self.options.is_empty() && self.default_roles.is_empty() {
 			return Err(
-				"At least one attribute, default role, or option must be specified".to_string(),
+				"At least one attribute, option, or default role must be specified".to_string(),
 			);
+		}
+		validate_role_attributes(&self.attributes)?;
+		validate_user_options(&self.options)?;
+		for role in &self.default_roles {
+			validate_name(role, "Default role name")?;
 		}
 		Ok(())
 	}
@@ -279,7 +287,7 @@ mod tests {
 	#[test]
 	fn test_alter_user_new() {
 		let stmt = AlterUserStatement::new();
-		assert!(stmt.user_name.is_empty());
+		assert_eq!(stmt.user_name, UserTarget::user(""));
 		assert!(!stmt.if_exists);
 		assert!(stmt.attributes.is_empty());
 		assert!(stmt.default_roles.is_empty());
@@ -291,7 +299,7 @@ mod tests {
 		let stmt = AlterUserStatement::new()
 			.user("app_user")
 			.attribute(RoleAttribute::Login);
-		assert_eq!(stmt.user_name, "app_user");
+		assert_eq!(stmt.user_name, UserTarget::user("app_user"));
 		assert!(stmt.validate().is_ok());
 	}
 
@@ -313,8 +321,9 @@ mod tests {
 	#[test]
 	fn test_alter_user_with_default_role() {
 		let stmt = AlterUserStatement::new()
-			.user("app_user@localhost")
+			.user(("app_user", "localhost"))
 			.default_role(vec!["app_role".to_string()]);
+		assert_eq!(stmt.user_name, UserTarget::account("app_user", "localhost"));
 		assert_eq!(stmt.default_roles.len(), 1);
 	}
 

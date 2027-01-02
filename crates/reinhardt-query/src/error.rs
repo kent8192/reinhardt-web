@@ -60,6 +60,12 @@ pub enum QueryBuildError {
 		/// Why the statement was rejected.
 		reason: String,
 	},
+	/// A DCL role, user, or session role statement is invalid.
+	#[error("invalid DCL statement: {reason}")]
+	InvalidDclStatement {
+		/// Why the statement was rejected.
+		reason: String,
+	},
 }
 
 /// A pgvector feature found through structural query inspection.
@@ -1961,27 +1967,95 @@ fn invalid_privilege_statement(reason: String) -> QueryBuildError {
 	QueryBuildError::InvalidPrivilegeStatement { reason }
 }
 
+fn invalid_dcl_statement(reason: String) -> QueryBuildError {
+	QueryBuildError::InvalidDclStatement { reason }
+}
+
+fn validate_cockroach_role_attributes(
+	attributes: &[crate::dcl::RoleAttribute],
+) -> Result<(), QueryBuildError> {
+	use crate::dcl::RoleAttribute;
+
+	for attribute in attributes {
+		match attribute {
+			RoleAttribute::SuperUser | RoleAttribute::NoSuperUser => {
+				return Err(unsupported(
+					"SUPERUSER/NOSUPERUSER role attributes",
+					"CockroachDB",
+				));
+			}
+			RoleAttribute::Replication | RoleAttribute::NoReplication => {
+				return Err(unsupported(
+					"REPLICATION/NOREPLICATION role attributes",
+					"CockroachDB",
+				));
+			}
+			RoleAttribute::BypassRls | RoleAttribute::NoBypassRls => {
+				return Err(unsupported(
+					"BYPASSRLS/NOBYPASSRLS role attributes",
+					"CockroachDB",
+				));
+			}
+			RoleAttribute::UnencryptedPassword(_) => {
+				return Err(unsupported(
+					"UNENCRYPTED PASSWORD role attribute",
+					"CockroachDB",
+				));
+			}
+			RoleAttribute::InRole(_) | RoleAttribute::Role(_) | RoleAttribute::Admin(_) => {
+				return Err(unsupported(
+					"IN ROLE/ROLE/ADMIN role membership attributes",
+					"CockroachDB",
+				));
+			}
+			RoleAttribute::CreateDb
+			| RoleAttribute::NoCreateDb
+			| RoleAttribute::CreateRole
+			| RoleAttribute::NoCreateRole
+			| RoleAttribute::Inherit
+			| RoleAttribute::NoInherit
+			| RoleAttribute::Login
+			| RoleAttribute::NoLogin
+			| RoleAttribute::ConnectionLimit(_)
+			| RoleAttribute::Password(_)
+			| RoleAttribute::EncryptedPassword(_)
+			| RoleAttribute::ValidUntil(_) => {}
+		}
+	}
+	Ok(())
+}
+
 /// Shared backend checks for GRANT and REVOKE.
 fn validate_privilege_backend(
 	privileges: &[crate::dcl::PrivilegeSpec],
 	object_type: crate::dcl::ObjectType,
-	object_count: usize,
+	objects: &[crate::dcl::ObjectName],
 	grantees: &[crate::dcl::Grantee],
 	backend: &'static str,
+	mysql_partial_revokes: bool,
 ) -> Result<(), QueryBuildError> {
-	use crate::dcl::{Grantee, ObjectType, Privilege};
+	use crate::dcl::{Grantee, ObjectName, ObjectType, Privilege};
 
 	match backend {
 		"SQLite" => Err(unsupported("GRANT and REVOKE", backend)),
 		"MySQL" => {
 			if !matches!(
 				object_type,
-				ObjectType::Table | ObjectType::Function | ObjectType::Procedure
+				ObjectType::Database
+					| ObjectType::Table
+					| ObjectType::Function
+					| ObjectType::Procedure
 			) {
 				return Err(unsupported("GRANT and REVOKE on this object type", backend));
 			}
-			if object_count > 1 {
+			if objects.len() > 1 {
 				return Err(unsupported("GRANT and REVOKE on several objects", backend));
+			}
+			if mysql_partial_revokes && objects.iter().any(ObjectName::is_database_pattern) {
+				return Err(unsupported(
+					"database wildcard patterns with partial_revokes enabled",
+					backend,
+				));
 			}
 			if grantees.iter().any(|grantee| {
 				matches!(
@@ -1998,14 +2072,22 @@ fn validate_privilege_backend(
 				matches!(
 					(object_type, spec.privilege()),
 					(
+						ObjectType::Database,
+						Privilege::Select
+							| Privilege::Insert | Privilege::Update
+							| Privilege::Delete | Privilege::References
+							| Privilege::Create | Privilege::Trigger
+							| Privilege::Execute | Privilege::All,
+					) | (
 						ObjectType::Table,
 						Privilege::Select
 							| Privilege::Insert | Privilege::Update
 							| Privilege::Delete | Privilege::References
-							| Privilege::Trigger | Privilege::All,
+							| Privilege::Create | Privilege::Trigger
+							| Privilege::All,
 					) | (
 						ObjectType::Function | ObjectType::Procedure,
-						Privilege::Execute
+						Privilege::Execute | Privilege::All,
 					)
 				)
 			};
@@ -2015,18 +2097,68 @@ fn validate_privilege_backend(
 			Ok(())
 		}
 		_ => {
+			if objects.iter().any(ObjectName::is_database_pattern) {
+				return Err(unsupported("database wildcard patterns", backend));
+			}
 			if grantees
 				.iter()
 				.any(|grantee| matches!(grantee, Grantee::User(_, _)))
 			{
 				return Err(unsupported("user@host grantees", backend));
 			}
-			if backend == "CockroachDB"
+			if backend == "PostgreSQL"
+				&& object_type == ObjectType::Table
 				&& privileges
 					.iter()
-					.any(crate::dcl::PrivilegeSpec::is_column_privilege)
+					.any(|spec| spec.privilege() == Privilege::Create)
 			{
-				return Err(unsupported("column privileges", backend));
+				return Err(unsupported("CREATE privilege on TABLE", backend));
+			}
+			if backend == "PostgreSQL"
+				&& object_type == ObjectType::Sequence
+				&& privileges.iter().any(|spec| {
+					matches!(
+						spec.privilege(),
+						Privilege::Create | Privilege::Insert | Privilege::Delete
+					)
+				}) {
+				return Err(unsupported(
+					"CREATE, INSERT, and DELETE privileges on SEQUENCE",
+					backend,
+				));
+			}
+			if object_type == ObjectType::Database
+				&& privileges.iter().any(|spec| {
+					!matches!(
+						spec.privilege(),
+						Privilege::Create
+							| Privilege::Connect | Privilege::Temporary
+							| Privilege::All
+					)
+				}) {
+				return Err(unsupported(
+					"table or routine privileges on DATABASE",
+					backend,
+				));
+			}
+			if backend == "CockroachDB" {
+				if privileges
+					.iter()
+					.any(crate::dcl::PrivilegeSpec::is_column_privilege)
+				{
+					return Err(unsupported("column privileges", backend));
+				}
+				if !matches!(
+					object_type,
+					ObjectType::Table
+						| ObjectType::Database
+						| ObjectType::Schema
+						| ObjectType::Sequence
+						| ObjectType::Function
+						| ObjectType::Type
+				) {
+					return Err(unsupported("GRANT and REVOKE on this object type", backend));
+				}
 			}
 			Ok(())
 		}
@@ -2038,21 +2170,29 @@ pub(crate) fn validate_grant_for_backend(
 	statement: &crate::dcl::GrantStatement,
 	backend: &'static str,
 ) -> Result<(), QueryBuildError> {
+	validate_grant_for_backend_with_options(statement, backend, false)
+}
+
+/// Validate a GRANT statement with MySQL `partial_revokes` mode awareness.
+pub(crate) fn validate_grant_for_backend_with_options(
+	statement: &crate::dcl::GrantStatement,
+	backend: &'static str,
+	mysql_partial_revokes: bool,
+) -> Result<(), QueryBuildError> {
+	if backend == "SQLite" {
+		return Err(unsupported("GRANT and REVOKE", backend));
+	}
 	statement.validate().map_err(invalid_privilege_statement)?;
 	validate_privilege_backend(
 		&statement.privileges,
 		statement.object_type,
-		statement.objects.len(),
+		&statement.objects,
 		&statement.grantees,
 		backend,
+		mysql_partial_revokes,
 	)?;
-	if backend == "MySQL" && statement.granted_by.is_some() {
+	if matches!(backend, "MySQL" | "CockroachDB") && statement.granted_by.is_some() {
 		return Err(unsupported("GRANTED BY", backend));
-	}
-	if let Some(crate::dcl::Grantee::User(_, _)) = &statement.granted_by
-		&& backend != "MySQL"
-	{
-		return Err(unsupported("user@host grantors", backend));
 	}
 	Ok(())
 }
@@ -2062,13 +2202,26 @@ pub(crate) fn validate_revoke_for_backend(
 	statement: &crate::dcl::RevokeStatement,
 	backend: &'static str,
 ) -> Result<(), QueryBuildError> {
+	validate_revoke_for_backend_with_options(statement, backend, false)
+}
+
+/// Validate a REVOKE statement with MySQL `partial_revokes` mode awareness.
+pub(crate) fn validate_revoke_for_backend_with_options(
+	statement: &crate::dcl::RevokeStatement,
+	backend: &'static str,
+	mysql_partial_revokes: bool,
+) -> Result<(), QueryBuildError> {
+	if backend == "SQLite" {
+		return Err(unsupported("GRANT and REVOKE", backend));
+	}
 	statement.validate().map_err(invalid_privilege_statement)?;
 	validate_privilege_backend(
 		&statement.privileges,
 		statement.object_type,
-		statement.objects.len(),
+		&statement.objects,
 		&statement.grantees,
 		backend,
+		mysql_partial_revokes,
 	)?;
 	if backend == "MySQL" && statement.cascade {
 		return Err(unsupported("REVOKE CASCADE", backend));
@@ -2089,11 +2242,334 @@ pub(crate) fn validate_alter_default_privileges_for_backend(
 		_ => return Err(unsupported("ALTER DEFAULT PRIVILEGES", backend)),
 	}
 	statement.validate().map_err(invalid_privilege_statement)?;
+	if backend == "PostgreSQL"
+		&& statement.object == Some(crate::dcl::DefaultPrivilegeObject::Tables)
+		&& statement
+			.privileges
+			.contains(&crate::dcl::Privilege::Create)
+	{
+		return Err(unsupported("CREATE privilege on TABLE", backend));
+	}
+	if backend == "PostgreSQL"
+		&& statement.object == Some(crate::dcl::DefaultPrivilegeObject::Sequences)
+		&& statement.privileges.iter().any(|privilege| {
+			matches!(
+				privilege,
+				crate::dcl::Privilege::Create
+					| crate::dcl::Privilege::Insert
+					| crate::dcl::Privilege::Delete
+			)
+		}) {
+		return Err(unsupported(
+			"CREATE, INSERT, and DELETE privileges on SEQUENCE",
+			backend,
+		));
+	}
 	if backend == "CockroachDB"
 		&& statement.object == Some(crate::dcl::DefaultPrivilegeObject::Functions)
 	{
 		return Err(unsupported("default privileges ON FUNCTIONS", backend));
 	}
+	Ok(())
+}
+
+/// Validate a GRANT role membership statement and the backend's support for it.
+pub(crate) fn validate_grant_role_for_backend(
+	statement: &crate::dcl::GrantRoleStatement,
+	backend: &'static str,
+) -> Result<(), QueryBuildError> {
+	use crate::dcl::RoleGrantee;
+
+	if backend == "SQLite" {
+		return Err(unsupported("GRANT role", backend));
+	}
+	statement.validate().map_err(invalid_dcl_statement)?;
+	match backend {
+		"MySQL" => {
+			if statement.grantees.iter().any(|grantee| {
+				matches!(grantee, RoleGrantee::CurrentRole | RoleGrantee::SessionUser)
+			}) {
+				return Err(unsupported(
+					"CURRENT_ROLE and SESSION_USER role specifications",
+					backend,
+				));
+			}
+			if statement.granted_by.is_some() {
+				return Err(unsupported("GRANTED BY", backend));
+			}
+		}
+		"PostgreSQL" | "CockroachDB" => {
+			if statement
+				.grantees
+				.iter()
+				.any(|grantee| matches!(grantee, RoleGrantee::User(_, _)))
+			{
+				return Err(unsupported("user@host grantees", backend));
+			}
+			if backend == "CockroachDB" && statement.granted_by.is_some() {
+				return Err(unsupported("GRANTED BY", backend));
+			}
+		}
+		_ => {}
+	}
+	Ok(())
+}
+
+/// Validate a REVOKE role membership statement and the backend's support for it.
+pub(crate) fn validate_revoke_role_for_backend(
+	statement: &crate::dcl::RevokeRoleStatement,
+	backend: &'static str,
+) -> Result<(), QueryBuildError> {
+	use crate::dcl::RoleGrantee;
+
+	if backend == "SQLite" {
+		return Err(unsupported("REVOKE role", backend));
+	}
+	statement.validate().map_err(invalid_dcl_statement)?;
+	match backend {
+		"MySQL" => {
+			if statement.grantees.iter().any(|grantee| {
+				matches!(grantee, RoleGrantee::CurrentRole | RoleGrantee::SessionUser)
+			}) {
+				return Err(unsupported(
+					"CURRENT_ROLE and SESSION_USER role specifications",
+					backend,
+				));
+			}
+			if statement.granted_by.is_some() {
+				return Err(unsupported("GRANTED BY", backend));
+			}
+			if statement.drop_behavior.is_some() {
+				return Err(unsupported("REVOKE role CASCADE/RESTRICT", backend));
+			}
+		}
+		"PostgreSQL" | "CockroachDB" => {
+			if statement
+				.grantees
+				.iter()
+				.any(|grantee| matches!(grantee, RoleGrantee::User(_, _)))
+			{
+				return Err(unsupported("user@host grantees", backend));
+			}
+			if backend == "CockroachDB" {
+				if statement.granted_by.is_some() {
+					return Err(unsupported("GRANTED BY", backend));
+				}
+				if statement.drop_behavior.is_some() {
+					return Err(unsupported("REVOKE role CASCADE/RESTRICT", backend));
+				}
+			}
+		}
+		_ => {}
+	}
+	Ok(())
+}
+
+/// Validate a CREATE ROLE statement and the backend's support for it.
+pub(crate) fn validate_create_role_for_backend(
+	statement: &crate::dcl::CreateRoleStatement,
+	backend: &'static str,
+) -> Result<(), QueryBuildError> {
+	if backend == "SQLite" {
+		return Err(unsupported("CREATE ROLE", backend));
+	}
+	statement.validate().map_err(invalid_dcl_statement)?;
+	match backend {
+		"MySQL" => {
+			if !statement.attributes.is_empty() {
+				return Err(unsupported("PostgreSQL role attributes", backend));
+			}
+		}
+		"PostgreSQL" | "CockroachDB" => {
+			if backend == "PostgreSQL" && statement.if_not_exists {
+				return Err(unsupported("CREATE ROLE IF NOT EXISTS", backend));
+			}
+			if backend == "CockroachDB" {
+				validate_cockroach_role_attributes(&statement.attributes)?;
+			}
+		}
+		_ => {}
+	}
+	Ok(())
+}
+
+/// Validate a DROP ROLE statement and the backend's support for it.
+pub(crate) fn validate_drop_role_for_backend(
+	statement: &crate::dcl::DropRoleStatement,
+	backend: &'static str,
+) -> Result<(), QueryBuildError> {
+	if backend == "SQLite" {
+		return Err(unsupported("DROP ROLE", backend));
+	}
+	statement.validate().map_err(invalid_dcl_statement)?;
+	Ok(())
+}
+
+/// Validate an ALTER ROLE statement and the backend's support for it.
+pub(crate) fn validate_alter_role_for_backend(
+	statement: &crate::dcl::AlterRoleStatement,
+	backend: &'static str,
+) -> Result<(), QueryBuildError> {
+	if matches!(backend, "SQLite" | "MySQL") {
+		return Err(unsupported("ALTER ROLE", backend));
+	}
+	statement.validate().map_err(invalid_dcl_statement)?;
+	if backend == "CockroachDB" {
+		if statement.rename_to.is_some() {
+			return Err(unsupported("ALTER ROLE RENAME TO", backend));
+		}
+		validate_cockroach_role_attributes(&statement.attributes)?;
+	}
+	Ok(())
+}
+
+/// Validate a CREATE USER statement and the backend's support for it.
+pub(crate) fn validate_create_user_for_backend(
+	statement: &crate::dcl::CreateUserStatement,
+	backend: &'static str,
+) -> Result<(), QueryBuildError> {
+	if backend == "SQLite" {
+		return Err(unsupported("CREATE USER", backend));
+	}
+	statement.validate().map_err(invalid_dcl_statement)?;
+	match backend {
+		"MySQL" => {
+			if !statement.attributes.is_empty() {
+				return Err(unsupported("PostgreSQL role attributes", backend));
+			}
+		}
+		"PostgreSQL" | "CockroachDB" => {
+			if statement.user_name.is_host_scoped() {
+				return Err(unsupported("user@host accounts", backend));
+			}
+			if backend == "PostgreSQL" && statement.if_not_exists {
+				return Err(unsupported("CREATE USER IF NOT EXISTS", backend));
+			}
+			if !statement.options.is_empty() {
+				return Err(unsupported("MySQL user options", backend));
+			}
+			if !statement.default_roles.is_empty() {
+				return Err(unsupported("DEFAULT ROLE", backend));
+			}
+			if backend == "CockroachDB" {
+				validate_cockroach_role_attributes(&statement.attributes)?;
+			}
+		}
+		_ => {}
+	}
+	Ok(())
+}
+
+/// Validate a DROP USER statement and the backend's support for it.
+pub(crate) fn validate_drop_user_for_backend(
+	statement: &crate::dcl::DropUserStatement,
+	backend: &'static str,
+) -> Result<(), QueryBuildError> {
+	if backend == "SQLite" {
+		return Err(unsupported("DROP USER", backend));
+	}
+	statement.validate().map_err(invalid_dcl_statement)?;
+	if matches!(backend, "PostgreSQL" | "CockroachDB")
+		&& statement
+			.user_names
+			.iter()
+			.any(crate::dcl::UserTarget::is_host_scoped)
+	{
+		return Err(unsupported("user@host accounts", backend));
+	}
+	Ok(())
+}
+
+/// Validate an ALTER USER statement and the backend's support for it.
+pub(crate) fn validate_alter_user_for_backend(
+	statement: &crate::dcl::AlterUserStatement,
+	backend: &'static str,
+) -> Result<(), QueryBuildError> {
+	if backend == "SQLite" {
+		return Err(unsupported("ALTER USER", backend));
+	}
+	statement.validate().map_err(invalid_dcl_statement)?;
+	match backend {
+		"MySQL" => {
+			if !statement.attributes.is_empty() {
+				return Err(unsupported("PostgreSQL role attributes", backend));
+			}
+		}
+		"PostgreSQL" | "CockroachDB" => {
+			if statement.user_name.is_host_scoped() {
+				return Err(unsupported("user@host accounts", backend));
+			}
+			if statement.if_exists {
+				return Err(unsupported("ALTER USER IF EXISTS", backend));
+			}
+			if !statement.options.is_empty() {
+				return Err(unsupported("MySQL user options", backend));
+			}
+			if !statement.default_roles.is_empty() {
+				return Err(unsupported("DEFAULT ROLE", backend));
+			}
+			if backend == "CockroachDB" {
+				validate_cockroach_role_attributes(&statement.attributes)?;
+			}
+		}
+		_ => {}
+	}
+	Ok(())
+}
+
+/// Validate a RENAME USER statement and the backend's support for it.
+pub(crate) fn validate_rename_user_for_backend(
+	statement: &crate::dcl::RenameUserStatement,
+	backend: &'static str,
+) -> Result<(), QueryBuildError> {
+	if backend != "MySQL" {
+		return Err(unsupported("RENAME USER", backend));
+	}
+	statement.validate().map_err(invalid_dcl_statement)?;
+	Ok(())
+}
+
+/// Validate a SET ROLE statement and the backend's support for it.
+pub(crate) fn validate_set_role_for_backend(
+	statement: &crate::dcl::SetRoleStatement,
+	backend: &'static str,
+) -> Result<(), QueryBuildError> {
+	use crate::dcl::RoleTarget;
+
+	if backend == "SQLite" {
+		return Err(unsupported("SET ROLE", backend));
+	}
+	statement.validate().map_err(invalid_dcl_statement)?;
+	if matches!(backend, "PostgreSQL" | "CockroachDB")
+		&& matches!(
+			statement.target,
+			Some(RoleTarget::All | RoleTarget::AllExcept(_) | RoleTarget::Default)
+		) {
+		return Err(unsupported("SET ROLE ALL/DEFAULT", backend));
+	}
+	Ok(())
+}
+
+/// Validate a RESET ROLE statement and the backend's support for it.
+pub(crate) fn validate_reset_role_for_backend(
+	_statement: &crate::dcl::ResetRoleStatement,
+	backend: &'static str,
+) -> Result<(), QueryBuildError> {
+	if !matches!(backend, "PostgreSQL" | "CockroachDB") {
+		return Err(unsupported("RESET ROLE", backend));
+	}
+	Ok(())
+}
+
+/// Validate a SET DEFAULT ROLE statement and the backend's support for it.
+pub(crate) fn validate_set_default_role_for_backend(
+	statement: &crate::dcl::SetDefaultRoleStatement,
+	backend: &'static str,
+) -> Result<(), QueryBuildError> {
+	if backend != "MySQL" {
+		return Err(unsupported("SET DEFAULT ROLE", backend));
+	}
+	statement.validate().map_err(invalid_dcl_statement)?;
 	Ok(())
 }
 

@@ -553,20 +553,33 @@ named roles. CockroachDB, MySQL, and SQLite checked builds return
 
 ### GRANT (DCL)
 
+All 15 DCL statement builders support checked rendering (`build_*_checked`), returning
+`QueryBuildError::InvalidPrivilegeStatement`, `QueryBuildError::InvalidDclStatement`, or
+`QueryBuildError::UnsupportedBackendFeature` instead of panicking or silently dropping clauses.
+
+Target objects use [`ObjectName`](https://docs.rs/reinhardt-query/latest/reinhardt_query/dcl/enum.ObjectName.html).
+A single string always renders as one unqualified identifier (never split on `.`); pass a
+`(schema, name)` tuple for schema- or database-qualified objects.
+
 ```rust
 use reinhardt_query::prelude::*;
 
 let stmt = Query::grant()
     .privilege(Privilege::Select)
     .privilege(Privilege::Insert)
-    .on_table("users")
+    .on_table(("app_schema", "users"))
     .to("app_user")
     .with_grant_option(true);
 
 let builder = PostgresQueryBuilder::new();
-let (sql, values) = builder.build_grant(&stmt);
-// sql = r#"GRANT SELECT, INSERT ON TABLE "users" TO "app_user" WITH GRANT OPTION"#
+let (sql, values) = builder.build_grant_checked(&stmt)?;
+// sql = r#"GRANT SELECT, INSERT ON TABLE "app_schema"."users" TO "app_user" WITH GRANT OPTION"#
+# Ok::<(), QueryBuildError>(())
 ```
+
+On MySQL, database-level privileges render ``ON `mydb`.*`` and accept database-scoped
+table/routine privileges (`SELECT`, `INSERT`, `UPDATE`, `DELETE`, `REFERENCES`, `CREATE`,
+`TRIGGER`, `EXECUTE`, `ALL PRIVILEGES`).
 
 ### REVOKE (DCL)
 
@@ -575,13 +588,14 @@ use reinhardt_query::prelude::*;
 
 let stmt = Query::revoke()
     .privilege(Privilege::Insert)
-    .from_table("users")
+    .from_table(("app_schema", "users"))
     .from("app_user")
     .cascade(true);
 
 let builder = PostgresQueryBuilder::new();
-let (sql, values) = builder.build_revoke(&stmt);
-// sql = r#"REVOKE INSERT ON TABLE "users" FROM "app_user" CASCADE"#
+let (sql, values) = builder.build_revoke_checked(&stmt)?;
+// sql = r#"REVOKE INSERT ON TABLE "app_schema"."users" FROM "app_user" CASCADE"#
+# Ok::<(), QueryBuildError>(())
 ```
 
 ### Column Privileges (DCL)
@@ -624,32 +638,59 @@ let (sql, values) = builder.build_alter_default_privileges_checked(&stmt).unwrap
 
 ### GRANT Role Membership (DCL)
 
+Role grantees use [`RoleGrantee`](https://docs.rs/reinhardt-query/latest/reinhardt_query/dcl/enum.RoleGrantee.html).
+Named roles are always quoted identifiers; pass a `(user, host)` tuple to target a
+host-scoped MySQL account (`'user'@'host'`).
+
 ```rust
-use reinhardt_query::dcl::{GrantRoleStatement, RoleSpecification};
+use reinhardt_query::dcl::{GrantRoleStatement, RoleGrantee};
+use reinhardt_query::prelude::*;
 
 let stmt = GrantRoleStatement::new()
     .role("developer")
-    .to(RoleSpecification::new("alice"))
+    .to(RoleGrantee::role("alice"))
     .with_admin_option();
 
 let builder = PostgresQueryBuilder::new();
-let (sql, values) = builder.build_grant_role(&stmt);
-// sql = r#"GRANT "developer" TO alice WITH ADMIN OPTION"#
+let (sql, values) = builder.build_grant_role_checked(&stmt)?;
+// sql = r#"GRANT "developer" TO "alice" WITH ADMIN OPTION"#
+# Ok::<(), QueryBuildError>(())
 ```
 
 ### REVOKE Role Membership (DCL)
 
 ```rust
-use reinhardt_query::dcl::{RevokeRoleStatement, RoleSpecification};
+use reinhardt_query::dcl::{RevokeRoleStatement, RoleGrantee};
+use reinhardt_query::prelude::*;
 
 let stmt = RevokeRoleStatement::new()
     .role("developer")
-    .from(RoleSpecification::new("alice"))
+    .from(RoleGrantee::role("alice"))
     .cascade();
 
 let builder = PostgresQueryBuilder::new();
-let (sql, values) = builder.build_revoke_role(&stmt);
-// sql = r#"REVOKE "developer" FROM alice CASCADE"#
+let (sql, values) = builder.build_revoke_role_checked(&stmt)?;
+// sql = r#"REVOKE "developer" FROM "alice" CASCADE"#
+# Ok::<(), QueryBuildError>(())
+```
+
+### User Accounts (DCL)
+
+User-management statements (`CREATE USER`, `ALTER USER`, `DROP USER`, `RENAME USER`, and
+`SET DEFAULT ROLE`) accept [`UserTarget`](https://docs.rs/reinhardt-query/latest/reinhardt_query/dcl/enum.UserTarget.html).
+A single string stays a hostless username (never split on `@`, defaulting to `'name'@'%'` on
+MySQL); pass a `(user, host)` tuple for a host-scoped MySQL account (`'user'@'host'`).
+
+```rust
+use reinhardt_query::prelude::*;
+
+let stmt = Query::create_user()
+    .user(("webapp", "localhost"))
+    .if_not_exists(true);
+
+let (sql, _) = MySqlQueryBuilder::new().build_create_user_checked(&stmt)?;
+// sql = "CREATE USER IF NOT EXISTS 'webapp'@'localhost'"
+# Ok::<(), QueryBuildError>(())
 ```
 
 ### Extended Object Types (PostgreSQL)
@@ -724,9 +765,16 @@ Supported object types: Function, Procedure, Routine, Type, Domain, ForeignDataW
 ### DCL Features
 | Feature | PostgreSQL | MySQL | SQLite | CockroachDB |
 |---------|-----------|-------|--------|-------------|
-| GRANT/REVOKE | ✅ | ✅ | ❌ | ✅ |
+| GRANT/REVOKE | ✅ | ✅ (`TABLE`, `DATABASE` via `db.*`, `FUNCTION`, `PROCEDURE`) | ❌ | ✅ (`TABLE`, `DATABASE`, `SCHEMA`, `SEQUENCE`, `FUNCTION`, `TYPE`) |
 | Column privileges | ✅ | ✅ | ❌ | ❌ |
 | ALTER DEFAULT PRIVILEGES | ✅ | ❌ | ❌ | ✅ (no `FUNCTIONS`) |
+| GRANT/REVOKE role | ✅ | ✅ | ❌ | ✅ |
+| CREATE/DROP ROLE | ✅ | ✅ | ❌ | ✅ |
+| ALTER ROLE | ✅ | ❌ | ❌ | ✅ (no `RENAME TO`) |
+| CREATE/ALTER/DROP USER | ✅ | ✅ | ❌ | ✅ |
+| RENAME USER / SET DEFAULT ROLE | ❌ | ✅ | ❌ | ❌ |
+| SET ROLE | ✅ (`named`, `NONE`) | ✅ (`named`, `NONE`, `ALL`, `ALL EXCEPT`, `DEFAULT`) | ❌ | ✅ (`named`, `NONE`) |
+| RESET ROLE | ✅ | ❌ | ❌ | ✅ |
 
 ## SQL Generation Notes
 

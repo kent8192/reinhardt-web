@@ -47,6 +47,8 @@
 //!     .role(RoleTarget::AllExcept(vec!["restricted_role".to_string()]));
 //! ```
 
+use super::validate_name;
+
 /// Role target for SET ROLE statement
 ///
 /// This enum specifies what role(s) to activate or deactivate.
@@ -192,25 +194,18 @@ impl SetRoleStatement {
 	/// ```
 	pub fn validate(&self) -> Result<(), String> {
 		match &self.target {
-			None => Err("Role target must be specified".to_string()),
-			Some(RoleTarget::Named(name)) if name.trim().is_empty() => {
-				Err("Role name cannot be empty or whitespace only".to_string())
-			}
-			Some(RoleTarget::AllExcept(list)) if list.is_empty() => {
-				Err("AllExcept role list cannot be empty".to_string())
-			}
+			None => Err("Role target must be set".to_string()),
+			Some(RoleTarget::Named(name)) => validate_name(name, "Role name"),
 			Some(RoleTarget::AllExcept(list)) => {
+				if list.is_empty() {
+					return Err("ALL EXCEPT requires at least one role".to_string());
+				}
 				for role in list {
-					if role.trim().is_empty() {
-						return Err(
-							"Role name in AllExcept list cannot be empty or whitespace only"
-								.to_string(),
-						);
-					}
+					validate_name(role, "Role name")?;
 				}
 				Ok(())
 			}
-			_ => Ok(()),
+			Some(RoleTarget::None | RoleTarget::All | RoleTarget::Default) => Ok(()),
 		}
 	}
 }

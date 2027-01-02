@@ -21,7 +21,7 @@
 //!
 //! let stmt = SetDefaultRoleStatement::new()
 //!     .roles(DefaultRoleSpec::RoleList(vec!["app_role".to_string()]))
-//!     .user("app_user@localhost");
+//!     .user(("app_user", "localhost"));
 //! ```
 //!
 //! Set all roles as default:
@@ -31,10 +31,10 @@
 //!
 //! let stmt = SetDefaultRoleStatement::new()
 //!     .roles(DefaultRoleSpec::All)
-//!     .user("app_user@localhost");
+//!     .user(("app_user", "localhost"));
 //! ```
 
-use super::validate_name;
+use super::{IntoUserTarget, UserTarget, validate_name};
 
 /// Default role specification for SET DEFAULT ROLE statement
 ///
@@ -77,7 +77,7 @@ pub enum DefaultRoleSpec {
 ///
 /// let stmt = SetDefaultRoleStatement::new()
 ///     .roles(DefaultRoleSpec::RoleList(vec!["app_role".to_string()]))
-///     .user("app_user@localhost");
+///     .user(("app_user", "localhost"));
 /// ```
 ///
 /// Set all roles as default:
@@ -87,7 +87,7 @@ pub enum DefaultRoleSpec {
 ///
 /// let stmt = SetDefaultRoleStatement::new()
 ///     .roles(DefaultRoleSpec::All)
-///     .users(vec!["user1@localhost".to_string(), "user2@localhost".to_string()]);
+///     .users([("user1", "localhost"), ("user2", "localhost")]);
 /// ```
 ///
 /// Clear default roles:
@@ -97,14 +97,14 @@ pub enum DefaultRoleSpec {
 ///
 /// let stmt = SetDefaultRoleStatement::new()
 ///     .roles(DefaultRoleSpec::None)
-///     .user("app_user@localhost");
+///     .user(("app_user", "localhost"));
 /// ```
 #[derive(Debug, Clone, Default)]
 pub struct SetDefaultRoleStatement {
 	/// Role specification (ALL, NONE, or specific roles)
 	pub role_spec: Option<DefaultRoleSpec>,
-	/// Target users (with optional @host)
-	pub user_names: Vec<String>,
+	/// Target user accounts (hostless or MySQL host-scoped)
+	pub user_names: Vec<UserTarget>,
 }
 
 impl SetDefaultRoleStatement {
@@ -145,10 +145,10 @@ impl SetDefaultRoleStatement {
 	///
 	/// let stmt = SetDefaultRoleStatement::new()
 	///     .roles(DefaultRoleSpec::All)
-	///     .user("app_user@localhost");
+	///     .user(("app_user", "localhost"));
 	/// ```
-	pub fn user(mut self, name: impl Into<String>) -> Self {
-		self.user_names.push(name.into());
+	pub fn user(mut self, target: impl IntoUserTarget) -> Self {
+		self.user_names.push(target.into_user_target());
 		self
 	}
 
@@ -161,10 +161,17 @@ impl SetDefaultRoleStatement {
 	///
 	/// let stmt = SetDefaultRoleStatement::new()
 	///     .roles(DefaultRoleSpec::All)
-	///     .users(vec!["user1@localhost".to_string(), "user2@localhost".to_string()]);
+	///     .users([("user1", "localhost"), ("user2", "localhost")]);
 	/// ```
-	pub fn users(mut self, names: Vec<String>) -> Self {
-		self.user_names = names;
+	pub fn users<I, U>(mut self, targets: I) -> Self
+	where
+		I: IntoIterator<Item = U>,
+		U: IntoUserTarget,
+	{
+		self.user_names = targets
+			.into_iter()
+			.map(IntoUserTarget::into_user_target)
+			.collect();
 		self
 	}
 
@@ -183,7 +190,7 @@ impl SetDefaultRoleStatement {
 	///
 	/// let stmt = SetDefaultRoleStatement::new()
 	///     .roles(DefaultRoleSpec::All)
-	///     .user("app_user@localhost");
+	///     .user(("app_user", "localhost"));
 	///
 	/// assert!(stmt.validate().is_ok());
 	/// ```
@@ -195,19 +202,23 @@ impl SetDefaultRoleStatement {
 	/// assert!(stmt.validate().is_err());
 	/// ```
 	pub fn validate(&self) -> Result<(), String> {
-		if self.role_spec.is_none() {
-			return Err("Role specification must be set".to_string());
+		match &self.role_spec {
+			None => return Err("Role specification must be set".to_string()),
+			Some(DefaultRoleSpec::RoleList(roles)) => {
+				if roles.is_empty() {
+					return Err("Role list cannot be empty".to_string());
+				}
+				for role in roles {
+					validate_name(role, "Role name")?;
+				}
+			}
+			Some(DefaultRoleSpec::All | DefaultRoleSpec::None) => {}
 		}
 		if self.user_names.is_empty() {
 			return Err("At least one user must be specified".to_string());
 		}
 		for user_name in &self.user_names {
-			validate_name(user_name, "User name")?;
-		}
-		if let Some(DefaultRoleSpec::RoleList(roles)) = &self.role_spec
-			&& roles.is_empty()
-		{
-			return Err("Role list cannot be empty".to_string());
+			user_name.validate("User name")?;
 		}
 		Ok(())
 	}
@@ -228,9 +239,12 @@ mod tests {
 	fn test_set_default_role_basic() {
 		let stmt = SetDefaultRoleStatement::new()
 			.roles(DefaultRoleSpec::All)
-			.user("app_user@localhost");
+			.user(("app_user", "localhost"));
 		assert!(matches!(stmt.role_spec, Some(DefaultRoleSpec::All)));
-		assert_eq!(stmt.user_names.len(), 1);
+		assert_eq!(
+			stmt.user_names,
+			vec![UserTarget::account("app_user", "localhost")]
+		);
 		assert!(stmt.validate().is_ok());
 	}
 

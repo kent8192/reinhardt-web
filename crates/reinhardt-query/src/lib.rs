@@ -143,7 +143,8 @@
 //! | GRANT/REVOKE | ✅ | ✅ | ❌ | ✅ |
 //! | Column privileges | ✅ | ✅ | ❌ | ❌ |
 //! | ALTER DEFAULT PRIVILEGES | ✅ | ❌ | ❌ | ✅ (no `FUNCTIONS`) |
-//! | CREATE/DROP/ALTER ROLE | ✅ | ✅ | ❌ | ✅ |
+//! | CREATE/DROP ROLE | ✅ | ✅ | ❌ | ✅ |
+//! | ALTER ROLE | ✅ | ❌ | ❌ | ✅ (no `RENAME TO`) |
 //! | CREATE/DROP/ALTER USER | ✅ | ✅ | ❌ | ✅ |
 //! | RENAME USER | ❌ | ✅ | ❌ | ❌ |
 //! | SET ROLE | ✅ | ✅ | ❌ | ✅ |
@@ -371,21 +372,21 @@
 //!
 //! // MySQL: CREATE USER with options
 //! let create_user = Query::create_user()
-//!     .user("webapp@localhost")
+//!     .user(("webapp", "localhost"))
 //!     .if_not_exists(true)
 //!     .option(UserOption::Password("webapp_pass".to_string()))
 //!     .option(UserOption::AccountUnlock);
 //!
 //! let builder = MySqlQueryBuilder::new();
 //! let (sql, _) = builder.build_create_user(&create_user);
-//! // sql = r#"CREATE USER IF NOT EXISTS `webapp@localhost` IDENTIFIED BY ? ACCOUNT UNLOCK"#
+//! // sql = "CREATE USER IF NOT EXISTS 'webapp'@'localhost' IDENTIFIED BY ? ACCOUNT UNLOCK"
 //!
 //! // MySQL: RENAME USER
 //! let rename = Query::rename_user()
 //!     .rename("old_user", "new_user");
 //!
 //! let (sql, _) = builder.build_rename_user(&rename);
-//! // sql = r#"RENAME USER `old_user` TO `new_user`"#
+//! // sql = "RENAME USER 'old_user'@'%' TO 'new_user'@'%'"
 //! ```
 //!
 //! ### Session Management
@@ -414,7 +415,7 @@
 //!
 //! let builder = MySqlQueryBuilder::new();
 //! let (sql, _) = builder.build_set_default_role(&set_default);
-//! // sql = r#"SET DEFAULT ROLE ALL TO `webapp`"#
+//! // sql = "SET DEFAULT ROLE ALL TO 'webapp'@'%'"
 //! ```
 //!
 //! ## Feature Flags
@@ -468,17 +469,18 @@ pub mod prelude {
 	pub use crate::types::{IdentityDef, IdentityGeneration, SequenceType};
 	// Backend builders
 	pub use crate::backend::{
-		CockroachDBQueryBuilder, MySqlQueryBuilder, PostgresQueryBuilder, QueryBuilder, SqlWriter,
-		SqliteQueryBuilder,
+		CockroachDBQueryBuilder, ConfiguredMySqlQueryBuilder, MySqlQueryBuilder,
+		PostgresQueryBuilder, QueryBuilder, SqlWriter, SqliteQueryBuilder,
 	};
 	// DCL statements
 	pub use crate::dcl::{
 		AlterDefaultPrivilegesStatement, AlterRoleStatement, AlterUserStatement,
 		CreateRoleStatement, CreateUserStatement, DefaultPrivilegeAction, DefaultPrivilegeObject,
 		DefaultRoleSpec, DropRoleStatement, DropUserStatement, GrantRoleStatement, GrantStatement,
-		Grantee, ObjectType, Privilege, PrivilegeSpec, RenameUserStatement, ResetRoleStatement,
-		RevokeRoleStatement, RevokeStatement, RoleAttribute, RoleSpecification, RoleTarget,
-		SetDefaultRoleStatement, SetRoleStatement, UserOption,
+		Grantee, IntoObjectName, IntoObjectNamePart, IntoRoleGrantee, IntoUserTarget, ObjectName,
+		ObjectType, Privilege, PrivilegeSpec, RenameUserStatement, ResetRoleStatement,
+		RevokeRoleStatement, RevokeStatement, RoleAttribute, RoleGrantee, RoleSpecification,
+		RoleTarget, SetDefaultRoleStatement, SetRoleStatement, UserOption, UserTarget,
 	};
 	// Expression system
 	pub use crate::expr::{

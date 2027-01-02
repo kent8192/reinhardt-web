@@ -12,8 +12,9 @@
 //! - Code coverage target: 96%
 //! - Total tests: ~35
 
+use crate::QueryBuildError;
 use crate::backend::{MySqlQueryBuilder, PostgresQueryBuilder, QueryBuilder};
-use crate::dcl::{AlterRoleStatement, DropRoleStatement, RoleAttribute, UserOption};
+use crate::dcl::{AlterRoleStatement, DropRoleStatement, RoleAttribute};
 use rstest::rstest;
 
 // ============================================================================
@@ -26,7 +27,6 @@ fn test_alter_role_new() {
 
 	assert_eq!(stmt.role_name, "");
 	assert!(stmt.attributes.is_empty());
-	assert!(stmt.options.is_empty());
 	assert!(stmt.rename_to.is_none());
 }
 
@@ -85,38 +85,6 @@ fn test_alter_role_rename_to() {
 }
 
 #[rstest]
-fn test_alter_role_with_options() {
-	let stmt = AlterRoleStatement::new()
-		.role("test_role")
-		.option(UserOption::AccountLock)
-		.option(UserOption::PasswordExpireNever);
-
-	assert_eq!(stmt.options.len(), 2);
-}
-
-#[rstest]
-fn test_alter_role_with_options_method() {
-	let options = vec![UserOption::AccountLock, UserOption::PasswordExpire];
-	let stmt = AlterRoleStatement::new()
-		.role("test_role")
-		.options(options.clone());
-
-	assert_eq!(stmt.options, options);
-}
-
-#[rstest]
-fn test_alter_role_comprehensive() {
-	let stmt = AlterRoleStatement::new()
-		.role("test_role")
-		.attribute(RoleAttribute::Login)
-		.option(UserOption::Comment("Updated".to_string()));
-
-	assert_eq!(stmt.role_name, "test_role");
-	assert_eq!(stmt.attributes.len(), 1);
-	assert_eq!(stmt.options.len(), 1);
-}
-
-#[rstest]
 fn test_alter_role_clone() {
 	let stmt1 = AlterRoleStatement::new().role("test_role");
 	let stmt2 = stmt1.clone();
@@ -129,11 +97,9 @@ fn test_alter_role_builder_pattern() {
 	let stmt = AlterRoleStatement::new()
 		.role("test_role")
 		.attribute(RoleAttribute::SuperUser)
-		.attribute(RoleAttribute::CreateDb)
-		.option(UserOption::AccountUnlock);
+		.attribute(RoleAttribute::CreateDb);
 
 	assert_eq!(stmt.attributes.len(), 2);
-	assert_eq!(stmt.options.len(), 1);
 }
 
 // ============================================================================
@@ -175,16 +141,6 @@ fn test_alter_role_valid_with_attributes() {
 }
 
 #[rstest]
-fn test_alter_role_valid_with_options() {
-	let stmt = AlterRoleStatement::new()
-		.role("test_role")
-		.option(UserOption::Comment("Test".to_string()));
-
-	let result = stmt.validate();
-	assert!(result.is_ok());
-}
-
-#[rstest]
 fn test_alter_role_valid_with_rename() {
 	let stmt = AlterRoleStatement::new()
 		.role("old_role")
@@ -195,14 +151,23 @@ fn test_alter_role_valid_with_rename() {
 }
 
 #[rstest]
-fn test_alter_role_valid_comprehensive() {
+fn test_alter_role_rejects_simultaneous_rename_and_attributes() {
+	// Arrange
 	let stmt = AlterRoleStatement::new()
-		.role("test_role")
-		.attribute(RoleAttribute::Login)
-		.option(UserOption::AccountUnlock);
+		.role("old_role")
+		.rename_to("new_role")
+		.attribute(RoleAttribute::Login);
 
+	// Act
 	let result = stmt.validate();
-	assert!(result.is_ok());
+
+	// Assert
+	assert_eq!(
+		result,
+		Err(
+			"ALTER ROLE cannot combine RENAME TO with role attributes in one statement".to_string()
+		)
+	);
 }
 
 // ============================================================================
@@ -252,18 +217,6 @@ fn test_alter_role_password_variants() {
 	assert_eq!(stmt1.attributes.len(), 1);
 	assert_eq!(stmt2.attributes.len(), 1);
 	assert_eq!(stmt3.attributes.len(), 1);
-}
-
-#[rstest]
-fn test_alter_role_all_user_options() {
-	let stmt = AlterRoleStatement::new()
-		.role("test_role")
-		.option(UserOption::Password("secret".to_string()))
-		.option(UserOption::AccountLock)
-		.option(UserOption::PasswordExpire)
-		.option(UserOption::Comment("Test".to_string()));
-
-	assert_eq!(stmt.options.len(), 4);
 }
 
 #[rstest]
@@ -465,29 +418,35 @@ fn test_postgres_alter_role_rename() {
 // ============================================================================
 
 #[rstest]
-fn test_mysql_alter_role_with_option() {
+fn test_mysql_alter_role_checked_returns_unsupported() {
+	// Arrange
 	let builder = MySqlQueryBuilder::new();
 	let stmt = AlterRoleStatement::new()
 		.role("test_role")
-		.option(UserOption::AccountLock);
+		.attribute(RoleAttribute::Login);
 
-	let (sql, values) = builder.build_alter_role(&stmt);
+	// Act
+	let result = builder.build_alter_role_checked(&stmt);
 
-	assert!(sql.contains(r#"ALTER ROLE `test_role`"#));
-	assert!(sql.contains("ACCOUNT LOCK"));
-	assert!(values.is_empty());
+	// Assert
+	assert_eq!(
+		result,
+		Err(QueryBuildError::UnsupportedBackendFeature {
+			feature: "ALTER ROLE",
+			backend: "MySQL",
+		})
+	);
 }
 
 #[rstest]
-fn test_mysql_alter_role_with_comment() {
+#[should_panic(expected = "ALTER ROLE is not supported by the MySQL backend")]
+fn test_mysql_alter_role_panics() {
+	// Arrange
 	let builder = MySqlQueryBuilder::new();
 	let stmt = AlterRoleStatement::new()
 		.role("test_role")
-		.option(UserOption::Comment("Test role".to_string()));
+		.attribute(RoleAttribute::Login);
 
-	let (sql, values) = builder.build_alter_role(&stmt);
-
-	assert!(sql.contains(r#"ALTER ROLE `test_role`"#));
-	assert!(sql.contains("COMMENT"));
-	assert!(values.is_empty());
+	// Act
+	let _ = builder.build_alter_role(&stmt);
 }

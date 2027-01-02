@@ -79,7 +79,7 @@ impl CockroachDBQueryBuilder {
 		statement: &crate::dcl::GrantStatement,
 	) -> Result<(String, Values), crate::QueryBuildError> {
 		crate::error::validate_grant_for_backend(statement, "CockroachDB")?;
-		Ok(self.build_grant(statement))
+		Ok(self.postgres.render_grant(statement))
 	}
 
 	/// Build a REVOKE statement after validating it for CockroachDB.
@@ -88,7 +88,7 @@ impl CockroachDBQueryBuilder {
 		statement: &crate::dcl::RevokeStatement,
 	) -> Result<(String, Values), crate::QueryBuildError> {
 		crate::error::validate_revoke_for_backend(statement, "CockroachDB")?;
-		Ok(self.build_revoke(statement))
+		Ok(self.postgres.render_revoke(statement))
 	}
 
 	/// Build an ALTER DEFAULT PRIVILEGES statement after validating it for CockroachDB.
@@ -97,7 +97,115 @@ impl CockroachDBQueryBuilder {
 		statement: &crate::dcl::AlterDefaultPrivilegesStatement,
 	) -> Result<(String, Values), crate::QueryBuildError> {
 		crate::error::validate_alter_default_privileges_for_backend(statement, "CockroachDB")?;
-		Ok(self.build_alter_default_privileges(statement))
+		Ok(self.postgres.render_alter_default_privileges(statement))
+	}
+
+	/// Build a GRANT role membership statement after validating it for CockroachDB.
+	pub fn build_grant_role_checked(
+		&self,
+		statement: &crate::dcl::GrantRoleStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		crate::error::validate_grant_role_for_backend(statement, "CockroachDB")?;
+		Ok(self.postgres.render_grant_role(statement))
+	}
+
+	/// Build a REVOKE role membership statement after validating it for CockroachDB.
+	pub fn build_revoke_role_checked(
+		&self,
+		statement: &crate::dcl::RevokeRoleStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		crate::error::validate_revoke_role_for_backend(statement, "CockroachDB")?;
+		Ok(self.postgres.render_revoke_role(statement))
+	}
+
+	/// Build a CREATE ROLE statement after validating it for CockroachDB.
+	pub fn build_create_role_checked(
+		&self,
+		statement: &crate::dcl::CreateRoleStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		crate::error::validate_create_role_for_backend(statement, "CockroachDB")?;
+		Ok(self.postgres.render_create_role(statement))
+	}
+
+	/// Build a DROP ROLE statement after validating it for CockroachDB.
+	pub fn build_drop_role_checked(
+		&self,
+		statement: &crate::dcl::DropRoleStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		crate::error::validate_drop_role_for_backend(statement, "CockroachDB")?;
+		Ok(self.postgres.render_drop_role(statement))
+	}
+
+	/// Build an ALTER ROLE statement after validating it for CockroachDB.
+	pub fn build_alter_role_checked(
+		&self,
+		statement: &crate::dcl::AlterRoleStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		crate::error::validate_alter_role_for_backend(statement, "CockroachDB")?;
+		Ok(self.postgres.render_alter_role(statement))
+	}
+
+	/// Build a CREATE USER statement after validating it for CockroachDB.
+	pub fn build_create_user_checked(
+		&self,
+		statement: &crate::dcl::CreateUserStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		crate::error::validate_create_user_for_backend(statement, "CockroachDB")?;
+		Ok(self.postgres.render_create_user(statement))
+	}
+
+	/// Build a DROP USER statement after validating it for CockroachDB.
+	pub fn build_drop_user_checked(
+		&self,
+		statement: &crate::dcl::DropUserStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		crate::error::validate_drop_user_for_backend(statement, "CockroachDB")?;
+		Ok(self.postgres.render_drop_user(statement))
+	}
+
+	/// Build an ALTER USER statement after validating it for CockroachDB.
+	pub fn build_alter_user_checked(
+		&self,
+		statement: &crate::dcl::AlterUserStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		crate::error::validate_alter_user_for_backend(statement, "CockroachDB")?;
+		Ok(self.postgres.render_alter_user(statement))
+	}
+
+	/// Build a RENAME USER statement after validating it for CockroachDB.
+	pub fn build_rename_user_checked(
+		&self,
+		statement: &crate::dcl::RenameUserStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		crate::error::validate_rename_user_for_backend(statement, "CockroachDB")?;
+		unreachable!("validate_rename_user_for_backend always rejects CockroachDB")
+	}
+
+	/// Build a SET ROLE statement after validating it for CockroachDB.
+	pub fn build_set_role_checked(
+		&self,
+		statement: &crate::dcl::SetRoleStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		crate::error::validate_set_role_for_backend(statement, "CockroachDB")?;
+		Ok(self.postgres.render_set_role(statement))
+	}
+
+	/// Build a RESET ROLE statement after validating it for CockroachDB.
+	pub fn build_reset_role_checked(
+		&self,
+		statement: &crate::dcl::ResetRoleStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		crate::error::validate_reset_role_for_backend(statement, "CockroachDB")?;
+		Ok(self.postgres.render_reset_role(statement))
+	}
+
+	/// Build a SET DEFAULT ROLE statement after validating it for CockroachDB.
+	pub fn build_set_default_role_checked(
+		&self,
+		statement: &crate::dcl::SetDefaultRoleStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		crate::error::validate_set_default_role_for_backend(statement, "CockroachDB")?;
+		unreachable!("validate_set_default_role_for_backend always rejects CockroachDB")
 	}
 
 	/// Build a SELECT statement through the checked query-building API.
@@ -504,69 +612,111 @@ impl QueryBuilder for CockroachDBQueryBuilder {
 		self.postgres.build_drop_type(stmt)
 	}
 
-	// DCL (Data Control Language) - CockroachDB delegates to PostgreSQL
+	// DCL (Data Control Language) - validated for CockroachDB, rendered via PostgreSQL syntax
 
-	fn build_grant(&self, stmt: &GrantStatement) -> (String, Values) {
-		self.postgres.build_grant(stmt)
+	fn build_grant_checked(
+		&self,
+		stmt: &GrantStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		Self::build_grant_checked(self, stmt)
 	}
 
-	fn build_revoke(&self, stmt: &RevokeStatement) -> (String, Values) {
-		self.postgres.build_revoke(stmt)
+	fn build_revoke_checked(
+		&self,
+		stmt: &RevokeStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		Self::build_revoke_checked(self, stmt)
 	}
 
-	fn build_alter_default_privileges(
+	fn build_alter_default_privileges_checked(
 		&self,
 		stmt: &crate::dcl::AlterDefaultPrivilegesStatement,
-	) -> (String, Values) {
-		self.postgres.build_alter_default_privileges(stmt)
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		Self::build_alter_default_privileges_checked(self, stmt)
 	}
 
-	fn build_grant_role(&self, stmt: &GrantRoleStatement) -> (String, Values) {
-		self.postgres.build_grant_role(stmt)
+	fn build_grant_role_checked(
+		&self,
+		stmt: &GrantRoleStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		Self::build_grant_role_checked(self, stmt)
 	}
 
-	fn build_revoke_role(&self, stmt: &RevokeRoleStatement) -> (String, Values) {
-		self.postgres.build_revoke_role(stmt)
+	fn build_revoke_role_checked(
+		&self,
+		stmt: &RevokeRoleStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		Self::build_revoke_role_checked(self, stmt)
 	}
 
-	fn build_create_role(&self, stmt: &CreateRoleStatement) -> (String, Values) {
-		self.postgres.build_create_role(stmt)
+	fn build_create_role_checked(
+		&self,
+		stmt: &CreateRoleStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		Self::build_create_role_checked(self, stmt)
 	}
 
-	fn build_drop_role(&self, stmt: &DropRoleStatement) -> (String, Values) {
-		self.postgres.build_drop_role(stmt)
+	fn build_drop_role_checked(
+		&self,
+		stmt: &DropRoleStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		Self::build_drop_role_checked(self, stmt)
 	}
 
-	fn build_alter_role(&self, stmt: &AlterRoleStatement) -> (String, Values) {
-		self.postgres.build_alter_role(stmt)
+	fn build_alter_role_checked(
+		&self,
+		stmt: &AlterRoleStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		Self::build_alter_role_checked(self, stmt)
 	}
 
-	fn build_create_user(&self, stmt: &CreateUserStatement) -> (String, Values) {
-		self.postgres.build_create_user(stmt)
+	fn build_create_user_checked(
+		&self,
+		stmt: &CreateUserStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		Self::build_create_user_checked(self, stmt)
 	}
 
-	fn build_drop_user(&self, stmt: &DropUserStatement) -> (String, Values) {
-		self.postgres.build_drop_user(stmt)
+	fn build_drop_user_checked(
+		&self,
+		stmt: &DropUserStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		Self::build_drop_user_checked(self, stmt)
 	}
 
-	fn build_alter_user(&self, stmt: &AlterUserStatement) -> (String, Values) {
-		self.postgres.build_alter_user(stmt)
+	fn build_alter_user_checked(
+		&self,
+		stmt: &AlterUserStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		Self::build_alter_user_checked(self, stmt)
 	}
 
-	fn build_rename_user(&self, stmt: &RenameUserStatement) -> (String, Values) {
-		self.postgres.build_rename_user(stmt)
+	fn build_rename_user_checked(
+		&self,
+		stmt: &RenameUserStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		Self::build_rename_user_checked(self, stmt)
 	}
 
-	fn build_set_role(&self, stmt: &SetRoleStatement) -> (String, Values) {
-		self.postgres.build_set_role(stmt)
+	fn build_set_role_checked(
+		&self,
+		stmt: &SetRoleStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		Self::build_set_role_checked(self, stmt)
 	}
 
-	fn build_reset_role(&self, stmt: &ResetRoleStatement) -> (String, Values) {
-		self.postgres.build_reset_role(stmt)
+	fn build_reset_role_checked(
+		&self,
+		stmt: &ResetRoleStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		Self::build_reset_role_checked(self, stmt)
 	}
 
-	fn build_set_default_role(&self, stmt: &SetDefaultRoleStatement) -> (String, Values) {
-		self.postgres.build_set_default_role(stmt)
+	fn build_set_default_role_checked(
+		&self,
+		stmt: &SetDefaultRoleStatement,
+	) -> Result<(String, Values), crate::QueryBuildError> {
+		Self::build_set_default_role_checked(self, stmt)
 	}
 
 	// Maintenance statements - CockroachDB delegates to PostgreSQL

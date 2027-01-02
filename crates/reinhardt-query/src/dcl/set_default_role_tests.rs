@@ -12,7 +12,7 @@
 //! - Total tests: ~25
 
 use crate::backend::{MySqlQueryBuilder, PostgresQueryBuilder, QueryBuilder, SqliteQueryBuilder};
-use crate::dcl::{DefaultRoleSpec, SetDefaultRoleStatement};
+use crate::dcl::{DefaultRoleSpec, SetDefaultRoleStatement, UserTarget};
 use rstest::rstest;
 
 // ============================================================================
@@ -60,12 +60,18 @@ fn test_set_default_role_none() {
 
 #[rstest]
 fn test_set_default_role_multiple_users() {
-	let users = vec!["user1@localhost".to_string(), "user2@localhost".to_string()];
+	let users = vec![("user1", "localhost"), ("user2", "localhost")];
 	let stmt = SetDefaultRoleStatement::new()
 		.roles(DefaultRoleSpec::All)
-		.users(users.clone());
+		.users(users);
 
-	assert_eq!(stmt.user_names, users);
+	assert_eq!(
+		stmt.user_names,
+		vec![
+			UserTarget::account("user1", "localhost"),
+			UserTarget::account("user2", "localhost"),
+		]
+	);
 }
 
 #[rstest]
@@ -154,7 +160,7 @@ fn test_empty_role_list() {
 fn test_empty_users_list() {
 	let stmt = SetDefaultRoleStatement::new()
 		.roles(DefaultRoleSpec::All)
-		.users(vec![]);
+		.users(Vec::<String>::new());
 
 	let result = stmt.validate();
 	assert!(result.is_err());
@@ -215,7 +221,7 @@ fn test_valid_none() {
 // ============================================================================
 
 #[rstest]
-#[should_panic(expected = "SET DEFAULT ROLE is not supported by PostgreSQL")]
+#[should_panic(expected = "SET DEFAULT ROLE is not supported by the PostgreSQL backend")]
 fn test_postgres_panics() {
 	let builder = PostgresQueryBuilder::new();
 	let stmt = SetDefaultRoleStatement::new()
@@ -226,7 +232,7 @@ fn test_postgres_panics() {
 }
 
 #[rstest]
-#[should_panic(expected = "SQLite does not support SET DEFAULT ROLE statement")]
+#[should_panic(expected = "SET DEFAULT ROLE is not supported by the SQLite backend")]
 fn test_sqlite_panics() {
 	let builder = SqliteQueryBuilder::new();
 	let stmt = SetDefaultRoleStatement::new()
@@ -276,13 +282,14 @@ fn test_mysql_role_list() {
 			"role1".to_string(),
 			"role2".to_string(),
 		]))
-		.user("test_user@localhost");
+		.user(("test_user", "localhost"));
 
 	let (sql, values) = builder.build_set_default_role(&stmt);
 
-	assert!(sql.contains(r#"SET DEFAULT ROLE"#));
-	assert!(sql.contains("`role1`, `role2`"));
-	assert!(sql.contains(r#"TO 'test_user'@'localhost'"#));
+	assert_eq!(
+		sql,
+		"SET DEFAULT ROLE `role1`, `role2` TO 'test_user'@'localhost'"
+	);
 	assert!(values.is_empty());
 }
 
@@ -291,11 +298,11 @@ fn test_mysql_role_all() {
 	let builder = MySqlQueryBuilder::new();
 	let stmt = SetDefaultRoleStatement::new()
 		.roles(DefaultRoleSpec::All)
-		.user("test_user@localhost");
+		.user(("test_user", "localhost"));
 
 	let (sql, values) = builder.build_set_default_role(&stmt);
 
-	assert_eq!(sql, r#"SET DEFAULT ROLE ALL TO 'test_user'@'localhost'"#);
+	assert_eq!(sql, "SET DEFAULT ROLE ALL TO 'test_user'@'localhost'");
 	assert!(values.is_empty());
 }
 
@@ -304,11 +311,11 @@ fn test_mysql_role_none() {
 	let builder = MySqlQueryBuilder::new();
 	let stmt = SetDefaultRoleStatement::new()
 		.roles(DefaultRoleSpec::None)
-		.user("test_user@localhost");
+		.user(("test_user", "localhost"));
 
 	let (sql, values) = builder.build_set_default_role(&stmt);
 
-	assert_eq!(sql, r#"SET DEFAULT ROLE NONE TO 'test_user'@'localhost'"#);
+	assert_eq!(sql, "SET DEFAULT ROLE NONE TO 'test_user'@'localhost'");
 	assert!(values.is_empty());
 }
 
@@ -317,14 +324,13 @@ fn test_mysql_multiple_users() {
 	let builder = MySqlQueryBuilder::new();
 	let stmt = SetDefaultRoleStatement::new()
 		.roles(DefaultRoleSpec::All)
-		.users(vec![
-			"user1@localhost".to_string(),
-			"user2@localhost".to_string(),
-		]);
+		.users([("user1", "localhost"), ("user2", "localhost")]);
 
 	let (sql, values) = builder.build_set_default_role(&stmt);
 
-	assert!(sql.contains(r#"SET DEFAULT ROLE ALL"#));
-	assert!(sql.contains(r#"TO 'user1'@'localhost', 'user2'@'localhost'"#));
+	assert_eq!(
+		sql,
+		"SET DEFAULT ROLE ALL TO 'user1'@'localhost', 'user2'@'localhost'"
+	);
 	assert!(values.is_empty());
 }
