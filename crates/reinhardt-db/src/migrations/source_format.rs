@@ -98,13 +98,15 @@ pub(crate) fn upgrade_source_with_assets(
 		assets,
 	)?;
 
+	let fallback_framework_root = infer_framework_root(&format1_file);
+
 	// Step 2: Upgrade format-1 migration expressions to format-2 builders while
 	// preserving surrounding items, comments, and relative `include_str!` calls.
 	let (mut current, format2_converted) =
 		convert_format1_to_format2(&format1_source, &format1_file, assets)?;
 
 	if format2_converted {
-		current = ensure_format2_imports(&current)?;
+		current = ensure_format2_imports(&current, fallback_framework_root)?;
 	}
 	current = add_marker(&current, marker.is_some());
 
@@ -1447,13 +1449,98 @@ fn extract_include_str_tokens(mut expr: &Expr) -> Option<TokenStream> {
 	}
 }
 
+fn strip_expr_wrappers(mut expr: &Expr) -> &Expr {
+	loop {
+		match expr {
+			Expr::Paren(paren) => expr = &paren.expr,
+			Expr::Group(group) => expr = &group.expr,
+			_ => return expr,
+		}
+	}
+}
+
+fn is_allowed_override_module_prefix(segment: &str) -> bool {
+	matches!(
+		segment,
+		"reinhardt"
+			| "reinhardt_db"
+			| "reinhardt_query"
+			| "crate" | "super"
+			| "db" | "migrations"
+			| "migration"
+			| "autodetector"
+			| "operations"
+			| "fields"
+			| "field_domain"
+			| "dependency"
+			| "sequences"
+			| "row_security"
+			| "privileges"
+			| "prelude"
+			| "types" | "ddl"
+			| "schema_expr"
+	)
+}
+
+fn path_owner_and_item(path: &syn::Path) -> Option<(String, String)> {
+	let segs: Vec<_> = path.segments.iter().collect();
+	if segs.len() < 2
+		|| segs
+			.iter()
+			.any(|seg| !matches!(seg.arguments, syn::PathArguments::None))
+	{
+		return None;
+	}
+	if !segs[..segs.len() - 2]
+		.iter()
+		.all(|seg| is_allowed_override_module_prefix(&seg.ident.to_string()))
+	{
+		return None;
+	}
+	Some((
+		segs[segs.len() - 2].ident.to_string(),
+		segs[segs.len() - 1].ident.to_string(),
+	))
+}
+
+fn unwrap_enum_conversions<'a>(mut expr: &'a Expr, owners: &[&str]) -> &'a Expr {
+	loop {
+		expr = strip_expr_wrappers(expr);
+		match expr {
+			Expr::MethodCall(call)
+				if call.method == "into"
+					&& call.args.is_empty()
+					&& call
+						.turbofish
+						.as_ref()
+						.is_none_or(|turbofish| turbofish.args.is_empty()) =>
+			{
+				expr = &call.receiver;
+			}
+			Expr::Call(call) if call.args.len() == 1 => {
+				if let Expr::Path(path) = strip_expr_wrappers(&call.func)
+					&& path.qself.is_none()
+					&& let Some((owner, item)) = path_owner_and_item(&path.path)
+					&& item == "from"
+					&& owners.contains(&owner.as_str())
+				{
+					expr = &call.args[0];
+				} else {
+					return expr;
+				}
+			}
+			_ => return expr,
+		}
+	}
+}
+
 fn collect_sql_slot_overrides(migration_expr: &Expr) -> SqlSlotOverrides {
 	let mut overrides = SqlSlotOverrides::new();
 	let mut calls = Vec::new();
-	let mut current = migration_expr;
+	let mut current = strip_expr_wrappers(migration_expr);
 	while let Expr::MethodCall(call) = current {
 		calls.push(call);
-		current = &call.receiver;
+		current = strip_expr_wrappers(&call.receiver);
 	}
 	let mut op_index = 0usize;
 	for call in calls.into_iter().rev() {
@@ -1465,21 +1552,8 @@ fn collect_sql_slot_overrides(migration_expr: &Expr) -> SqlSlotOverrides {
 	overrides
 }
 
-fn collect_operation_sql_overrides(
-	mut expr: &Expr,
-	op_index: usize,
-	overrides: &mut SqlSlotOverrides,
-) {
-	loop {
-		match expr {
-			Expr::Paren(paren) => expr = &paren.expr,
-			Expr::Group(group) => expr = &group.expr,
-			Expr::MethodCall(call) if call.method == "into" && call.args.is_empty() => {
-				expr = &call.receiver;
-			}
-			_ => break,
-		}
-	}
+fn collect_operation_sql_overrides(expr: &Expr, op_index: usize, overrides: &mut SqlSlotOverrides) {
+	let expr = unwrap_enum_conversions(expr, &["Operation", "RowSecurityOperation"]);
 	match expr {
 		Expr::Struct(op_struct) => {
 			let Some(variant) = op_struct
@@ -1517,21 +1591,15 @@ fn collect_operation_sql_overrides(
 			let mut root = expr;
 			while let Expr::MethodCall(call) = root {
 				calls.push(call);
-				root = &call.receiver;
+				root = strip_expr_wrappers(&call.receiver);
 			}
 			let Expr::Call(base_call) = root else {
 				return;
 			};
-			let Expr::Path(path) = &*base_call.func else {
+			let Expr::Path(path) = strip_expr_wrappers(&base_call.func) else {
 				return;
 			};
-			let segs: Vec<_> = path.path.segments.iter().collect();
-			let Some((owner, item)) = (segs.len() >= 2).then(|| {
-				(
-					segs[segs.len() - 2].ident.to_string(),
-					segs[segs.len() - 1].ident.to_string(),
-				)
-			}) else {
+			let Some((owner, item)) = path_owner_and_item(&path.path) else {
 				return;
 			};
 			if owner == "Operation" && item == "run_sql" && base_call.args.len() == 1 {
@@ -1557,20 +1625,11 @@ fn collect_operation_sql_overrides(
 }
 
 fn collect_row_security_sql_overrides(
-	mut expr: &Expr,
+	expr: &Expr,
 	op_index: usize,
 	overrides: &mut SqlSlotOverrides,
 ) {
-	loop {
-		match expr {
-			Expr::Paren(paren) => expr = &paren.expr,
-			Expr::Group(group) => expr = &group.expr,
-			Expr::MethodCall(call) if call.method == "into" && call.args.is_empty() => {
-				expr = &call.receiver;
-			}
-			_ => break,
-		}
-	}
+	let expr = unwrap_enum_conversions(expr, &["RowSecurityOperation"]);
 	match expr {
 		Expr::Struct(rls_struct) => {
 			let Some(variant) = rls_struct
@@ -1603,13 +1662,23 @@ fn collect_row_security_sql_overrides(
 				_ => {}
 			}
 		}
-		Expr::Call(call) => {
-			let Expr::Path(path) = &*call.func else {
+		Expr::Call(_) | Expr::MethodCall(_) => {
+			let mut root = expr;
+			while let Expr::MethodCall(call) = root {
+				root = strip_expr_wrappers(&call.receiver);
+			}
+			let Expr::Call(call) = root else {
 				return;
 			};
-			let Some(item) = path.path.segments.last().map(|s| s.ident.to_string()) else {
+			let Expr::Path(path) = strip_expr_wrappers(&call.func) else {
 				return;
 			};
+			let Some((owner, item)) = path_owner_and_item(&path.path) else {
+				return;
+			};
+			if owner != "RowSecurityOperation" {
+				return;
+			}
 			match item.as_str() {
 				"create_policy" | "drop_policy" if call.args.len() == 1 => {
 					collect_policy_sql_overrides(
@@ -1641,11 +1710,12 @@ fn collect_row_security_sql_overrides(
 }
 
 fn collect_policy_sql_overrides(
-	mut expr: &Expr,
+	expr: &Expr,
 	op_index: usize,
 	policy: PolicySlot,
 	overrides: &mut SqlSlotOverrides,
 ) {
+	let mut expr = strip_expr_wrappers(expr);
 	while let Expr::MethodCall(call) = expr {
 		if call.args.len() == 1 {
 			if call.method == "with_using"
@@ -1664,7 +1734,7 @@ fn collect_policy_sql_overrides(
 				);
 			}
 		}
-		expr = &call.receiver;
+		expr = strip_expr_wrappers(&call.receiver);
 	}
 }
 
@@ -1740,40 +1810,253 @@ fn preserve_comments_indented(original: &str, replacement: String, indent: &str)
 	preserved
 }
 
-fn ensure_format2_imports(source: &str) -> Result<String> {
+fn is_framework_migrations_member(segment: &str) -> bool {
+	segment.chars().next().is_some_and(char::is_uppercase)
+		|| matches!(
+			segment,
+			"migration"
+				| "autodetector"
+				| "operations"
+				| "fields" | "dependency"
+				| "sequences"
+				| "row_security"
+				| "privileges"
+				| "prelude"
+		)
+}
+
+fn framework_root_from_path(path: &syn::Path) -> Option<&'static str> {
+	let segs: Vec<String> = path.segments.iter().map(|s| s.ident.to_string()).collect();
+	if segs.len() >= 4
+		&& segs[0] == "reinhardt"
+		&& segs[1] == "db"
+		&& segs[2] == "migrations"
+		&& is_framework_migrations_member(&segs[3])
+	{
+		Some(if path.leading_colon.is_some() {
+			"::reinhardt::db::migrations"
+		} else {
+			"reinhardt::db::migrations"
+		})
+	} else if segs.len() >= 3
+		&& segs[0] == "reinhardt"
+		&& segs[1] == "migrations"
+		&& is_framework_migrations_member(&segs[2])
+	{
+		Some(if path.leading_colon.is_some() {
+			"::reinhardt::migrations"
+		} else {
+			"reinhardt::migrations"
+		})
+	} else if segs.len() >= 3
+		&& segs[0] == "reinhardt_db"
+		&& ((segs[1] == "migrations" && is_framework_migrations_member(&segs[2]))
+			|| segs[1] == "field_domain")
+	{
+		Some(if path.leading_colon.is_some() {
+			"::reinhardt_db::migrations"
+		} else {
+			"reinhardt_db::migrations"
+		})
+	} else if path.leading_colon.is_none()
+		&& segs.len() >= 3
+		&& segs[0] == "crate"
+		&& ((segs[1] == "migrations" && is_framework_migrations_member(&segs[2]))
+			|| segs[1] == "field_domain")
+	{
+		Some("crate::migrations")
+	} else {
+		None
+	}
+}
+
+fn infer_framework_root(file: &File) -> Option<&'static str> {
+	use syn::visit::Visit;
+
+	#[derive(Default)]
+	struct FrameworkRootFinder {
+		root: Option<&'static str>,
+	}
+
+	impl<'ast> Visit<'ast> for FrameworkRootFinder {
+		fn visit_expr_method_call(&mut self, node: &'ast syn::ExprMethodCall) {
+			if self.root.is_some() {
+				return;
+			}
+			let mut calls = Vec::new();
+			let mut current = node;
+			loop {
+				calls.push(current);
+				match &*current.receiver {
+					Expr::MethodCall(inner) => current = inner,
+					other => {
+						self.visit_expr(other);
+						break;
+					}
+				}
+			}
+			for call in calls.into_iter().rev() {
+				if self.root.is_some() {
+					return;
+				}
+				for arg in &call.args {
+					self.visit_expr(arg);
+					if self.root.is_some() {
+						return;
+					}
+				}
+			}
+		}
+
+		fn visit_expr_macro(&mut self, expression: &'ast syn::ExprMacro) {
+			if self.root.is_some() {
+				return;
+			}
+			if expression
+				.mac
+				.path
+				.segments
+				.last()
+				.is_some_and(|seg| seg.ident == "vec")
+				&& let Ok(elements) = expression.mac.parse_body_with(
+					syn::punctuated::Punctuated::<Expr, syn::Token![,]>::parse_terminated,
+				) {
+				for element in elements {
+					self.visit_expr(&element);
+					if self.root.is_some() {
+						return;
+					}
+				}
+			}
+		}
+
+		fn visit_path(&mut self, path: &'ast syn::Path) {
+			if self.root.is_none() {
+				self.root = framework_root_from_path(path);
+			}
+			if self.root.is_none() {
+				syn::visit::visit_path(self, path);
+			}
+		}
+	}
+
+	let mut finder = FrameworkRootFinder::default();
+	for item in &file.items {
+		let Item::Fn(function) = item else {
+			continue;
+		};
+		if function.sig.ident != "migration" {
+			continue;
+		}
+		finder.visit_return_type(&function.sig.output);
+		if finder.root.is_some() {
+			return finder.root;
+		}
+		finder.visit_block(&function.block);
+		if finder.root.is_some() {
+			return finder.root;
+		}
+	}
+	finder.root
+}
+
+#[derive(Default)]
+struct ImportScope {
+	framework_root: Option<&'static str>,
+	has_prelude_glob: bool,
+	has_migrations_glob: bool,
+	has_field_domain_glob: bool,
+	has_fields_glob: bool,
+	has_fields_module_glob: bool,
+	imported_idents: std::collections::HashSet<String>,
+}
+
+impl ImportScope {
+	fn satisfies(&self, ident: &str) -> bool {
+		if self.has_prelude_glob || self.imported_idents.contains(ident) {
+			return true;
+		}
+		if ident == "FieldType" && self.has_fields_module_glob {
+			return true;
+		}
+		if is_prelude_field_domain_type(ident) {
+			return self.has_field_domain_glob;
+		}
+		if is_prelude_fields_type(ident) {
+			return self.has_fields_glob;
+		}
+		self.has_migrations_glob
+	}
+}
+
+fn is_prelude_field_domain_type(ident: &str) -> bool {
+	matches!(ident, "FieldDomain" | "ModelEnumRepr" | "ModelEnumValue")
+}
+
+fn is_prelude_fields_type(ident: &str) -> bool {
+	matches!(
+		ident,
+		"ArrayField"
+			| "BigIntegerField"
+			| "BinaryField"
+			| "BooleanField"
+			| "CITextField"
+			| "CharField"
+			| "DateField"
+			| "DateRangeField"
+			| "DateTimeField"
+			| "DecimalField"
+			| "FieldTypeName"
+			| "HStoreField"
+			| "Int4RangeField"
+			| "Int8RangeField"
+			| "IntegerField"
+			| "JSONField"
+			| "NumRangeField"
+			| "SmallIntegerField"
+			| "TextField"
+			| "TimeField"
+			| "TsQueryField"
+			| "TsRangeField"
+			| "TsTzRangeField"
+			| "TsVectorField"
+			| "UUIDField"
+	)
+}
+
+fn ensure_format2_imports(source: &str, fallback_root: Option<&'static str>) -> Result<String> {
 	let file = syn::parse_file(source).map_err(|error| {
 		MigrationError::InvalidMigration(format!(
 			"failed to parse upgraded migration source for import check: {error}"
 		))
 	})?;
-	let mut framework_root: Option<&'static str> = None;
-	let mut has_prelude_glob = false;
+	let mut scope = ImportScope::default();
 	let mut last_framework_use_end: Option<usize> = None;
-	let mut imported_idents = std::collections::HashSet::new();
+	let mut last_any_use_end: Option<usize> = None;
 
 	for item in &file.items {
 		let Item::Use(use_item) = item else {
 			continue;
 		};
+		let leading_colon = use_item.leading_colon.is_some();
 		let mut path_prefix = Vec::new();
-		collect_use_tree_info(
-			&use_item.tree,
-			&mut path_prefix,
-			&mut framework_root,
-			&mut has_prelude_glob,
-			&mut imported_idents,
-		);
-		if use_tree_mentions_framework(&use_item.tree)
-			&& let Some(end) = span_offset(source, use_item.semi_token.span().end())
-		{
-			last_framework_use_end = Some(end);
+		collect_use_tree_info(&use_item.tree, leading_colon, &mut path_prefix, &mut scope);
+		if let Some(end) = span_offset(source, use_item.semi_token.span().end()) {
+			last_any_use_end = Some(end);
+			if use_tree_mentions_framework(&use_item.tree, leading_colon) {
+				last_framework_use_end = Some(end);
+			}
 		}
 	}
 
-	if has_prelude_glob {
+	if scope.has_prelude_glob {
 		return Ok(source.to_string());
 	}
-	let (Some(root), Some(insert_at)) = (framework_root, last_framework_use_end) else {
+	let Some(root) = scope
+		.framework_root
+		.or(fallback_root)
+		.or_else(|| infer_framework_root(&file))
+	else {
 		return Ok(source.to_string());
 	};
 
@@ -1784,74 +2067,175 @@ fn ensure_format2_imports(source: &str) -> Result<String> {
 	}
 	let missing = referenced_types
 		.iter()
-		.any(|ident| !imported_idents.contains(ident));
+		.any(|ident| !scope.satisfies(ident.as_str()));
 	if !missing {
 		return Ok(source.to_string());
 	}
 
-	let import_line = format!("\nuse {root}::prelude::*;");
-	let mut updated = String::with_capacity(source.len() + import_line.len());
-	updated.push_str(&source[..insert_at]);
-	updated.push_str(&import_line);
-	updated.push_str(&source[insert_at..]);
+	if let Some(insert_at) = last_framework_use_end.or(last_any_use_end) {
+		let import_line = format!("\nuse {root}::prelude::*;");
+		let mut updated = String::with_capacity(source.len() + import_line.len());
+		updated.push_str(&source[..insert_at]);
+		updated.push_str(&import_line);
+		updated.push_str(&source[insert_at..]);
+		return Ok(updated);
+	}
+
+	let Some(first_item) = file.items.first() else {
+		return Ok(source.to_string());
+	};
+	let Some(first_token) = first_item.to_token_stream().into_iter().next() else {
+		return Ok(source.to_string());
+	};
+	let Some(token_offset) = span_offset(source, first_token.span().start()) else {
+		return Ok(source.to_string());
+	};
+	let line_start = source[..token_offset].rfind('\n').map_or(0, |idx| idx + 1);
+	let indent = line_indentation_at(source, token_offset);
+	let import_block = format!("{indent}use {root}::prelude::*;\n\n");
+	let mut updated = String::with_capacity(source.len() + import_block.len());
+	updated.push_str(&source[..line_start]);
+	updated.push_str(&import_block);
+	updated.push_str(&source[line_start..]);
 	Ok(updated)
 }
 
-fn use_tree_mentions_framework(tree: &syn::UseTree) -> bool {
+fn use_tree_mentions_framework(tree: &syn::UseTree, leading_colon: bool) -> bool {
 	match tree {
-		syn::UseTree::Path(path) => matches!(
-			path.ident.to_string().as_str(),
-			"reinhardt" | "reinhardt_db"
-		),
+		syn::UseTree::Path(path) => match path.ident.to_string().as_str() {
+			"reinhardt" | "reinhardt_db" => true,
+			"crate" if !leading_colon => matches!(
+				&*path.tree,
+				syn::UseTree::Path(inner)
+					if inner.ident == "migrations" || inner.ident == "field_domain"
+			),
+			_ => false,
+		},
 		_ => false,
 	}
 }
 
 fn collect_use_tree_info(
 	tree: &syn::UseTree,
+	leading_colon: bool,
 	prefix: &mut Vec<String>,
-	framework_root: &mut Option<&'static str>,
-	has_prelude_glob: &mut bool,
-	imported: &mut std::collections::HashSet<String>,
+	scope: &mut ImportScope,
 ) {
 	match tree {
 		syn::UseTree::Path(path) => {
 			prefix.push(path.ident.to_string());
 			if prefix.as_slice() == ["reinhardt", "db", "migrations"] {
-				*framework_root = Some("reinhardt::db::migrations");
+				scope.framework_root = Some(if leading_colon {
+					"::reinhardt::db::migrations"
+				} else {
+					"reinhardt::db::migrations"
+				});
+			} else if prefix.as_slice() == ["reinhardt", "migrations"] {
+				scope.framework_root = Some(if leading_colon {
+					"::reinhardt::migrations"
+				} else {
+					"reinhardt::migrations"
+				});
 			} else if prefix.as_slice() == ["reinhardt_db", "migrations"] {
-				*framework_root = Some("reinhardt_db::migrations");
+				scope.framework_root = Some(if leading_colon {
+					"::reinhardt_db::migrations"
+				} else {
+					"reinhardt_db::migrations"
+				});
+			} else if !leading_colon && prefix.as_slice() == ["crate", "migrations"] {
+				scope.framework_root = Some("crate::migrations");
+			} else if scope.framework_root.is_none()
+				&& prefix.as_slice() == ["reinhardt_db", "field_domain"]
+			{
+				scope.framework_root = Some(if leading_colon {
+					"::reinhardt_db::migrations"
+				} else {
+					"reinhardt_db::migrations"
+				});
+			} else if scope.framework_root.is_none()
+				&& !leading_colon
+				&& prefix.as_slice() == ["crate", "field_domain"]
+			{
+				scope.framework_root = Some("crate::migrations");
 			}
-			collect_use_tree_info(
-				&path.tree,
-				prefix,
-				framework_root,
-				has_prelude_glob,
-				imported,
-			);
+			collect_use_tree_info(&path.tree, leading_colon, prefix, scope);
 			prefix.pop();
 		}
 		syn::UseTree::Group(group) => {
 			for item in &group.items {
-				collect_use_tree_info(item, prefix, framework_root, has_prelude_glob, imported);
+				collect_use_tree_info(item, leading_colon, prefix, scope);
 			}
 		}
 		syn::UseTree::Name(name) => {
-			imported.insert(name.ident.to_string());
+			if name.ident == "self" {
+				if let Some(last) = prefix.last() {
+					scope.imported_idents.insert(last.clone());
+				}
+			} else {
+				scope.imported_idents.insert(name.ident.to_string());
+			}
 		}
 		syn::UseTree::Rename(rename) => {
-			imported.insert(rename.rename.to_string());
+			scope.imported_idents.insert(rename.rename.to_string());
 		}
 		syn::UseTree::Glob(_) => {
 			let parts: Vec<&str> = prefix.iter().map(String::as_str).collect();
 			if matches!(
 				parts.as_slice(),
-				["reinhardt", "db", "migrations"]
-					| ["reinhardt", "db", "migrations", "prelude"]
-					| ["reinhardt_db", "migrations"]
+				["reinhardt", "db", "migrations", "prelude"]
+					| ["reinhardt", "migrations", "prelude"]
 					| ["reinhardt_db", "migrations", "prelude"]
-			) {
-				*has_prelude_glob = true;
+			) || (!leading_colon && parts.as_slice() == ["crate", "migrations", "prelude"])
+			{
+				scope.has_prelude_glob = true;
+			} else if matches!(
+				parts.as_slice(),
+				["reinhardt", "db", "migrations"]
+					| ["reinhardt", "migrations"]
+					| ["reinhardt_db", "migrations"]
+			) || (!leading_colon && parts.as_slice() == ["crate", "migrations"])
+			{
+				scope.has_migrations_glob = true;
+			} else if parts.as_slice() == ["reinhardt", "db", "prelude"] {
+				if scope.framework_root.is_none() {
+					scope.framework_root = Some(if leading_colon {
+						"::reinhardt::db::migrations"
+					} else {
+						"reinhardt::db::migrations"
+					});
+				}
+				scope.has_migrations_glob = true;
+			} else if parts.as_slice() == ["reinhardt_db", "prelude"] {
+				if scope.framework_root.is_none() {
+					scope.framework_root = Some(if leading_colon {
+						"::reinhardt_db::migrations"
+					} else {
+						"reinhardt_db::migrations"
+					});
+				}
+				scope.has_migrations_glob = true;
+			} else if parts.as_slice() == ["reinhardt_db", "field_domain"]
+				|| (!leading_colon && parts.as_slice() == ["crate", "field_domain"])
+			{
+				scope.has_field_domain_glob = true;
+			} else if matches!(
+				parts.as_slice(),
+				["reinhardt", "db", "migrations", "fields"]
+					| ["reinhardt", "migrations", "fields"]
+					| ["reinhardt_db", "migrations", "fields"]
+			) || (!leading_colon && parts.as_slice() == ["crate", "migrations", "fields"])
+			{
+				scope.has_fields_glob = true;
+				scope.has_fields_module_glob = true;
+			} else if matches!(
+				parts.as_slice(),
+				["reinhardt", "db", "migrations", "fields", "prelude"]
+					| ["reinhardt", "migrations", "fields", "prelude"]
+					| ["reinhardt_db", "migrations", "fields", "prelude"]
+			) || (!leading_colon
+				&& parts.as_slice() == ["crate", "migrations", "fields", "prelude"])
+			{
+				scope.has_fields_glob = true;
 			}
 		}
 	}
@@ -1881,6 +2265,22 @@ fn collect_unqualified_type_roots(expr: &Expr, types: &mut std::collections::Has
 			for call in calls.into_iter().rev() {
 				for arg in &call.args {
 					self.visit_expr(arg);
+				}
+			}
+		}
+
+		fn visit_expr_macro(&mut self, expression: &'ast syn::ExprMacro) {
+			if expression
+				.mac
+				.path
+				.segments
+				.last()
+				.is_some_and(|seg| seg.ident == "vec")
+				&& let Ok(elements) = expression.mac.parse_body_with(
+					syn::punctuated::Punctuated::<Expr, syn::Token![,]>::parse_terminated,
+				) {
+				for element in elements {
+					self.visit_expr(&element);
 				}
 			}
 		}
@@ -2746,6 +3146,18 @@ fn migration() -> Migration {
 }"#,
 		"migration 'myapp.0001_seed'"
 	)]
+	#[case::aliased_path(
+		r#"use reinhardt_db::migrations::Operation as Op;
+fn migration() -> Migration {
+	Migration::new("0001_seed", "myapp").add_operation(
+		Op::RunRust {
+			code: "seed_items(&conn).await?;".to_string(),
+			reverse_code: None,
+		}
+	)
+}"#,
+		"migration 'myapp.0001_seed'"
+	)]
 	#[case::non_literal_identity(
 		r#"use reinhardt::db::migrations::prelude::*;
 fn migration() -> Migration {
@@ -2776,5 +3188,450 @@ fn migration() -> Migration {
 			),
 			"{message}"
 		);
+	}
+
+	#[rstest]
+	#[case::reinhardt_db_no_use(
+		r#"pub fn migration() -> reinhardt_db::migrations::Migration {
+	reinhardt_db::migrations::Migration::new("0001_initial", "app").add_operation(
+		reinhardt_db::migrations::Operation::DropTable {
+			name: "items".to_string(),
+		},
+	)
+}
+"#,
+		"use reinhardt_db::migrations::prelude::*;"
+	)]
+	#[case::leading_colon_reinhardt_with_inner_attr_and_comment(
+		r#"#![allow(dead_code)]
+// custom header
+/// Entrypoint doc comment.
+pub fn migration() -> ::reinhardt::db::migrations::Migration {
+	::reinhardt::db::migrations::Migration::new("0001_initial", "app").add_operation(
+		::reinhardt::db::migrations::Operation::DropTable {
+			name: "items".to_string(),
+		},
+	)
+}
+"#,
+		"use ::reinhardt::db::migrations::prelude::*;"
+	)]
+	#[case::crate_migrations_with_unrelated_use(
+		r#"use std::borrow::Cow;
+
+pub fn migration() -> crate::migrations::Migration {
+	let _ = Cow::Borrowed("note");
+	crate::migrations::Migration::new("0001_initial", "app").add_operation(
+		crate::migrations::Operation::DropTable {
+			name: "items".to_string(),
+		},
+	)
+}
+"#,
+		"use crate::migrations::prelude::*;"
+	)]
+	#[case::crate_migrations_existing_use(
+		r#"use crate::migrations::Migration;
+
+pub fn migration() -> Migration {
+	Migration::new("0001_initial", "app").add_operation(
+		crate::migrations::Operation::DropTable {
+			name: "items".to_string(),
+		},
+	)
+}
+"#,
+		"use crate::migrations::prelude::*;"
+	)]
+	fn inserts_prelude_import_for_fully_qualified_migrations(
+		#[case] source: &str,
+		#[case] expected_import: &str,
+	) {
+		// Act
+		let upgraded = upgrade_source(source).expect("qualified migration upgrade must succeed");
+
+		// Assert
+		assert!(upgraded.changed);
+		assert!(
+			upgraded.source.contains(expected_import),
+			"expected `{expected_import}` in:\n{}",
+			upgraded.source
+		);
+		assert!(
+			upgraded.source.contains("Operation::drop_table(\"items\")"),
+			"{}",
+			upgraded.source
+		);
+		let parsed =
+			syn::parse_file(&upgraded.source).expect("upgraded source must remain valid Rust");
+		if source.contains("#![allow(dead_code)]") {
+			assert!(
+				!parsed.attrs.is_empty(),
+				"inner attributes must remain before inserted use items:\n{}",
+				upgraded.source
+			);
+		}
+		let repeated = upgrade_source(&upgraded.source).expect("repeat upgrade must succeed");
+		assert!(!repeated.changed);
+		assert_eq!(repeated.source, upgraded.source);
+	}
+
+	#[rstest]
+	#[case::explicit_migration_and_operation_imports_with_qualified_vec_elements(
+		r#"use reinhardt_db::migrations::{Migration, Operation};
+
+pub fn migration() -> Migration {
+	Migration::new("0001_initial", "app").add_operation(Operation::CreateTable {
+		name: "items".to_string(),
+		columns: vec![reinhardt_db::migrations::ColumnDefinition {
+			name: "id".to_string(),
+			type_definition: reinhardt_db::migrations::FieldType::Integer,
+			not_null: true,
+			unique: false,
+			primary_key: true,
+			auto_increment: false,
+			default: None,
+			generated: None,
+			domain: None,
+		}],
+		constraints: vec![],
+		without_rowid: None,
+		interleave_in_parent: None,
+		partition: None,
+	})
+}
+"#,
+		"use reinhardt_db::migrations::prelude::*;",
+		"ColumnDefinition::new(\"id\", FieldType::Integer)"
+	)]
+	#[case::legacy_struct_with_qualified_operation_only_inside_vec(
+		r#"pub fn migration() -> Migration {
+	Migration {
+		name: "0001_initial".to_string(),
+		app_label: "app".to_string(),
+		operations: vec![reinhardt::db::migrations::Operation::DropTable {
+			name: "items".to_string(),
+		}],
+		dependencies: vec![],
+		replaces: vec![],
+		atomic: true,
+		initial: None,
+		state_only: false,
+		database_only: false,
+		swappable_dependencies: vec![],
+		optional_dependencies: vec![],
+	}
+}
+"#,
+		"use reinhardt::db::migrations::prelude::*;",
+		"Operation::drop_table(\"items\")"
+	)]
+	#[case::format1_builder_with_qualified_type_only_inside_vec(
+		r#"pub fn migration() -> Migration {
+	Migration::new("0001_initial", "app").add_operation(Operation::CreateTable {
+		name: "items".to_string(),
+		columns: vec![reinhardt_db::migrations::ColumnDefinition {
+			name: "id".to_string(),
+			type_definition: reinhardt_db::migrations::FieldType::Integer,
+			not_null: true,
+			unique: false,
+			primary_key: true,
+			auto_increment: false,
+			default: None,
+			generated: None,
+			domain: None,
+		}],
+		constraints: vec![],
+		without_rowid: None,
+		interleave_in_parent: None,
+		partition: None,
+	})
+}
+"#,
+		"use reinhardt_db::migrations::prelude::*;",
+		"ColumnDefinition::new(\"id\", FieldType::Integer)"
+	)]
+	fn inserts_prelude_import_for_unqualified_types_inside_vec_macros(
+		#[case] source: &str,
+		#[case] expected_import: &str,
+		#[case] expected_snippet: &str,
+	) {
+		// Act
+		let upgraded = upgrade_source(source).expect("vec macro migration upgrade must succeed");
+
+		// Assert
+		assert!(upgraded.changed);
+		assert!(
+			upgraded.source.contains(expected_import),
+			"expected `{expected_import}` in:\n{}",
+			upgraded.source
+		);
+		assert!(
+			upgraded.source.contains(expected_snippet),
+			"expected `{expected_snippet}` in:\n{}",
+			upgraded.source
+		);
+		let repeated = upgrade_source(&upgraded.source).expect("repeat upgrade must succeed");
+		assert!(!repeated.changed);
+		assert_eq!(repeated.source, upgraded.source);
+	}
+
+	#[rstest]
+	#[case::singular_migration_submodule(
+		r#"pub fn migration() -> reinhardt_db::migrations::migration::Migration {
+	reinhardt_db::migrations::migration::Migration::new("0001_initial", "app").add_operation(
+		reinhardt_db::migrations::Operation::DropTable {
+			name: "items".to_string(),
+		},
+	)
+}
+"#,
+		"use reinhardt_db::migrations::prelude::*;",
+		"reinhardt_db::migrations::migration::Migration::new(\"0001_initial\", \"app\")"
+	)]
+	#[case::autodetector_foreign_key_action_submodule(
+		r#"// reinhardt-migration-source: 1
+use reinhardt_db::migrations::prelude::*;
+
+pub fn migration() -> Migration {
+	Migration::new("0001_initial", "app")
+		.add_operation(
+			Operation::create_table("items").with_constraints(vec![Constraint::foreign_key(
+				"fk_items_user",
+				vec!["user_id"],
+				"users",
+				vec!["id"],
+				reinhardt_db::migrations::autodetector::ForeignKeyAction::Cascade,
+				reinhardt_db::migrations::autodetector::ForeignKeyAction::NoAction,
+			)]),
+		)
+		.with_atomic(true)
+}
+"#,
+		"ForeignKeyAction::Cascade",
+		"Constraint::foreign_key"
+	)]
+	fn upgrades_public_migration_and_autodetector_submodule_paths(
+		#[case] source: &str,
+		#[case] expected_a: &str,
+		#[case] expected_b: &str,
+	) {
+		// Act
+		let upgraded = upgrade_source(source).expect("public submodule paths must upgrade");
+
+		// Assert
+		assert!(upgraded.changed);
+		assert!(upgraded.source.contains(expected_a), "{}", upgraded.source);
+		assert!(upgraded.source.contains(expected_b), "{}", upgraded.source);
+		let repeated = upgrade_source(&upgraded.source).expect("repeat upgrade must succeed");
+		assert!(!repeated.changed);
+		assert_eq!(repeated.source, upgraded.source);
+	}
+
+	#[rstest]
+	#[case::format2_attributed_vec_column(
+		r#"// reinhardt-migration-source: 2
+use reinhardt_db::migrations::prelude::*;
+
+pub fn migration() -> Migration {
+	Migration::new("0001", "app").add_operation(
+		Operation::create_table("items").with_columns(vec![
+			#[cfg(any())]
+			ColumnDefinition::new("disabled", FieldType::Integer),
+			ColumnDefinition::new("id", FieldType::Integer),
+		]),
+	)
+}
+"#
+	)]
+	#[case::format2_regen_attributed_vec_column(
+		r#"// reinhardt-migration-source: 1
+use reinhardt_db::migrations::prelude::*;
+
+pub fn migration() -> Migration {
+	Migration::new("0001", "app")
+		.add_operation(
+			Operation::create_table("items").with_columns(vec![
+				#[cfg(any())]
+				ColumnDefinition::new("disabled", FieldType::Integer),
+				ColumnDefinition::new("id", FieldType::Integer),
+			]),
+		)
+		.with_atomic(true)
+}
+"#
+	)]
+	#[case::format1_builder_attributed_vec_column(
+		r#"use reinhardt_db::migrations::prelude::*;
+
+pub fn migration() -> Migration {
+	Migration::new("0001", "app").add_operation(Operation::CreateTable {
+		name: "items".to_string(),
+		columns: vec![
+			#[cfg(any())]
+			ColumnDefinition::new("disabled", FieldType::Integer),
+			ColumnDefinition::new("id", FieldType::Integer),
+		],
+		constraints: vec![],
+		without_rowid: None,
+		interleave_in_parent: None,
+		partition: None,
+	})
+}
+"#
+	)]
+	#[case::format2_attributed_add_operation_arg(
+		r#"// reinhardt-migration-source: 2
+use reinhardt_db::migrations::prelude::*;
+
+pub fn migration() -> Migration {
+	Migration::new("0001", "app").add_operation(
+		#[cfg(any())]
+		Operation::drop_table("disabled"),
+	)
+}
+"#
+	)]
+	fn rejects_conditional_attributes_inside_builder_collections_and_args(#[case] source: &str) {
+		// Act
+		let error = upgrade_source(source)
+			.expect_err("conditional attributes inside expressions must fail");
+
+		// Assert
+		assert!(
+			matches!(error, MigrationError::InvalidMigration(_)),
+			"{error}"
+		);
+	}
+
+	#[rstest]
+	#[case::module_glob_with_field_domain_adds_prelude(
+		r#"use reinhardt_db::migrations::*;
+
+pub fn migration() -> Migration {
+	Migration::new("0001_domain", "app").add_operation(Operation::CreateTable {
+		name: "items".to_string(),
+		columns: vec![ColumnDefinition {
+			name: "status".to_string(),
+			type_definition: FieldType::Text,
+			not_null: false,
+			unique: false,
+			primary_key: false,
+			auto_increment: false,
+			default: None,
+			generated: None,
+			domain: Some(reinhardt_db::field_domain::FieldDomain::Enum {
+				repr: reinhardt_db::field_domain::ModelEnumRepr::String,
+				values: vec![reinhardt_db::field_domain::ModelEnumValue::String(
+					"open".to_string(),
+				)],
+			}),
+		}],
+		constraints: vec![],
+		without_rowid: None,
+		interleave_in_parent: None,
+		partition: None,
+	})
+}
+"#,
+		Some("use reinhardt_db::migrations::prelude::*;")
+	)]
+	#[case::facade_migrations_glob_with_field_domain_adds_prelude(
+		r#"use reinhardt::migrations::*;
+
+pub fn migration() -> Migration {
+	Migration::new("0001_domain", "app").add_operation(Operation::CreateTable {
+		name: "items".to_string(),
+		columns: vec![ColumnDefinition {
+			name: "status".to_string(),
+			type_definition: FieldType::Text,
+			not_null: false,
+			unique: false,
+			primary_key: false,
+			auto_increment: false,
+			default: None,
+			generated: None,
+			domain: Some(reinhardt_db::field_domain::FieldDomain::Enum {
+				repr: reinhardt_db::field_domain::ModelEnumRepr::String,
+				values: vec![reinhardt_db::field_domain::ModelEnumValue::String(
+					"open".to_string(),
+				)],
+			}),
+		}],
+		constraints: vec![],
+		without_rowid: None,
+		interleave_in_parent: None,
+		partition: None,
+	})
+}
+"#,
+		Some("use reinhardt::migrations::prelude::*;")
+	)]
+	#[case::module_glob_without_prelude_only_types_skips_redundant_prelude(
+		r#"use reinhardt_db::migrations::*;
+
+pub fn migration() -> Migration {
+	Migration::new("0001_drop", "app").add_operation(Operation::DropTable {
+		name: "items".to_string(),
+	})
+}
+"#,
+		None
+	)]
+	#[case::module_glob_plus_field_domain_glob_skips_redundant_prelude(
+		r#"use reinhardt_db::migrations::*;
+use reinhardt_db::field_domain::*;
+
+pub fn migration() -> Migration {
+	Migration::new("0001_domain", "app").add_operation(Operation::CreateTable {
+		name: "items".to_string(),
+		columns: vec![ColumnDefinition {
+			name: "status".to_string(),
+			type_definition: FieldType::Text,
+			not_null: false,
+			unique: false,
+			primary_key: false,
+			auto_increment: false,
+			default: None,
+			generated: None,
+			domain: Some(FieldDomain::Enum {
+				repr: ModelEnumRepr::String,
+				values: vec![ModelEnumValue::String("open".to_string())],
+			}),
+		}],
+		constraints: vec![],
+		without_rowid: None,
+		interleave_in_parent: None,
+		partition: None,
+	})
+}
+"#,
+		None
+	)]
+	fn distinguishes_migrations_module_glob_from_prelude_glob(
+		#[case] source: &str,
+		#[case] expected_prelude_import: Option<&str>,
+	) {
+		// Act
+		let upgraded = upgrade_source(source).expect("module glob migration upgrade must succeed");
+
+		// Assert
+		assert!(upgraded.changed);
+		if let Some(expected_import) = expected_prelude_import {
+			assert!(
+				upgraded.source.contains(expected_import),
+				"expected `{expected_import}` in:\n{}",
+				upgraded.source
+			);
+		} else {
+			assert!(
+				!upgraded.source.contains("::prelude::*;"),
+				"unexpected prelude import in:\n{}",
+				upgraded.source
+			);
+		}
+		let repeated = upgrade_source(&upgraded.source).expect("repeat upgrade must succeed");
+		assert!(!repeated.changed);
+		assert_eq!(repeated.source, upgraded.source);
 	}
 }
