@@ -30,10 +30,7 @@ fn sequence(name: &str) -> Operation {
 		PostgresQueryBuilder.build_create_sequence(Query::create_sequence().name(Alias::new(name)));
 	let (reverse_sql, _) =
 		PostgresQueryBuilder.build_drop_sequence(Query::drop_sequence().name(Alias::new(name)));
-	Operation::RunSQL {
-		sql,
-		reverse_sql: Some(reverse_sql),
-	}
+	Operation::from(Operation::run_sql(sql).with_reverse_sql(reverse_sql))
 }
 
 async fn column_snapshot(pool: &sqlx::PgPool) -> (Option<String>, String, String) {
@@ -71,14 +68,10 @@ async fn postgres_default_reversal_round_trip(
 		"0001_baseline",
 		vec![
 			sequence("old_sequence"),
-			Operation::CreateTable {
-				name: "default_example".into(),
-				columns: vec![old_definition.clone()],
-				constraints: vec![],
-				without_rowid: None,
-				interleave_in_parent: None,
-				partition: None,
-			},
+			Operation::from(
+				Operation::create_table("default_example")
+					.with_columns(vec![old_definition.clone()]),
+			),
 		],
 	);
 	let added_sequence = migration("0002_sequence", vec![sequence("new_sequence")]);
@@ -87,13 +80,10 @@ async fn postgres_default_reversal_round_trip(
 	new_definition.type_definition = FieldType::Integer;
 	let alteration = migration(
 		"0003_default",
-		vec![Operation::AlterColumn {
-			table: "default_example".into(),
-			column: "id".into(),
-			old_definition: Some(old_definition.clone()),
-			new_definition,
-			mysql_options: None,
-		}],
+		vec![Operation::from(
+			Operation::alter_column("default_example", "id", new_definition)
+				.with_old_definition(old_definition.clone()),
+		)],
 	);
 	let directory = tempfile::tempdir().unwrap();
 	let mut repository = FilesystemRepository::new(directory.path());

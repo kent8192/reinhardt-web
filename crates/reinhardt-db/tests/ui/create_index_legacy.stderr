@@ -1,0 +1,12 @@
+error[E0639]: cannot create non-exhaustive variant using struct expression
+  --> tests/ui/create_index_legacy.rs:4:19
+   |
+ 4 |       let _operation = Operation::CreateIndex {
+   |  ______________________^
+ 5 | |         table: "users".to_string(),
+ 6 | |         columns: vec!["email".to_string()],
+ 7 | |         unique: false,
+...  |
+13 | |         operator_class: None,
+14 | |     };
+   | |_____^

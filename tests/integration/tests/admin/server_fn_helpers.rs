@@ -591,11 +591,11 @@ impl ModelMetadataGuard {
 			);
 			metadata.add_field(
 				"name".to_string(),
-				FieldMetadata::new(FieldType::VarChar(255)),
+				FieldMetadata::new(FieldType::from(FieldType::varchar(255))),
 			);
 			metadata.add_field(
 				"status".to_string(),
-				FieldMetadata::new(FieldType::VarChar(50)).with_nullable(true),
+				FieldMetadata::new(FieldType::from(FieldType::varchar(50))).with_nullable(true),
 			);
 			metadata.add_field(
 				"description".to_string(),
@@ -1456,7 +1456,7 @@ pub async fn fieldset_context(#[future] shared_db_pool: (sqlx::PgPool, String)) 
 	let mut model_meta = ModelMetadata::new("test", "FieldsetModel", "fieldset_test_models");
 	model_meta.fields.insert(
 		"title".to_string(),
-		FieldMetadata::new(FieldType::VarChar(255)),
+		FieldMetadata::new(FieldType::from(FieldType::varchar(255))),
 	);
 	model_meta
 		.fields
@@ -2022,11 +2022,11 @@ pub async fn uuid_pk_context(#[future] shared_db_pool: (sqlx::PgPool, String)) -
 	);
 	model_meta.fields.insert(
 		"name".to_string(),
-		FieldMetadata::new(FieldType::VarChar(255)),
+		FieldMetadata::new(FieldType::from(FieldType::varchar(255))),
 	);
 	model_meta.fields.insert(
 		"status".to_string(),
-		FieldMetadata::new(FieldType::VarChar(50)),
+		FieldMetadata::new(FieldType::from(FieldType::varchar(50))),
 	);
 	global_registry().register_model(model_meta);
 
@@ -2077,7 +2077,7 @@ pub async fn string_pk_context(
 	let mut model_meta = ModelMetadata::new("test", "StringPkModel", table_name);
 	model_meta.fields.insert(
 		"id".to_string(),
-		FieldMetadata::new(FieldType::VarChar(255)),
+		FieldMetadata::new(FieldType::from(FieldType::varchar(255))),
 	);
 	global_registry().register_model(model_meta);
 	let registry_guard = StringPkModelRegistryGuard;

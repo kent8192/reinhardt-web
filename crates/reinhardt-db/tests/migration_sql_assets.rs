@@ -57,10 +57,9 @@ async fn loads_forward_reverse_and_complete_metadata(asset_tree: TempDir, #[case
 	)
 	.expect("migration source");
 	let mut expected = Migration::new("0001_guard", "example");
-	expected.operations.push(Operation::RunSQL {
-		sql: FORWARD.into(),
-		reverse_sql: Some(REVERSE.into()),
-	});
+	expected.operations.push(Operation::from(
+		Operation::run_sql(FORWARD).with_reverse_sql(REVERSE),
+	));
 	expected
 		.dependencies
 		.push(("base".into(), "0001_initial".into()));
@@ -178,10 +177,7 @@ fn one_context_caches_first_read_by_file_identity(asset_tree: TempDir) {
 	assert_eq!(first.operations, second.operations);
 	assert_eq!(
 		third.operations,
-		vec![Operation::RunSQL {
-			sql: "SELECT 'changed';".into(),
-			reverse_sql: None
-		}]
+		vec![Operation::from(Operation::run_sql("SELECT 'changed';"))]
 	);
 }
 
@@ -239,10 +235,9 @@ fn loads_large_tree_under_low_file_descriptor_limit(asset_tree: TempDir) {
 	for (index, migration) in loaded.iter().enumerate() {
 		assert_eq!(
 			migration.operations,
-			vec![Operation::RunSQL {
-				sql: format!("SELECT {index};"),
-				reverse_sql: None,
-			}]
+			vec![Operation::from(Operation::run_sql(format!(
+				"SELECT {index};"
+			)))]
 		);
 	}
 }
@@ -278,10 +273,7 @@ async fn compares_resolved_cfg_entrypoints(asset_tree: TempDir, #[case] differen
 	} else {
 		assert_eq!(
 			result.unwrap()[0].operations,
-			vec![Operation::RunSQL {
-				sql: FORWARD.into(),
-				reverse_sql: None
-			}]
+			vec![Operation::from(Operation::run_sql(FORWARD))]
 		);
 	}
 }
@@ -427,10 +419,9 @@ async fn resolves_shared_internal_links_and_visible_source_parent(asset_tree: Te
 	// Assert
 	assert_eq!(
 		loaded[0].operations,
-		vec![Operation::RunSQL {
-			sql: FORWARD.into(),
-			reverse_sql: Some(FORWARD.into())
-		}]
+		vec![Operation::from(
+			Operation::run_sql(FORWARD).with_reverse_sql(FORWARD)
+		)]
 	);
 }
 
@@ -620,10 +611,7 @@ async fn legacy_layout_resolves_non_sql_text_extension(asset_tree: TempDir) {
 	assert_eq!(migrations[0].name, "0001_guard");
 	assert_eq!(
 		migrations[0].operations,
-		vec![Operation::RunSQL {
-			sql: FORWARD.into(),
-			reverse_sql: None
-		}]
+		vec![Operation::from(Operation::run_sql(FORWARD))]
 	);
 }
 
@@ -704,10 +692,7 @@ async fn unreadable_sql_fails_only_when_referenced(asset_tree: TempDir, #[case] 
 	assert_eq!(migrations.len(), 1);
 	assert_eq!(
 		migrations[0].operations,
-		vec![Operation::RunSQL {
-			sql: FORWARD.into(),
-			reverse_sql: None
-		}]
+		vec![Operation::from(Operation::run_sql(FORWARD))]
 	);
 }
 
@@ -731,17 +716,11 @@ async fn reloads_changed_deployed_assets(asset_tree: TempDir) {
 	// Assert
 	assert_eq!(
 		original[0].operations,
-		vec![Operation::RunSQL {
-			sql: FORWARD.into(),
-			reverse_sql: None
-		}]
+		vec![Operation::from(Operation::run_sql(FORWARD))]
 	);
 	assert_eq!(
 		reloaded[0].operations,
-		vec![Operation::RunSQL {
-			sql: changed.into(),
-			reverse_sql: None
-		}]
+		vec![Operation::from(Operation::run_sql(changed))]
 	);
 }
 
@@ -782,9 +761,9 @@ async fn row_security_policy_expressions_load_from_sql_assets(asset_tree: TempDi
 	let path = asset_tree.path().join("example/0002_policy.rs");
 	let text = policy_source("include_str!(\"sql/tenant_using.sql\")");
 	fs::write(&path, &text).unwrap();
-	let expected = Operation::RowSecurity {
-		operation: RowSecurityOperation::CreatePolicy {
-			definition: RowSecurityPolicy::new(
+	let expected = Operation::from(Operation::row_security(RowSecurityOperation::from(
+		RowSecurityOperation::create_policy(
+			RowSecurityPolicy::new(
 				"documents",
 				"tenant_isolation",
 				PolicyKind::Permissive,
@@ -793,8 +772,8 @@ async fn row_security_policy_expressions_load_from_sql_assets(asset_tree: TempDi
 			)
 			.with_using(POLICY_USING)
 			.with_check("tenant_id > 0"),
-		},
-	};
+		),
+	)));
 	let mut context = SqlAssetContext::new(asset_tree.path()).unwrap();
 
 	// Act

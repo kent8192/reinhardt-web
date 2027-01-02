@@ -83,10 +83,10 @@ impl MigrateCommandFixture {
 			.col(ColumnDef::new(Alias::new("name")).string().not_null(true))
 			.to_string(PostgresQueryBuilder::new());
 
-		let operation = Operation::RunSQL {
-			sql: create_table,
-			reverse_sql: Some(format!("DROP TABLE IF EXISTS {}", table_name)),
-		};
+		let operation = Operation::from(
+			Operation::run_sql(create_table)
+				.with_reverse_sql(format!("DROP TABLE IF EXISTS {}", table_name)),
+		);
 
 		self.add_migration(app_label, name, vec![operation]);
 	}
@@ -700,30 +700,31 @@ pub(crate) fn create_unicode_migrations() -> Vec<Migration> {
 		Migration::from_parts(
 			"0001_japanese_table".to_string(),
 			"unicode".to_string(),
-			vec![Operation::RunSQL {
-				// Create table with Japanese name using quoted identifier
-				sql: Query::create_table()
-					.table(Alias::new("\"ユーザー\""))
-					.col(
-						ColumnDef::new(Alias::new("id"))
-							.integer()
-							.not_null(true)
-							.auto_increment(true)
-							.primary_key(true),
-					)
-					.col(
-						ColumnDef::new(Alias::new("\"名前\""))
-							.string()
-							.not_null(true),
-					)
-					.col(
-						ColumnDef::new(Alias::new("\"メール\""))
-							.string()
-							.not_null(true),
-					)
-					.to_string(PostgresQueryBuilder::new()),
-				reverse_sql: Some("DROP TABLE IF EXISTS \"ユーザー\"".to_string()),
-			}],
+			vec![Operation::from(
+				Operation::run_sql(
+					Query::create_table()
+						.table(Alias::new("\"ユーザー\""))
+						.col(
+							ColumnDef::new(Alias::new("id"))
+								.integer()
+								.not_null(true)
+								.auto_increment(true)
+								.primary_key(true),
+						)
+						.col(
+							ColumnDef::new(Alias::new("\"名前\""))
+								.string()
+								.not_null(true),
+						)
+						.col(
+							ColumnDef::new(Alias::new("\"メール\""))
+								.string()
+								.not_null(true),
+						)
+						.to_string(PostgresQueryBuilder::new()),
+				)
+				.with_reverse_sql("DROP TABLE IF EXISTS \"ユーザー\"".to_string()),
+			)],
 			vec![],
 			Vec::new(),
 			true,
@@ -737,22 +738,24 @@ pub(crate) fn create_unicode_migrations() -> Vec<Migration> {
 		Migration::from_parts(
 			"0002_emoji_columns".to_string(),
 			"unicode".to_string(),
-			vec![Operation::RunSQL {
-				sql: Query::create_table()
-					.table(Alias::new("emoji_table"))
-					.col(
-						ColumnDef::new(Alias::new("id"))
-							.integer()
-							.not_null(true)
-							.auto_increment(true)
-							.primary_key(true),
-					)
-					.col(ColumnDef::new(Alias::new("\"😀\"")).string())
-					.col(ColumnDef::new(Alias::new("\"🚀\"")).string())
-					.col(ColumnDef::new(Alias::new("\"💡\"")).text())
-					.to_string(PostgresQueryBuilder::new()),
-				reverse_sql: Some("DROP TABLE IF EXISTS emoji_table".to_string()),
-			}],
+			vec![Operation::from(
+				Operation::run_sql(
+					Query::create_table()
+						.table(Alias::new("emoji_table"))
+						.col(
+							ColumnDef::new(Alias::new("id"))
+								.integer()
+								.not_null(true)
+								.auto_increment(true)
+								.primary_key(true),
+						)
+						.col(ColumnDef::new(Alias::new("\"😀\"")).string())
+						.col(ColumnDef::new(Alias::new("\"🚀\"")).string())
+						.col(ColumnDef::new(Alias::new("\"💡\"")).text())
+						.to_string(PostgresQueryBuilder::new()),
+				)
+				.with_reverse_sql("DROP TABLE IF EXISTS emoji_table".to_string()),
+			)],
 			vec![("unicode".to_string(), "0001_japanese_table".to_string())],
 			Vec::new(),
 			true,
@@ -766,8 +769,9 @@ pub(crate) fn create_unicode_migrations() -> Vec<Migration> {
 		Migration::from_parts(
 			"0003_mixed_unicode".to_string(),
 			"unicode".to_string(),
-			vec![Operation::RunSQL {
-				sql: Query::create_table()
+			vec![Operation::from(
+				Operation::run_sql(
+					Query::create_table()
 					.table(Alias::new("\"製品\""))
 					.col(
 						ColumnDef::new(Alias::new("id"))
@@ -780,8 +784,9 @@ pub(crate) fn create_unicode_migrations() -> Vec<Migration> {
 					.col(ColumnDef::new(Alias::new("\"価格\"")).integer().not_null(true))
 					.col(ColumnDef::new(Alias::new("\"🏷️\"")).string()) // emoji tag
 					.to_string(PostgresQueryBuilder::new()),
-				reverse_sql: Some("DROP TABLE IF EXISTS \"製品\"".to_string()),
-			}],
+				)
+				.with_reverse_sql("DROP TABLE IF EXISTS \"製品\"".to_string()),
+			)],
 			vec![("unicode".to_string(), "0002_emoji_columns".to_string())],
 			Vec::new(),
 			true,
@@ -806,24 +811,26 @@ pub(crate) fn create_overflow_numbered_migrations() -> Vec<Migration> {
 		Migration::from_parts(
 			"9998_create_users".to_string(),
 			"overflow".to_string(),
-			vec![Operation::RunSQL {
-				sql: Query::create_table()
-					.table(Alias::new("overflow_users"))
-					.col(
-						ColumnDef::new(Alias::new("id"))
-							.integer()
-							.not_null(true)
-							.auto_increment(true)
-							.primary_key(true),
-					)
-					.col(
-						ColumnDef::new(Alias::new("username"))
-							.string()
-							.not_null(true),
-					)
-					.to_string(PostgresQueryBuilder::new()),
-				reverse_sql: Some("DROP TABLE IF EXISTS overflow_users".to_string()),
-			}],
+			vec![Operation::from(
+				Operation::run_sql(
+					Query::create_table()
+						.table(Alias::new("overflow_users"))
+						.col(
+							ColumnDef::new(Alias::new("id"))
+								.integer()
+								.not_null(true)
+								.auto_increment(true)
+								.primary_key(true),
+						)
+						.col(
+							ColumnDef::new(Alias::new("username"))
+								.string()
+								.not_null(true),
+						)
+						.to_string(PostgresQueryBuilder::new()),
+				)
+				.with_reverse_sql("DROP TABLE IF EXISTS overflow_users".to_string()),
+			)],
 			vec![],
 			Vec::new(),
 			true,
@@ -837,25 +844,27 @@ pub(crate) fn create_overflow_numbered_migrations() -> Vec<Migration> {
 		Migration::from_parts(
 			"9999_create_posts".to_string(),
 			"overflow".to_string(),
-			vec![Operation::RunSQL {
-				sql: Query::create_table()
-					.table(Alias::new("overflow_posts"))
-					.col(
-						ColumnDef::new(Alias::new("id"))
-							.integer()
-							.not_null(true)
-							.auto_increment(true)
-							.primary_key(true),
-					)
-					.col(ColumnDef::new(Alias::new("title")).string().not_null(true))
-					.col(
-						ColumnDef::new(Alias::new("user_id"))
-							.integer()
-							.not_null(true),
-					)
-					.to_string(PostgresQueryBuilder::new()),
-				reverse_sql: Some("DROP TABLE IF EXISTS overflow_posts".to_string()),
-			}],
+			vec![Operation::from(
+				Operation::run_sql(
+					Query::create_table()
+						.table(Alias::new("overflow_posts"))
+						.col(
+							ColumnDef::new(Alias::new("id"))
+								.integer()
+								.not_null(true)
+								.auto_increment(true)
+								.primary_key(true),
+						)
+						.col(ColumnDef::new(Alias::new("title")).string().not_null(true))
+						.col(
+							ColumnDef::new(Alias::new("user_id"))
+								.integer()
+								.not_null(true),
+						)
+						.to_string(PostgresQueryBuilder::new()),
+				)
+				.with_reverse_sql("DROP TABLE IF EXISTS overflow_posts".to_string()),
+			)],
 			vec![("overflow".to_string(), "9998_create_users".to_string())],
 			Vec::new(),
 			true,
@@ -869,25 +878,27 @@ pub(crate) fn create_overflow_numbered_migrations() -> Vec<Migration> {
 		Migration::from_parts(
 			"10000_create_comments".to_string(),
 			"overflow".to_string(),
-			vec![Operation::RunSQL {
-				sql: Query::create_table()
-					.table(Alias::new("overflow_comments"))
-					.col(
-						ColumnDef::new(Alias::new("id"))
-							.integer()
-							.not_null(true)
-							.auto_increment(true)
-							.primary_key(true),
-					)
-					.col(
-						ColumnDef::new(Alias::new("post_id"))
-							.integer()
-							.not_null(true),
-					)
-					.col(ColumnDef::new(Alias::new("body")).text().not_null(true))
-					.to_string(PostgresQueryBuilder::new()),
-				reverse_sql: Some("DROP TABLE IF EXISTS overflow_comments".to_string()),
-			}],
+			vec![Operation::from(
+				Operation::run_sql(
+					Query::create_table()
+						.table(Alias::new("overflow_comments"))
+						.col(
+							ColumnDef::new(Alias::new("id"))
+								.integer()
+								.not_null(true)
+								.auto_increment(true)
+								.primary_key(true),
+						)
+						.col(
+							ColumnDef::new(Alias::new("post_id"))
+								.integer()
+								.not_null(true),
+						)
+						.col(ColumnDef::new(Alias::new("body")).text().not_null(true))
+						.to_string(PostgresQueryBuilder::new()),
+				)
+				.with_reverse_sql("DROP TABLE IF EXISTS overflow_comments".to_string()),
+			)],
 			vec![("overflow".to_string(), "9999_create_posts".to_string())],
 			Vec::new(),
 			true,
@@ -912,20 +923,22 @@ pub(crate) fn create_circular_dependency_migrations() -> Vec<Migration> {
 		Migration::from_parts(
 			"0001_migration_a".to_string(),
 			"circular".to_string(),
-			vec![Operation::RunSQL {
-				sql: Query::create_table()
-					.table(Alias::new("table_a"))
-					.col(
-						ColumnDef::new(Alias::new("id"))
-							.integer()
-							.not_null(true)
-							.auto_increment(true)
-							.primary_key(true),
-					)
-					.col(ColumnDef::new(Alias::new("name")).string())
-					.to_string(PostgresQueryBuilder::new()),
-				reverse_sql: Some("DROP TABLE IF EXISTS table_a".to_string()),
-			}],
+			vec![Operation::from(
+				Operation::run_sql(
+					Query::create_table()
+						.table(Alias::new("table_a"))
+						.col(
+							ColumnDef::new(Alias::new("id"))
+								.integer()
+								.not_null(true)
+								.auto_increment(true)
+								.primary_key(true),
+						)
+						.col(ColumnDef::new(Alias::new("name")).string())
+						.to_string(PostgresQueryBuilder::new()),
+				)
+				.with_reverse_sql("DROP TABLE IF EXISTS table_a".to_string()),
+			)],
 			vec![("circular".to_string(), "0003_migration_c".to_string())],
 			Vec::new(),
 			true,
@@ -939,20 +952,22 @@ pub(crate) fn create_circular_dependency_migrations() -> Vec<Migration> {
 		Migration::from_parts(
 			"0002_migration_b".to_string(),
 			"circular".to_string(),
-			vec![Operation::RunSQL {
-				sql: Query::create_table()
-					.table(Alias::new("table_b"))
-					.col(
-						ColumnDef::new(Alias::new("id"))
-							.integer()
-							.not_null(true)
-							.auto_increment(true)
-							.primary_key(true),
-					)
-					.col(ColumnDef::new(Alias::new("a_id")).integer())
-					.to_string(PostgresQueryBuilder::new()),
-				reverse_sql: Some("DROP TABLE IF EXISTS table_b".to_string()),
-			}],
+			vec![Operation::from(
+				Operation::run_sql(
+					Query::create_table()
+						.table(Alias::new("table_b"))
+						.col(
+							ColumnDef::new(Alias::new("id"))
+								.integer()
+								.not_null(true)
+								.auto_increment(true)
+								.primary_key(true),
+						)
+						.col(ColumnDef::new(Alias::new("a_id")).integer())
+						.to_string(PostgresQueryBuilder::new()),
+				)
+				.with_reverse_sql("DROP TABLE IF EXISTS table_b".to_string()),
+			)],
 			vec![("circular".to_string(), "0001_migration_a".to_string())],
 			Vec::new(),
 			true,
@@ -966,20 +981,22 @@ pub(crate) fn create_circular_dependency_migrations() -> Vec<Migration> {
 		Migration::from_parts(
 			"0003_migration_c".to_string(),
 			"circular".to_string(),
-			vec![Operation::RunSQL {
-				sql: Query::create_table()
-					.table(Alias::new("table_c"))
-					.col(
-						ColumnDef::new(Alias::new("id"))
-							.integer()
-							.not_null(true)
-							.auto_increment(true)
-							.primary_key(true),
-					)
-					.col(ColumnDef::new(Alias::new("b_id")).integer())
-					.to_string(PostgresQueryBuilder::new()),
-				reverse_sql: Some("DROP TABLE IF EXISTS table_c".to_string()),
-			}],
+			vec![Operation::from(
+				Operation::run_sql(
+					Query::create_table()
+						.table(Alias::new("table_c"))
+						.col(
+							ColumnDef::new(Alias::new("id"))
+								.integer()
+								.not_null(true)
+								.auto_increment(true)
+								.primary_key(true),
+						)
+						.col(ColumnDef::new(Alias::new("b_id")).integer())
+						.to_string(PostgresQueryBuilder::new()),
+				)
+				.with_reverse_sql("DROP TABLE IF EXISTS table_c".to_string()),
+			)],
 			vec![("circular".to_string(), "0002_migration_b".to_string())],
 			Vec::new(),
 			true,
@@ -1014,20 +1031,22 @@ pub(crate) fn create_large_migration_set(count: usize) -> Vec<Migration> {
 		migrations.push(Migration::from_parts(
 			format!("{}_initial", padded_num),
 			"large".to_string(),
-			vec![Operation::RunSQL {
-				sql: Query::create_table()
-					.table(Alias::new(&table_name))
-					.col(
-						ColumnDef::new(Alias::new("id"))
-							.integer()
-							.not_null(true)
-							.auto_increment(true)
-							.primary_key(true),
-					)
-					.col(ColumnDef::new(Alias::new("data")).text())
-					.to_string(PostgresQueryBuilder::new()),
-				reverse_sql: Some(format!("DROP TABLE IF EXISTS {}", table_name)),
-			}],
+			vec![Operation::from(
+				Operation::run_sql(
+					Query::create_table()
+						.table(Alias::new(&table_name))
+						.col(
+							ColumnDef::new(Alias::new("id"))
+								.integer()
+								.not_null(true)
+								.auto_increment(true)
+								.primary_key(true),
+						)
+						.col(ColumnDef::new(Alias::new("data")).text())
+						.to_string(PostgresQueryBuilder::new()),
+				)
+				.with_reverse_sql(format!("DROP TABLE IF EXISTS {}", table_name)),
+			)],
 			deps,
 			Vec::new(),
 			true,

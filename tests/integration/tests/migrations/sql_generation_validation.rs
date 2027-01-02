@@ -137,18 +137,13 @@ fn create_auto_pk_column(name: &str, type_def: FieldType) -> ColumnDefinition {
 #[rstest]
 #[tokio::test]
 async fn test_create_table_basic_syntax() {
-	let operation = Operation::CreateTable {
-		name: leak_str("users").to_string(),
-		columns: vec![
+	let operation = Operation::from(
+		Operation::create_table(leak_str("users").to_string()).with_columns(vec![
 			create_auto_pk_column("id", FieldType::Integer),
-			create_not_null_column("name", FieldType::VarChar(100)),
-			create_basic_column("email", FieldType::VarChar(255)),
-		],
-		constraints: vec![],
-		without_rowid: None,
-		interleave_in_parent: None,
-		partition: None,
-	};
+			create_not_null_column("name", FieldType::from(FieldType::varchar(100))),
+			create_basic_column("email", FieldType::from(FieldType::varchar(255))),
+		]),
+	);
 
 	// PostgreSQL
 	let pg_sql = operation.to_sql(&SqlDialect::Postgres);
@@ -179,27 +174,19 @@ async fn test_create_table_basic_syntax() {
 #[rstest]
 #[tokio::test]
 async fn test_create_table_with_default_values() {
-	let operation = Operation::CreateTable {
-		name: leak_str("products").to_string(),
-		columns: vec![
+	let operation = Operation::from(
+		Operation::create_table(leak_str("products").to_string()).with_columns(vec![
 			create_auto_pk_column("id", FieldType::Integer),
-			create_column_with_default("name", FieldType::VarChar(100), "'Unnamed'"),
 			create_column_with_default(
-				"price",
-				FieldType::Decimal {
-					precision: 10,
-					scale: 2,
-				},
-				"0.00",
+				"name",
+				FieldType::from(FieldType::varchar(100)),
+				"'Unnamed'",
 			),
+			create_column_with_default("price", FieldType::from(FieldType::decimal(10, 2)), "0.00"),
 			create_column_with_default("is_active", FieldType::Boolean, "TRUE"),
 			create_column_with_default("created_at", FieldType::DateTime, "CURRENT_TIMESTAMP"),
-		],
-		constraints: vec![],
-		without_rowid: None,
-		interleave_in_parent: None,
-		partition: None,
-	};
+		]),
+	);
 
 	let pg_sql = operation.to_sql(&SqlDialect::Postgres);
 
@@ -233,9 +220,8 @@ async fn test_create_table_with_default_values() {
 #[rstest]
 #[tokio::test]
 async fn test_create_table_with_composite_primary_key() {
-	let operation = Operation::CreateTable {
-		name: leak_str("order_items").to_string(),
-		columns: vec![
+	let operation = Operation::from(
+		Operation::create_table(leak_str("order_items").to_string()).with_columns(vec![
 			ColumnDefinition::from_parts(
 				"order_id".to_string(),
 				FieldType::BigInteger,
@@ -259,12 +245,8 @@ async fn test_create_table_with_composite_primary_key() {
 				None,
 			),
 			create_basic_column("quantity", FieldType::Integer),
-		],
-		constraints: vec![],
-		without_rowid: None,
-		interleave_in_parent: None,
-		partition: None,
-	};
+		]),
+	);
 
 	let pg_sql = operation.to_sql(&SqlDialect::Postgres);
 
@@ -306,11 +288,10 @@ async fn test_create_table_with_composite_primary_key() {
 #[case::mysql(SqlDialect::Mysql)]
 #[tokio::test]
 async fn test_alter_table_add_column_syntax(#[case] dialect: SqlDialect) {
-	let operation = Operation::AddColumn {
-		table: leak_str("users").to_string(),
-		column: create_not_null_column("age", FieldType::Integer),
-		mysql_options: None,
-	};
+	let operation = Operation::from(Operation::add_column(
+		leak_str("users").to_string(),
+		create_not_null_column("age", FieldType::Integer),
+	));
 
 	let sql = operation.to_sql(&dialect);
 
@@ -338,16 +319,12 @@ async fn test_alter_table_add_column_syntax(#[case] dialect: SqlDialect) {
 #[rstest]
 #[tokio::test]
 async fn test_alter_table_alter_column_type_syntax() {
-	let operation = Operation::AlterColumn {
-		table: leak_str("products").to_string(),
-		column: leak_str("price").to_string(),
-		old_definition: None,
-		new_definition: ColumnDefinition::from_parts(
+	let operation = Operation::from(Operation::alter_column(
+		leak_str("products").to_string(),
+		leak_str("price").to_string(),
+		ColumnDefinition::from_parts(
 			"price".to_string(),
-			FieldType::Decimal {
-				precision: 12,
-				scale: 2,
-			},
+			FieldType::from(FieldType::decimal(12, 2)),
 			false,
 			false,
 			false,
@@ -356,8 +333,7 @@ async fn test_alter_table_alter_column_type_syntax() {
 			None,
 			None,
 		),
-		mysql_options: None,
-	};
+	));
 
 	// PostgreSQL
 	let pg_sql = operation.to_sql(&SqlDialect::Postgres);
@@ -390,11 +366,10 @@ async fn test_alter_table_alter_column_type_syntax() {
 #[case::mysql(SqlDialect::Mysql)]
 #[tokio::test]
 async fn test_alter_table_drop_column_syntax(#[case] dialect: SqlDialect) {
-	let operation = Operation::DropColumn {
-		table: leak_str("users").to_string(),
-		column: leak_str("middle_name").to_string(),
-		old_definition: None,
-	};
+	let operation = Operation::from(Operation::drop_column(
+		leak_str("users").to_string(),
+		leak_str("middle_name").to_string(),
+	));
 
 	let sql = operation.to_sql(&dialect);
 
@@ -415,11 +390,11 @@ async fn test_alter_table_drop_column_syntax(#[case] dialect: SqlDialect) {
 #[case::mysql(SqlDialect::Mysql)]
 #[tokio::test]
 async fn test_alter_table_rename_column_syntax(#[case] dialect: SqlDialect) {
-	let operation = Operation::RenameColumn {
-		table: leak_str("users").to_string(),
-		old_name: leak_str("username").to_string(),
-		new_name: leak_str("login_name").to_string(),
-	};
+	let operation = Operation::from(Operation::rename_column(
+		leak_str("users").to_string(),
+		leak_str("username").to_string(),
+		leak_str("login_name").to_string(),
+	));
 
 	let sql = operation.to_sql(&dialect);
 
@@ -449,25 +424,21 @@ async fn test_alter_table_rename_column_syntax(#[case] dialect: SqlDialect) {
 #[rstest]
 #[tokio::test]
 async fn test_foreign_key_constraint_syntax() {
-	let operation = Operation::CreateTable {
-		name: leak_str("orders").to_string(),
-		columns: vec![
-			create_auto_pk_column("id", FieldType::Integer),
-			create_not_null_column("user_id", FieldType::Integer),
-		],
-		constraints: vec![Constraint::ForeignKey {
-			name: "fk_orders_user".to_string(),
-			columns: vec!["user_id".to_string()],
-			referenced_table: "users".to_string(),
-			referenced_columns: vec!["id".to_string()],
-			on_delete: ForeignKeyAction::Cascade,
-			on_update: ForeignKeyAction::Restrict,
-			deferrable: None,
-		}],
-		without_rowid: None,
-		interleave_in_parent: None,
-		partition: None,
-	};
+	let operation = Operation::from(
+		Operation::create_table(leak_str("orders").to_string())
+			.with_columns(vec![
+				create_auto_pk_column("id", FieldType::Integer),
+				create_not_null_column("user_id", FieldType::Integer),
+			])
+			.with_constraints(vec![Constraint::from(Constraint::foreign_key(
+				"fk_orders_user".to_string(),
+				vec!["user_id".to_string()],
+				"users".to_string(),
+				vec!["id".to_string()],
+				ForeignKeyAction::Cascade,
+				ForeignKeyAction::Restrict,
+			))]),
+	);
 
 	let pg_sql = operation.to_sql(&SqlDialect::Postgres);
 
@@ -492,20 +463,17 @@ async fn test_foreign_key_constraint_syntax() {
 #[rstest]
 #[tokio::test]
 async fn test_unique_constraint_syntax() {
-	let operation = Operation::CreateTable {
-		name: leak_str("users").to_string(),
-		columns: vec![
-			create_auto_pk_column("id", FieldType::Integer),
-			create_not_null_column("email", FieldType::VarChar(255)),
-		],
-		constraints: vec![Constraint::Unique {
-			name: "uq_users_email".to_string(),
-			columns: vec!["email".to_string()],
-		}],
-		without_rowid: None,
-		interleave_in_parent: None,
-		partition: None,
-	};
+	let operation = Operation::from(
+		Operation::create_table(leak_str("users").to_string())
+			.with_columns(vec![
+				create_auto_pk_column("id", FieldType::Integer),
+				create_not_null_column("email", FieldType::from(FieldType::varchar(255))),
+			])
+			.with_constraints(vec![Constraint::from(Constraint::unique(
+				"uq_users_email".to_string(),
+				vec!["email".to_string()],
+			))]),
+	);
 
 	let pg_sql = operation.to_sql(&SqlDialect::Postgres);
 
@@ -522,39 +490,24 @@ async fn test_unique_constraint_syntax() {
 #[rstest]
 #[tokio::test]
 async fn test_check_constraint_syntax() {
-	let operation = Operation::CreateTable {
-		name: leak_str("products").to_string(),
-		columns: vec![
-			create_auto_pk_column("id", FieldType::Integer),
-			create_not_null_column(
-				"price",
-				FieldType::Decimal {
-					precision: 10,
-					scale: 2,
-				},
-			),
-			create_basic_column(
-				"discount",
-				FieldType::Decimal {
-					precision: 5,
-					scale: 2,
-				},
-			),
-		],
-		constraints: vec![
-			Constraint::Check {
-				name: "chk_price_positive".to_string(),
-				expression: "price > 0".to_string(),
-			},
-			Constraint::Check {
-				name: "chk_discount_range".to_string(),
-				expression: "discount >= 0 AND discount <= 100".to_string(),
-			},
-		],
-		without_rowid: None,
-		interleave_in_parent: None,
-		partition: None,
-	};
+	let operation = Operation::from(
+		Operation::create_table(leak_str("products").to_string())
+			.with_columns(vec![
+				create_auto_pk_column("id", FieldType::Integer),
+				create_not_null_column("price", FieldType::from(FieldType::decimal(10, 2))),
+				create_basic_column("discount", FieldType::from(FieldType::decimal(5, 2))),
+			])
+			.with_constraints(vec![
+				Constraint::from(Constraint::check(
+					"chk_price_positive".to_string(),
+					"price > 0".to_string(),
+				)),
+				Constraint::from(Constraint::check(
+					"chk_discount_range".to_string(),
+					"discount >= 0 AND discount <= 100".to_string(),
+				)),
+			]),
+	);
 
 	let pg_sql = operation.to_sql(&SqlDialect::Postgres);
 
@@ -575,17 +528,10 @@ async fn test_check_constraint_syntax() {
 #[case::mysql(SqlDialect::Mysql)]
 #[tokio::test]
 async fn test_create_index_syntax(#[case] dialect: SqlDialect) {
-	let operation = Operation::CreateIndex {
-		table: leak_str("users").to_string(),
-		columns: vec![leak_str("email").to_string()],
-		unique: false,
-		index_type: None,
-		where_clause: None,
-		concurrently: false,
-		expressions: None,
-		mysql_options: None,
-		operator_class: None,
-	};
+	let operation = Operation::from(
+		Operation::create_index(leak_str("users").to_string())
+			.with_columns(vec![leak_str("email").to_string()]),
+	);
 
 	let sql = operation.to_sql(&dialect);
 
@@ -603,17 +549,11 @@ async fn test_create_index_syntax(#[case] dialect: SqlDialect) {
 #[case::mysql(SqlDialect::Mysql)]
 #[tokio::test]
 async fn test_create_unique_index_syntax(#[case] dialect: SqlDialect) {
-	let operation = Operation::CreateIndex {
-		table: leak_str("users").to_string(),
-		columns: vec![leak_str("username").to_string()],
-		unique: true,
-		index_type: None,
-		where_clause: None,
-		concurrently: false,
-		expressions: None,
-		mysql_options: None,
-		operator_class: None,
-	};
+	let operation = Operation::from(
+		Operation::create_index(leak_str("users").to_string())
+			.with_columns(vec![leak_str("username").to_string()])
+			.with_unique(true),
+	);
 
 	let sql = operation.to_sql(&dialect);
 
@@ -635,10 +575,10 @@ async fn test_create_unique_index_syntax(#[case] dialect: SqlDialect) {
 #[rstest]
 #[tokio::test]
 async fn test_drop_index_syntax() {
-	let operation = Operation::DropIndex {
-		table: leak_str("users").to_string(),
-		columns: vec![leak_str("email").to_string()],
-	};
+	let operation = Operation::from(Operation::drop_index(
+		leak_str("users").to_string(),
+		vec![leak_str("email").to_string()],
+	));
 
 	// PostgreSQL - no table name needed
 	let pg_sql = operation.to_sql(&SqlDialect::Postgres);
@@ -667,20 +607,12 @@ async fn test_drop_index_syntax() {
 #[rstest]
 #[tokio::test]
 async fn test_composite_index_syntax() {
-	let operation = Operation::CreateIndex {
-		table: leak_str("orders").to_string(),
-		columns: vec![
+	let operation = Operation::from(
+		Operation::create_index(leak_str("orders").to_string()).with_columns(vec![
 			leak_str("user_id").to_string(),
 			leak_str("created_at").to_string(),
-		],
-		unique: false,
-		index_type: None,
-		where_clause: None,
-		concurrently: false,
-		expressions: None,
-		mysql_options: None,
-		operator_class: None,
-	};
+		]),
+	);
 
 	let pg_sql = operation.to_sql(&SqlDialect::Postgres);
 
@@ -711,18 +643,13 @@ async fn test_composite_index_syntax() {
 #[rstest]
 #[tokio::test]
 async fn test_sql_reserved_words_escaping() {
-	let operation = Operation::CreateTable {
-		name: leak_str("user").to_string(), // Reserved word in SQL
-		columns: vec![
+	let operation = Operation::from(
+		Operation::create_table(leak_str("user").to_string()).with_columns(vec![
 			create_auto_pk_column("id", FieldType::Integer),
 			create_basic_column("order", FieldType::Integer), // Reserved word
-			create_basic_column("group", FieldType::VarChar(50)), // Reserved word
-		],
-		constraints: vec![],
-		without_rowid: None,
-		interleave_in_parent: None,
-		partition: None,
-	};
+			create_basic_column("group", FieldType::from(FieldType::varchar(50))), // Reserved word
+		]),
+	);
 
 	let pg_sql = operation.to_sql(&SqlDialect::Postgres);
 
@@ -747,17 +674,12 @@ async fn test_sql_reserved_words_escaping() {
 #[rstest]
 #[tokio::test]
 async fn test_special_characters_escaping() {
-	let operation = Operation::CreateTable {
-		name: leak_str("user-profile").to_string(), // Hyphen
-		columns: vec![
+	let operation = Operation::from(
+		Operation::create_table(leak_str("user-profile").to_string()).with_columns(vec![
 			create_auto_pk_column("id", FieldType::Integer),
-			create_basic_column("first-name", FieldType::VarChar(50)), // Hyphen
-		],
-		constraints: vec![],
-		without_rowid: None,
-		interleave_in_parent: None,
-		partition: None,
-	};
+			create_basic_column("first-name", FieldType::from(FieldType::varchar(50))), // Hyphen
+		]),
+	);
 
 	let pg_sql = operation.to_sql(&SqlDialect::Postgres);
 
@@ -780,14 +702,10 @@ async fn test_special_characters_escaping() {
 async fn test_long_identifier_names() {
 	// PostgreSQL has 63-character limit for identifiers
 	let long_name = "a".repeat(65); // Exceeds limit
-	let operation = Operation::CreateTable {
-		name: leak_str(long_name.clone()).to_string(),
-		columns: vec![create_auto_pk_column("id", FieldType::Integer)],
-		constraints: vec![],
-		without_rowid: None,
-		interleave_in_parent: None,
-		partition: None,
-	};
+	let operation = Operation::from(
+		Operation::create_table(leak_str(long_name.clone()).to_string())
+			.with_columns(vec![create_auto_pk_column("id", FieldType::Integer)]),
+	);
 
 	let pg_sql = operation.to_sql(&SqlDialect::Postgres);
 
@@ -805,19 +723,14 @@ async fn test_long_identifier_names() {
 #[rstest]
 #[tokio::test]
 async fn test_complex_default_expressions() {
-	let operation = Operation::CreateTable {
-		name: leak_str("events").to_string(),
-		columns: vec![
+	let operation = Operation::from(
+		Operation::create_table(leak_str("events").to_string()).with_columns(vec![
 			create_auto_pk_column("id", FieldType::Integer),
 			create_column_with_default("created_at", FieldType::TimestampTz, "NOW()"),
 			create_column_with_default("uuid", FieldType::Uuid, "gen_random_uuid()"),
 			create_column_with_default("counter", FieldType::Integer, "0"),
-		],
-		constraints: vec![],
-		without_rowid: None,
-		interleave_in_parent: None,
-		partition: None,
-	};
+		]),
+	);
 
 	let pg_sql = operation.to_sql(&SqlDialect::Postgres);
 
@@ -845,10 +758,10 @@ async fn test_complex_default_expressions() {
 #[case::mysql(SqlDialect::Mysql)]
 #[tokio::test]
 async fn test_rename_table_syntax(#[case] dialect: SqlDialect) {
-	let operation = Operation::RenameTable {
-		old_name: leak_str("users_old").to_string(),
-		new_name: leak_str("users").to_string(),
-	};
+	let operation = Operation::from(Operation::rename_table(
+		leak_str("users_old").to_string(),
+		leak_str("users").to_string(),
+	));
 
 	let sql = operation.to_sql(&dialect);
 
@@ -870,9 +783,7 @@ async fn test_rename_table_syntax(#[case] dialect: SqlDialect) {
 #[case::sqlite(SqlDialect::Sqlite)]
 #[tokio::test]
 async fn test_drop_table_syntax(#[case] dialect: SqlDialect) {
-	let operation = Operation::DropTable {
-		name: leak_str("old_table").to_string(),
-	};
+	let operation = Operation::from(Operation::drop_table(leak_str("old_table").to_string()));
 
 	let sql = operation.to_sql(&dialect);
 
@@ -896,9 +807,8 @@ async fn test_drop_table_syntax(#[case] dialect: SqlDialect) {
 #[rstest]
 #[tokio::test]
 async fn test_composite_primary_key_syntax_postgres() {
-	let operation = Operation::CreateTable {
-		name: leak_str("order_items").to_string(),
-		columns: vec![
+	let operation = Operation::from(
+		Operation::create_table(leak_str("order_items").to_string()).with_columns(vec![
 			ColumnDefinition::from_parts(
 				"order_id".to_string(),
 				FieldType::BigInteger,
@@ -932,12 +842,8 @@ async fn test_composite_primary_key_syntax_postgres() {
 				None,
 				None,
 			),
-		],
-		constraints: vec![],
-		without_rowid: None,
-		interleave_in_parent: None,
-		partition: None,
-	};
+		]),
+	);
 
 	let sql = operation.to_sql(&SqlDialect::Postgres);
 
@@ -968,9 +874,8 @@ async fn test_composite_primary_key_syntax_postgres() {
 #[rstest]
 #[tokio::test]
 async fn test_composite_primary_key_syntax_mysql() {
-	let operation = Operation::CreateTable {
-		name: leak_str("user_roles").to_string(),
-		columns: vec![
+	let operation = Operation::from(
+		Operation::create_table(leak_str("user_roles").to_string()).with_columns(vec![
 			ColumnDefinition::from_parts(
 				"user_id".to_string(),
 				FieldType::Integer,
@@ -993,12 +898,8 @@ async fn test_composite_primary_key_syntax_mysql() {
 				None,
 				None,
 			),
-		],
-		constraints: vec![],
-		without_rowid: None,
-		interleave_in_parent: None,
-		partition: None,
-	};
+		]),
+	);
 
 	let sql = operation.to_sql(&SqlDialect::Mysql);
 
@@ -1043,9 +944,8 @@ async fn test_composite_primary_key_postgres_integration(
 	let migration = create_test_migration(
 		"testapp",
 		"0001_create_composite_pk",
-		vec![Operation::CreateTable {
-			name: leak_str("enrollment").to_string(),
-			columns: vec![
+		vec![Operation::from(
+			Operation::create_table(leak_str("enrollment").to_string()).with_columns(vec![
 				ColumnDefinition::from_parts(
 					"student_id".to_string(),
 					FieldType::Integer,
@@ -1079,12 +979,8 @@ async fn test_composite_primary_key_postgres_integration(
 					None,
 					None,
 				),
-			],
-			constraints: vec![],
-			without_rowid: None,
-			interleave_in_parent: None,
-			partition: None,
-		}],
+			]),
+		)],
 	);
 
 	executor
@@ -1187,9 +1083,8 @@ async fn test_composite_primary_key_three_columns(
 	let migration = create_test_migration(
 		"testapp",
 		"0001_create_three_col_pk",
-		vec![Operation::CreateTable {
-			name: leak_str("booking").to_string(),
-			columns: vec![
+		vec![Operation::from(
+			Operation::create_table(leak_str("booking").to_string()).with_columns(vec![
 				ColumnDefinition::from_parts(
 					"hotel_id".to_string(),
 					FieldType::Integer,
@@ -1225,7 +1120,7 @@ async fn test_composite_primary_key_three_columns(
 				),
 				ColumnDefinition::from_parts(
 					"guest_name".to_string(),
-					FieldType::VarChar(200),
+					FieldType::from(FieldType::varchar(200)),
 					true,
 					false,
 					false,
@@ -1234,12 +1129,8 @@ async fn test_composite_primary_key_three_columns(
 					None,
 					None,
 				),
-			],
-			constraints: vec![],
-			without_rowid: None,
-			interleave_in_parent: None,
-			partition: None,
-		}],
+			]),
+		)],
 	);
 
 	executor

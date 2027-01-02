@@ -1,7 +1,6 @@
 use reinhardt_db::migrations::{
-	BulkLoadFormat, BulkLoadOptions, BulkLoadSource, ColumnDefinition, FieldType,
-	FilesystemRepository, Migration, MigrationError, MigrationRenderOptions, MigrationSource,
-	Operation,
+	BulkLoadFormat, BulkLoadSource, ColumnDefinition, FieldType, FilesystemRepository, Migration,
+	MigrationError, MigrationRenderOptions, MigrationSource, Operation,
 	dependency::{DependencyCondition, OptionalDependency, SwappableDependency},
 };
 use std::fs;
@@ -9,14 +8,10 @@ use tempfile::TempDir;
 
 fn migration() -> Migration {
 	let mut migration = Migration::new("0001_squashed", "accounts");
-	migration.operations.push(Operation::CreateTable {
-		name: "accounts".to_string(),
-		columns: vec![ColumnDefinition::new("id", FieldType::Integer)],
-		constraints: vec![],
-		without_rowid: None,
-		interleave_in_parent: None,
-		partition: None,
-	});
+	migration.operations.push(Operation::from(
+		Operation::create_table("accounts".to_string())
+			.with_columns(vec![ColumnDefinition::new("id", FieldType::Integer)]),
+	));
 	migration
 }
 
@@ -75,14 +70,12 @@ async fn render_preserves_dependencies_replacements_flags_and_conditional_metada
 	migration.optional_dependencies = vec![OptionalDependency::new(
 		"audit",
 		"0001_initial",
-		DependencyCondition::FeatureEnabled("audit".to_string()),
+		DependencyCondition::feature_enabled("audit".to_string()),
 	)];
-	migration.operations.push(Operation::BulkLoad {
-		table: "accounts".to_string(),
-		source: BulkLoadSource::Stdin,
-		format: BulkLoadFormat::Csv,
-		options: BulkLoadOptions::default(),
-	});
+	migration.operations.push(Operation::from(
+		Operation::bulk_load("accounts".to_string(), BulkLoadSource::Stdin)
+			.with_format(BulkLoadFormat::Csv),
+	));
 
 	let source = repository
 		.render(

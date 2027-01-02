@@ -134,17 +134,12 @@ async fn test_auto_increment_serial(
 	let migration = create_test_migration(
 		"testapp",
 		"0001_auto_inc",
-		vec![Operation::CreateTable {
-			name: leak_str("auto_inc_table").to_string(),
-			columns: vec![
+		vec![Operation::from(
+			Operation::create_table(leak_str("auto_inc_table").to_string()).with_columns(vec![
 				create_auto_pk_column("id"),
-				create_basic_column("name", FieldType::VarChar(255)),
-			],
-			constraints: vec![],
-			without_rowid: None,
-			interleave_in_parent: None,
-			partition: None,
-		}],
+				create_basic_column("name", FieldType::from(FieldType::varchar(255))),
+			]),
+		)],
 	);
 
 	let result = executor.apply_migrations(&[migration]).await;
@@ -202,12 +197,11 @@ async fn test_json_jsonb_types(
 	let migration = create_test_migration(
 		"testapp",
 		"0001_json_types",
-		vec![Operation::CreateTable {
-			name: leak_str("json_table").to_string(),
-			columns: vec![
+		vec![Operation::from(
+			Operation::create_table(leak_str("json_table").to_string()).with_columns(vec![
 				ColumnDefinition::from_parts(
 					"id".to_string(),
-					FieldType::Custom("SERIAL".to_string()),
+					FieldType::from(FieldType::custom("SERIAL".to_string())),
 					true,
 					false,
 					true,
@@ -216,14 +210,16 @@ async fn test_json_jsonb_types(
 					None,
 					None,
 				),
-				create_basic_column("json_data", FieldType::Custom("JSON".to_string())),
-				create_basic_column("jsonb_data", FieldType::Custom("JSONB".to_string())),
-			],
-			constraints: vec![],
-			without_rowid: None,
-			interleave_in_parent: None,
-			partition: None,
-		}],
+				create_basic_column(
+					"json_data",
+					FieldType::from(FieldType::custom("JSON".to_string())),
+				),
+				create_basic_column(
+					"jsonb_data",
+					FieldType::from(FieldType::custom("JSONB".to_string())),
+				),
+			]),
+		)],
 	);
 
 	let result = executor.apply_migrations(&[migration]).await;
@@ -279,12 +275,11 @@ async fn test_postgres_array_type(
 	let migration = create_test_migration(
 		"testapp",
 		"0001_array_type",
-		vec![Operation::CreateTable {
-			name: leak_str("array_table").to_string(),
-			columns: vec![
+		vec![Operation::from(
+			Operation::create_table(leak_str("array_table").to_string()).with_columns(vec![
 				ColumnDefinition::from_parts(
 					"id".to_string(),
-					FieldType::Custom("SERIAL".to_string()),
+					FieldType::from(FieldType::custom("SERIAL".to_string())),
 					true,
 					false,
 					true,
@@ -293,14 +288,16 @@ async fn test_postgres_array_type(
 					None,
 					None,
 				),
-				create_basic_column("tags", FieldType::Custom("TEXT[]".to_string())),
-				create_basic_column("scores", FieldType::Custom("INTEGER[]".to_string())),
-			],
-			constraints: vec![],
-			without_rowid: None,
-			interleave_in_parent: None,
-			partition: None,
-		}],
+				create_basic_column(
+					"tags",
+					FieldType::from(FieldType::custom("TEXT[]".to_string())),
+				),
+				create_basic_column(
+					"scores",
+					FieldType::from(FieldType::custom("INTEGER[]".to_string())),
+				),
+			]),
+		)],
 	);
 
 	let result = executor.apply_migrations(&[migration]).await;
@@ -355,12 +352,11 @@ async fn test_transaction_isolation_levels(
 	let migration = create_test_migration(
 		"testapp",
 		"0001_isolation_test",
-		vec![Operation::CreateTable {
-			name: leak_str("isolation_table").to_string(),
-			columns: vec![
+		vec![Operation::from(
+			Operation::create_table(leak_str("isolation_table").to_string()).with_columns(vec![
 				ColumnDefinition::from_parts(
 					"id".to_string(),
-					FieldType::Custom("SERIAL".to_string()),
+					FieldType::from(FieldType::custom("SERIAL".to_string())),
 					true,
 					false,
 					true,
@@ -370,12 +366,8 @@ async fn test_transaction_isolation_levels(
 					None,
 				),
 				create_basic_column("value", FieldType::Integer),
-			],
-			constraints: vec![],
-			without_rowid: None,
-			interleave_in_parent: None,
-			partition: None,
-		}],
+			]),
+		)],
 	);
 
 	let result = executor.apply_migrations(&[migration]).await;
@@ -446,12 +438,11 @@ async fn test_cascade_delete(
 	let migration1 = create_test_migration(
 		"testapp",
 		"0001_parent",
-		vec![Operation::CreateTable {
-			name: leak_str("cascade_parent").to_string(),
-			columns: vec![
+		vec![Operation::from(
+			Operation::create_table(leak_str("cascade_parent").to_string()).with_columns(vec![
 				ColumnDefinition::from_parts(
 					"id".to_string(),
-					FieldType::Custom("SERIAL".to_string()),
+					FieldType::from(FieldType::custom("SERIAL".to_string())),
 					true,
 					false,
 					true,
@@ -460,13 +451,9 @@ async fn test_cascade_delete(
 					None,
 					None,
 				),
-				create_basic_column("name", FieldType::VarChar(100)),
-			],
-			constraints: vec![],
-			without_rowid: None,
-			interleave_in_parent: None,
-			partition: None,
-		}],
+				create_basic_column("name", FieldType::from(FieldType::varchar(100))),
+			]),
+		)],
 	);
 
 	// Create child table with CASCADE
@@ -474,46 +461,42 @@ async fn test_cascade_delete(
 	let migration2 = create_test_migration_with_deps(
 		"testapp",
 		"0002_child",
-		vec![Operation::CreateTable {
-			name: leak_str("cascade_child").to_string(),
-			columns: vec![
-				ColumnDefinition::from_parts(
-					"id".to_string(),
-					FieldType::Custom("SERIAL".to_string()),
-					true,
-					false,
-					true,
-					false,
-					None,
-					None,
-					None,
-				),
-				ColumnDefinition::from_parts(
-					"parent_id".to_string(),
-					FieldType::Integer,
-					true,
-					false,
-					false,
-					false,
-					None,
-					None,
-					None,
-				),
-				create_basic_column("data", FieldType::Text),
-			],
-			constraints: vec![Constraint::ForeignKey {
-				name: "fk_parent".to_string(),
-				columns: vec!["parent_id".to_string()],
-				referenced_table: "cascade_parent".to_string(),
-				referenced_columns: vec!["id".to_string()],
-				on_delete: reinhardt_db::migrations::ForeignKeyAction::Cascade,
-				on_update: reinhardt_db::migrations::ForeignKeyAction::NoAction,
-				deferrable: None,
-			}],
-			without_rowid: None,
-			interleave_in_parent: None,
-			partition: None,
-		}],
+		vec![Operation::from(
+			Operation::create_table(leak_str("cascade_child").to_string())
+				.with_columns(vec![
+					ColumnDefinition::from_parts(
+						"id".to_string(),
+						FieldType::from(FieldType::custom("SERIAL".to_string())),
+						true,
+						false,
+						true,
+						false,
+						None,
+						None,
+						None,
+					),
+					ColumnDefinition::from_parts(
+						"parent_id".to_string(),
+						FieldType::Integer,
+						true,
+						false,
+						false,
+						false,
+						None,
+						None,
+						None,
+					),
+					create_basic_column("data", FieldType::Text),
+				])
+				.with_constraints(vec![Constraint::from(Constraint::foreign_key(
+					"fk_parent".to_string(),
+					vec!["parent_id".to_string()],
+					"cascade_parent".to_string(),
+					vec!["id".to_string()],
+					reinhardt_db::migrations::ForeignKeyAction::Cascade,
+					reinhardt_db::migrations::ForeignKeyAction::NoAction,
+				))]),
+		)],
 		vec![("testapp".to_string(), "0001_parent".to_string())],
 	);
 
@@ -578,14 +561,10 @@ async fn test_sql_dialect_generation(
 	let (_container, _pool, _port, _url) = postgres_container.await;
 
 	// Test that operations generate different SQL for different dialects
-	let operation = Operation::CreateTable {
-		name: "dialect_test".to_string(),
-		columns: vec![create_auto_pk_column("id")],
-		constraints: vec![],
-		without_rowid: None,
-		interleave_in_parent: None,
-		partition: None,
-	};
+	let operation = Operation::from(
+		Operation::create_table("dialect_test".to_string())
+			.with_columns(vec![create_auto_pk_column("id")]),
+	);
 
 	// Generate SQL for PostgreSQL
 	let postgres_sql = operation.to_sql(&SqlDialect::Postgres);
@@ -644,12 +623,11 @@ async fn test_lock_contention(
 	let migration = create_test_migration(
 		"testapp",
 		"0001_lock_test",
-		vec![Operation::CreateTable {
-			name: leak_str("lock_table").to_string(),
-			columns: vec![
+		vec![Operation::from(
+			Operation::create_table(leak_str("lock_table").to_string()).with_columns(vec![
 				ColumnDefinition::from_parts(
 					"id".to_string(),
-					FieldType::Custom("SERIAL".to_string()),
+					FieldType::from(FieldType::custom("SERIAL".to_string())),
 					true,
 					false,
 					true,
@@ -659,12 +637,8 @@ async fn test_lock_contention(
 					None,
 				),
 				create_basic_column("value", FieldType::Integer),
-			],
-			constraints: vec![],
-			without_rowid: None,
-			interleave_in_parent: None,
-			partition: None,
-		}],
+			]),
+		)],
 	);
 
 	executor
@@ -729,12 +703,11 @@ async fn test_common_type_compatibility(
 	let migration = create_test_migration(
 		"testapp",
 		"0001_common_types",
-		vec![Operation::CreateTable {
-			name: leak_str("common_types_table").to_string(),
-			columns: vec![
+		vec![Operation::from(
+			Operation::create_table(leak_str("common_types_table").to_string()).with_columns(vec![
 				ColumnDefinition::from_parts(
 					"id".to_string(),
-					FieldType::Custom("SERIAL".to_string()),
+					FieldType::from(FieldType::custom("SERIAL".to_string())),
 					true,
 					false,
 					true,
@@ -746,17 +719,13 @@ async fn test_common_type_compatibility(
 				create_basic_column("int_col", FieldType::Integer),
 				create_basic_column("bigint_col", FieldType::BigInteger),
 				create_basic_column("text_col", FieldType::Text),
-				create_basic_column("varchar_col", FieldType::VarChar(255)),
+				create_basic_column("varchar_col", FieldType::from(FieldType::varchar(255))),
 				create_basic_column("bool_col", FieldType::Boolean),
 				create_basic_column("float_col", FieldType::Float),
 				create_basic_column("date_col", FieldType::Date),
 				create_basic_column("timestamp_col", FieldType::DateTime),
-			],
-			constraints: vec![],
-			without_rowid: None,
-			interleave_in_parent: None,
-			partition: None,
-		}],
+			]),
+		)],
 	);
 
 	let result = executor.apply_migrations(&[migration]).await;

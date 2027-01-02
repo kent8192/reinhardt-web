@@ -138,31 +138,27 @@ async fn test_self_referencing_fk(
 	let migration = create_test_migration(
 		"testapp",
 		"0001_self_ref",
-		vec![Operation::CreateTable {
-			name: leak_str("categories").to_string(),
-			columns: vec![
-				create_column_with_constraints(
-					"id",
-					FieldType::Custom("SERIAL".to_string()),
-					true,
-					true,
-				),
-				create_basic_column("name", FieldType::VarChar(255)),
-				create_basic_column("parent_id", FieldType::Integer),
-			],
-			constraints: vec![Constraint::ForeignKey {
-				name: "fk_parent".to_string(),
-				columns: vec!["parent_id".to_string()],
-				referenced_table: "categories".to_string(),
-				referenced_columns: vec!["id".to_string()],
-				on_delete: reinhardt_db::migrations::ForeignKeyAction::SetNull,
-				on_update: reinhardt_db::migrations::ForeignKeyAction::NoAction,
-				deferrable: None,
-			}],
-			without_rowid: None,
-			interleave_in_parent: None,
-			partition: None,
-		}],
+		vec![Operation::from(
+			Operation::create_table(leak_str("categories").to_string())
+				.with_columns(vec![
+					create_column_with_constraints(
+						"id",
+						FieldType::from(FieldType::custom("SERIAL".to_string())),
+						true,
+						true,
+					),
+					create_basic_column("name", FieldType::from(FieldType::varchar(255))),
+					create_basic_column("parent_id", FieldType::Integer),
+				])
+				.with_constraints(vec![Constraint::from(Constraint::foreign_key(
+					"fk_parent".to_string(),
+					vec!["parent_id".to_string()],
+					"categories".to_string(),
+					vec!["id".to_string()],
+					reinhardt_db::migrations::ForeignKeyAction::SetNull,
+					reinhardt_db::migrations::ForeignKeyAction::NoAction,
+				))]),
+		)],
 	);
 
 	let result = executor.apply_migrations(&[migration]).await;
@@ -260,19 +256,16 @@ async fn test_deep_dependency_chain(
 		let migration = Migration::from_parts(
 			migration_name.to_string(),
 			"testapp".to_string(),
-			vec![Operation::CreateTable {
-				name: table_name.to_string(),
-				columns: vec![create_column_with_constraints(
-					"id",
-					FieldType::Custom("SERIAL".to_string()),
-					true,
-					true,
-				)],
-				constraints: vec![],
-				without_rowid: None,
-				interleave_in_parent: None,
-				partition: None,
-			}],
+			vec![Operation::from(
+				Operation::create_table(table_name.to_string()).with_columns(vec![
+					create_column_with_constraints(
+						"id",
+						FieldType::from(FieldType::custom("SERIAL".to_string())),
+						true,
+						true,
+					),
+				]),
+			)],
 			deps,
 			vec![],
 			true,
@@ -338,19 +331,16 @@ async fn test_cross_app_circular_dependency(
 	let migration1 = create_migration_with_deps(
 		"app1",
 		"0001_initial",
-		vec![Operation::CreateTable {
-			name: leak_str("app1_users").to_string(),
-			columns: vec![create_column_with_constraints(
-				"id",
-				FieldType::Custom("SERIAL".to_string()),
-				true,
-				true,
-			)],
-			constraints: vec![],
-			without_rowid: None,
-			interleave_in_parent: None,
-			partition: None,
-		}],
+		vec![Operation::from(
+			Operation::create_table(leak_str("app1_users").to_string()).with_columns(vec![
+				create_column_with_constraints(
+					"id",
+					FieldType::from(FieldType::custom("SERIAL".to_string())),
+					true,
+					true,
+				),
+			]),
+		)],
 		vec![],
 	);
 
@@ -358,22 +348,17 @@ async fn test_cross_app_circular_dependency(
 	let migration2 = create_migration_with_deps(
 		"app2",
 		"0001_initial",
-		vec![Operation::CreateTable {
-			name: leak_str("app2_profiles").to_string(),
-			columns: vec![
+		vec![Operation::from(
+			Operation::create_table(leak_str("app2_profiles").to_string()).with_columns(vec![
 				create_column_with_constraints(
 					"id",
-					FieldType::Custom("SERIAL".to_string()),
+					FieldType::from(FieldType::custom("SERIAL".to_string())),
 					true,
 					true,
 				),
 				create_basic_column("user_id", FieldType::Integer),
-			],
-			constraints: vec![],
-			without_rowid: None,
-			interleave_in_parent: None,
-			partition: None,
-		}],
+			]),
+		)],
 		vec![("app1", "0001_initial")],
 	);
 
@@ -381,11 +366,10 @@ async fn test_cross_app_circular_dependency(
 	let migration3 = create_migration_with_deps(
 		"app1",
 		"0002_add_profile_link",
-		vec![Operation::AddColumn {
-			table: "app1_users".to_string(),
-			column: create_basic_column("profile_id", FieldType::Integer),
-			mysql_options: None,
-		}],
+		vec![Operation::from(Operation::add_column(
+			"app1_users".to_string(),
+			create_basic_column("profile_id", FieldType::Integer),
+		))],
 		vec![("app2", "0001_initial")],
 	);
 
@@ -452,22 +436,19 @@ async fn test_long_identifier_names(
 	let migration = create_test_migration(
 		"testapp",
 		"0001_long_names",
-		vec![Operation::CreateTable {
-			name: leak_str(long_table_name.clone()).to_string(),
-			columns: vec![
-				create_column_with_constraints(
-					"id",
-					FieldType::Custom("SERIAL".to_string()),
-					true,
-					true,
-				),
-				create_basic_column(leak_str(long_column_name.clone()), FieldType::Text),
-			],
-			constraints: vec![],
-			without_rowid: None,
-			interleave_in_parent: None,
-			partition: None,
-		}],
+		vec![Operation::from(
+			Operation::create_table(leak_str(long_table_name.clone()).to_string()).with_columns(
+				vec![
+					create_column_with_constraints(
+						"id",
+						FieldType::from(FieldType::custom("SERIAL".to_string())),
+						true,
+						true,
+					),
+					create_basic_column(leak_str(long_column_name.clone()), FieldType::Text),
+				],
+			),
+		)],
 	);
 
 	let result = executor.apply_migrations(&[migration]).await;
@@ -518,19 +499,16 @@ async fn test_identifier_too_long(
 	let migration = create_test_migration(
 		"testapp",
 		"0001_too_long",
-		vec![Operation::CreateTable {
-			name: leak_str(too_long_name.clone()).to_string(),
-			columns: vec![create_column_with_constraints(
-				"id",
-				FieldType::Custom("SERIAL".to_string()),
-				true,
-				true,
-			)],
-			constraints: vec![],
-			without_rowid: None,
-			interleave_in_parent: None,
-			partition: None,
-		}],
+		vec![Operation::from(
+			Operation::create_table(leak_str(too_long_name.clone()).to_string()).with_columns(
+				vec![create_column_with_constraints(
+					"id",
+					FieldType::from(FieldType::custom("SERIAL".to_string())),
+					true,
+					true,
+				)],
+			),
+		)],
 	);
 
 	let result = executor.apply_migrations(&[migration]).await;
@@ -571,17 +549,19 @@ async fn test_special_characters_in_names(
 	let migration = create_test_migration(
 		"testapp",
 		"0001_special_chars",
-		vec![Operation::RunSQL {
-			sql: leak_str(
-				r#"CREATE TABLE "special-table_with.dots" (
+		vec![Operation::from(
+			Operation::run_sql(
+				leak_str(
+					r#"CREATE TABLE "special-table_with.dots" (
 					id SERIAL PRIMARY KEY,
 					"column-with-dashes" TEXT,
 					"column.with.dots" INTEGER
 				)"#,
+				)
+				.to_string(),
 			)
-			.to_string(),
-			reverse_sql: Some(leak_str(r#"DROP TABLE "special-table_with.dots""#).to_string()),
-		}],
+			.with_reverse_sql(leak_str(r#"DROP TABLE "special-table_with.dots""#).to_string()),
+		)],
 	);
 
 	let result = executor.apply_migrations(&[migration]).await;
@@ -634,38 +614,32 @@ async fn test_same_name_different_apps(
 	let migration1 = create_test_migration(
 		"app1",
 		"0001_initial",
-		vec![Operation::CreateTable {
-			name: leak_str("app1_shared_name").to_string(),
-			columns: vec![create_column_with_constraints(
-				"id",
-				FieldType::Custom("SERIAL".to_string()),
-				true,
-				true,
-			)],
-			constraints: vec![],
-			without_rowid: None,
-			interleave_in_parent: None,
-			partition: None,
-		}],
+		vec![Operation::from(
+			Operation::create_table(leak_str("app1_shared_name").to_string()).with_columns(vec![
+				create_column_with_constraints(
+					"id",
+					FieldType::from(FieldType::custom("SERIAL".to_string())),
+					true,
+					true,
+				),
+			]),
+		)],
 	);
 
 	// App2's users table (different prefix)
 	let migration2 = create_test_migration(
 		"app2",
 		"0001_initial",
-		vec![Operation::CreateTable {
-			name: leak_str("app2_shared_name").to_string(),
-			columns: vec![create_column_with_constraints(
-				"id",
-				FieldType::Custom("SERIAL".to_string()),
-				true,
-				true,
-			)],
-			constraints: vec![],
-			without_rowid: None,
-			interleave_in_parent: None,
-			partition: None,
-		}],
+		vec![Operation::from(
+			Operation::create_table(leak_str("app2_shared_name").to_string()).with_columns(vec![
+				create_column_with_constraints(
+					"id",
+					FieldType::from(FieldType::custom("SERIAL".to_string())),
+					true,
+					true,
+				),
+			]),
+		)],
 	);
 
 	let result = executor.apply_migrations(&[migration1, migration2]).await;
@@ -725,22 +699,19 @@ async fn test_extreme_varchar_length(
 	let migration = create_test_migration(
 		"testapp",
 		"0001_large_varchar",
-		vec![Operation::CreateTable {
-			name: leak_str("large_varchar_table").to_string(),
-			columns: vec![
-				create_column_with_constraints(
-					"id",
-					FieldType::Custom("SERIAL".to_string()),
-					true,
-					true,
-				),
-				create_basic_column("large_field", FieldType::VarChar(10000)),
-			],
-			constraints: vec![],
-			without_rowid: None,
-			interleave_in_parent: None,
-			partition: None,
-		}],
+		vec![Operation::from(
+			Operation::create_table(leak_str("large_varchar_table").to_string()).with_columns(
+				vec![
+					create_column_with_constraints(
+						"id",
+						FieldType::from(FieldType::custom("SERIAL".to_string())),
+						true,
+						true,
+					),
+					create_basic_column("large_field", FieldType::from(FieldType::varchar(10000))),
+				],
+			),
+		)],
 	);
 
 	let result = executor.apply_migrations(&[migration]).await;
@@ -791,22 +762,17 @@ async fn test_zero_length_field(
 	let migration = create_test_migration(
 		"testapp",
 		"0001_zero_varchar",
-		vec![Operation::CreateTable {
-			name: leak_str("zero_varchar_table").to_string(),
-			columns: vec![
+		vec![Operation::from(
+			Operation::create_table(leak_str("zero_varchar_table").to_string()).with_columns(vec![
 				create_column_with_constraints(
 					"id",
-					FieldType::Custom("SERIAL".to_string()),
+					FieldType::from(FieldType::custom("SERIAL".to_string())),
 					true,
 					true,
 				),
-				create_basic_column("zero_field", FieldType::VarChar(0)),
-			],
-			constraints: vec![],
-			without_rowid: None,
-			interleave_in_parent: None,
-			partition: None,
-		}],
+				create_basic_column("zero_field", FieldType::from(FieldType::varchar(0))),
+			]),
+		)],
 	);
 
 	let result = executor.apply_migrations(&[migration]).await;
@@ -845,19 +811,16 @@ async fn test_empty_model_definition(
 	let migration = create_test_migration(
 		"testapp",
 		"0001_minimal",
-		vec![Operation::CreateTable {
-			name: leak_str("minimal_table").to_string(),
-			columns: vec![create_column_with_constraints(
-				"id",
-				FieldType::Custom("SERIAL".to_string()),
-				true,
-				true,
-			)],
-			constraints: vec![],
-			without_rowid: None,
-			interleave_in_parent: None,
-			partition: None,
-		}],
+		vec![Operation::from(
+			Operation::create_table(leak_str("minimal_table").to_string()).with_columns(vec![
+				create_column_with_constraints(
+					"id",
+					FieldType::from(FieldType::custom("SERIAL".to_string())),
+					true,
+					true,
+				),
+			]),
+		)],
 	);
 
 	let result = executor.apply_migrations(&[migration]).await;

@@ -84,17 +84,12 @@ async fn issue_4447_add_column_then_add_constraint_preserves_column() {
 	let m0001 = migration(
 		"users",
 		"0001_initial",
-		vec![Operation::CreateTable {
-			name: "users".to_string(),
-			columns: vec![
+		vec![Operation::from(
+			Operation::create_table("users".to_string()).with_columns(vec![
 				pk_column("id"),
-				col("username", FieldType::VarChar(150), true),
-			],
-			constraints: vec![],
-			without_rowid: None,
-			interleave_in_parent: None,
-			partition: None,
-		}],
+				col("username", FieldType::from(FieldType::varchar(150)), true),
+			]),
+		)],
 	);
 
 	// Step 2: two-op migration. AddColumn first, AddConstraint second.
@@ -103,9 +98,9 @@ async fn issue_4447_add_column_then_add_constraint_preserves_column() {
 		"users",
 		"0002_add_is_superuser_and_constraint",
 		vec![
-			Operation::AddColumn {
-				table: "users".to_string(),
-				column: ColumnDefinition::from_parts(
+			Operation::from(Operation::add_column(
+				"users".to_string(),
+				ColumnDefinition::from_parts(
 					"is_superuser".to_string(),
 					FieldType::Boolean,
 					true,
@@ -118,12 +113,11 @@ async fn issue_4447_add_column_then_add_constraint_preserves_column() {
 					None,
 					None,
 				),
-				mysql_options: None,
-			},
-			Operation::AddConstraint {
-				table: "users".to_string(),
-				constraint_sql: "CONSTRAINT users_user_username_uniq UNIQUE (username)".to_string(),
-			},
+			)),
+			Operation::from(Operation::add_constraint(
+				"users".to_string(),
+				"CONSTRAINT users_user_username_uniq UNIQUE (username)".to_string(),
+			)),
 		],
 	);
 
@@ -215,17 +209,12 @@ async fn issue_4447_failed_add_column_does_not_record_applied() {
 	let create = migration(
 		"users",
 		"0001_initial",
-		vec![Operation::CreateTable {
-			name: "users".to_string(),
-			columns: vec![
+		vec![Operation::from(
+			Operation::create_table("users".to_string()).with_columns(vec![
 				pk_column("id"),
-				col("username", FieldType::VarChar(150), true),
-			],
-			constraints: vec![],
-			without_rowid: None,
-			interleave_in_parent: None,
-			partition: None,
-		}],
+				col("username", FieldType::from(FieldType::varchar(150)), true),
+			]),
+		)],
 	);
 	executor
 		.apply_migrations(&[create])
@@ -241,9 +230,9 @@ async fn issue_4447_failed_add_column_does_not_record_applied() {
 	let bad = migration(
 		"users",
 		"0002_add_super_no_default",
-		vec![Operation::AddColumn {
-			table: "users".to_string(),
-			column: ColumnDefinition::from_parts(
+		vec![Operation::from(Operation::add_column(
+			"users".to_string(),
+			ColumnDefinition::from_parts(
 				"is_superuser".to_string(),
 				FieldType::Boolean,
 				true,
@@ -254,8 +243,7 @@ async fn issue_4447_failed_add_column_does_not_record_applied() {
 				None,
 				None,
 			),
-			mysql_options: None,
-		}],
+		))],
 	);
 
 	let result = executor.apply_migrations(&[bad]).await;

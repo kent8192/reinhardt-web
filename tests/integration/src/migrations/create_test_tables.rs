@@ -15,115 +15,57 @@ use reinhardt_db::migrations::{
 pub(super) fn migration() -> Migration {
 	Migration::new("0001_create_test_tables", "tests")
 		// test_users table
-		.add_operation(Operation::CreateTable {
-			name: "test_users".to_string(),
-			columns: vec![
+		.add_operation(Operation::from(Operation::create_table("test_users".to_string()).with_columns(vec![
 				ColumnDefinition::new(
 					"id",
-					FieldType::Custom("SERIAL PRIMARY KEY".to_string()),
+					FieldType::from(FieldType::custom("SERIAL PRIMARY KEY".to_string())),
 				),
-				ColumnDefinition::new("username", FieldType::VarChar(100)),
-				ColumnDefinition::new("email", FieldType::VarChar(255)),
+				ColumnDefinition::new("username", FieldType::from(FieldType::varchar(100))),
+				ColumnDefinition::new("email", FieldType::from(FieldType::varchar(255))),
 				ColumnDefinition::new(
 					"created_at",
-					FieldType::Custom("TIMESTAMP DEFAULT CURRENT_TIMESTAMP".to_string()),
+					FieldType::from(FieldType::custom("TIMESTAMP DEFAULT CURRENT_TIMESTAMP".to_string())),
 				),
-			],
-			constraints: vec![
-				Constraint::Unique {
-					name: "test_users_username_unique".to_string(),
-					columns: vec!["username".to_string()],
-				},
-				Constraint::Unique {
-					name: "test_users_email_unique".to_string(),
-					columns: vec!["email".to_string()],
-				},
-			],
-			without_rowid: None,
-			interleave_in_parent: None,
-			partition: None,
-		})
+			]).with_constraints(vec![
+				Constraint::from(Constraint::unique("test_users_username_unique".to_string(), vec!["username".to_string()])),
+				Constraint::from(Constraint::unique("test_users_email_unique".to_string(), vec!["email".to_string()])),
+			])))
 		// test_products table
-		.add_operation(Operation::CreateTable {
-			name: "test_products".to_string(),
-			columns: vec![
+		.add_operation(Operation::from(Operation::create_table("test_products".to_string()).with_columns(vec![
 				ColumnDefinition::new(
 					"id",
-					FieldType::Custom("SERIAL PRIMARY KEY".to_string()),
+					FieldType::from(FieldType::custom("SERIAL PRIMARY KEY".to_string())),
 				),
-				ColumnDefinition::new("name", FieldType::VarChar(200)),
-				ColumnDefinition::new("code", FieldType::VarChar(50)),
-				ColumnDefinition::new("price", FieldType::Decimal { precision: 10, scale: 2 }),
+				ColumnDefinition::new("name", FieldType::from(FieldType::varchar(200))),
+				ColumnDefinition::new("code", FieldType::from(FieldType::varchar(50))),
+				ColumnDefinition::new("price", FieldType::from(FieldType::decimal(10, 2))),
 				ColumnDefinition::new("stock", FieldType::Integer),
 				ColumnDefinition::new(
 					"created_at",
-					FieldType::Custom("TIMESTAMP DEFAULT CURRENT_TIMESTAMP".to_string()),
+					FieldType::from(FieldType::custom("TIMESTAMP DEFAULT CURRENT_TIMESTAMP".to_string())),
 				),
-			],
-			constraints: vec![
-				Constraint::Unique {
-					name: "test_products_code_unique".to_string(),
-					columns: vec!["code".to_string()],
-				},
-				Constraint::Check {
-					name: "test_products_price_check".to_string(),
-					expression: "price >= 0".to_string(),
-				},
-				Constraint::Check {
-					name: "test_products_stock_check".to_string(),
-					expression: "stock >= 0".to_string(),
-				},
-			],
-			without_rowid: None,
-			interleave_in_parent: None,
-			partition: None,
-		})
+			]).with_constraints(vec![
+				Constraint::from(Constraint::unique("test_products_code_unique".to_string(), vec!["code".to_string()])),
+				Constraint::from(Constraint::check("test_products_price_check".to_string(), "price >= 0".to_string())),
+				Constraint::from(Constraint::check("test_products_stock_check".to_string(), "stock >= 0".to_string())),
+			])))
 		// test_orders table
-		.add_operation(Operation::CreateTable {
-			name: "test_orders".to_string(),
-			columns: vec![
+		.add_operation(Operation::from(Operation::create_table("test_orders".to_string()).with_columns(vec![
 				ColumnDefinition::new(
 					"id",
-					FieldType::Custom("SERIAL PRIMARY KEY".to_string()),
+					FieldType::from(FieldType::custom("SERIAL PRIMARY KEY".to_string())),
 				),
 				ColumnDefinition::new("user_id", FieldType::Integer),
 				ColumnDefinition::new("product_id", FieldType::Integer),
 				ColumnDefinition::new("quantity", FieldType::Integer),
 				ColumnDefinition::new(
 					"order_date",
-					FieldType::Custom("TIMESTAMP DEFAULT CURRENT_TIMESTAMP".to_string()),
+					FieldType::from(FieldType::custom("TIMESTAMP DEFAULT CURRENT_TIMESTAMP".to_string())),
 				),
-			],
-			constraints: vec![
-				Constraint::ForeignKey {
-					name: "test_orders_user_id_fkey".to_string(),
-					columns: vec!["user_id".to_string()],
-					referenced_table: "test_users".to_string(),
-					referenced_columns: vec!["id".to_string()],
-					on_delete: ForeignKeyAction::NoAction,
-					on_update: ForeignKeyAction::NoAction,
-					deferrable: None,
-				},
-				Constraint::ForeignKey {
-					name: "test_orders_product_id_fkey".to_string(),
-					columns: vec!["product_id".to_string()],
-					referenced_table: "test_products".to_string(),
-					referenced_columns: vec!["id".to_string()],
-					on_delete: ForeignKeyAction::NoAction,
-					on_update: ForeignKeyAction::NoAction,
-					deferrable: None,
-				},
-				Constraint::Unique {
-					name: "test_orders_user_product_unique".to_string(),
-					columns: vec!["user_id".to_string(), "product_id".to_string()],
-				},
-				Constraint::Check {
-					name: "test_orders_quantity_check".to_string(),
-					expression: "quantity > 0".to_string(),
-				},
-			],
-			without_rowid: None,
-			interleave_in_parent: None,
-			partition: None,
-		})
+			]).with_constraints(vec![
+				Constraint::from(Constraint::foreign_key("test_orders_user_id_fkey".to_string(), vec!["user_id".to_string()], "test_users".to_string(), vec!["id".to_string()], ForeignKeyAction::NoAction, ForeignKeyAction::NoAction)),
+				Constraint::from(Constraint::foreign_key("test_orders_product_id_fkey".to_string(), vec!["product_id".to_string()], "test_products".to_string(), vec!["id".to_string()], ForeignKeyAction::NoAction, ForeignKeyAction::NoAction)),
+				Constraint::from(Constraint::unique("test_orders_user_product_unique".to_string(), vec!["user_id".to_string(), "product_id".to_string()])),
+				Constraint::from(Constraint::check("test_orders_quantity_check".to_string(), "quantity > 0".to_string())),
+			])))
 }

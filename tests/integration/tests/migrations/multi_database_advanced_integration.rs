@@ -101,14 +101,11 @@ async fn test_cross_database_foreign_key_handling(
 	let users_migration = create_test_migration(
 		"users_app",
 		"0001_initial",
-		vec![Operation::CreateTable {
-			name: leak_str("db_users.users").to_string(),
-			columns: vec![
-				ColumnDefinition::from_parts("id".to_string(), FieldType::Custom("SERIAL PRIMARY KEY".to_string()), true, false, true, true, None, None, None),
-				create_basic_column("username", FieldType::VarChar(Some(100))),
-				create_basic_column("email", FieldType::VarChar(Some(255))),
-			],
-		}],
+		vec![Operation::from(Operation::create_table(leak_str("db_users.users").to_string()).with_columns(vec![
+				ColumnDefinition::from_parts("id".to_string(), FieldType::from(FieldType::custom("SERIAL PRIMARY KEY".to_string())), true, false, true, true, None, None, None),
+				create_basic_column("username", FieldType::from(FieldType::varchar(Some(100)))),
+				create_basic_column("email", FieldType::from(FieldType::varchar(Some(255)))),
+			]))],
 	);
 
 	let conn = DatabaseConnection::connect(&url, DatabaseType::Postgres)
@@ -551,17 +548,14 @@ async fn test_migration_routing_with_custom_strategies(
 	let acme_migration = create_test_migration(
 		"app",
 		"0001_initial",
-		vec![Operation::RunSQL {
-			sql: leak_str(
+		vec![Operation::from(Operation::run_sql(leak_str(
 				"CREATE TABLE tenant_acme.users (
 					id SERIAL PRIMARY KEY,
 					username VARCHAR(100) NOT NULL,
 					email VARCHAR(255) NOT NULL,
 					tenant_id VARCHAR(50) NOT NULL DEFAULT 'acme'
 				)",
-			),
-			reverse_sql: Some("DROP TABLE tenant_acme.users"),
-		}],
+			)).with_reverse_sql("DROP TABLE tenant_acme.users"))],
 	);
 
 	let conn_acme = DatabaseConnection::connect(&url, DatabaseType::Postgres)
@@ -578,17 +572,14 @@ async fn test_migration_routing_with_custom_strategies(
 	let globex_migration = create_test_migration(
 		"app",
 		"0001_initial",
-		vec![Operation::RunSQL {
-			sql: leak_str(
+		vec![Operation::from(Operation::run_sql(leak_str(
 				"CREATE TABLE tenant_globex.users (
 					id SERIAL PRIMARY KEY,
 					username VARCHAR(100) NOT NULL,
 					email VARCHAR(255) NOT NULL,
 					tenant_id VARCHAR(50) NOT NULL DEFAULT 'globex'
 				)",
-			),
-			reverse_sql: Some("DROP TABLE tenant_globex.users"),
-		}],
+			)).with_reverse_sql("DROP TABLE tenant_globex.users"))],
 	);
 
 	let conn_globex = DatabaseConnection::connect(&url, DatabaseType::Postgres)
@@ -682,11 +673,8 @@ async fn test_migration_routing_with_custom_strategies(
 	let acme_evolution_migration = create_test_migration(
 		"app",
 		"0002_add_acme_feature",
-		vec![Operation::RunSQL {
-			sql: leak_str("ALTER TABLE tenant_acme.users ADD COLUMN premium BOOLEAN DEFAULT FALSE")
-				.to_string(),
-			reverse_sql: Some("ALTER TABLE tenant_acme.users DROP COLUMN premium"),
-		}],
+		vec![Operation::from(Operation::run_sql(leak_str("ALTER TABLE tenant_acme.users ADD COLUMN premium BOOLEAN DEFAULT FALSE")
+				.to_string()).with_reverse_sql("ALTER TABLE tenant_acme.users DROP COLUMN premium"))],
 	);
 
 	executor_acme
@@ -728,10 +716,7 @@ async fn test_migration_routing_with_custom_strategies(
 	let invalid_migration = create_test_migration(
 		"app",
 		"0003_invalid_tenant",
-		vec![Operation::RunSQL {
-			sql: leak_str("CREATE TABLE tenant_nonexistent.invalid (id SERIAL PRIMARY KEY)"),
-			reverse_sql: Some("DROP TABLE tenant_nonexistent.invalid"),
-		}],
+		vec![Operation::from(Operation::run_sql(leak_str("CREATE TABLE tenant_nonexistent.invalid (id SERIAL PRIMARY KEY)")).with_reverse_sql("DROP TABLE tenant_nonexistent.invalid"))],
 	);
 
 	let conn_invalid = DatabaseConnection::connect(&url, DatabaseType::Postgres)
@@ -825,16 +810,13 @@ async fn test_heterogeneous_database_synchronization(
 	let master_migration_1 = create_test_migration(
 		"sync",
 		"0001_initial",
-		vec![Operation::RunSQL {
-			sql: leak_str(
+		vec![Operation::from(Operation::run_sql(leak_str(
 				"CREATE TABLE primary_db.products (
 					id SERIAL PRIMARY KEY,
 					name VARCHAR(200) NOT NULL,
 					price DECIMAL(10, 2) NOT NULL
 				)",
-			),
-			reverse_sql: Some("DROP TABLE primary_db.products"),
-		}],
+			)).with_reverse_sql("DROP TABLE primary_db.products"))],
 	);
 
 	let conn_master = DatabaseConnection::connect(&url, DatabaseType::Postgres)
@@ -867,16 +849,13 @@ async fn test_heterogeneous_database_synchronization(
 	let replica_migration_1 = create_test_migration(
 		"sync",
 		"0001_initial",
-		vec![Operation::RunSQL {
-			sql: leak_str(
+		vec![Operation::from(Operation::run_sql(leak_str(
 				"CREATE TABLE replica_db.products (
 					id SERIAL PRIMARY KEY,
 					name VARCHAR(200) NOT NULL,
 					price DECIMAL(10, 2) NOT NULL
 				)",
-			),
-			reverse_sql: Some("DROP TABLE replica_db.products"),
-		}],
+			)).with_reverse_sql("DROP TABLE replica_db.products"))],
 	);
 
 	let conn_replica = DatabaseConnection::connect(&url, DatabaseType::Postgres)
@@ -964,11 +943,8 @@ async fn test_heterogeneous_database_synchronization(
 	let master_migration_2 = create_test_migration(
 		"sync",
 		"0002_add_stock",
-		vec![Operation::RunSQL {
-			sql: leak_str("ALTER TABLE primary_db.products ADD COLUMN stock INTEGER DEFAULT 0")
-				.to_string(),
-			reverse_sql: Some("ALTER TABLE primary_db.products DROP COLUMN stock"),
-		}],
+		vec![Operation::from(Operation::run_sql(leak_str("ALTER TABLE primary_db.products ADD COLUMN stock INTEGER DEFAULT 0")
+				.to_string()).with_reverse_sql("ALTER TABLE primary_db.products DROP COLUMN stock"))],
 	);
 
 	executor_master
@@ -1003,11 +979,8 @@ async fn test_heterogeneous_database_synchronization(
 	let replica_migration_2 = create_test_migration(
 		"sync",
 		"0002_add_stock",
-		vec![Operation::RunSQL {
-			sql: leak_str("ALTER TABLE replica_db.products ADD COLUMN stock INTEGER DEFAULT 0")
-				.to_string(),
-			reverse_sql: Some("ALTER TABLE replica_db.products DROP COLUMN stock"),
-		}],
+		vec![Operation::from(Operation::run_sql(leak_str("ALTER TABLE replica_db.products ADD COLUMN stock INTEGER DEFAULT 0")
+				.to_string()).with_reverse_sql("ALTER TABLE replica_db.products DROP COLUMN stock"))],
 	);
 
 	executor_replica

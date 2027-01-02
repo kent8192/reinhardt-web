@@ -1,0 +1,9 @@
+error[E0639]: cannot create non-exhaustive variant using struct expression
+ --> tests/ui/drop_constraint_legacy.rs:4:19
+  |
+4 |       let _operation = Operation::DropConstraint {
+  |  ______________________^
+5 | |         table: "jobs".to_string(),
+6 | |         constraint_name: "jobs_status_check".to_string(),
+7 | |     };
+  | |_____^

@@ -135,7 +135,7 @@ mod tests {
 
 		// Verify no DropTable operation for reinhardt_migrations
 		for op in &operations {
-			if let reinhardt_db::migrations::Operation::DropTable { name } = op {
+			if let reinhardt_db::migrations::Operation::DropTable { name, .. } = op {
 				assert_ne!(
 					*name, "reinhardt_migrations",
 					"Should not generate DropTable operation for system table"

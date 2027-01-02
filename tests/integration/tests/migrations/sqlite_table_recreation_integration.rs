@@ -152,19 +152,14 @@ pub async fn sqlite_with_test_table() -> (Arc<DatabaseConnection>, DatabaseMigra
 	let create_table = create_test_migration(
 		"testapp",
 		"0001_create_recreation_test",
-		vec![Operation::CreateTable {
-			name: "recreation_test".to_string(),
-			columns: vec![
+		vec![Operation::from(
+			Operation::create_table("recreation_test".to_string()).with_columns(vec![
 				create_pk_column("id"),
 				create_required_column("name", FieldType::Text),
 				create_unique_column("email", FieldType::Text),
 				create_column("age", FieldType::Integer),
-			],
-			constraints: vec![],
-			without_rowid: None,
-			interleave_in_parent: None,
-			partition: None,
-		}],
+			]),
+		)],
 	);
 
 	executor
@@ -189,43 +184,34 @@ pub async fn sqlite_with_fk_tables() -> (Arc<DatabaseConnection>, DatabaseMigrat
 	let create_parent = create_test_migration(
 		"testapp",
 		"0001_create_parent",
-		vec![Operation::CreateTable {
-			name: "recreation_test".to_string(),
-			columns: vec![
+		vec![Operation::from(
+			Operation::create_table("recreation_test".to_string()).with_columns(vec![
 				create_pk_column("id"),
 				create_required_column("name", FieldType::Text),
-			],
-			constraints: vec![],
-			without_rowid: None,
-			interleave_in_parent: None,
-			partition: None,
-		}],
+			]),
+		)],
 	);
 
 	// Create child table with FK
 	let create_child = create_test_migration(
 		"testapp",
 		"0002_create_child",
-		vec![Operation::CreateTable {
-			name: "recreation_child".to_string(),
-			columns: vec![
-				create_pk_column("id"),
-				create_column("parent_id", FieldType::Integer),
-				create_column("value", FieldType::Text),
-			],
-			constraints: vec![Constraint::ForeignKey {
-				name: "fk_child_parent".to_string(),
-				columns: vec!["parent_id".to_string()],
-				referenced_table: "recreation_test".to_string(),
-				referenced_columns: vec!["id".to_string()],
-				on_delete: ForeignKeyAction::Cascade,
-				on_update: ForeignKeyAction::NoAction,
-				deferrable: None,
-			}],
-			without_rowid: None,
-			interleave_in_parent: None,
-			partition: None,
-		}],
+		vec![Operation::from(
+			Operation::create_table("recreation_child".to_string())
+				.with_columns(vec![
+					create_pk_column("id"),
+					create_column("parent_id", FieldType::Integer),
+					create_column("value", FieldType::Text),
+				])
+				.with_constraints(vec![Constraint::from(Constraint::foreign_key(
+					"fk_child_parent".to_string(),
+					vec!["parent_id".to_string()],
+					"recreation_test".to_string(),
+					vec!["id".to_string()],
+					ForeignKeyAction::Cascade,
+					ForeignKeyAction::NoAction,
+				))]),
+		)],
 	);
 
 	executor
@@ -290,11 +276,10 @@ async fn test_drop_column_preserves_data(
 	let drop_column = create_test_migration(
 		"testapp",
 		"0002_drop_age_column",
-		vec![Operation::DropColumn {
-			table: "recreation_test".to_string(),
-			column: "age".to_string(),
-			old_definition: None,
-		}],
+		vec![Operation::from(Operation::drop_column(
+			"recreation_test".to_string(),
+			"age".to_string(),
+		))],
 	);
 
 	executor
@@ -399,13 +384,11 @@ async fn test_alter_column_type_preserves_data(
 	let alter_column = create_test_migration(
 		"testapp",
 		"0002_alter_age_to_text",
-		vec![Operation::AlterColumn {
-			table: "recreation_test".to_string(),
-			column: "age".to_string(),
-			old_definition: None,
-			new_definition: new_age_def,
-			mysql_options: None,
-		}],
+		vec![Operation::from(Operation::alter_column(
+			"recreation_test".to_string(),
+			"age".to_string(),
+			new_age_def,
+		))],
 	);
 
 	executor
@@ -449,10 +432,10 @@ async fn test_add_unique_constraint(
 	let add_constraint = create_test_migration(
 		"testapp",
 		"0002_add_unique_name",
-		vec![Operation::AddConstraint {
-			table: "recreation_test".to_string(),
-			constraint_sql: "UNIQUE (name)".to_string(),
-		}],
+		vec![Operation::from(Operation::add_constraint(
+			"recreation_test".to_string(),
+			"UNIQUE (name)".to_string(),
+		))],
 	);
 
 	executor
@@ -504,10 +487,10 @@ async fn test_drop_foreign_key_constraint(
 	let drop_constraint = create_test_migration(
 		"testapp",
 		"0003_drop_fk",
-		vec![Operation::DropConstraint {
-			table: "recreation_child".to_string(),
-			constraint_name: "fk_child_parent".to_string(),
-		}],
+		vec![Operation::from(Operation::drop_constraint(
+			"recreation_child".to_string(),
+			"fk_child_parent".to_string(),
+		))],
 	);
 
 	executor
@@ -566,18 +549,15 @@ async fn test_multiple_operations_single_migration(
 		"testapp",
 		"0002_multi_ops",
 		vec![
-			Operation::DropColumn {
-				table: "recreation_test".to_string(),
-				column: "age".to_string(),
-				old_definition: None,
-			},
-			Operation::AlterColumn {
-				table: "recreation_test".to_string(),
-				old_definition: None,
-				column: "email".to_string(),
-				new_definition: email_required,
-				mysql_options: None,
-			},
+			Operation::from(Operation::drop_column(
+				"recreation_test".to_string(),
+				"age".to_string(),
+			)),
+			Operation::from(Operation::alter_column(
+				"recreation_test".to_string(),
+				"email".to_string(),
+				email_required,
+			)),
 		],
 	);
 
@@ -639,11 +619,10 @@ async fn test_drop_nonexistent_column_error(
 	let drop_nonexistent = create_test_migration(
 		"testapp",
 		"0002_drop_nonexistent",
-		vec![Operation::DropColumn {
-			table: "recreation_test".to_string(),
-			column: "nonexistent_column".to_string(),
-			old_definition: None,
-		}],
+		vec![Operation::from(Operation::drop_column(
+			"recreation_test".to_string(),
+			"nonexistent_column".to_string(),
+		))],
 	);
 
 	// SQLite recreation handles missing columns gracefully (no error)
@@ -692,10 +671,10 @@ async fn test_add_constraint_with_duplicates_error(
 	let add_unique = create_test_migration(
 		"testapp",
 		"0002_add_unique_fail",
-		vec![Operation::AddConstraint {
-			table: "recreation_test".to_string(),
-			constraint_sql: "UNIQUE (name)".to_string(),
-		}],
+		vec![Operation::from(Operation::add_constraint(
+			"recreation_test".to_string(),
+			"UNIQUE (name)".to_string(),
+		))],
 	);
 
 	let result = executor.apply_migrations(&[add_unique]).await;
@@ -725,11 +704,10 @@ async fn test_recreation_empty_table(
 	let drop_column = create_test_migration(
 		"testapp",
 		"0002_drop_on_empty",
-		vec![Operation::DropColumn {
-			table: "recreation_test".to_string(),
-			column: "age".to_string(),
-			old_definition: None,
-		}],
+		vec![Operation::from(Operation::drop_column(
+			"recreation_test".to_string(),
+			"age".to_string(),
+		))],
 	);
 
 	executor
@@ -792,11 +770,10 @@ async fn test_autoincrement_preservation(
 	let drop_column = create_test_migration(
 		"testapp",
 		"0002_drop_age",
-		vec![Operation::DropColumn {
-			table: "recreation_test".to_string(),
-			column: "age".to_string(),
-			old_definition: None,
-		}],
+		vec![Operation::from(Operation::drop_column(
+			"recreation_test".to_string(),
+			"age".to_string(),
+		))],
 	);
 
 	executor
@@ -866,11 +843,10 @@ async fn test_fk_disable_enable_cycle(
 	let drop_value = create_test_migration(
 		"testapp",
 		"0003_drop_value",
-		vec![Operation::DropColumn {
-			table: "recreation_child".to_string(),
-			column: "value".to_string(),
-			old_definition: None,
-		}],
+		vec![Operation::from(Operation::drop_column(
+			"recreation_child".to_string(),
+			"value".to_string(),
+		))],
 	);
 
 	executor
@@ -914,20 +890,15 @@ async fn test_sequential_recreations() {
 	let create = create_test_migration(
 		"testapp",
 		"0001_create",
-		vec![Operation::CreateTable {
-			name: "seq_test".to_string(),
-			columns: vec![
+		vec![Operation::from(
+			Operation::create_table("seq_test".to_string()).with_columns(vec![
 				create_pk_column("id"),
 				create_column("col_a", FieldType::Text),
 				create_column("col_b", FieldType::Text),
 				create_column("col_c", FieldType::Text),
 				create_column("col_d", FieldType::Text),
-			],
-			constraints: vec![],
-			without_rowid: None,
-			interleave_in_parent: None,
-			partition: None,
-		}],
+			]),
+		)],
 	);
 
 	executor
@@ -948,11 +919,10 @@ async fn test_sequential_recreations() {
 		let drop = create_test_migration(
 			"testapp",
 			&format!("000{}_drop_{}", i + 2, col),
-			vec![Operation::DropColumn {
-				table: "seq_test".to_string(),
-				column: (*col).to_string(),
-				old_definition: None,
-			}],
+			vec![Operation::from(Operation::drop_column(
+				"seq_test".to_string(),
+				(*col).to_string(),
+			))],
 		);
 
 		executor
@@ -1017,18 +987,13 @@ async fn test_postgres_does_not_use_recreation(
 	let create = create_test_migration(
 		"testapp",
 		"0001_create",
-		vec![Operation::CreateTable {
-			name: "pg_test".to_string(),
-			columns: vec![
+		vec![Operation::from(
+			Operation::create_table("pg_test".to_string()).with_columns(vec![
 				create_pk_column("id"),
 				create_column("name", FieldType::Text),
 				create_column("age", FieldType::Integer),
-			],
-			constraints: vec![],
-			without_rowid: None,
-			interleave_in_parent: None,
-			partition: None,
-		}],
+			]),
+		)],
 	);
 
 	executor
@@ -1046,11 +1011,10 @@ async fn test_postgres_does_not_use_recreation(
 	let drop = create_test_migration(
 		"testapp",
 		"0002_drop",
-		vec![Operation::DropColumn {
-			table: "pg_test".to_string(),
-			column: "age".to_string(),
-			old_definition: None,
-		}],
+		vec![Operation::from(Operation::drop_column(
+			"pg_test".to_string(),
+			"age".to_string(),
+		))],
 	);
 
 	executor
@@ -1097,11 +1061,10 @@ async fn test_add_column_no_recreation_needed(
 	let add_column = create_test_migration(
 		"testapp",
 		"0002_add_column",
-		vec![Operation::AddColumn {
-			table: "recreation_test".to_string(),
-			column: create_column("new_col", FieldType::Text),
-			mysql_options: None,
-		}],
+		vec![Operation::from(Operation::add_column(
+			"recreation_test".to_string(),
+			create_column("new_col", FieldType::Text),
+		))],
 	);
 
 	executor
@@ -1150,17 +1113,12 @@ async fn test_create_table_no_recreation() {
 	let create = create_test_migration(
 		"testapp",
 		"0001_create",
-		vec![Operation::CreateTable {
-			name: "new_table".to_string(),
-			columns: vec![
+		vec![Operation::from(
+			Operation::create_table("new_table".to_string()).with_columns(vec![
 				create_pk_column("id"),
 				create_column("data", FieldType::Text),
-			],
-			constraints: vec![],
-			without_rowid: None,
-			interleave_in_parent: None,
-			partition: None,
-		}],
+			]),
+		)],
 	);
 
 	executor
@@ -1208,11 +1166,10 @@ async fn test_drop_pk_column_error(
 	let drop_pk = create_test_migration(
 		"testapp",
 		"0002_drop_pk",
-		vec![Operation::DropColumn {
-			table: "recreation_test".to_string(),
-			column: "id".to_string(),
-			old_definition: None,
-		}],
+		vec![Operation::from(Operation::drop_column(
+			"recreation_test".to_string(),
+			"id".to_string(),
+		))],
 	);
 
 	// SQLite recreation allows this operation (creates table without explicit PK)
@@ -1272,11 +1229,10 @@ async fn test_fk_violation_after_recreation(
 	let drop_value = create_test_migration(
 		"testapp",
 		"0003_drop_value",
-		vec![Operation::DropColumn {
-			table: "recreation_child".to_string(),
-			column: "value".to_string(),
-			old_definition: None,
-		}],
+		vec![Operation::from(Operation::drop_column(
+			"recreation_child".to_string(),
+			"value".to_string(),
+		))],
 	);
 
 	let result = executor.apply_migrations(&[drop_value]).await;
@@ -1328,11 +1284,10 @@ async fn test_recreation_transaction_rollback(
 	let invalid_drop = create_test_migration(
 		"testapp",
 		"0002_invalid_drop",
-		vec![Operation::DropColumn {
-			table: "recreation_test".to_string(),
-			column: "nonexistent".to_string(),
-			old_definition: None,
-		}],
+		vec![Operation::from(Operation::drop_column(
+			"recreation_test".to_string(),
+			"nonexistent".to_string(),
+		))],
 	);
 
 	let _ = executor.apply_migrations(&[invalid_drop]).await;
@@ -1382,18 +1337,13 @@ async fn test_recreation_large_table() {
 	let create = create_test_migration(
 		"testapp",
 		"0001_create",
-		vec![Operation::CreateTable {
-			name: "large_table".to_string(),
-			columns: vec![
+		vec![Operation::from(
+			Operation::create_table("large_table".to_string()).with_columns(vec![
 				create_pk_column("id"),
 				create_column("data", FieldType::Text),
 				create_column("extra", FieldType::Integer),
-			],
-			constraints: vec![],
-			without_rowid: None,
-			interleave_in_parent: None,
-			partition: None,
-		}],
+			]),
+		)],
 	);
 
 	executor
@@ -1428,11 +1378,10 @@ async fn test_recreation_large_table() {
 	let drop = create_test_migration(
 		"testapp",
 		"0002_drop_extra",
-		vec![Operation::DropColumn {
-			table: "large_table".to_string(),
-			column: "extra".to_string(),
-			old_definition: None,
-		}],
+		vec![Operation::from(Operation::drop_column(
+			"large_table".to_string(),
+			"extra".to_string(),
+		))],
 	);
 
 	executor
@@ -1478,29 +1427,26 @@ async fn test_table_with_many_constraints() {
 	let create = create_test_migration(
 		"testapp",
 		"0001_create",
-		vec![Operation::CreateTable {
-			name: "constrained_table".to_string(),
-			columns: vec![
-				create_pk_column("id"),
-				create_unique_column("code", FieldType::Text),
-				create_required_column("name", FieldType::Text),
-				create_column("value", FieldType::Integer),
-				create_column("extra", FieldType::Text),
-			],
-			constraints: vec![
-				Constraint::Check {
-					name: "check_value_positive".to_string(),
-					expression: "value > 0".to_string(),
-				},
-				Constraint::Unique {
-					name: "unique_code_name".to_string(),
-					columns: vec!["code".to_string(), "name".to_string()],
-				},
-			],
-			without_rowid: None,
-			interleave_in_parent: None,
-			partition: None,
-		}],
+		vec![Operation::from(
+			Operation::create_table("constrained_table".to_string())
+				.with_columns(vec![
+					create_pk_column("id"),
+					create_unique_column("code", FieldType::Text),
+					create_required_column("name", FieldType::Text),
+					create_column("value", FieldType::Integer),
+					create_column("extra", FieldType::Text),
+				])
+				.with_constraints(vec![
+					Constraint::from(Constraint::check(
+						"check_value_positive".to_string(),
+						"value > 0".to_string(),
+					)),
+					Constraint::from(Constraint::unique(
+						"unique_code_name".to_string(),
+						vec!["code".to_string(), "name".to_string()],
+					)),
+				]),
+		)],
 	);
 
 	executor
@@ -1520,11 +1466,10 @@ async fn test_table_with_many_constraints() {
 	let drop = create_test_migration(
 		"testapp",
 		"0002_drop_extra",
-		vec![Operation::DropColumn {
-			table: "constrained_table".to_string(),
-			column: "extra".to_string(),
-			old_definition: None,
-		}],
+		vec![Operation::from(Operation::drop_column(
+			"constrained_table".to_string(),
+			"extra".to_string(),
+		))],
 	);
 
 	executor
@@ -1583,13 +1528,11 @@ async fn test_usecase_make_column_nullable(
 	let alter = create_test_migration(
 		"testapp",
 		"0002_make_name_nullable",
-		vec![Operation::AlterColumn {
-			old_definition: None,
-			table: "recreation_test".to_string(),
-			column: "name".to_string(),
-			new_definition: nullable_name,
-			mysql_options: None,
-		}],
+		vec![Operation::from(Operation::alter_column(
+			"recreation_test".to_string(),
+			"name".to_string(),
+			nullable_name,
+		))],
 	);
 
 	executor
@@ -1633,11 +1576,10 @@ async fn test_usecase_add_default_value(
 	let add_col = create_test_migration(
 		"testapp",
 		"0002_add_status_with_default",
-		vec![Operation::AddColumn {
-			table: "recreation_test".to_string(),
-			column: col_with_default,
-			mysql_options: None,
-		}],
+		vec![Operation::from(Operation::add_column(
+			"recreation_test".to_string(),
+			col_with_default,
+		))],
 	);
 
 	executor
@@ -1684,27 +1626,23 @@ async fn test_usecase_self_referencing_table() {
 	let create = create_test_migration(
 		"testapp",
 		"0001_create_tree",
-		vec![Operation::CreateTable {
-			name: "tree_node".to_string(),
-			columns: vec![
-				create_pk_column("id"),
-				create_column("parent_id", FieldType::Integer),
-				create_required_column("name", FieldType::Text),
-				create_column("extra", FieldType::Text),
-			],
-			constraints: vec![Constraint::ForeignKey {
-				name: "fk_parent".to_string(),
-				columns: vec!["parent_id".to_string()],
-				referenced_table: "tree_node".to_string(),
-				referenced_columns: vec!["id".to_string()],
-				on_delete: ForeignKeyAction::Cascade,
-				on_update: ForeignKeyAction::NoAction,
-				deferrable: None,
-			}],
-			without_rowid: None,
-			interleave_in_parent: None,
-			partition: None,
-		}],
+		vec![Operation::from(
+			Operation::create_table("tree_node".to_string())
+				.with_columns(vec![
+					create_pk_column("id"),
+					create_column("parent_id", FieldType::Integer),
+					create_required_column("name", FieldType::Text),
+					create_column("extra", FieldType::Text),
+				])
+				.with_constraints(vec![Constraint::from(Constraint::foreign_key(
+					"fk_parent".to_string(),
+					vec!["parent_id".to_string()],
+					"tree_node".to_string(),
+					vec!["id".to_string()],
+					ForeignKeyAction::Cascade,
+					ForeignKeyAction::NoAction,
+				))]),
+		)],
 	);
 
 	executor
@@ -1731,11 +1669,10 @@ async fn test_usecase_self_referencing_table() {
 	let drop = create_test_migration(
 		"testapp",
 		"0002_drop_extra",
-		vec![Operation::DropColumn {
-			table: "tree_node".to_string(),
-			column: "extra".to_string(),
-			old_definition: None,
-		}],
+		vec![Operation::from(Operation::drop_column(
+			"tree_node".to_string(),
+			"extra".to_string(),
+		))],
 	);
 
 	executor
@@ -1796,11 +1733,10 @@ async fn test_drop_column_with_fk_reference(
 	let drop_pk = create_test_migration(
 		"testapp",
 		"0003_drop_fk_target",
-		vec![Operation::DropColumn {
-			table: "recreation_test".to_string(),
-			column: "id".to_string(),
-			old_definition: None,
-		}],
+		vec![Operation::from(Operation::drop_column(
+			"recreation_test".to_string(),
+			"id".to_string(),
+		))],
 	);
 
 	let result = executor.apply_migrations(&[drop_pk]).await;
@@ -1832,21 +1768,18 @@ async fn test_drop_and_add_constraint_same_migration() {
 	let create = create_test_migration(
 		"testapp",
 		"0001_create",
-		vec![Operation::CreateTable {
-			name: "combo_test".to_string(),
-			columns: vec![
-				create_pk_column("id"),
-				create_column("code", FieldType::Text),
-				create_column("name", FieldType::Text),
-			],
-			constraints: vec![Constraint::Unique {
-				name: "unique_code".to_string(),
-				columns: vec!["code".to_string()],
-			}],
-			without_rowid: None,
-			interleave_in_parent: None,
-			partition: None,
-		}],
+		vec![Operation::from(
+			Operation::create_table("combo_test".to_string())
+				.with_columns(vec![
+					create_pk_column("id"),
+					create_column("code", FieldType::Text),
+					create_column("name", FieldType::Text),
+				])
+				.with_constraints(vec![Constraint::from(Constraint::unique(
+					"unique_code".to_string(),
+					vec!["code".to_string()],
+				))]),
+		)],
 	);
 
 	executor
@@ -1867,14 +1800,14 @@ async fn test_drop_and_add_constraint_same_migration() {
 		"testapp",
 		"0002_swap_constraints",
 		vec![
-			Operation::DropConstraint {
-				table: "combo_test".to_string(),
-				constraint_name: "unique_code".to_string(),
-			},
-			Operation::AddConstraint {
-				table: "combo_test".to_string(),
-				constraint_sql: "UNIQUE (name)".to_string(),
-			},
+			Operation::from(Operation::drop_constraint(
+				"combo_test".to_string(),
+				"unique_code".to_string(),
+			)),
+			Operation::from(Operation::add_constraint(
+				"combo_test".to_string(),
+				"UNIQUE (name)".to_string(),
+			)),
 		],
 	);
 
@@ -1921,21 +1854,18 @@ async fn test_recreation_with_check_constraint() {
 	let create = create_test_migration(
 		"testapp",
 		"0001_create",
-		vec![Operation::CreateTable {
-			name: "checked_table".to_string(),
-			columns: vec![
-				create_pk_column("id"),
-				create_column("value", FieldType::Integer),
-				create_column("extra", FieldType::Text),
-			],
-			constraints: vec![Constraint::Check {
-				name: "check_positive".to_string(),
-				expression: "value > 0".to_string(),
-			}],
-			without_rowid: None,
-			interleave_in_parent: None,
-			partition: None,
-		}],
+		vec![Operation::from(
+			Operation::create_table("checked_table".to_string())
+				.with_columns(vec![
+					create_pk_column("id"),
+					create_column("value", FieldType::Integer),
+					create_column("extra", FieldType::Text),
+				])
+				.with_constraints(vec![Constraint::from(Constraint::check(
+					"check_positive".to_string(),
+					"value > 0".to_string(),
+				))]),
+		)],
 	);
 
 	executor
@@ -1955,11 +1885,10 @@ async fn test_recreation_with_check_constraint() {
 	let drop = create_test_migration(
 		"testapp",
 		"0002_drop_extra",
-		vec![Operation::DropColumn {
-			table: "checked_table".to_string(),
-			column: "extra".to_string(),
-			old_definition: None,
-		}],
+		vec![Operation::from(Operation::drop_column(
+			"checked_table".to_string(),
+			"extra".to_string(),
+		))],
 	);
 
 	executor
@@ -2005,18 +1934,13 @@ async fn test_drop_integer_column() {
 	let create = create_test_migration(
 		"testapp",
 		"0001_create",
-		vec![Operation::CreateTable {
-			name: "int_test".to_string(),
-			columns: vec![
+		vec![Operation::from(
+			Operation::create_table("int_test".to_string()).with_columns(vec![
 				create_pk_column("id"),
 				create_column("int_col", FieldType::Integer),
 				create_column("name", FieldType::Text),
-			],
-			constraints: vec![],
-			without_rowid: None,
-			interleave_in_parent: None,
-			partition: None,
-		}],
+			]),
+		)],
 	);
 
 	executor
@@ -2034,11 +1958,10 @@ async fn test_drop_integer_column() {
 	let drop = create_test_migration(
 		"testapp",
 		"0002_drop_int",
-		vec![Operation::DropColumn {
-			table: "int_test".to_string(),
-			column: "int_col".to_string(),
-			old_definition: None,
-		}],
+		vec![Operation::from(Operation::drop_column(
+			"int_test".to_string(),
+			"int_col".to_string(),
+		))],
 	);
 
 	executor
@@ -2070,18 +1993,13 @@ async fn test_drop_text_column() {
 	let create = create_test_migration(
 		"testapp",
 		"0001_create",
-		vec![Operation::CreateTable {
-			name: "text_test".to_string(),
-			columns: vec![
+		vec![Operation::from(
+			Operation::create_table("text_test".to_string()).with_columns(vec![
 				create_pk_column("id"),
 				create_column("text_col", FieldType::Text),
 				create_column("value", FieldType::Integer),
-			],
-			constraints: vec![],
-			without_rowid: None,
-			interleave_in_parent: None,
-			partition: None,
-		}],
+			]),
+		)],
 	);
 
 	executor
@@ -2099,11 +2017,10 @@ async fn test_drop_text_column() {
 	let drop = create_test_migration(
 		"testapp",
 		"0002_drop_text",
-		vec![Operation::DropColumn {
-			table: "text_test".to_string(),
-			column: "text_col".to_string(),
-			old_definition: None,
-		}],
+		vec![Operation::from(Operation::drop_column(
+			"text_test".to_string(),
+			"text_col".to_string(),
+		))],
 	);
 
 	executor
@@ -2135,18 +2052,13 @@ async fn test_drop_real_column() {
 	let create = create_test_migration(
 		"testapp",
 		"0001_create",
-		vec![Operation::CreateTable {
-			name: "real_test".to_string(),
-			columns: vec![
+		vec![Operation::from(
+			Operation::create_table("real_test".to_string()).with_columns(vec![
 				create_pk_column("id"),
 				create_column("real_col", FieldType::Float),
 				create_column("name", FieldType::Text),
-			],
-			constraints: vec![],
-			without_rowid: None,
-			interleave_in_parent: None,
-			partition: None,
-		}],
+			]),
+		)],
 	);
 
 	executor
@@ -2164,11 +2076,10 @@ async fn test_drop_real_column() {
 	let drop = create_test_migration(
 		"testapp",
 		"0002_drop_real",
-		vec![Operation::DropColumn {
-			table: "real_test".to_string(),
-			column: "real_col".to_string(),
-			old_definition: None,
-		}],
+		vec![Operation::from(Operation::drop_column(
+			"real_test".to_string(),
+			"real_col".to_string(),
+		))],
 	);
 
 	executor
@@ -2200,18 +2111,13 @@ async fn test_drop_blob_column() {
 	let create = create_test_migration(
 		"testapp",
 		"0001_create",
-		vec![Operation::CreateTable {
-			name: "blob_test".to_string(),
-			columns: vec![
+		vec![Operation::from(
+			Operation::create_table("blob_test".to_string()).with_columns(vec![
 				create_pk_column("id"),
 				create_column("blob_col", FieldType::Blob),
 				create_column("name", FieldType::Text),
-			],
-			constraints: vec![],
-			without_rowid: None,
-			interleave_in_parent: None,
-			partition: None,
-		}],
+			]),
+		)],
 	);
 
 	executor
@@ -2229,11 +2135,10 @@ async fn test_drop_blob_column() {
 	let drop = create_test_migration(
 		"testapp",
 		"0002_drop_blob",
-		vec![Operation::DropColumn {
-			table: "blob_test".to_string(),
-			column: "blob_col".to_string(),
-			old_definition: None,
-		}],
+		vec![Operation::from(Operation::drop_column(
+			"blob_test".to_string(),
+			"blob_col".to_string(),
+		))],
 	);
 
 	executor
@@ -2270,17 +2175,12 @@ async fn test_boundary_minimum_columns() {
 	let create = create_test_migration(
 		"testapp",
 		"0001_create",
-		vec![Operation::CreateTable {
-			name: "min_table".to_string(),
-			columns: vec![
+		vec![Operation::from(
+			Operation::create_table("min_table".to_string()).with_columns(vec![
 				create_pk_column("id"),
 				create_column("only_col", FieldType::Text),
-			],
-			constraints: vec![],
-			without_rowid: None,
-			interleave_in_parent: None,
-			partition: None,
-		}],
+			]),
+		)],
 	);
 
 	executor
@@ -2296,11 +2196,10 @@ async fn test_boundary_minimum_columns() {
 	let drop = create_test_migration(
 		"testapp",
 		"0002_drop_only",
-		vec![Operation::DropColumn {
-			table: "min_table".to_string(),
-			column: "only_col".to_string(),
-			old_definition: None,
-		}],
+		vec![Operation::from(Operation::drop_column(
+			"min_table".to_string(),
+			"only_col".to_string(),
+		))],
 	);
 
 	executor
@@ -2335,18 +2234,13 @@ async fn test_boundary_single_row() {
 	let create = create_test_migration(
 		"testapp",
 		"0001_create",
-		vec![Operation::CreateTable {
-			name: "single_row".to_string(),
-			columns: vec![
+		vec![Operation::from(
+			Operation::create_table("single_row".to_string()).with_columns(vec![
 				create_pk_column("id"),
 				create_column("data", FieldType::Text),
 				create_column("extra", FieldType::Text),
-			],
-			constraints: vec![],
-			without_rowid: None,
-			interleave_in_parent: None,
-			partition: None,
-		}],
+			]),
+		)],
 	);
 
 	executor
@@ -2365,11 +2259,10 @@ async fn test_boundary_single_row() {
 	let drop = create_test_migration(
 		"testapp",
 		"0002_drop_extra",
-		vec![Operation::DropColumn {
-			table: "single_row".to_string(),
-			column: "extra".to_string(),
-			old_definition: None,
-		}],
+		vec![Operation::from(Operation::drop_column(
+			"single_row".to_string(),
+			"extra".to_string(),
+		))],
 	);
 
 	executor
@@ -2412,18 +2305,13 @@ async fn test_boundary_long_column_name() {
 	let create = create_test_migration(
 		"testapp",
 		"0001_create",
-		vec![Operation::CreateTable {
-			name: "long_name_test".to_string(),
-			columns: vec![
+		vec![Operation::from(
+			Operation::create_table("long_name_test".to_string()).with_columns(vec![
 				create_pk_column("id"),
 				create_column(&long_name, FieldType::Text),
 				create_column("normal", FieldType::Text),
-			],
-			constraints: vec![],
-			without_rowid: None,
-			interleave_in_parent: None,
-			partition: None,
-		}],
+			]),
+		)],
 	);
 
 	executor
@@ -2445,11 +2333,10 @@ async fn test_boundary_long_column_name() {
 	let drop = create_test_migration(
 		"testapp",
 		"0002_drop_long",
-		vec![Operation::DropColumn {
-			table: "long_name_test".to_string(),
-			column: long_name.clone(),
-			old_definition: None,
-		}],
+		vec![Operation::from(Operation::drop_column(
+			"long_name_test".to_string(),
+			long_name.clone(),
+		))],
 	);
 
 	executor
@@ -2486,18 +2373,13 @@ async fn test_decision_c1_no_pk_no_fk_no_data() {
 	let create = create_test_migration(
 		"testapp",
 		"0001_create",
-		vec![Operation::CreateTable {
-			name: "decision_c1".to_string(),
-			columns: vec![
+		vec![Operation::from(
+			Operation::create_table("decision_c1".to_string()).with_columns(vec![
 				create_pk_column("id"),
 				create_column("col_a", FieldType::Text),
 				create_column("col_b", FieldType::Text),
-			],
-			constraints: vec![],
-			without_rowid: None,
-			interleave_in_parent: None,
-			partition: None,
-		}],
+			]),
+		)],
 	);
 
 	executor
@@ -2509,11 +2391,10 @@ async fn test_decision_c1_no_pk_no_fk_no_data() {
 	let drop = create_test_migration(
 		"testapp",
 		"0002_drop",
-		vec![Operation::DropColumn {
-			table: "decision_c1".to_string(),
-			column: "col_b".to_string(),
-			old_definition: None,
-		}],
+		vec![Operation::from(Operation::drop_column(
+			"decision_c1".to_string(),
+			"col_b".to_string(),
+		))],
 	);
 
 	executor
@@ -2545,18 +2426,13 @@ async fn test_decision_c2_no_pk_no_fk_has_data() {
 	let create = create_test_migration(
 		"testapp",
 		"0001_create",
-		vec![Operation::CreateTable {
-			name: "decision_c2".to_string(),
-			columns: vec![
+		vec![Operation::from(
+			Operation::create_table("decision_c2".to_string()).with_columns(vec![
 				create_pk_column("id"),
 				create_column("col_a", FieldType::Text),
 				create_column("col_b", FieldType::Text),
-			],
-			constraints: vec![],
-			without_rowid: None,
-			interleave_in_parent: None,
-			partition: None,
-		}],
+			]),
+		)],
 	);
 
 	executor
@@ -2575,11 +2451,10 @@ async fn test_decision_c2_no_pk_no_fk_has_data() {
 	let drop = create_test_migration(
 		"testapp",
 		"0002_drop",
-		vec![Operation::DropColumn {
-			table: "decision_c2".to_string(),
-			column: "col_b".to_string(),
-			old_definition: None,
-		}],
+		vec![Operation::from(Operation::drop_column(
+			"decision_c2".to_string(),
+			"col_b".to_string(),
+		))],
 	);
 
 	executor
@@ -2613,43 +2488,34 @@ async fn test_decision_c3_no_pk_has_fk_no_data() {
 	let create_parent = create_test_migration(
 		"testapp",
 		"0001_parent",
-		vec![Operation::CreateTable {
-			name: "decision_parent".to_string(),
-			columns: vec![
+		vec![Operation::from(
+			Operation::create_table("decision_parent".to_string()).with_columns(vec![
 				create_pk_column("id"),
 				create_column("name", FieldType::Text),
-			],
-			constraints: vec![],
-			without_rowid: None,
-			interleave_in_parent: None,
-			partition: None,
-		}],
+			]),
+		)],
 	);
 
 	// Create child with FK
 	let create_child = create_test_migration(
 		"testapp",
 		"0002_child",
-		vec![Operation::CreateTable {
-			name: "decision_c3".to_string(),
-			columns: vec![
-				create_pk_column("id"),
-				create_column("parent_id", FieldType::Integer),
-				create_column("extra", FieldType::Text),
-			],
-			constraints: vec![Constraint::ForeignKey {
-				name: "fk_parent".to_string(),
-				columns: vec!["parent_id".to_string()],
-				referenced_table: "decision_parent".to_string(),
-				referenced_columns: vec!["id".to_string()],
-				on_delete: ForeignKeyAction::Cascade,
-				on_update: ForeignKeyAction::NoAction,
-				deferrable: None,
-			}],
-			without_rowid: None,
-			interleave_in_parent: None,
-			partition: None,
-		}],
+		vec![Operation::from(
+			Operation::create_table("decision_c3".to_string())
+				.with_columns(vec![
+					create_pk_column("id"),
+					create_column("parent_id", FieldType::Integer),
+					create_column("extra", FieldType::Text),
+				])
+				.with_constraints(vec![Constraint::from(Constraint::foreign_key(
+					"fk_parent".to_string(),
+					vec!["parent_id".to_string()],
+					"decision_parent".to_string(),
+					vec!["id".to_string()],
+					ForeignKeyAction::Cascade,
+					ForeignKeyAction::NoAction,
+				))]),
+		)],
 	);
 
 	executor
@@ -2661,11 +2527,10 @@ async fn test_decision_c3_no_pk_has_fk_no_data() {
 	let drop = create_test_migration(
 		"testapp",
 		"0003_drop",
-		vec![Operation::DropColumn {
-			table: "decision_c3".to_string(),
-			column: "extra".to_string(),
-			old_definition: None,
-		}],
+		vec![Operation::from(Operation::drop_column(
+			"decision_c3".to_string(),
+			"extra".to_string(),
+		))],
 	);
 
 	executor
@@ -2709,43 +2574,34 @@ async fn test_decision_c4_no_pk_has_fk_has_valid_data() {
 	let create_parent = create_test_migration(
 		"testapp",
 		"0001_parent",
-		vec![Operation::CreateTable {
-			name: "decision_parent_c4".to_string(),
-			columns: vec![
+		vec![Operation::from(
+			Operation::create_table("decision_parent_c4".to_string()).with_columns(vec![
 				create_pk_column("id"),
 				create_column("name", FieldType::Text),
-			],
-			constraints: vec![],
-			without_rowid: None,
-			interleave_in_parent: None,
-			partition: None,
-		}],
+			]),
+		)],
 	);
 
 	// Create child with FK
 	let create_child = create_test_migration(
 		"testapp",
 		"0002_child",
-		vec![Operation::CreateTable {
-			name: "decision_c4".to_string(),
-			columns: vec![
-				create_pk_column("id"),
-				create_column("parent_id", FieldType::Integer),
-				create_column("extra", FieldType::Text),
-			],
-			constraints: vec![Constraint::ForeignKey {
-				name: "fk_parent".to_string(),
-				columns: vec!["parent_id".to_string()],
-				referenced_table: "decision_parent_c4".to_string(),
-				referenced_columns: vec!["id".to_string()],
-				on_delete: ForeignKeyAction::Cascade,
-				on_update: ForeignKeyAction::NoAction,
-				deferrable: None,
-			}],
-			without_rowid: None,
-			interleave_in_parent: None,
-			partition: None,
-		}],
+		vec![Operation::from(
+			Operation::create_table("decision_c4".to_string())
+				.with_columns(vec![
+					create_pk_column("id"),
+					create_column("parent_id", FieldType::Integer),
+					create_column("extra", FieldType::Text),
+				])
+				.with_constraints(vec![Constraint::from(Constraint::foreign_key(
+					"fk_parent".to_string(),
+					vec!["parent_id".to_string()],
+					"decision_parent_c4".to_string(),
+					vec!["id".to_string()],
+					ForeignKeyAction::Cascade,
+					ForeignKeyAction::NoAction,
+				))]),
+		)],
 	);
 
 	executor
@@ -2771,11 +2627,10 @@ async fn test_decision_c4_no_pk_has_fk_has_valid_data() {
 	let drop = create_test_migration(
 		"testapp",
 		"0003_drop",
-		vec![Operation::DropColumn {
-			table: "decision_c4".to_string(),
-			column: "extra".to_string(),
-			old_definition: None,
-		}],
+		vec![Operation::from(Operation::drop_column(
+			"decision_c4".to_string(),
+			"extra".to_string(),
+		))],
 	);
 
 	executor
@@ -2810,17 +2665,12 @@ async fn test_decision_c5_pk_drop_error() {
 	let create = create_test_migration(
 		"testapp",
 		"0001_create",
-		vec![Operation::CreateTable {
-			name: "decision_c5".to_string(),
-			columns: vec![
+		vec![Operation::from(
+			Operation::create_table("decision_c5".to_string()).with_columns(vec![
 				create_pk_column("id"),
 				create_column("data", FieldType::Text),
-			],
-			constraints: vec![],
-			without_rowid: None,
-			interleave_in_parent: None,
-			partition: None,
-		}],
+			]),
+		)],
 	);
 
 	executor
@@ -2836,11 +2686,10 @@ async fn test_decision_c5_pk_drop_error() {
 	let drop_pk = create_test_migration(
 		"testapp",
 		"0002_drop_pk",
-		vec![Operation::DropColumn {
-			table: "decision_c5".to_string(),
-			column: "id".to_string(),
-			old_definition: None,
-		}],
+		vec![Operation::from(Operation::drop_column(
+			"decision_c5".to_string(),
+			"id".to_string(),
+		))],
 	);
 
 	// SQLite recreation allows PK drop
@@ -2868,49 +2717,50 @@ async fn typed_enum_constraint_recreation_preserves_without_rowid() {
 	id.not_null = true;
 	id.primary_key = true;
 	let constraint_name = "enum_without_rowid_status_model_enum_check";
-	let old_constraint = Constraint::EnumDomain {
-		name: constraint_name.to_string(),
-		column: "status".to_string(),
-		domain: FieldDomain::Enum {
-			repr: ModelEnumRepr::String,
-			values: vec![ModelEnumValue::String("queued".to_string())],
-		},
-	};
+	let old_constraint = Constraint::from(Constraint::enum_domain(
+		constraint_name.to_string(),
+		"status".to_string(),
+		FieldDomain::from(FieldDomain::enum_domain(
+			ModelEnumRepr::String,
+			vec![ModelEnumValue::string("queued".to_string())],
+		)),
+	));
 
 	let create = create_test_migration(
 		"testapp",
 		"0001_create_without_rowid",
-		vec![Operation::CreateTable {
-			name: "enum_without_rowid".to_string(),
-			columns: vec![id, create_column("status", FieldType::VarChar(32))],
-			constraints: vec![old_constraint.clone()],
-			without_rowid: Some(true),
-			interleave_in_parent: None,
-			partition: None,
-		}],
+		vec![Operation::from(
+			Operation::create_table("enum_without_rowid".to_string())
+				.with_columns(vec![
+					id,
+					create_column("status", FieldType::from(FieldType::varchar(32))),
+				])
+				.with_constraints(vec![old_constraint.clone()])
+				.with_without_rowid(true),
+		)],
 	);
 	let replace_domain = create_test_migration(
 		"testapp",
 		"0002_replace_enum_domain",
 		vec![
-			Operation::DropConstraintDefinition {
-				table: "enum_without_rowid".to_string(),
-				constraint: old_constraint,
-			},
-			Operation::AddConstraintDefinition {
-				table: "enum_without_rowid".to_string(),
-				constraint: Constraint::EnumDomain {
-					name: constraint_name.to_string(),
-					column: "status".to_string(),
-					domain: FieldDomain::Enum {
-						repr: ModelEnumRepr::String,
-						values: vec![
-							ModelEnumValue::String("queued".to_string()),
-							ModelEnumValue::String("running".to_string()),
+			Operation::from(Operation::drop_constraint_definition(
+				"enum_without_rowid".to_string(),
+				old_constraint,
+			)),
+			Operation::from(Operation::add_constraint_definition(
+				"enum_without_rowid".to_string(),
+				Constraint::from(Constraint::enum_domain(
+					constraint_name.to_string(),
+					"status".to_string(),
+					FieldDomain::from(FieldDomain::enum_domain(
+						ModelEnumRepr::String,
+						vec![
+							ModelEnumValue::string("queued".to_string()),
+							ModelEnumValue::string("running".to_string()),
 						],
-					},
-				},
-			},
+					)),
+				)),
+			)),
 		],
 	);
 
@@ -2946,42 +2796,39 @@ async fn typed_enum_constraint_recreation_preserves_named_unique_constraint() {
 		.expect("connect to in-memory SQLite");
 	let conn = Arc::new(connection.clone());
 	let mut executor = DatabaseMigrationExecutor::new(connection);
-	let unique_constraint = Constraint::Unique {
-		name: "unique_jobs_code".to_string(),
-		columns: vec!["code".to_string()],
-	};
-	let enum_constraint = Constraint::EnumDomain {
-		name: "jobs_status_model_enum_check".to_string(),
-		column: "status".to_string(),
-		domain: FieldDomain::Enum {
-			repr: ModelEnumRepr::String,
-			values: vec![ModelEnumValue::String("queued".to_string())],
-		},
-	};
+	let unique_constraint = Constraint::from(Constraint::unique(
+		"unique_jobs_code".to_string(),
+		vec!["code".to_string()],
+	));
+	let enum_constraint = Constraint::from(Constraint::enum_domain(
+		"jobs_status_model_enum_check".to_string(),
+		"status".to_string(),
+		FieldDomain::from(FieldDomain::enum_domain(
+			ModelEnumRepr::String,
+			vec![ModelEnumValue::string("queued".to_string())],
+		)),
+	));
 
 	let create = create_test_migration(
 		"testapp",
 		"0001_create_jobs",
-		vec![Operation::CreateTable {
-			name: "jobs".to_string(),
-			columns: vec![
-				create_pk_column("id"),
-				create_required_column("code", FieldType::VarChar(32)),
-				create_required_column("status", FieldType::VarChar(32)),
-			],
-			constraints: vec![unique_constraint.clone()],
-			without_rowid: None,
-			interleave_in_parent: None,
-			partition: None,
-		}],
+		vec![Operation::from(
+			Operation::create_table("jobs".to_string())
+				.with_columns(vec![
+					create_pk_column("id"),
+					create_required_column("code", FieldType::from(FieldType::varchar(32))),
+					create_required_column("status", FieldType::from(FieldType::varchar(32))),
+				])
+				.with_constraints(vec![unique_constraint.clone()]),
+		)],
 	);
 	let add_enum = create_test_migration(
 		"testapp",
 		"0002_add_enum_domain",
-		vec![Operation::AddConstraintDefinition {
-			table: "jobs".to_string(),
-			constraint: enum_constraint,
-		}],
+		vec![Operation::from(Operation::add_constraint_definition(
+			"jobs".to_string(),
+			enum_constraint,
+		))],
 	);
 
 	executor
@@ -3007,10 +2854,10 @@ async fn typed_enum_constraint_recreation_preserves_named_unique_constraint() {
 	let drop_unique = create_test_migration(
 		"testapp",
 		"0003_drop_named_unique",
-		vec![Operation::DropConstraintDefinition {
-			table: "jobs".to_string(),
-			constraint: unique_constraint,
-		}],
+		vec![Operation::from(Operation::drop_constraint_definition(
+			"jobs".to_string(),
+			unique_constraint,
+		))],
 	);
 	executor
 		.apply_migrations(&[drop_unique])
@@ -3033,46 +2880,43 @@ async fn typed_enum_constraint_recreation_preserves_duplicate_named_unique_const
 		.expect("connect to in-memory SQLite");
 	let conn = Arc::new(connection.clone());
 	let mut executor = DatabaseMigrationExecutor::new(connection);
-	let first_unique = Constraint::Unique {
-		name: "unique_jobs_tenant_code_primary".to_string(),
-		columns: vec!["tenant".to_string(), "code".to_string()],
-	};
-	let second_unique = Constraint::Unique {
-		name: "unique_jobs_tenant_code_secondary".to_string(),
-		columns: vec!["tenant".to_string(), "code".to_string()],
-	};
+	let first_unique = Constraint::from(Constraint::unique(
+		"unique_jobs_tenant_code_primary".to_string(),
+		vec!["tenant".to_string(), "code".to_string()],
+	));
+	let second_unique = Constraint::from(Constraint::unique(
+		"unique_jobs_tenant_code_secondary".to_string(),
+		vec!["tenant".to_string(), "code".to_string()],
+	));
 
 	let create = create_test_migration(
 		"testapp",
 		"0001_create_duplicate_unique_jobs",
-		vec![Operation::CreateTable {
-			name: "duplicate_unique_jobs".to_string(),
-			columns: vec![
-				create_pk_column("id"),
-				create_required_column("tenant", FieldType::VarChar(32)),
-				create_required_column("code", FieldType::VarChar(32)),
-				create_required_column("status", FieldType::VarChar(32)),
-			],
-			constraints: vec![first_unique.clone(), second_unique.clone()],
-			without_rowid: None,
-			interleave_in_parent: None,
-			partition: None,
-		}],
+		vec![Operation::from(
+			Operation::create_table("duplicate_unique_jobs".to_string())
+				.with_columns(vec![
+					create_pk_column("id"),
+					create_required_column("tenant", FieldType::from(FieldType::varchar(32))),
+					create_required_column("code", FieldType::from(FieldType::varchar(32))),
+					create_required_column("status", FieldType::from(FieldType::varchar(32))),
+				])
+				.with_constraints(vec![first_unique.clone(), second_unique.clone()]),
+		)],
 	);
 	let add_enum = create_test_migration(
 		"testapp",
 		"0002_add_duplicate_unique_enum_domain",
-		vec![Operation::AddConstraintDefinition {
-			table: "duplicate_unique_jobs".to_string(),
-			constraint: Constraint::EnumDomain {
-				name: "duplicate_unique_jobs_status_model_enum_check".to_string(),
-				column: "status".to_string(),
-				domain: FieldDomain::Enum {
-					repr: ModelEnumRepr::String,
-					values: vec![ModelEnumValue::String("queued".to_string())],
-				},
-			},
-		}],
+		vec![Operation::from(Operation::add_constraint_definition(
+			"duplicate_unique_jobs".to_string(),
+			Constraint::from(Constraint::enum_domain(
+				"duplicate_unique_jobs_status_model_enum_check".to_string(),
+				"status".to_string(),
+				FieldDomain::from(FieldDomain::enum_domain(
+					ModelEnumRepr::String,
+					vec![ModelEnumValue::string("queued".to_string())],
+				)),
+			)),
+		))],
 	);
 	executor
 		.apply_migrations(&[create, add_enum])
@@ -3082,10 +2926,10 @@ async fn typed_enum_constraint_recreation_preserves_duplicate_named_unique_const
 	let drop_first = create_test_migration(
 		"testapp",
 		"0003_drop_first_duplicate_unique",
-		vec![Operation::DropConstraintDefinition {
-			table: "duplicate_unique_jobs".to_string(),
-			constraint: first_unique,
-		}],
+		vec![Operation::from(Operation::drop_constraint_definition(
+			"duplicate_unique_jobs".to_string(),
+			first_unique,
+		))],
 	);
 	executor
 		.apply_migrations(&[drop_first])
@@ -3106,10 +2950,10 @@ async fn typed_enum_constraint_recreation_preserves_duplicate_named_unique_const
 	let drop_second = create_test_migration(
 		"testapp",
 		"0004_drop_second_duplicate_unique",
-		vec![Operation::DropConstraintDefinition {
-			table: "duplicate_unique_jobs".to_string(),
-			constraint: second_unique,
-		}],
+		vec![Operation::from(Operation::drop_constraint_definition(
+			"duplicate_unique_jobs".to_string(),
+			second_unique,
+		))],
 	);
 	executor
 		.apply_migrations(&[drop_second])
@@ -3148,17 +2992,17 @@ async fn typed_enum_constraint_recreation_preserves_collated_named_unique_constr
 	let add_enum = create_test_migration(
 		"testapp",
 		"0001_add_collated_unique_enum_domain",
-		vec![Operation::AddConstraintDefinition {
-			table: "collated_unique_jobs".to_string(),
-			constraint: Constraint::EnumDomain {
-				name: "collated_unique_jobs_status_model_enum_check".to_string(),
-				column: "status".to_string(),
-				domain: FieldDomain::Enum {
-					repr: ModelEnumRepr::String,
-					values: vec![ModelEnumValue::String("queued".to_string())],
-				},
-			},
-		}],
+		vec![Operation::from(Operation::add_constraint_definition(
+			"collated_unique_jobs".to_string(),
+			Constraint::from(Constraint::enum_domain(
+				"collated_unique_jobs_status_model_enum_check".to_string(),
+				"status".to_string(),
+				FieldDomain::from(FieldDomain::enum_domain(
+					ModelEnumRepr::String,
+					vec![ModelEnumValue::string("queued".to_string())],
+				)),
+			)),
+		))],
 	);
 	executor
 		.apply_migrations(&[add_enum])
@@ -3179,13 +3023,13 @@ async fn typed_enum_constraint_recreation_preserves_collated_named_unique_constr
 	let drop_nocase = create_test_migration(
 		"testapp",
 		"0002_drop_nocase_unique",
-		vec![Operation::DropConstraintDefinition {
-			table: "collated_unique_jobs".to_string(),
-			constraint: Constraint::Unique {
-				name: "uq_jobs_code_nocase".to_string(),
-				columns: vec!["code".to_string()],
-			},
-		}],
+		vec![Operation::from(Operation::drop_constraint_definition(
+			"collated_unique_jobs".to_string(),
+			Constraint::from(Constraint::unique(
+				"uq_jobs_code_nocase".to_string(),
+				vec!["code".to_string()],
+			)),
+		))],
 	);
 	executor
 		.apply_migrations(&[drop_nocase])
@@ -3212,13 +3056,13 @@ async fn typed_enum_constraint_recreation_preserves_collated_named_unique_constr
 	let drop_binary = create_test_migration(
 		"testapp",
 		"0003_drop_binary_unique",
-		vec![Operation::DropConstraintDefinition {
-			table: "collated_unique_jobs".to_string(),
-			constraint: Constraint::Unique {
-				name: "uq_jobs_code_binary".to_string(),
-				columns: vec!["code".to_string()],
-			},
-		}],
+		vec![Operation::from(Operation::drop_constraint_definition(
+			"collated_unique_jobs".to_string(),
+			Constraint::from(Constraint::unique(
+				"uq_jobs_code_binary".to_string(),
+				vec!["code".to_string()],
+			)),
+		))],
 	);
 	executor
 		.apply_migrations(&[drop_binary])
@@ -3250,17 +3094,17 @@ async fn typed_enum_constraint_recreation_drops_unnamed_unique_by_autoindex_name
 	let add_enum = create_test_migration(
 		"testapp",
 		"0001_add_unnamed_unique_enum_domain",
-		vec![Operation::AddConstraintDefinition {
-			table: "unnamed_unique_jobs".to_string(),
-			constraint: Constraint::EnumDomain {
-				name: "unnamed_unique_jobs_status_model_enum_check".to_string(),
-				column: "status".to_string(),
-				domain: FieldDomain::Enum {
-					repr: ModelEnumRepr::String,
-					values: vec![ModelEnumValue::String("queued".to_string())],
-				},
-			},
-		}],
+		vec![Operation::from(Operation::add_constraint_definition(
+			"unnamed_unique_jobs".to_string(),
+			Constraint::from(Constraint::enum_domain(
+				"unnamed_unique_jobs_status_model_enum_check".to_string(),
+				"status".to_string(),
+				FieldDomain::from(FieldDomain::enum_domain(
+					ModelEnumRepr::String,
+					vec![ModelEnumValue::string("queued".to_string())],
+				)),
+			)),
+		))],
 	);
 	executor
 		.apply_migrations(&[add_enum])
@@ -3278,13 +3122,13 @@ async fn typed_enum_constraint_recreation_drops_unnamed_unique_by_autoindex_name
 	let drop_unique = create_test_migration(
 		"testapp",
 		"0002_drop_unnamed_unique",
-		vec![Operation::DropConstraintDefinition {
-			table: "unnamed_unique_jobs".to_string(),
-			constraint: Constraint::Unique {
-				name: autoindex_name,
-				columns: vec!["tenant".to_string(), "code".to_string()],
-			},
-		}],
+		vec![Operation::from(Operation::drop_constraint_definition(
+			"unnamed_unique_jobs".to_string(),
+			Constraint::from(Constraint::unique(
+				autoindex_name,
+				vec!["tenant".to_string(), "code".to_string()],
+			)),
+		))],
 	);
 	executor
 		.apply_migrations(&[drop_unique])
@@ -3317,17 +3161,17 @@ async fn typed_enum_constraint_recreation_drops_collapsed_binary_unique_by_autoi
 	let add_enum = create_test_migration(
 		"testapp",
 		"0001_add_collapsed_binary_enum_domain",
-		vec![Operation::AddConstraintDefinition {
-			table: "collapsed_binary_unique_jobs".to_string(),
-			constraint: Constraint::EnumDomain {
-				name: "collapsed_binary_unique_jobs_status_model_enum_check".to_string(),
-				column: "status".to_string(),
-				domain: FieldDomain::Enum {
-					repr: ModelEnumRepr::String,
-					values: vec![ModelEnumValue::String("queued".to_string())],
-				},
-			},
-		}],
+		vec![Operation::from(Operation::add_constraint_definition(
+			"collapsed_binary_unique_jobs".to_string(),
+			Constraint::from(Constraint::enum_domain(
+				"collapsed_binary_unique_jobs_status_model_enum_check".to_string(),
+				"status".to_string(),
+				FieldDomain::from(FieldDomain::enum_domain(
+					ModelEnumRepr::String,
+					vec![ModelEnumValue::string("queued".to_string())],
+				)),
+			)),
+		))],
 	);
 	executor
 		.apply_migrations(&[add_enum])
@@ -3350,13 +3194,13 @@ async fn typed_enum_constraint_recreation_drops_collapsed_binary_unique_by_autoi
 	let drop_unique = create_test_migration(
 		"testapp",
 		"0002_drop_collapsed_binary_unique",
-		vec![Operation::DropConstraintDefinition {
-			table: "collapsed_binary_unique_jobs".to_string(),
-			constraint: Constraint::Unique {
-				name: autoindexes[0].clone(),
-				columns: vec!["code".to_string()],
-			},
-		}],
+		vec![Operation::from(Operation::drop_constraint_definition(
+			"collapsed_binary_unique_jobs".to_string(),
+			Constraint::from(Constraint::unique(
+				autoindexes[0].clone(),
+				vec!["code".to_string()],
+			)),
+		))],
 	);
 	executor
 		.apply_migrations(&[drop_unique])
@@ -3389,17 +3233,17 @@ async fn typed_enum_constraint_recreation_ignores_expression_collation_for_uniqu
 	let add_enum = create_test_migration(
 		"testapp",
 		"0001_add_expression_collation_enum_domain",
-		vec![Operation::AddConstraintDefinition {
-			table: "expression_collation_jobs".to_string(),
-			constraint: Constraint::EnumDomain {
-				name: "expression_collation_jobs_status_model_enum_check".to_string(),
-				column: "status".to_string(),
-				domain: FieldDomain::Enum {
-					repr: ModelEnumRepr::String,
-					values: vec![ModelEnumValue::String("queued".to_string())],
-				},
-			},
-		}],
+		vec![Operation::from(Operation::add_constraint_definition(
+			"expression_collation_jobs".to_string(),
+			Constraint::from(Constraint::enum_domain(
+				"expression_collation_jobs_status_model_enum_check".to_string(),
+				"status".to_string(),
+				FieldDomain::from(FieldDomain::enum_domain(
+					ModelEnumRepr::String,
+					vec![ModelEnumValue::string("queued".to_string())],
+				)),
+			)),
+		))],
 	);
 	executor
 		.apply_migrations(&[add_enum])
@@ -3417,13 +3261,10 @@ async fn typed_enum_constraint_recreation_ignores_expression_collation_for_uniqu
 	let drop_unique = create_test_migration(
 		"testapp",
 		"0002_drop_expression_collation_unique",
-		vec![Operation::DropConstraintDefinition {
-			table: "expression_collation_jobs".to_string(),
-			constraint: Constraint::Unique {
-				name: autoindex_name,
-				columns: vec!["code".to_string()],
-			},
-		}],
+		vec![Operation::from(Operation::drop_constraint_definition(
+			"expression_collation_jobs".to_string(),
+			Constraint::from(Constraint::unique(autoindex_name, vec!["code".to_string()])),
+		))],
 	);
 	executor
 		.apply_migrations(&[drop_unique])
@@ -3456,17 +3297,17 @@ async fn typed_enum_constraint_recreation_preserves_column_collation_for_unique_
 	let add_enum = create_test_migration(
 		"testapp",
 		"0001_add_column_collation_enum_domain",
-		vec![Operation::AddConstraintDefinition {
-			table: "column_collation_jobs".to_string(),
-			constraint: Constraint::EnumDomain {
-				name: "column_collation_jobs_status_model_enum_check".to_string(),
-				column: "status".to_string(),
-				domain: FieldDomain::Enum {
-					repr: ModelEnumRepr::String,
-					values: vec![ModelEnumValue::String("queued".to_string())],
-				},
-			},
-		}],
+		vec![Operation::from(Operation::add_constraint_definition(
+			"column_collation_jobs".to_string(),
+			Constraint::from(Constraint::enum_domain(
+				"column_collation_jobs_status_model_enum_check".to_string(),
+				"status".to_string(),
+				FieldDomain::from(FieldDomain::enum_domain(
+					ModelEnumRepr::String,
+					vec![ModelEnumValue::string("queued".to_string())],
+				)),
+			)),
+		))],
 	);
 	executor
 		.apply_migrations(&[add_enum])
@@ -3522,20 +3363,20 @@ async fn typed_enum_constraint_recreation_preserves_inline_unique_conflict_mode(
 	let add_enum = create_test_migration(
 		"testapp",
 		"0001_add_inline_conflict_enum_domain",
-		vec![Operation::AddConstraintDefinition {
-			table: "inline_conflict_jobs".to_string(),
-			constraint: Constraint::EnumDomain {
-				name: "inline_conflict_jobs_status_model_enum_check".to_string(),
-				column: "status".to_string(),
-				domain: FieldDomain::Enum {
-					repr: ModelEnumRepr::String,
-					values: vec![
-						ModelEnumValue::String("queued".to_string()),
-						ModelEnumValue::String("running".to_string()),
+		vec![Operation::from(Operation::add_constraint_definition(
+			"inline_conflict_jobs".to_string(),
+			Constraint::from(Constraint::enum_domain(
+				"inline_conflict_jobs_status_model_enum_check".to_string(),
+				"status".to_string(),
+				FieldDomain::from(FieldDomain::enum_domain(
+					ModelEnumRepr::String,
+					vec![
+						ModelEnumValue::string("queued".to_string()),
+						ModelEnumValue::string("running".to_string()),
 					],
-				},
-			},
-		}],
+				)),
+			)),
+		))],
 	);
 	executor
 		.apply_migrations(&[add_enum])
@@ -3584,17 +3425,17 @@ async fn typed_enum_constraint_recreation_quotes_keyword_unique_identifiers() {
 	let add_enum = create_test_migration(
 		"testapp",
 		"0001_add_keyword_unique_enum_domain",
-		vec![Operation::AddConstraintDefinition {
-			table: "keyword_unique_jobs".to_string(),
-			constraint: Constraint::EnumDomain {
-				name: "keyword_unique_jobs_status_model_enum_check".to_string(),
-				column: "status".to_string(),
-				domain: FieldDomain::Enum {
-					repr: ModelEnumRepr::String,
-					values: vec![ModelEnumValue::String("queued".to_string())],
-				},
-			},
-		}],
+		vec![Operation::from(Operation::add_constraint_definition(
+			"keyword_unique_jobs".to_string(),
+			Constraint::from(Constraint::enum_domain(
+				"keyword_unique_jobs_status_model_enum_check".to_string(),
+				"status".to_string(),
+				FieldDomain::from(FieldDomain::enum_domain(
+					ModelEnumRepr::String,
+					vec![ModelEnumValue::string("queued".to_string())],
+				)),
+			)),
+		))],
 	);
 	executor
 		.apply_migrations(&[add_enum])
@@ -3637,17 +3478,17 @@ async fn typed_enum_constraint_recreation_preserves_strict_table_option() {
 	let add_enum = create_test_migration(
 		"testapp",
 		"0001_add_enum_to_strict_table",
-		vec![Operation::AddConstraintDefinition {
-			table: "enum_strict_jobs".to_string(),
-			constraint: Constraint::EnumDomain {
-				name: "enum_strict_jobs_status_model_enum_check".to_string(),
-				column: "status".to_string(),
-				domain: FieldDomain::Enum {
-					repr: ModelEnumRepr::String,
-					values: vec![ModelEnumValue::String("queued".to_string())],
-				},
-			},
-		}],
+		vec![Operation::from(Operation::add_constraint_definition(
+			"enum_strict_jobs".to_string(),
+			Constraint::from(Constraint::enum_domain(
+				"enum_strict_jobs_status_model_enum_check".to_string(),
+				"status".to_string(),
+				FieldDomain::from(FieldDomain::enum_domain(
+					ModelEnumRepr::String,
+					vec![ModelEnumValue::string("queued".to_string())],
+				)),
+			)),
+		))],
 	);
 
 	executor
@@ -3685,17 +3526,17 @@ async fn typed_enum_constraint_recreation_preserves_strict_without_rowid_options
 	let add_enum = create_test_migration(
 		"testapp",
 		"0001_add_enum_to_strict_without_rowid_table",
-		vec![Operation::AddConstraintDefinition {
-			table: "enum_strict_keys".to_string(),
-			constraint: Constraint::EnumDomain {
-				name: "enum_strict_keys_status_model_enum_check".to_string(),
-				column: "status".to_string(),
-				domain: FieldDomain::Enum {
-					repr: ModelEnumRepr::String,
-					values: vec![ModelEnumValue::String("queued".to_string())],
-				},
-			},
-		}],
+		vec![Operation::from(Operation::add_constraint_definition(
+			"enum_strict_keys".to_string(),
+			Constraint::from(Constraint::enum_domain(
+				"enum_strict_keys_status_model_enum_check".to_string(),
+				"status".to_string(),
+				FieldDomain::from(FieldDomain::enum_domain(
+					ModelEnumRepr::String,
+					vec![ModelEnumValue::string("queued".to_string())],
+				)),
+			)),
+		))],
 	);
 
 	executor
@@ -3766,17 +3607,17 @@ async fn typed_enum_constraint_recreation_preserves_table_triggers() {
 	let add_enum = create_test_migration(
 		"testapp",
 		"0001_add_enum_to_trigger_table",
-		vec![Operation::AddConstraintDefinition {
-			table: "enum_trigger_jobs".to_string(),
-			constraint: Constraint::EnumDomain {
-				name: "enum_trigger_jobs_status_model_enum_check".to_string(),
-				column: "status".to_string(),
-				domain: FieldDomain::Enum {
-					repr: ModelEnumRepr::String,
-					values: vec![ModelEnumValue::String("queued".to_string())],
-				},
-			},
-		}],
+		vec![Operation::from(Operation::add_constraint_definition(
+			"enum_trigger_jobs".to_string(),
+			Constraint::from(Constraint::enum_domain(
+				"enum_trigger_jobs_status_model_enum_check".to_string(),
+				"status".to_string(),
+				FieldDomain::from(FieldDomain::enum_domain(
+					ModelEnumRepr::String,
+					vec![ModelEnumValue::string("queued".to_string())],
+				)),
+			)),
+		))],
 	);
 
 	executor
@@ -3833,21 +3674,8 @@ async fn recreation_reads_quoted_table_options_from_atomic_session() {
 		"testapp",
 		"0001_create_and_recreate_quoted_strict_table",
 		vec![
-			Operation::RunSQL {
-				sql: "CREATE TABLE \"enum \"\"quoted\"\" jobs\" (id INTEGER PRIMARY KEY, status TEXT NOT NULL) STRICT".to_string(),
-				reverse_sql: None,
-			},
-			Operation::AddConstraintDefinition {
-				table: "enum \"quoted\" jobs".to_string(),
-				constraint: Constraint::EnumDomain {
-					name: "enum_quoted_jobs_status_model_enum_check".to_string(),
-					column: "status".to_string(),
-					domain: FieldDomain::Enum {
-						repr: ModelEnumRepr::String,
-						values: vec![ModelEnumValue::String("queued".to_string())],
-					},
-				},
-			},
+			Operation::from(Operation::run_sql("CREATE TABLE \"enum \"\"quoted\"\" jobs\" (id INTEGER PRIMARY KEY, status TEXT NOT NULL) STRICT".to_string())),
+			Operation::from(Operation::add_constraint_definition("enum \"quoted\" jobs".to_string(), Constraint::from(Constraint::enum_domain("enum_quoted_jobs_status_model_enum_check".to_string(), "status".to_string(), FieldDomain::from(FieldDomain::enum_domain(ModelEnumRepr::String, vec![ModelEnumValue::string("queued".to_string())])))))),
 		],
 	);
 
@@ -3892,11 +3720,10 @@ async fn recreation_preserves_composite_primary_key_ordinal_order() {
 	let recreate = create_test_migration(
 		"testapp",
 		"0002_drop_obsolete",
-		vec![Operation::DropColumn {
-			table: "composite_jobs".to_string(),
-			column: "obsolete".to_string(),
-			old_definition: None,
-		}],
+		vec![Operation::from(Operation::drop_column(
+			"composite_jobs".to_string(),
+			"obsolete".to_string(),
+		))],
 	);
 
 	executor
@@ -3976,11 +3803,10 @@ async fn recreation_preserves_foreign_key_deferral_modes() {
 	let recreate = create_test_migration(
 		"testapp",
 		"0002_drop_obsolete",
-		vec![Operation::DropColumn {
-			table: "deferred_children".to_string(),
-			column: "obsolete".to_string(),
-			old_definition: None,
-		}],
+		vec![Operation::from(Operation::drop_column(
+			"deferred_children".to_string(),
+			"obsolete".to_string(),
+		))],
 	);
 
 	executor
@@ -3990,10 +3816,7 @@ async fn recreation_preserves_foreign_key_deferral_modes() {
 	let verify_deferred = create_test_migration(
 		"testapp",
 		"0003_verify_deferred",
-		vec![Operation::RunSQL {
-			sql: "INSERT INTO deferred_children (id, deferred_parent_id) VALUES (1, 42); INSERT INTO deferred_parents (id) VALUES (42)".to_string(),
-			reverse_sql: None,
-		}],
+		vec![Operation::from(Operation::run_sql("INSERT INTO deferred_children (id, deferred_parent_id) VALUES (1, 42); INSERT INTO deferred_parents (id) VALUES (42)".to_string()))],
 	);
 	executor
 		.apply_migrations(&[verify_deferred])
@@ -4058,17 +3881,17 @@ async fn enum_recreation_preserves_deferral_for_all_sqlite_foreign_key_forms() {
 	let add_enum = create_test_migration(
 		"testapp",
 		"0001_add_enum",
-		vec![Operation::AddConstraintDefinition {
-			table: "fk_form_children".to_string(),
-			constraint: Constraint::EnumDomain {
-				name: "fk_form_children_status_model_enum_check".to_string(),
-				column: "status".to_string(),
-				domain: FieldDomain::Enum {
-					repr: ModelEnumRepr::String,
-					values: vec![ModelEnumValue::String("queued".to_string())],
-				},
-			},
-		}],
+		vec![Operation::from(Operation::add_constraint_definition(
+			"fk_form_children".to_string(),
+			Constraint::from(Constraint::enum_domain(
+				"fk_form_children_status_model_enum_check".to_string(),
+				"status".to_string(),
+				FieldDomain::from(FieldDomain::enum_domain(
+					ModelEnumRepr::String,
+					vec![ModelEnumValue::string("queued".to_string())],
+				)),
+			)),
+		))],
 	);
 
 	executor
@@ -4100,10 +3923,7 @@ async fn enum_recreation_preserves_deferral_for_all_sqlite_foreign_key_forms() {
 	let verify_deferred = create_test_migration(
 		"testapp",
 		"0002_verify_deferred_forms",
-		vec![Operation::RunSQL {
-			sql: "INSERT INTO fk_form_children (id, anonymous_parent_id, \"quoted parent id\", status) VALUES (1, 10, 20, 'queued'); INSERT INTO anonymous_parents (id) VALUES (10); INSERT INTO quoted_parents (id) VALUES (20)".to_string(),
-			reverse_sql: None,
-		}],
+		vec![Operation::from(Operation::run_sql("INSERT INTO fk_form_children (id, anonymous_parent_id, \"quoted parent id\", status) VALUES (1, 10, 20, 'queued'); INSERT INTO anonymous_parents (id) VALUES (10); INSERT INTO quoted_parents (id) VALUES (20)".to_string()))],
 	);
 	executor
 		.apply_migrations(&[verify_deferred])
@@ -4147,11 +3967,10 @@ async fn recreation_resolves_omitted_composite_foreign_key_columns_in_primary_ke
 	let recreate = create_test_migration(
 		"testapp",
 		"0001_recreate_omitted_target_children",
-		vec![Operation::DropColumn {
-			table: "omitted_target_children".to_string(),
-			column: "obsolete".to_string(),
-			old_definition: None,
-		}],
+		vec![Operation::from(Operation::drop_column(
+			"omitted_target_children".to_string(),
+			"obsolete".to_string(),
+		))],
 	);
 
 	// Act
@@ -4212,11 +4031,10 @@ async fn recreation_preserves_inline_named_foreign_key_with_escaped_identifiers(
 	let recreate = create_test_migration(
 		"testapp",
 		"0001_recreate_inline_escape_child",
-		vec![Operation::DropColumn {
-			table: "inline_escape_child".to_string(),
-			column: "obsolete".to_string(),
-			old_definition: None,
-		}],
+		vec![Operation::from(Operation::drop_column(
+			"inline_escape_child".to_string(),
+			"obsolete".to_string(),
+		))],
 	);
 
 	// Act
@@ -4276,11 +4094,10 @@ async fn recreation_quotes_table_and_index_identifiers() {
 	let recreate = create_test_migration(
 		"testapp",
 		"0001_recreate_escaped_table",
-		vec![Operation::DropColumn {
-			table: "order\"items".to_string(),
-			column: "obsolete".to_string(),
-			old_definition: None,
-		}],
+		vec![Operation::from(Operation::drop_column(
+			"order\"items".to_string(),
+			"obsolete".to_string(),
+		))],
 	);
 
 	// Act
@@ -4334,11 +4151,10 @@ async fn recreation_rejects_omitted_foreign_key_target_without_primary_key() {
 	let recreate = create_test_migration(
 		"testapp",
 		"0001_recreate_no_pk_child",
-		vec![Operation::DropColumn {
-			table: "no_pk_child".to_string(),
-			column: "obsolete".to_string(),
-			old_definition: None,
-		}],
+		vec![Operation::from(Operation::drop_column(
+			"no_pk_child".to_string(),
+			"obsolete".to_string(),
+		))],
 	);
 
 	// Act
@@ -4393,11 +4209,10 @@ async fn recreation_rejects_omitted_foreign_key_target_arity_mismatch() {
 	let recreate = create_test_migration(
 		"testapp",
 		"0001_recreate_arity_child",
-		vec![Operation::DropColumn {
-			table: "arity_child".to_string(),
-			column: "obsolete".to_string(),
-			old_definition: None,
-		}],
+		vec![Operation::from(Operation::drop_column(
+			"arity_child".to_string(),
+			"obsolete".to_string(),
+		))],
 	);
 
 	// Act
@@ -4457,10 +4272,10 @@ async fn non_atomic_recreation_restores_foreign_keys_after_ddl_failure() {
 	let mut recreate = create_test_migration(
 		"testapp",
 		"0001_fail_non_atomic_recreation",
-		vec![Operation::AddConstraint {
-			table: "cleanup_child".to_string(),
-			constraint_sql: "CONSTRAINT".to_string(),
-		}],
+		vec![Operation::from(Operation::add_constraint(
+			"cleanup_child".to_string(),
+			"CONSTRAINT".to_string(),
+		))],
 	);
 	recreate.atomic = false;
 
@@ -4526,10 +4341,10 @@ async fn atomic_recreation_rolls_back_after_ddl_failure() {
 	let recreate = create_test_migration(
 		"testapp",
 		"0001_fail_atomic_recreation",
-		vec![Operation::AddConstraint {
-			table: "atomic_failure_child".to_string(),
-			constraint_sql: "CONSTRAINT".to_string(),
-		}],
+		vec![Operation::from(Operation::add_constraint(
+			"atomic_failure_child".to_string(),
+			"CONSTRAINT".to_string(),
+		))],
 	);
 
 	// Act
@@ -4624,11 +4439,10 @@ async fn atomic_parent_recreation_preserves_cascade_children() {
 	let recreate = create_test_migration(
 		"testapp",
 		"0001_recreate_cascade_parent",
-		vec![Operation::DropColumn {
-			table: "atomic_parent".to_string(),
-			column: "obsolete".to_string(),
-			old_definition: None,
-		}],
+		vec![Operation::from(Operation::drop_column(
+			"atomic_parent".to_string(),
+			"obsolete".to_string(),
+		))],
 	);
 
 	// Act
@@ -4702,11 +4516,10 @@ async fn atomic_parent_recreation_supports_restrict_children() {
 	let recreate = create_test_migration(
 		"testapp",
 		"0001_recreate_restrict_parent",
-		vec![Operation::DropColumn {
-			table: "atomic_restrict_parent".to_string(),
-			column: "obsolete".to_string(),
-			old_definition: None,
-		}],
+		vec![Operation::from(Operation::drop_column(
+			"atomic_restrict_parent".to_string(),
+			"obsolete".to_string(),
+		))],
 	);
 
 	// Act
@@ -4769,11 +4582,10 @@ async fn recreation_preserves_bare_deferrable_as_initially_immediate() {
 	let recreate = create_test_migration(
 		"testapp",
 		"0001_recreate_bare_deferrable_child",
-		vec![Operation::DropColumn {
-			table: "bare_deferrable_child".to_string(),
-			column: "obsolete".to_string(),
-			old_definition: None,
-		}],
+		vec![Operation::from(Operation::drop_column(
+			"bare_deferrable_child".to_string(),
+			"obsolete".to_string(),
+		))],
 	);
 
 	// Act

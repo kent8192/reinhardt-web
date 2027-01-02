@@ -36,9 +36,8 @@ fn create_users_migration() -> Migration {
 	Migration::from_parts(
 		"0001_create_users".to_string(),
 		"testapp".to_string(),
-		vec![Operation::CreateTable {
-			name: "users_crdb_lock_test".to_string(),
-			columns: vec![
+		vec![Operation::from(
+			Operation::create_table("users_crdb_lock_test".to_string()).with_columns(vec![
 				ColumnDefinition::from_parts(
 					"id".to_string(),
 					FieldType::Integer,
@@ -52,7 +51,7 @@ fn create_users_migration() -> Migration {
 				),
 				ColumnDefinition::from_parts(
 					"name".to_string(),
-					FieldType::VarChar(100),
+					FieldType::from(FieldType::varchar(100)),
 					true,
 					false,
 					false,
@@ -61,12 +60,8 @@ fn create_users_migration() -> Migration {
 					None,
 					None,
 				),
-			],
-			constraints: vec![],
-			without_rowid: None,
-			interleave_in_parent: None,
-			partition: None,
-		}],
+			]),
+		)],
 		vec![],
 		vec![],
 		true,

@@ -108,7 +108,7 @@ fn test_large_schema_50_models() {
 		let table_name = format!("testapp_model{:02}", i);
 		let mut model = create_basic_model("testapp", &model_name, &table_name);
 		// Add a few fields to each model
-		add_field(&mut model, "name", FieldType::VarChar(100));
+		add_field(&mut model, "name", FieldType::from(FieldType::varchar(100)));
 		add_field(&mut model, "description", FieldType::Text);
 		to_state.add_model(model);
 	}
@@ -156,7 +156,7 @@ fn test_large_schema_1000_fields() {
 		// Add 100 fields to each model
 		for j in 0..100 {
 			let field_name = format!("field{:03}", j);
-			add_field(&mut model, &field_name, FieldType::VarChar(50));
+			add_field(&mut model, &field_name, FieldType::from(FieldType::varchar(50)));
 		}
 		to_state.add_model(model);
 	}
@@ -442,7 +442,7 @@ fn test_sqlite_alter_table_limitation() {
 	// from_state: User with VarChar username
 	let mut from_state = ProjectState::new();
 	let mut user_model = create_basic_model("testapp", "User", "testapp_user");
-	add_field(&mut user_model, "username", FieldType::VarChar(100));
+	add_field(&mut user_model, "username", FieldType::from(FieldType::varchar(100)));
 	from_state.add_model(user_model);
 
 	// to_state: User with Text username (type change)
@@ -545,7 +545,7 @@ fn test_postgres_enum_value_addition() {
 		"status".to_string(),
 		FieldState::new(
 			"status".to_string(),
-			FieldType::VarChar(20), // ENUM represented as VarChar
+			FieldType::from(FieldType::varchar(20)), // ENUM represented as VarChar
 			false,
 			status_options,
 		),
@@ -571,7 +571,7 @@ fn test_postgres_enum_value_addition() {
 		"status".to_string(),
 		FieldState::new(
 			"status".to_string(),
-			FieldType::VarChar(20),
+			FieldType::from(FieldType::varchar(20)),
 			false,
 			status_options,
 		),
@@ -629,7 +629,7 @@ fn test_postgres_enum_value_deletion() {
 		"status".to_string(),
 		FieldState::new(
 			"status".to_string(),
-			FieldType::VarChar(20),
+			FieldType::from(FieldType::varchar(20)),
 			false,
 			status_options,
 		),
@@ -651,7 +651,7 @@ fn test_postgres_enum_value_deletion() {
 		"status".to_string(),
 		FieldState::new(
 			"status".to_string(),
-			FieldType::VarChar(20),
+			FieldType::from(FieldType::varchar(20)),
 			false,
 			status_options,
 		),
@@ -695,14 +695,14 @@ fn test_mysql_fulltext_index() {
 	// from_state: Article without fulltext index
 	let mut from_state = ProjectState::new();
 	let mut article_model = create_basic_model("testapp", "Article", "testapp_article");
-	add_field(&mut article_model, "title", FieldType::VarChar(200));
+	add_field(&mut article_model, "title", FieldType::from(FieldType::varchar(200)));
 	add_field(&mut article_model, "content", FieldType::Text);
 	from_state.add_model(article_model);
 
 	// to_state: Article with fulltext index on (title, content)
 	let mut to_state = ProjectState::new();
 	let mut article_model = create_basic_model("testapp", "Article", "testapp_article");
-	add_field(&mut article_model, "title", FieldType::VarChar(200));
+	add_field(&mut article_model, "title", FieldType::from(FieldType::varchar(200)));
 	add_field(&mut article_model, "content", FieldType::Text);
 
 	// Fulltext index constraint
@@ -776,7 +776,7 @@ fn test_sql_reserved_word_table_name() {
 
 	for (model_name, table_name) in reserved_words {
 		let mut model = create_basic_model("testapp", model_name, table_name);
-		add_field(&mut model, "name", FieldType::VarChar(100));
+		add_field(&mut model, "name", FieldType::from(FieldType::varchar(100)));
 		to_state.add_model(model);
 	}
 
@@ -836,27 +836,27 @@ fn test_special_characters_in_names() {
 	add_field(
 		&mut special_model,
 		"field_with_underscore",
-		FieldType::VarChar(100),
+		FieldType::from(FieldType::varchar(100)),
 	);
 	add_field(
 		&mut special_model,
 		"field-with-dash",
-		FieldType::VarChar(100),
+		FieldType::from(FieldType::varchar(100)),
 	);
 	add_field(
 		&mut special_model,
 		"field.with.dot",
-		FieldType::VarChar(100),
+		FieldType::from(FieldType::varchar(100)),
 	);
 	add_field(
 		&mut special_model,
 		"field with space",
-		FieldType::VarChar(100),
+		FieldType::from(FieldType::varchar(100)),
 	);
 	add_field(
 		&mut special_model,
 		"field$with$dollar",
-		FieldType::VarChar(100),
+		FieldType::from(FieldType::varchar(100)),
 	);
 
 	to_state.add_model(special_model);
@@ -932,7 +932,7 @@ fn test_very_long_identifier_63_chars() {
 
 	// Create model with 63 char table name
 	let mut model_63 = create_basic_model("testapp", "Model63", &long_name_63);
-	add_field(&mut model_63, "name", FieldType::VarChar(100));
+	add_field(&mut model_63, "name", FieldType::from(FieldType::varchar(100)));
 	to_state.add_model(model_63);
 
 	// Create model with 64+ char table name (would be truncated by PostgreSQL)
@@ -940,7 +940,7 @@ fn test_very_long_identifier_63_chars() {
 	assert_eq!(long_name_100.len(), 100);
 
 	let mut model_100 = create_basic_model("testapp", "Model100", &long_name_100);
-	add_field(&mut model_100, "name", FieldType::VarChar(100));
+	add_field(&mut model_100, "name", FieldType::from(FieldType::varchar(100)));
 	to_state.add_model(model_100);
 
 	// Execute autodetector
@@ -1004,8 +1004,8 @@ fn test_abstract_base_model_change() {
 	// from_state: Concrete model without base
 	let mut from_state = ProjectState::new();
 	let mut user_model = create_basic_model("testapp", "User", "testapp_user");
-	add_field(&mut user_model, "username", FieldType::VarChar(100));
-	add_field(&mut user_model, "email", FieldType::VarChar(255));
+	add_field(&mut user_model, "username", FieldType::from(FieldType::varchar(100)));
+	add_field(&mut user_model, "email", FieldType::from(FieldType::varchar(255)));
 	from_state.add_model(user_model);
 
 	// to_state: Same model but now inherits from abstract base
@@ -1023,8 +1023,8 @@ fn test_abstract_base_model_change() {
 	// User model now inherits from Timestamped
 	let mut user_model = create_basic_model("testapp", "User", "testapp_user");
 	user_model.base_model = Some("Timestamped".to_string());
-	add_field(&mut user_model, "username", FieldType::VarChar(100));
-	add_field(&mut user_model, "email", FieldType::VarChar(255));
+	add_field(&mut user_model, "username", FieldType::from(FieldType::varchar(100)));
+	add_field(&mut user_model, "email", FieldType::from(FieldType::varchar(255)));
 	// Fields from base model are inherited
 	add_field(&mut user_model, "created_at", FieldType::Timestamp);
 	add_field(&mut user_model, "updated_at", FieldType::Timestamp);
@@ -1074,8 +1074,8 @@ fn test_abstract_base_model_change() {
 
 	let mut user_model = create_basic_model("testapp", "User", "testapp_user");
 	user_model.base_model = Some("Timestamped".to_string());
-	add_field(&mut user_model, "username", FieldType::VarChar(100));
-	add_field(&mut user_model, "email", FieldType::VarChar(255));
+	add_field(&mut user_model, "username", FieldType::from(FieldType::varchar(100)));
+	add_field(&mut user_model, "email", FieldType::from(FieldType::varchar(255)));
 	add_field(&mut user_model, "created_at", FieldType::Timestamp);
 	add_field(&mut user_model, "updated_at", FieldType::Timestamp);
 	from_state_2.add_model(user_model);
@@ -1084,8 +1084,8 @@ fn test_abstract_base_model_change() {
 	let mut to_state_2 = ProjectState::new();
 	let mut user_model = create_basic_model("testapp", "User", "testapp_user");
 	user_model.base_model = None; // Base removed
-	add_field(&mut user_model, "username", FieldType::VarChar(100));
-	add_field(&mut user_model, "email", FieldType::VarChar(255));
+	add_field(&mut user_model, "username", FieldType::from(FieldType::varchar(100)));
+	add_field(&mut user_model, "email", FieldType::from(FieldType::varchar(255)));
 	// Inherited fields remain in User (no change)
 	add_field(&mut user_model, "created_at", FieldType::Timestamp);
 	add_field(&mut user_model, "updated_at", FieldType::Timestamp);

@@ -87,14 +87,11 @@ async fn test_rename_detection_with_type_changes(
 	let initial_migration = create_test_migration(
 		"testapp",
 		"0001_initial",
-		vec![Operation::CreateTable {
-			name: leak_str("users").to_string(),
-			columns: vec![
-				ColumnDefinition::from_parts("id".to_string(), FieldType::Custom("SERIAL PRIMARY KEY".to_string()), true, false, true, true, None, None, None),
-				create_basic_column("age", FieldType::VarChar(Some(10))),
-				create_basic_column("email", FieldType::VarChar(Some(255))),
-			],
-		}],
+		vec![Operation::from(Operation::create_table(leak_str("users").to_string()).with_columns(vec![
+				ColumnDefinition::from_parts("id".to_string(), FieldType::from(FieldType::custom("SERIAL PRIMARY KEY".to_string())), true, false, true, true, None, None, None),
+				create_basic_column("age", FieldType::from(FieldType::varchar(Some(10)))),
+				create_basic_column("email", FieldType::from(FieldType::varchar(Some(255)))),
+			]))],
 	);
 
 	let conn = DatabaseConnection::connect(&url, DatabaseType::Postgres)
@@ -255,14 +252,11 @@ async fn test_complex_constraint_detection(
 	let initial_migration = create_test_migration(
 		"products",
 		"0001_initial",
-		vec![Operation::CreateTable {
-			name: leak_str("products").to_string(),
-			columns: vec![
-				ColumnDefinition::from_parts("id".to_string(), FieldType::Custom("SERIAL PRIMARY KEY".to_string()), true, false, true, true, None, None, None),
-				create_basic_column("price", FieldType::Custom("DECIMAL(10, 2)".to_string())),
-				create_basic_column("sku", FieldType::VarChar(Some(100))),
-			],
-		}],
+		vec![Operation::from(Operation::create_table(leak_str("products").to_string()).with_columns(vec![
+				ColumnDefinition::from_parts("id".to_string(), FieldType::from(FieldType::custom("SERIAL PRIMARY KEY".to_string())), true, false, true, true, None, None, None),
+				create_basic_column("price", FieldType::from(FieldType::custom("DECIMAL(10, 2)".to_string()))),
+				create_basic_column("sku", FieldType::from(FieldType::varchar(Some(100)))),
+			]))],
 	);
 
 	let conn = DatabaseConnection::connect(&url, DatabaseType::Postgres)
@@ -512,14 +506,11 @@ async fn test_custom_type_handling(
 	let create_users_migration = create_test_migration(
 		"auth",
 		"0001_create_users",
-		vec![Operation::CreateTable {
-			name: leak_str("users").to_string(),
-			columns: vec![
-				ColumnDefinition::from_parts("id".to_string(), FieldType::Custom("SERIAL PRIMARY KEY".to_string()), true, false, true, true, None, None, None),
-				create_basic_column("username", FieldType::VarChar(Some(100))),
-				create_basic_column("status", FieldType::Custom("user_status".to_string())),
-			],
-		}],
+		vec![Operation::from(Operation::create_table(leak_str("users").to_string()).with_columns(vec![
+				ColumnDefinition::from_parts("id".to_string(), FieldType::from(FieldType::custom("SERIAL PRIMARY KEY".to_string())), true, false, true, true, None, None, None),
+				create_basic_column("username", FieldType::from(FieldType::varchar(Some(100)))),
+				create_basic_column("status", FieldType::from(FieldType::custom("user_status".to_string()))),
+			]))],
 	);
 
 	executor
@@ -697,15 +688,12 @@ async fn test_implicit_dependency_detection(
 	let create_users_migration = create_test_migration(
 		"auth",
 		"0001_create_users",
-		vec![Operation::CreateTable {
-			name: leak_str("users").to_string(),
-			columns: vec![
-				ColumnDefinition::from_parts("id".to_string(), FieldType::Custom("SERIAL PRIMARY KEY".to_string()), true, false, true, true, None, None, None),
-				create_basic_column("username", FieldType::VarChar(Some(100))),
+		vec![Operation::from(Operation::create_table(leak_str("users").to_string()).with_columns(vec![
+				ColumnDefinition::from_parts("id".to_string(), FieldType::from(FieldType::custom("SERIAL PRIMARY KEY".to_string())), true, false, true, true, None, None, None),
+				create_basic_column("username", FieldType::from(FieldType::varchar(Some(100)))),
 				create_basic_column("is_active", FieldType::Boolean),
 				create_basic_column("updated_at", FieldType::Timestamp),
-			],
-		}],
+			]))],
 	);
 
 	executor
@@ -961,13 +949,10 @@ async fn test_schema_snapshot_isolation(
 	let create_users_migration = create_test_migration(
 		"auth",
 		"0001_create_users",
-		vec![Operation::CreateTable {
-			name: leak_str("users").to_string(),
-			columns: vec![
-				ColumnDefinition::from_parts("id".to_string(), FieldType::Custom("SERIAL PRIMARY KEY".to_string()), true, false, true, true, None, None, None),
-				create_basic_column("username", FieldType::VarChar(Some(100))),
-			],
-		}],
+		vec![Operation::from(Operation::create_table(leak_str("users").to_string()).with_columns(vec![
+				ColumnDefinition::from_parts("id".to_string(), FieldType::from(FieldType::custom("SERIAL PRIMARY KEY".to_string())), true, false, true, true, None, None, None),
+				create_basic_column("username", FieldType::from(FieldType::varchar(Some(100)))),
+			]))],
 	);
 
 	executor
@@ -1004,11 +989,7 @@ async fn test_schema_snapshot_isolation(
 	let add_email_migration = create_test_migration(
 		"auth",
 		"0002_add_email",
-		vec![Operation::AddColumn {
-			table: leak_str("users").to_string(),
-			column: create_basic_column("email", FieldType::VarChar(Some(255))),
-			mysql_options: None,
-		}],
+		vec![Operation::from(Operation::add_column(leak_str("users").to_string(), create_basic_column("email", FieldType::from(FieldType::varchar(Some(255))))))],
 	);
 
 	executor
@@ -1035,11 +1016,7 @@ async fn test_schema_snapshot_isolation(
 	let add_phone_migration = create_test_migration(
 		"auth",
 		"0003_add_phone",
-		vec![Operation::AddColumn {
-			table: leak_str("users").to_string(),
-			column: create_basic_column("phone", FieldType::VarChar(Some(20))),
-			mysql_options: None,
-		}],
+		vec![Operation::from(Operation::add_column(leak_str("users").to_string(), create_basic_column("phone", FieldType::from(FieldType::varchar(Some(20))))))],
 	);
 
 	executor

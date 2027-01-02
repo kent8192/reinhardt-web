@@ -47,98 +47,110 @@ pub async fn create_flatpages_tables(pool: &Pool<Postgres>) {
 
 	// Define flatpages migration with all required tables
 	let flatpages_migration = Migration::new("test_flatpages_schema", "test")
-		.add_operation(Operation::CreateTable {
-			name: "flatpages".to_string(),
-			columns: vec![
-				ColumnDefinition::new("id", FieldType::Custom("BIGSERIAL PRIMARY KEY".to_string())),
+		.add_operation(Operation::from(
+			Operation::create_table("flatpages".to_string()).with_columns(vec![
+				ColumnDefinition::new(
+					"id",
+					FieldType::from(FieldType::custom("BIGSERIAL PRIMARY KEY".to_string())),
+				),
 				ColumnDefinition::new(
 					"url",
-					FieldType::Custom("VARCHAR(255) NOT NULL UNIQUE".to_string()),
+					FieldType::from(FieldType::custom(
+						"VARCHAR(255) NOT NULL UNIQUE".to_string(),
+					)),
 				),
 				ColumnDefinition::new(
 					"title",
-					FieldType::Custom("VARCHAR(255) NOT NULL".to_string()),
+					FieldType::from(FieldType::custom("VARCHAR(255) NOT NULL".to_string())),
 				),
-				ColumnDefinition::new("content", FieldType::Custom("TEXT NOT NULL".to_string())),
+				ColumnDefinition::new(
+					"content",
+					FieldType::from(FieldType::custom("TEXT NOT NULL".to_string())),
+				),
 				ColumnDefinition::new(
 					"enable_comments",
-					FieldType::Custom("BOOLEAN NOT NULL DEFAULT FALSE".to_string()),
+					FieldType::from(FieldType::custom(
+						"BOOLEAN NOT NULL DEFAULT FALSE".to_string(),
+					)),
 				),
-				ColumnDefinition::new("template_name", FieldType::VarChar(255)),
+				ColumnDefinition::new("template_name", FieldType::from(FieldType::varchar(255))),
 				ColumnDefinition::new(
 					"registration_required",
-					FieldType::Custom("BOOLEAN NOT NULL DEFAULT FALSE".to_string()),
+					FieldType::from(FieldType::custom(
+						"BOOLEAN NOT NULL DEFAULT FALSE".to_string(),
+					)),
 				),
 				ColumnDefinition::new(
 					"created_at",
-					FieldType::Custom("TIMESTAMPTZ NOT NULL DEFAULT NOW()".to_string()),
+					FieldType::from(FieldType::custom(
+						"TIMESTAMPTZ NOT NULL DEFAULT NOW()".to_string(),
+					)),
 				),
 				ColumnDefinition::new(
 					"updated_at",
-					FieldType::Custom("TIMESTAMPTZ NOT NULL DEFAULT NOW()".to_string()),
+					FieldType::from(FieldType::custom(
+						"TIMESTAMPTZ NOT NULL DEFAULT NOW()".to_string(),
+					)),
 				),
-			],
-			constraints: vec![],
-			without_rowid: None,
-			interleave_in_parent: None,
-			partition: None,
-		})
-		.add_operation(Operation::CreateTable {
-			name: "sites".to_string(),
-			columns: vec![
-				ColumnDefinition::new("id", FieldType::Custom("BIGSERIAL PRIMARY KEY".to_string())),
+			]),
+		))
+		.add_operation(Operation::from(
+			Operation::create_table("sites".to_string()).with_columns(vec![
+				ColumnDefinition::new(
+					"id",
+					FieldType::from(FieldType::custom("BIGSERIAL PRIMARY KEY".to_string())),
+				),
 				ColumnDefinition::new(
 					"domain",
-					FieldType::Custom("VARCHAR(255) NOT NULL UNIQUE".to_string()),
+					FieldType::from(FieldType::custom(
+						"VARCHAR(255) NOT NULL UNIQUE".to_string(),
+					)),
 				),
 				ColumnDefinition::new(
 					"name",
-					FieldType::Custom("VARCHAR(255) NOT NULL".to_string()),
+					FieldType::from(FieldType::custom("VARCHAR(255) NOT NULL".to_string())),
 				),
-			],
-			constraints: vec![],
-			without_rowid: None,
-			interleave_in_parent: None,
-			partition: None,
-		})
-		.add_operation(Operation::CreateTable {
-			name: "flatpage_sites".to_string(),
-			columns: vec![
-				ColumnDefinition::new("id", FieldType::Custom("BIGSERIAL PRIMARY KEY".to_string())),
-				ColumnDefinition::new(
-					"flatpage_id",
-					FieldType::Custom("BIGINT NOT NULL".to_string()),
-				),
-				ColumnDefinition::new("site_id", FieldType::Custom("BIGINT NOT NULL".to_string())),
-			],
-			constraints: vec![
-				Constraint::ForeignKey {
-					name: "fk_flatpages_sites_flatpage_id".to_string(),
-					columns: vec!["flatpage_id".to_string()],
-					referenced_table: "flatpages".to_string(),
-					referenced_columns: vec!["id".to_string()],
-					on_delete: ForeignKeyAction::Cascade,
-					on_update: ForeignKeyAction::Cascade,
-					deferrable: None,
-				},
-				Constraint::ForeignKey {
-					name: "fk_flatpages_sites_site_id".to_string(),
-					columns: vec!["site_id".to_string()],
-					referenced_table: "sites".to_string(),
-					referenced_columns: vec!["id".to_string()],
-					on_delete: ForeignKeyAction::Cascade,
-					on_update: ForeignKeyAction::Cascade,
-					deferrable: None,
-				},
-				Constraint::Unique {
-					name: "uq_flatpage_site".to_string(),
-					columns: vec!["flatpage_id".to_string(), "site_id".to_string()],
-				},
-			],
-			without_rowid: None,
-			interleave_in_parent: None,
-			partition: None,
-		});
+			]),
+		))
+		.add_operation(Operation::from(
+			Operation::create_table("flatpage_sites".to_string())
+				.with_columns(vec![
+					ColumnDefinition::new(
+						"id",
+						FieldType::from(FieldType::custom("BIGSERIAL PRIMARY KEY".to_string())),
+					),
+					ColumnDefinition::new(
+						"flatpage_id",
+						FieldType::from(FieldType::custom("BIGINT NOT NULL".to_string())),
+					),
+					ColumnDefinition::new(
+						"site_id",
+						FieldType::from(FieldType::custom("BIGINT NOT NULL".to_string())),
+					),
+				])
+				.with_constraints(vec![
+					Constraint::from(Constraint::foreign_key(
+						"fk_flatpages_sites_flatpage_id".to_string(),
+						vec!["flatpage_id".to_string()],
+						"flatpages".to_string(),
+						vec!["id".to_string()],
+						ForeignKeyAction::Cascade,
+						ForeignKeyAction::Cascade,
+					)),
+					Constraint::from(Constraint::foreign_key(
+						"fk_flatpages_sites_site_id".to_string(),
+						vec!["site_id".to_string()],
+						"sites".to_string(),
+						vec!["id".to_string()],
+						ForeignKeyAction::Cascade,
+						ForeignKeyAction::Cascade,
+					)),
+					Constraint::from(Constraint::unique(
+						"uq_flatpage_site".to_string(),
+						vec!["flatpage_id".to_string(), "site_id".to_string()],
+					)),
+				]),
+		));
 
 	// Generate and execute SQL for each operation
 	for operation in &flatpages_migration.operations {
@@ -158,15 +170,13 @@ pub async fn cleanup_test_tables(pool: &Pool<Postgres>) {
 
 	// Define cleanup migration - drop tables in reverse order
 	let cleanup_migration = Migration::new("cleanup_test_schema", "test")
-		.add_operation(Operation::DropTable {
-			name: "flatpage_sites".to_string(),
-		})
-		.add_operation(Operation::DropTable {
-			name: "flatpages".to_string(),
-		})
-		.add_operation(Operation::DropTable {
-			name: "sites".to_string(),
-		});
+		.add_operation(Operation::from(Operation::drop_table(
+			"flatpage_sites".to_string(),
+		)))
+		.add_operation(Operation::from(Operation::drop_table(
+			"flatpages".to_string(),
+		)))
+		.add_operation(Operation::from(Operation::drop_table("sites".to_string())));
 
 	// Generate and execute SQL for each operation
 	for operation in &cleanup_migration.operations {

@@ -58,14 +58,7 @@ impl MigrationSource for TestSource {
 }
 
 fn table(name: &str, columns: Vec<ColumnDefinition>) -> Operation {
-	Operation::CreateTable {
-		name: name.to_string(),
-		columns,
-		constraints: Vec::new(),
-		without_rowid: None,
-		interleave_in_parent: None,
-		partition: None,
-	}
+	Operation::from(Operation::create_table(name.to_string()).with_columns(columns))
 }
 
 fn representative_migration() -> Migration {
@@ -75,14 +68,11 @@ fn representative_migration() -> Migration {
 			"visibility_items",
 			vec![ColumnDefinition::new("id", FieldType::Integer)],
 		),
-		Operation::AddColumn {
-			table: "visibility_items".to_string(),
-			column: ColumnDefinition::new("title", FieldType::Text),
-			mysql_options: None,
-		},
-		Operation::DropTable {
-			name: "visibility_archive".to_string(),
-		},
+		Operation::from(Operation::add_column(
+			"visibility_items".to_string(),
+			ColumnDefinition::new("title", FieldType::Text),
+		)),
+		Operation::from(Operation::drop_table("visibility_archive".to_string())),
 	];
 	migration
 }
@@ -484,11 +474,10 @@ async fn sqlite_recreation_is_collected_and_consumed_by_execution() {
 	));
 	let mut remove_obsolete = Migration::new("0002_remove_obsolete", "catalog");
 	remove_obsolete.dependencies = vec![("catalog".to_string(), "0001_initial".to_string())];
-	remove_obsolete.operations = vec![Operation::DropColumn {
-		table: "visibility_books".to_string(),
-		column: "obsolete".to_string(),
-		old_definition: Some(ColumnDefinition::new("obsolete", FieldType::Text)),
-	}];
+	remove_obsolete.operations = vec![Operation::from(
+		Operation::drop_column("visibility_books".to_string(), "obsolete".to_string())
+			.with_old_definition(ColumnDefinition::new("obsolete", FieldType::Text)),
+	)];
 	let catalog = MigrationCatalog::load_strict(&TestSource {
 		migrations: vec![initial.clone(), remove_obsolete.clone()],
 	})
@@ -535,11 +524,10 @@ async fn sqlite_recreation_is_collected_and_consumed_by_execution() {
 async fn irreversible_rollback_produces_no_partial_sql_or_history_write() {
 	let project = TempDir::new().expect("visibility fixture directory should be created");
 	let repository = FilesystemRepository::new(project.path().join("migrations"));
-	let migration =
-		Migration::new("0001_irreversible", "audit").add_operation(Operation::AlterTableComment {
-			table: "audit_events".to_string(),
-			comment: Some("Audit trail".to_string()),
-		});
+	let migration = Migration::new("0001_irreversible", "audit").add_operation(Operation::from(
+		Operation::alter_table_comment("audit_events".to_string())
+			.with_comment("Audit trail".to_string()),
+	));
 	write_migration(&repository, &migration);
 	let database = project.path().join("visibility.sqlite3");
 	std::fs::write(&database, b"").expect("SQLite visibility fixture should be created");

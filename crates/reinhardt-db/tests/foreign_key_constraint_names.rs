@@ -175,10 +175,7 @@ fn generated_many_to_many_foreign_key_names_are_bounded(#[case] migrations: bool
 	} else {
 		resource.add_field(FieldState::new(
 			"refs",
-			FieldType::ManyToMany {
-				to: "registry.Resource".to_owned(),
-				through: None,
-			},
+			FieldType::from(FieldType::many_to_many("registry.Resource".to_owned())),
 			false,
 		));
 	}

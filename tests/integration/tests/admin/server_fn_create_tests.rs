@@ -159,7 +159,7 @@ pub(super) async fn setup_many_to_many_context(
 	source.add_field("id".to_string(), FieldMetadata::new(FieldType::Integer));
 	source.add_field(
 		"title".to_string(),
-		FieldMetadata::new(FieldType::VarChar(200)),
+		FieldMetadata::new(FieldType::from(FieldType::varchar(200))),
 	);
 	source.add_many_to_many(ManyToManyMetadata::new(
 		"tags",
@@ -174,7 +174,7 @@ pub(super) async fn setup_many_to_many_context(
 	target.add_field("id".to_string(), FieldMetadata::new(FieldType::Integer));
 	target.add_field(
 		"name".to_string(),
-		FieldMetadata::new(FieldType::VarChar(100)),
+		FieldMetadata::new(FieldType::from(FieldType::varchar(100))),
 	);
 	global_registry().register_model(target);
 

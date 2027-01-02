@@ -142,18 +142,13 @@ async fn test_table_schema_consistency_postgres(
 	let migration = create_test_migration(
 		"testapp",
 		"0001_create_users",
-		vec![Operation::CreateTable {
-			name: leak_str("users").to_string(),
-			columns: vec![
+		vec![Operation::from(
+			Operation::create_table(leak_str("users").to_string()).with_columns(vec![
 				create_auto_pk_column("id", FieldType::Integer),
-				create_not_null_column("name", FieldType::VarChar(100)),
-				create_basic_column("email", FieldType::VarChar(255)),
-			],
-			constraints: vec![],
-			without_rowid: None,
-			interleave_in_parent: None,
-			partition: None,
-		}],
+				create_not_null_column("name", FieldType::from(FieldType::varchar(100))),
+				create_basic_column("email", FieldType::from(FieldType::varchar(255))),
+			]),
+		)],
 	);
 
 	// Apply migration
@@ -204,17 +199,12 @@ async fn test_table_existence_check(
 	let migration = create_test_migration(
 		"testapp",
 		"0001_create_products",
-		vec![Operation::CreateTable {
-			name: leak_str("products").to_string(),
-			columns: vec![
+		vec![Operation::from(
+			Operation::create_table(leak_str("products").to_string()).with_columns(vec![
 				create_auto_pk_column("id", FieldType::Integer),
-				create_not_null_column("name", FieldType::VarChar(200)),
-			],
-			constraints: vec![],
-			without_rowid: None,
-			interleave_in_parent: None,
-			partition: None,
-		}],
+				create_not_null_column("name", FieldType::from(FieldType::varchar(200))),
+			]),
+		)],
 	);
 
 	executor
@@ -265,19 +255,18 @@ async fn test_column_definition_validation(
 	let migration = create_test_migration(
 		"testapp",
 		"0001_create_orders",
-		vec![Operation::CreateTable {
-			name: leak_str("orders").to_string(),
-			columns: vec![
+		vec![Operation::from(
+			Operation::create_table(leak_str("orders").to_string()).with_columns(vec![
 				create_auto_pk_column("id", FieldType::Integer),
-				create_not_null_column("order_number", FieldType::VarChar(50)),
+				create_not_null_column("order_number", FieldType::from(FieldType::varchar(50))),
 				create_basic_column("description", FieldType::Text),
-				create_column_with_default("status", FieldType::VarChar(20), "'pending'"),
-			],
-			constraints: vec![],
-			without_rowid: None,
-			interleave_in_parent: None,
-			partition: None,
-		}],
+				create_column_with_default(
+					"status",
+					FieldType::from(FieldType::varchar(20)),
+					"'pending'",
+				),
+			]),
+		)],
 	);
 
 	executor
@@ -358,17 +347,12 @@ async fn test_primary_key_validation(
 	let migration = create_test_migration(
 		"testapp",
 		"0001_create_customers",
-		vec![Operation::CreateTable {
-			name: leak_str("customers").to_string(),
-			columns: vec![
+		vec![Operation::from(
+			Operation::create_table(leak_str("customers").to_string()).with_columns(vec![
 				create_auto_pk_column("id", FieldType::Integer),
-				create_not_null_column("name", FieldType::VarChar(100)),
-			],
-			constraints: vec![],
-			without_rowid: None,
-			interleave_in_parent: None,
-			partition: None,
-		}],
+				create_not_null_column("name", FieldType::from(FieldType::varchar(100))),
+			]),
+		)],
 	);
 
 	executor
@@ -426,14 +410,10 @@ async fn test_foreign_key_validation(
 	let parent_migration = create_test_migration(
 		"testapp",
 		"0001_create_users",
-		vec![Operation::CreateTable {
-			name: leak_str("users").to_string(),
-			columns: vec![create_auto_pk_column("id", FieldType::Integer)],
-			constraints: vec![],
-			without_rowid: None,
-			interleave_in_parent: None,
-			partition: None,
-		}],
+		vec![Operation::from(
+			Operation::create_table(leak_str("users").to_string())
+				.with_columns(vec![create_auto_pk_column("id", FieldType::Integer)]),
+		)],
 	);
 
 	executor
@@ -446,23 +426,13 @@ async fn test_foreign_key_validation(
 		"testapp",
 		"0002_create_posts",
 		vec![
-			Operation::CreateTable {
-				name: leak_str("posts").to_string(),
-				columns: vec![
+			Operation::from(Operation::create_table(leak_str("posts").to_string()).with_columns(vec![
 					create_auto_pk_column("id", FieldType::Integer),
 					create_not_null_column("user_id", FieldType::Integer),
-				],
-				constraints: vec![],
-				without_rowid: None,
-				interleave_in_parent: None,
-				partition: None,
-			},
-			Operation::AddConstraint {
-				table: leak_str("posts").to_string(),
-				constraint_sql: leak_str(
+				])),
+			Operation::from(Operation::add_constraint(leak_str("posts").to_string(), leak_str(
 					"CONSTRAINT fk_posts_user_id FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE ON UPDATE NO ACTION"
-				).to_string(),
-			},
+				).to_string())),
 		],
 	);
 
@@ -526,17 +496,12 @@ async fn test_unique_constraint_validation(
 	let create_table = create_test_migration(
 		"testapp",
 		"0001_create_users",
-		vec![Operation::CreateTable {
-			name: leak_str("users").to_string(),
-			columns: vec![
+		vec![Operation::from(
+			Operation::create_table(leak_str("users").to_string()).with_columns(vec![
 				create_auto_pk_column("id", FieldType::Integer),
-				create_basic_column("email", FieldType::VarChar(255)),
-			],
-			constraints: vec![],
-			without_rowid: None,
-			interleave_in_parent: None,
-			partition: None,
-		}],
+				create_basic_column("email", FieldType::from(FieldType::varchar(255))),
+			]),
+		)],
 	);
 
 	executor
@@ -548,10 +513,10 @@ async fn test_unique_constraint_validation(
 	let add_unique = create_test_migration(
 		"testapp",
 		"0002_add_unique_email",
-		vec![Operation::AddConstraint {
-			table: leak_str("users").to_string(),
-			constraint_sql: leak_str("CONSTRAINT unique_users_email UNIQUE (email)").to_string(),
-		}],
+		vec![Operation::from(Operation::add_constraint(
+			leak_str("users").to_string(),
+			leak_str("CONSTRAINT unique_users_email UNIQUE (email)").to_string(),
+		))],
 	);
 
 	executor
@@ -594,18 +559,13 @@ async fn test_index_validation(
 	let create_table = create_test_migration(
 		"testapp",
 		"0001_create_products",
-		vec![Operation::CreateTable {
-			name: leak_str("products").to_string(),
-			columns: vec![
+		vec![Operation::from(
+			Operation::create_table(leak_str("products").to_string()).with_columns(vec![
 				create_auto_pk_column("id", FieldType::Integer),
-				create_basic_column("name", FieldType::VarChar(200)),
-				create_basic_column("category", FieldType::VarChar(50)),
-			],
-			constraints: vec![],
-			without_rowid: None,
-			interleave_in_parent: None,
-			partition: None,
-		}],
+				create_basic_column("name", FieldType::from(FieldType::varchar(200))),
+				create_basic_column("category", FieldType::from(FieldType::varchar(50))),
+			]),
+		)],
 	);
 
 	executor
@@ -617,17 +577,10 @@ async fn test_index_validation(
 	let create_index = create_test_migration(
 		"testapp",
 		"0002_create_name_index",
-		vec![Operation::CreateIndex {
-			table: leak_str("products").to_string(),
-			columns: vec![leak_str("name").to_string()],
-			unique: false,
-			index_type: None,
-			where_clause: None,
-			concurrently: false,
-			expressions: None,
-			mysql_options: None,
-			operator_class: None,
-		}],
+		vec![Operation::from(
+			Operation::create_index(leak_str("products").to_string())
+				.with_columns(vec![leak_str("name").to_string()]),
+		)],
 	);
 
 	executor
@@ -679,17 +632,12 @@ async fn test_check_constraint_validation(
 	let create_table = create_test_migration(
 		"testapp",
 		"0001_create_products",
-		vec![Operation::CreateTable {
-			name: leak_str("products").to_string(),
-			columns: vec![
+		vec![Operation::from(
+			Operation::create_table(leak_str("products").to_string()).with_columns(vec![
 				create_auto_pk_column("id", FieldType::Integer),
 				create_basic_column("price", FieldType::Integer),
-			],
-			constraints: vec![],
-			without_rowid: None,
-			interleave_in_parent: None,
-			partition: None,
-		}],
+			]),
+		)],
 	);
 
 	executor
@@ -701,11 +649,10 @@ async fn test_check_constraint_validation(
 	let add_check = create_test_migration(
 		"testapp",
 		"0002_add_price_check",
-		vec![Operation::AddConstraint {
-			table: leak_str("products").to_string(),
-			constraint_sql: leak_str("CONSTRAINT check_price_positive CHECK (price > 0)")
-				.to_string(),
-		}],
+		vec![Operation::from(Operation::add_constraint(
+			leak_str("products").to_string(),
+			leak_str("CONSTRAINT check_price_positive CHECK (price > 0)").to_string(),
+		))],
 	);
 
 	executor
@@ -783,17 +730,12 @@ async fn test_schema_drift_manual_column_addition(
 	let migration = create_test_migration(
 		"testapp",
 		"0001_create_users",
-		vec![Operation::CreateTable {
-			name: leak_str("users").to_string(),
-			columns: vec![
+		vec![Operation::from(
+			Operation::create_table(leak_str("users").to_string()).with_columns(vec![
 				create_auto_pk_column("id", FieldType::Integer),
-				create_basic_column("name", FieldType::VarChar(100)),
-			],
-			constraints: vec![],
-			without_rowid: None,
-			interleave_in_parent: None,
-			partition: None,
-		}],
+				create_basic_column("name", FieldType::from(FieldType::varchar(100))),
+			]),
+		)],
 	);
 
 	executor
@@ -846,22 +788,16 @@ async fn test_schema_drift_manual_constraint_removal(
 		"testapp",
 		"0001_create_users",
 		vec![
-			Operation::CreateTable {
-				name: leak_str("users").to_string(),
-				columns: vec![
+			Operation::from(
+				Operation::create_table(leak_str("users").to_string()).with_columns(vec![
 					create_auto_pk_column("id", FieldType::Integer),
-					create_basic_column("email", FieldType::VarChar(255)),
-				],
-				constraints: vec![],
-				without_rowid: None,
-				interleave_in_parent: None,
-				partition: None,
-			},
-			Operation::AddConstraint {
-				table: leak_str("users").to_string(),
-				constraint_sql: leak_str("CONSTRAINT unique_users_email UNIQUE (email)")
-					.to_string(),
-			},
+					create_basic_column("email", FieldType::from(FieldType::varchar(255))),
+				]),
+			),
+			Operation::from(Operation::add_constraint(
+				leak_str("users").to_string(),
+				leak_str("CONSTRAINT unique_users_email UNIQUE (email)").to_string(),
+			)),
 		],
 	);
 
@@ -933,17 +869,12 @@ async fn test_type_mismatch_detection(
 	let migration = create_test_migration(
 		"testapp",
 		"0001_create_users",
-		vec![Operation::CreateTable {
-			name: leak_str("users").to_string(),
-			columns: vec![
+		vec![Operation::from(
+			Operation::create_table(leak_str("users").to_string()).with_columns(vec![
 				create_auto_pk_column("id", FieldType::Integer),
-				create_basic_column("name", FieldType::VarChar(100)),
-			],
-			constraints: vec![],
-			without_rowid: None,
-			interleave_in_parent: None,
-			partition: None,
-		}],
+				create_basic_column("name", FieldType::from(FieldType::varchar(100))),
+			]),
+		)],
 	);
 
 	executor
@@ -1008,17 +939,12 @@ async fn test_nullability_mismatch_detection(
 	let migration = create_test_migration(
 		"testapp",
 		"0001_create_users",
-		vec![Operation::CreateTable {
-			name: leak_str("users").to_string(),
-			columns: vec![
+		vec![Operation::from(
+			Operation::create_table(leak_str("users").to_string()).with_columns(vec![
 				create_auto_pk_column("id", FieldType::Integer),
-				create_not_null_column("email", FieldType::VarChar(255)),
-			],
-			constraints: vec![],
-			without_rowid: None,
-			interleave_in_parent: None,
-			partition: None,
-		}],
+				create_not_null_column("email", FieldType::from(FieldType::varchar(255))),
+			]),
+		)],
 	);
 
 	executor
@@ -1140,17 +1066,12 @@ async fn test_auto_increment_integer_schema(
 	let migration = create_test_migration(
 		"testapp",
 		"0001_auto_inc_int",
-		vec![Operation::CreateTable {
-			name: leak_str("auto_inc_int_table").to_string(),
-			columns: vec![
+		vec![Operation::from(
+			Operation::create_table(leak_str("auto_inc_int_table").to_string()).with_columns(vec![
 				create_auto_pk_column("id", FieldType::Integer),
-				create_not_null_column("name", FieldType::VarChar(100)),
-			],
-			constraints: vec![],
-			without_rowid: None,
-			interleave_in_parent: None,
-			partition: None,
-		}],
+				create_not_null_column("name", FieldType::from(FieldType::varchar(100))),
+			]),
+		)],
 	);
 
 	// Act
@@ -1226,17 +1147,14 @@ async fn test_auto_increment_biginteger_schema(
 	let migration = create_test_migration(
 		"testapp",
 		"0001_auto_inc_bigint",
-		vec![Operation::CreateTable {
-			name: leak_str("auto_inc_bigint_table").to_string(),
-			columns: vec![
-				create_auto_pk_column("id", FieldType::BigInteger),
-				create_not_null_column("data", FieldType::Text),
-			],
-			constraints: vec![],
-			without_rowid: None,
-			interleave_in_parent: None,
-			partition: None,
-		}],
+		vec![Operation::from(
+			Operation::create_table(leak_str("auto_inc_bigint_table").to_string()).with_columns(
+				vec![
+					create_auto_pk_column("id", FieldType::BigInteger),
+					create_not_null_column("data", FieldType::Text),
+				],
+			),
+		)],
 	);
 
 	// Act
@@ -1298,17 +1216,14 @@ async fn test_auto_increment_smallinteger_schema(
 	let migration = create_test_migration(
 		"testapp",
 		"0001_auto_inc_smallint",
-		vec![Operation::CreateTable {
-			name: leak_str("auto_inc_smallint_table").to_string(),
-			columns: vec![
-				create_auto_pk_column("id", FieldType::SmallInteger),
-				create_not_null_column("label", FieldType::VarChar(50)),
-			],
-			constraints: vec![],
-			without_rowid: None,
-			interleave_in_parent: None,
-			partition: None,
-		}],
+		vec![Operation::from(
+			Operation::create_table(leak_str("auto_inc_smallint_table").to_string()).with_columns(
+				vec![
+					create_auto_pk_column("id", FieldType::SmallInteger),
+					create_not_null_column("label", FieldType::from(FieldType::varchar(50))),
+				],
+			),
+		)],
 	);
 
 	// Act
@@ -1370,17 +1285,12 @@ async fn test_auto_increment_sequential_inserts(
 	let migration = create_test_migration(
 		"testapp",
 		"0001_auto_inc_seq",
-		vec![Operation::CreateTable {
-			name: leak_str("auto_inc_seq_table").to_string(),
-			columns: vec![
+		vec![Operation::from(
+			Operation::create_table(leak_str("auto_inc_seq_table").to_string()).with_columns(vec![
 				create_auto_pk_column("id", FieldType::Integer),
-				create_not_null_column("value", FieldType::VarChar(50)),
-			],
-			constraints: vec![],
-			without_rowid: None,
-			interleave_in_parent: None,
-			partition: None,
-		}],
+				create_not_null_column("value", FieldType::from(FieldType::varchar(50))),
+			]),
+		)],
 	);
 
 	executor

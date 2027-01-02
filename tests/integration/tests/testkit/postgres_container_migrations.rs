@@ -13,14 +13,10 @@ struct ConfigMigrations;
 impl MigrationProvider for ConfigMigrations {
 	fn migrations() -> Vec<Migration> {
 		let mut migration = Migration::new("0001_initial", "config_test");
-		migration.operations.push(Operation::CreateTable {
-			name: "config_probe".into(),
-			columns: vec![ColumnDefinition::new("id", FieldType::Integer)],
-			constraints: vec![],
-			without_rowid: None,
-			interleave_in_parent: None,
-			partition: None,
-		});
+		migration.operations.push(Operation::from(
+			Operation::create_table("config_probe")
+				.with_columns(vec![ColumnDefinition::new("id", FieldType::Integer)]),
+		));
 		vec![migration]
 	}
 }

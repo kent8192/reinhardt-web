@@ -106,22 +106,19 @@ async fn test_large_scale_schema_changes(
 	for table_idx in 0..num_tables {
 		let table_name = leak_str(format!("table_{}", table_idx));
 
-		let mut columns = vec![ColumnDefinition::from_parts("id".to_string(), FieldType::Custom("SERIAL PRIMARY KEY".to_string()), true, false, true, true, None, None, None)];
+		let mut columns = vec![ColumnDefinition::from_parts("id".to_string(), FieldType::from(FieldType::custom("SERIAL PRIMARY KEY".to_string())), true, false, true, true, None, None, None)];
 
 		for field_idx in 0..fields_per_table {
 			columns.push(create_basic_column(
 				leak_str(format!("field_{}", field_idx)),
-				FieldType::VarChar(Some(100)),
+				FieldType::from(FieldType::varchar(Some(100))),
 			));
 		}
 
 		let migration = create_test_migration(
 			"testapp",
 			leak_str(format!("{:04}_create_table_{}", table_idx + 1, table_idx)),
-			vec![Operation::CreateTable {
-				name: table_name,
-				columns,
-			}],
+			vec![Operation::from(Operation::create_table(table_name).with_columns(columns))],
 		);
 
 		executor
@@ -170,11 +167,7 @@ async fn test_large_scale_schema_changes(
 				num_tables + table_idx + 1,
 				table_idx
 			)),
-			vec![Operation::AddColumn {
-				table: table_name,
-				column: ColumnDefinition::from_parts("created_at".to_string(), FieldType::Timestamp, false, false, false, false, Some("CURRENT_TIMESTAMP".to_string()), None, None),
-				mysql_options: None,
-			}],
+			vec![Operation::from(Operation::add_column(table_name, ColumnDefinition::from_parts("created_at".to_string(), FieldType::Timestamp, false, false, false, false, Some("CURRENT_TIMESTAMP".to_string()), None, None)))],
 		);
 
 		executor
@@ -294,18 +287,15 @@ async fn test_composite_foreign_keys_migration(
 	let create_orders_migration = create_test_migration(
 		"orders",
 		"0001_create_orders",
-		vec![Operation::CreateTable {
-			name: leak_str("orders").to_string(),
-			columns: vec![
+		vec![Operation::from(Operation::create_table(leak_str("orders").to_string()).with_columns(vec![
 				create_not_null_column("order_id", FieldType::Integer),
 				create_not_null_column("customer_id", FieldType::Integer),
 				create_basic_column(
 					"total_amount",
-					FieldType::Custom("DECIMAL(10, 2)".to_string()),
+					FieldType::from(FieldType::custom("DECIMAL(10, 2)".to_string())),
 				),
-				create_basic_column("status", FieldType::VarChar(Some(20))),
-			],
-		}],
+				create_basic_column("status", FieldType::from(FieldType::varchar(Some(20)))),
+			]))],
 	);
 
 	executor
@@ -323,17 +313,14 @@ async fn test_composite_foreign_keys_migration(
 	let create_order_items_migration = create_test_migration(
 		"orders",
 		"0002_create_order_items",
-		vec![Operation::CreateTable {
-			name: leak_str("order_items").to_string(),
-			columns: vec![
-				ColumnDefinition::from_parts("id".to_string(), FieldType::Custom("SERIAL PRIMARY KEY".to_string()), true, false, true, true, None, None, None),
+		vec![Operation::from(Operation::create_table(leak_str("order_items").to_string()).with_columns(vec![
+				ColumnDefinition::from_parts("id".to_string(), FieldType::from(FieldType::custom("SERIAL PRIMARY KEY".to_string())), true, false, true, true, None, None, None),
 				create_not_null_column("order_id", FieldType::Integer),
 				create_not_null_column("customer_id", FieldType::Integer),
-				create_basic_column("product_name", FieldType::VarChar(Some(200))),
+				create_basic_column("product_name", FieldType::from(FieldType::varchar(Some(200)))),
 				create_basic_column("quantity", FieldType::Integer),
-				create_basic_column("price", FieldType::Custom("DECIMAL(10, 2)".to_string())),
-			],
-		}],
+				create_basic_column("price", FieldType::from(FieldType::custom("DECIMAL(10, 2)".to_string()))),
+			]))],
 	);
 
 	executor
@@ -527,16 +514,13 @@ async fn test_circular_dependencies_with_data(
 	let create_users_migration = create_test_migration(
 		"org",
 		"0001_create_users",
-		vec![Operation::CreateTable {
-			name: leak_str("users").to_string(),
-			columns: vec![
-				ColumnDefinition::from_parts("id".to_string(), FieldType::Custom("SERIAL PRIMARY KEY".to_string()), true, false, true, true, None, None, None),
-				create_basic_column("name", FieldType::VarChar(Some(100))),
-				create_basic_column("email", FieldType::VarChar(Some(255))),
+		vec![Operation::from(Operation::create_table(leak_str("users").to_string()).with_columns(vec![
+				ColumnDefinition::from_parts("id".to_string(), FieldType::from(FieldType::custom("SERIAL PRIMARY KEY".to_string())), true, false, true, true, None, None, None),
+				create_basic_column("name", FieldType::from(FieldType::varchar(Some(100)))),
+				create_basic_column("email", FieldType::from(FieldType::varchar(Some(255)))),
 				create_basic_column("manager_id", FieldType::Integer), // Self-referential FK (deferred)
 				create_basic_column("department_id", FieldType::Integer), // FK to departments (deferred)
-			],
-		}],
+			]))],
 	);
 
 	executor
@@ -548,14 +532,11 @@ async fn test_circular_dependencies_with_data(
 	let create_departments_migration = create_test_migration(
 		"org",
 		"0002_create_departments",
-		vec![Operation::CreateTable {
-			name: leak_str("departments").to_string(),
-			columns: vec![
-				ColumnDefinition::from_parts("id".to_string(), FieldType::Custom("SERIAL PRIMARY KEY".to_string()), true, false, true, true, None, None, None),
-				create_basic_column("name", FieldType::VarChar(Some(100))),
+		vec![Operation::from(Operation::create_table(leak_str("departments").to_string()).with_columns(vec![
+				ColumnDefinition::from_parts("id".to_string(), FieldType::from(FieldType::custom("SERIAL PRIMARY KEY".to_string())), true, false, true, true, None, None, None),
+				create_basic_column("name", FieldType::from(FieldType::varchar(Some(100)))),
 				create_basic_column("head_user_id", FieldType::Integer), // FK to users (deferred)
-			],
-		}],
+			]))],
 	);
 
 	executor
@@ -806,15 +787,12 @@ async fn test_virtual_or_generated_columns(
 	let create_products_migration = create_test_migration(
 		"products",
 		"0001_create_products",
-		vec![Operation::CreateTable {
-			name: leak_str("products").to_string(),
-			columns: vec![
-				ColumnDefinition::from_parts("id".to_string(), FieldType::Custom("SERIAL PRIMARY KEY".to_string()), true, false, true, true, None, None, None),
-				create_basic_column("name", FieldType::VarChar(Some(200))),
-				create_basic_column("price", FieldType::Custom("DECIMAL(10, 2)".to_string())),
-				create_basic_column("tax_rate", FieldType::Custom("DECIMAL(5, 4)".to_string())),
-			],
-		}],
+		vec![Operation::from(Operation::create_table(leak_str("products").to_string()).with_columns(vec![
+				ColumnDefinition::from_parts("id".to_string(), FieldType::from(FieldType::custom("SERIAL PRIMARY KEY".to_string())), true, false, true, true, None, None, None),
+				create_basic_column("name", FieldType::from(FieldType::varchar(Some(200)))),
+				create_basic_column("price", FieldType::from(FieldType::custom("DECIMAL(10, 2)".to_string()))),
+				create_basic_column("tax_rate", FieldType::from(FieldType::custom("DECIMAL(5, 4)".to_string()))),
+			]))],
 	);
 
 	executor
@@ -1018,17 +996,14 @@ async fn test_spatial_data_types_migration(
 	let create_locations_migration = create_test_migration(
 		"locations",
 		"0001_create_locations",
-		vec![Operation::CreateTable {
-			name: leak_str("locations").to_string(),
-			columns: vec![
-				ColumnDefinition::from_parts("id".to_string(), FieldType::Custom("SERIAL PRIMARY KEY".to_string()), true, false, true, true, None, None, None),
-				create_basic_column("name", FieldType::VarChar(Some(200))),
+		vec![Operation::from(Operation::create_table(leak_str("locations").to_string()).with_columns(vec![
+				ColumnDefinition::from_parts("id".to_string(), FieldType::from(FieldType::custom("SERIAL PRIMARY KEY".to_string())), true, false, true, true, None, None, None),
+				create_basic_column("name", FieldType::from(FieldType::varchar(Some(200)))),
 				create_basic_column(
 					"point",
-					FieldType::Custom("GEOMETRY(Point, 4326)".to_string()),
+					FieldType::from(FieldType::custom("GEOMETRY(Point, 4326)".to_string())),
 				),
-			],
-		}],
+			]))],
 	);
 
 	executor
@@ -1193,14 +1168,11 @@ async fn test_composite_primary_key_creation(
 	let create_orders_migration = create_test_migration(
 		"commerce",
 		"0001_create_orders",
-		vec![Operation::CreateTable {
-			name: leak_str("orders").to_string(),
-			columns: vec![
-				ColumnDefinition::from_parts("id".to_string(), FieldType::Custom("SERIAL PRIMARY KEY".to_string()), true, false, true, true, None, None, None),
-				create_basic_column("customer_name", FieldType::VarChar(Some(200))),
-				ColumnDefinition::from_parts("created_at".to_string(), FieldType::Custom("TIMESTAMP".to_string()), false, false, false, false, Some("CURRENT_TIMESTAMP".to_string()), None, None),
-			],
-		}],
+		vec![Operation::from(Operation::create_table(leak_str("orders").to_string()).with_columns(vec![
+				ColumnDefinition::from_parts("id".to_string(), FieldType::from(FieldType::custom("SERIAL PRIMARY KEY".to_string())), true, false, true, true, None, None, None),
+				create_basic_column("customer_name", FieldType::from(FieldType::varchar(Some(200)))),
+				ColumnDefinition::from_parts("created_at".to_string(), FieldType::from(FieldType::custom("TIMESTAMP".to_string())), false, false, false, false, Some("CURRENT_TIMESTAMP".to_string()), None, None),
+			]))],
 	);
 
 	let conn = DatabaseConnection::connect(&url, DatabaseType::Postgres)
@@ -1238,28 +1210,17 @@ async fn test_composite_primary_key_creation(
 		"commerce",
 		"0002_create_order_items",
 		vec![
-			Operation::CreateTable {
-				name: leak_str("order_items").to_string(),
-				columns: vec![
+			Operation::from(Operation::create_table(leak_str("order_items").to_string()).with_columns(vec![
 					ColumnDefinition::from_parts("order_id".to_string(), FieldType::Integer, true, false, false, false, None, None, None),
 					ColumnDefinition::from_parts("line_number".to_string(), FieldType::Integer, true, false, false, false, None, None, None),
-					create_basic_column("product_name", FieldType::VarChar(Some(200))),
+					create_basic_column("product_name", FieldType::from(FieldType::varchar(Some(200)))),
 					ColumnDefinition::from_parts("quantity".to_string(), FieldType::Integer, true, false, false, false, None, None, None),
-					ColumnDefinition::from_parts("price".to_string(), FieldType::Custom("DECIMAL(10, 2)".to_string()), true, false, false, false, None, None, None),
-				],
-			},
-			Operation::CreateCompositePrimaryKey {
-				table: "order_items".to_string(),
-				columns: vec!["order_id".to_string(), "line_number".to_string()],
-				constraint_name: None,
-			},
-			Operation::AddConstraint {
-				table: "order_items".to_string(),
-				constraint_sql:
-					"CONSTRAINT order_items_order_id_fkey FOREIGN KEY (order_id) \
+					ColumnDefinition::from_parts("price".to_string(), FieldType::from(FieldType::custom("DECIMAL(10, 2)".to_string())), true, false, false, false, None, None, None),
+				])),
+			Operation::from(Operation::create_composite_primary_key("order_items".to_string(), vec!["order_id".to_string(), "line_number".to_string()])),
+			Operation::from(Operation::add_constraint("order_items".to_string(), "CONSTRAINT order_items_order_id_fkey FOREIGN KEY (order_id) \
 					 REFERENCES orders(id) ON DELETE CASCADE"
-						.to_string(),
-			},
+						.to_string())),
 		],
 	);
 
@@ -1389,8 +1350,7 @@ async fn test_composite_primary_key_creation(
 	let create_item_notes_migration = create_test_migration(
 		"commerce",
 		"0003_create_item_notes",
-		vec![Operation::RunSQL {
-			sql: leak_str(
+		vec![Operation::from(Operation::run_sql(leak_str(
 				"CREATE TABLE item_notes (
 					id SERIAL PRIMARY KEY,
 					order_id INTEGER NOT NULL,
@@ -1401,9 +1361,7 @@ async fn test_composite_primary_key_creation(
 						REFERENCES order_items(order_id, line_number)
 						ON DELETE CASCADE
 				)",
-			),
-			reverse_sql: Some("DROP TABLE item_notes"),
-		}],
+			)).with_reverse_sql("DROP TABLE item_notes"))],
 	);
 
 	executor

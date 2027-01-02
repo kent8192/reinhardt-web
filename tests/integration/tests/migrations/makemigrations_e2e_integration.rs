@@ -72,7 +72,7 @@ fn create_todos_schema() -> DatabaseSchema {
 		"title".to_string(),
 		ColumnSchema {
 			name: "title".to_string(),
-			data_type: FieldType::VarChar(255),
+			data_type: FieldType::from(FieldType::varchar(255)),
 			nullable: false,
 			default: None,
 			generated: None,
@@ -323,7 +323,7 @@ async fn nc_01_new_model_creates_create_table_migration() {
 		read_migration_file(&migration_file_path).expect("Failed to read migration file");
 
 	assert!(
-		file_content.contains("CreateTable"),
+		file_content.contains("Operation::create_table"),
 		"Migration file should contain CreateTable operation"
 	);
 	assert!(
@@ -372,7 +372,7 @@ async fn nc_02_field_addition_creates_add_column_migration() {
 		"title".to_string(),
 		ColumnSchema {
 			name: "title".to_string(),
-			data_type: FieldType::VarChar(255),
+			data_type: FieldType::from(FieldType::varchar(255)),
 			nullable: false,
 			default: None,
 			generated: None,
@@ -499,7 +499,7 @@ async fn nc_03_field_deletion_creates_drop_column_migration() {
 		"title".to_string(),
 		ColumnSchema {
 			name: "title".to_string(),
-			data_type: FieldType::VarChar(255),
+			data_type: FieldType::from(FieldType::varchar(255)),
 			nullable: false,
 			default: None,
 			generated: None,
@@ -687,7 +687,8 @@ async fn nc_05_field_rename_creates_rename_column_migration() {
 
 	// Rename is detected as add + drop (RenameColumn detection not yet implemented)
 	assert!(
-		file_content.contains("AddColumn") && file_content.contains("DropColumn"),
+		file_content.contains("Operation::add_column")
+			&& file_content.contains("Operation::drop_column"),
 		"Migration file should contain both AddColumn and DropColumn for rename"
 	);
 	assert!(
@@ -943,7 +944,7 @@ async fn nc_08_many_to_many_creates_junction_table() {
 		std::fs::read_to_string(&migration_file_path).expect("Failed to read migration file");
 
 	assert!(
-		file_content.contains("CreateTable"),
+		file_content.contains("Operation::create_table"),
 		"Migration should contain CreateTable for junction table"
 	);
 	assert!(
@@ -999,7 +1000,7 @@ async fn nc_09_initial_migration_correctness() {
 		"username".to_string(),
 		ColumnSchema {
 			name: "username".to_string(),
-			data_type: FieldType::VarChar(150),
+			data_type: FieldType::from(FieldType::varchar(150)),
 			nullable: false,
 			default: None,
 			generated: None,
@@ -1014,7 +1015,7 @@ async fn nc_09_initial_migration_correctness() {
 		"email".to_string(),
 		ColumnSchema {
 			name: "email".to_string(),
-			data_type: FieldType::VarChar(254),
+			data_type: FieldType::from(FieldType::varchar(254)),
 			nullable: false,
 			default: None,
 			generated: None,
@@ -1046,7 +1047,7 @@ async fn nc_09_initial_migration_correctness() {
 		"Initial migration should be numbered 0001"
 	);
 	assert!(
-		file_content.contains("CreateTable"),
+		file_content.contains("Operation::create_table"),
 		"Initial migration should contain CreateTable"
 	);
 	assert!(
@@ -1189,7 +1190,7 @@ async fn nc_11_generated_migration_executability() {
 		"Generated file should contain prelude import"
 	);
 	assert!(
-		file_content.contains("CreateTable"),
+		file_content.contains("Operation::create_table"),
 		"Generated file should contain CreateTable operation"
 	);
 }
@@ -1271,7 +1272,7 @@ async fn nc_12_one_to_one_creates_unique_foreign_key() {
 
 	// Assert
 	assert!(
-		file_content.contains("CreateTable"),
+		file_content.contains("Operation::create_table"),
 		"Migration should contain CreateTable for profiles"
 	);
 	assert!(
@@ -1280,7 +1281,7 @@ async fn nc_12_one_to_one_creates_unique_foreign_key() {
 	);
 	// user_id should be marked unique (from the unique index)
 	assert!(
-		file_content.contains("unique: true"),
+		file_content.contains(".with_unique(true)"),
 		"user_id should be marked as unique"
 	);
 }
@@ -1578,7 +1579,7 @@ async fn nc_18_multiple_changes_in_single_migration() {
 		"name".to_string(),
 		ColumnSchema {
 			name: "name".to_string(),
-			data_type: FieldType::VarChar(100),
+			data_type: FieldType::from(FieldType::varchar(100)),
 			nullable: false,
 			default: None,
 			generated: None,
@@ -1638,7 +1639,7 @@ async fn nc_18_multiple_changes_in_single_migration() {
 		std::fs::read_to_string(&migration_file_path).expect("Failed to read migration file");
 
 	assert!(
-		file_content.contains("CreateTable"),
+		file_content.contains("Operation::create_table"),
 		"Should contain CreateTable for new table"
 	);
 	assert!(
@@ -1698,7 +1699,7 @@ async fn nc_19_multi_app_migrations_generation() {
 		"email".to_string(),
 		ColumnSchema {
 			name: "email".to_string(),
-			data_type: FieldType::VarChar(254),
+			data_type: FieldType::from(FieldType::varchar(254)),
 			nullable: false,
 			default: None,
 			generated: None,
@@ -1967,7 +1968,7 @@ async fn ec_04_destructive_change_detection() {
 		result
 			.operations
 			.iter()
-			.any(|op| matches!(op, Operation::DropTable { name } if name == "todos")),
+			.any(|op| matches!(op, Operation::DropTable { name, .. } if name == "todos")),
 		"Should contain DropTable operation for 'todos'"
 	);
 }
@@ -2085,11 +2086,11 @@ async fn edg_01_empty_migration_generation() {
 	);
 	// No operations in the file
 	assert!(
-		!file_content.contains("CreateTable"),
+		!file_content.contains("Operation::create_table") && !file_content.contains("CreateTable"),
 		"Empty migration should not contain CreateTable"
 	);
 	assert!(
-		!file_content.contains("AddColumn"),
+		!file_content.contains("Operation::add_column") && !file_content.contains("AddColumn"),
 		"Empty migration should not contain AddColumn"
 	);
 }
@@ -2375,7 +2376,7 @@ async fn edg_08_long_model_field_names() {
 		long_column_name.clone(),
 		ColumnSchema {
 			name: long_column_name.clone(),
-			data_type: FieldType::VarChar(255),
+			data_type: FieldType::from(FieldType::varchar(255)),
 			nullable: true,
 			default: None,
 			generated: None,
@@ -2455,7 +2456,7 @@ async fn edg_09_large_number_of_fields() {
 			col_name.clone(),
 			ColumnSchema {
 				name: col_name,
-				data_type: FieldType::VarChar(255),
+				data_type: FieldType::from(FieldType::varchar(255)),
 				nullable: true,
 				default: None,
 				generated: None,
@@ -2483,7 +2484,7 @@ async fn edg_09_large_number_of_fields() {
 
 	// Assert
 	assert!(
-		file_content.contains("CreateTable"),
+		file_content.contains("Operation::create_table"),
 		"Should contain CreateTable"
 	);
 	assert!(
@@ -2535,24 +2536,21 @@ async fn edg_10_deep_dependency_chain() {
 		let migration = Migration::from_parts(
 			name.clone(),
 			app_label.to_string(),
-			vec![Operation::CreateTable {
-				name: format!("table_{}", i),
-				columns: vec![ColumnDefinition::from_parts(
-					"id".to_string(),
-					FieldType::Integer,
-					true,
-					false,
-					true,
-					true,
-					None,
-					None,
-					None,
-				)],
-				constraints: Vec::new(),
-				without_rowid: None,
-				interleave_in_parent: None,
-				partition: None,
-			}],
+			vec![Operation::from(
+				Operation::create_table(format!("table_{}", i)).with_columns(vec![
+					ColumnDefinition::from_parts(
+						"id".to_string(),
+						FieldType::Integer,
+						true,
+						false,
+						true,
+						true,
+						None,
+						None,
+						None,
+					),
+				]),
+			)],
 			deps,
 			Vec::new(),
 			true,
@@ -2628,7 +2626,7 @@ async fn edg_11_unicode_in_names() {
 		"display_name_v2".to_string(),
 		ColumnSchema {
 			name: "display_name_v2".to_string(),
-			data_type: FieldType::VarChar(255),
+			data_type: FieldType::from(FieldType::varchar(255)),
 			nullable: true,
 			default: None,
 			generated: None,
@@ -2704,7 +2702,7 @@ async fn edg_12_sql_reserved_words() {
 		"select".to_string(),
 		ColumnSchema {
 			name: "select".to_string(),
-			data_type: FieldType::VarChar(255),
+			data_type: FieldType::from(FieldType::varchar(255)),
 			nullable: true,
 			default: None,
 			generated: None,
@@ -2719,7 +2717,7 @@ async fn edg_12_sql_reserved_words() {
 		"group".to_string(),
 		ColumnSchema {
 			name: "group".to_string(),
-			data_type: FieldType::VarChar(100),
+			data_type: FieldType::from(FieldType::varchar(100)),
 			nullable: true,
 			default: None,
 			generated: None,
@@ -2745,7 +2743,7 @@ async fn edg_12_sql_reserved_words() {
 
 	// Assert: Reserved words are present in migration (quoting is handled by SQL backend)
 	assert!(
-		file_content.contains("CreateTable"),
+		file_content.contains("Operation::create_table"),
 		"Migration should contain CreateTable"
 	);
 	assert!(
@@ -2826,7 +2824,7 @@ async fn edg_13_same_name_different_apps() {
 		"role".to_string(),
 		ColumnSchema {
 			name: "role".to_string(),
-			data_type: FieldType::VarChar(50),
+			data_type: FieldType::from(FieldType::varchar(50)),
 			nullable: true,
 			default: None,
 			generated: None,
@@ -2908,24 +2906,21 @@ async fn edg_14_cross_app_dependencies() {
 	let auth_migration = Migration::from_parts(
 		"0001_initial".to_string(),
 		"auth".to_string(),
-		vec![Operation::CreateTable {
-			name: "users".to_string(),
-			columns: vec![ColumnDefinition::from_parts(
-				"id".to_string(),
-				FieldType::Integer,
-				true,
-				false,
-				true,
-				true,
-				None,
-				None,
-				None,
-			)],
-			constraints: Vec::new(),
-			without_rowid: None,
-			interleave_in_parent: None,
-			partition: None,
-		}],
+		vec![Operation::from(
+			Operation::create_table("users".to_string()).with_columns(vec![
+				ColumnDefinition::from_parts(
+					"id".to_string(),
+					FieldType::Integer,
+					true,
+					false,
+					true,
+					true,
+					None,
+					None,
+					None,
+				),
+			]),
+		)],
 		Vec::new(),
 		Vec::new(),
 		true,
@@ -2945,9 +2940,8 @@ async fn edg_14_cross_app_dependencies() {
 	let todos_migration = Migration::from_parts(
 		"0001_initial".to_string(),
 		"todos".to_string(),
-		vec![Operation::CreateTable {
-			name: "todos".to_string(),
-			columns: vec![
+		vec![Operation::from(
+			Operation::create_table("todos".to_string()).with_columns(vec![
 				ColumnDefinition::from_parts(
 					"id".to_string(),
 					FieldType::Integer,
@@ -2970,12 +2964,8 @@ async fn edg_14_cross_app_dependencies() {
 					None,
 					None,
 				),
-			],
-			constraints: Vec::new(),
-			without_rowid: None,
-			interleave_in_parent: None,
-			partition: None,
-		}],
+			]),
+		)],
 		vec![("auth".to_string(), "0001_initial".to_string())],
 		Vec::new(),
 		true,
@@ -3058,7 +3048,7 @@ async fn mn_01_initial_migration_gets_initial_name() {
 		"title".to_string(),
 		ColumnSchema {
 			name: "title".to_string(),
-			data_type: FieldType::VarChar(200),
+			data_type: FieldType::from(FieldType::varchar(200)),
 			nullable: false,
 			default: None,
 			generated: None,
@@ -3092,7 +3082,7 @@ async fn mn_01_initial_migration_gets_initial_name() {
 		"Initial migration should have initial flag set to Some(true)"
 	);
 	assert!(
-		file_content.contains("CreateTable"),
+		file_content.contains("Operation::create_table"),
 		"Initial migration should contain CreateTable operation"
 	);
 }
@@ -3138,7 +3128,7 @@ async fn mn_02_second_migration_gets_descriptive_name() {
 		"title".to_string(),
 		ColumnSchema {
 			name: "title".to_string(),
-			data_type: FieldType::VarChar(200),
+			data_type: FieldType::from(FieldType::varchar(200)),
 			nullable: false,
 			default: None,
 			generated: None,
@@ -3172,7 +3162,7 @@ async fn mn_02_second_migration_gets_descriptive_name() {
 			"author".to_string(),
 			ColumnSchema {
 				name: "author".to_string(),
-				data_type: FieldType::VarChar(100),
+				data_type: FieldType::from(FieldType::varchar(100)),
 				nullable: true,
 				default: None,
 				generated: None,
@@ -3211,7 +3201,7 @@ async fn mn_02_second_migration_gets_descriptive_name() {
 		second_name
 	);
 	assert!(
-		second_content.contains("AddColumn"),
+		second_content.contains("Operation::add_column"),
 		"Second migration should contain AddColumn operation"
 	);
 	assert!(
@@ -3405,7 +3395,7 @@ async fn mn_04_third_migration_also_gets_descriptive_name() {
 		third_name
 	);
 	assert!(
-		third_content.contains("AddColumn"),
+		third_content.contains("Operation::add_column"),
 		"Third migration should contain AddColumn"
 	);
 
@@ -3517,7 +3507,7 @@ async fn mn_05_drop_column_gets_remove_prefix_name() {
 		second_name
 	);
 	assert!(
-		second_content.contains("DropColumn"),
+		second_content.contains("Operation::drop_column"),
 		"Should contain DropColumn operation"
 	);
 }
@@ -3625,7 +3615,7 @@ async fn mn_06_alter_column_type_change_gets_descriptive_name() {
 		second_name
 	);
 	assert!(
-		second_content.contains("AlterColumn"),
+		second_content.contains("Operation::alter_column"),
 		"Should contain AlterColumn operation"
 	);
 }
@@ -3683,7 +3673,7 @@ async fn mn_07_multiple_add_columns_get_combined_name() {
 		"first_name".to_string(),
 		ColumnSchema {
 			name: "first_name".to_string(),
-			data_type: FieldType::VarChar(50),
+			data_type: FieldType::from(FieldType::varchar(50)),
 			nullable: true,
 			default: None,
 			generated: None,
@@ -3698,7 +3688,7 @@ async fn mn_07_multiple_add_columns_get_combined_name() {
 		"last_name".to_string(),
 		ColumnSchema {
 			name: "last_name".to_string(),
-			data_type: FieldType::VarChar(50),
+			data_type: FieldType::from(FieldType::varchar(50)),
 			nullable: true,
 			default: None,
 			generated: None,
@@ -3779,7 +3769,7 @@ async fn mn_08_index_addition_gets_create_index_name() {
 		"slug".to_string(),
 		ColumnSchema {
 			name: "slug".to_string(),
-			data_type: FieldType::VarChar(200),
+			data_type: FieldType::from(FieldType::varchar(200)),
 			nullable: false,
 			default: None,
 			generated: None,
@@ -3841,7 +3831,7 @@ async fn mn_08_index_addition_gets_create_index_name() {
 		second_name
 	);
 	assert!(
-		second_content.contains("CreateIndex"),
+		second_content.contains("Operation::create_index"),
 		"Should contain CreateIndex operation"
 	);
 }
@@ -3917,7 +3907,7 @@ async fn mn_09_drop_table_gets_delete_prefix_name() {
 		second_name
 	);
 	assert!(
-		second_content.contains("DropTable"),
+		second_content.contains("Operation::drop_table"),
 		"Should contain DropTable operation"
 	);
 }

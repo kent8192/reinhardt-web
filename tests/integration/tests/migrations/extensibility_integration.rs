@@ -88,15 +88,12 @@ async fn test_custom_operation_integration(
 	let create_table_migration = create_test_migration(
 		"events",
 		"0001_create_events",
-		vec![Operation::CreateTable {
-			name: leak_str("events").to_string(),
-			columns: vec![
-				ColumnDefinition::from_parts("id".to_string(), FieldType::Custom("SERIAL PRIMARY KEY".to_string()), true, false, true, true, None, None, None),
-				create_basic_column("event_type", FieldType::VarChar(Some(50))),
+		vec![Operation::from(Operation::create_table(leak_str("events").to_string()).with_columns(vec![
+				ColumnDefinition::from_parts("id".to_string(), FieldType::from(FieldType::custom("SERIAL PRIMARY KEY".to_string())), true, false, true, true, None, None, None),
+				create_basic_column("event_type", FieldType::from(FieldType::varchar(Some(50)))),
 				create_basic_column("event_data", FieldType::Text),
 				create_basic_column("created_at", FieldType::Timestamp),
-			],
-		}],
+			]))],
 	);
 
 	executor
@@ -279,14 +276,11 @@ async fn test_data_migration_patterns(
 	let create_users_migration = create_test_migration(
 		"auth",
 		"0001_create_users",
-		vec![Operation::CreateTable {
-			name: leak_str("users").to_string(),
-			columns: vec![
-				ColumnDefinition::from_parts("id".to_string(), FieldType::Custom("SERIAL PRIMARY KEY".to_string()), true, false, true, true, None, None, None),
-				create_basic_column("full_name", FieldType::VarChar(Some(200))),
-				create_basic_column("email", FieldType::VarChar(Some(255))),
-			],
-		}],
+		vec![Operation::from(Operation::create_table(leak_str("users").to_string()).with_columns(vec![
+				ColumnDefinition::from_parts("id".to_string(), FieldType::from(FieldType::custom("SERIAL PRIMARY KEY".to_string())), true, false, true, true, None, None, None),
+				create_basic_column("full_name", FieldType::from(FieldType::varchar(Some(200)))),
+				create_basic_column("email", FieldType::from(FieldType::varchar(Some(255)))),
+			]))],
 	);
 
 	executor
@@ -324,16 +318,8 @@ async fn test_data_migration_patterns(
 		"auth",
 		"0002_add_name_fields",
 		vec![
-			Operation::AddColumn {
-				table: leak_str("users").to_string(),
-				column: create_basic_column("first_name", FieldType::VarChar(Some(100))),
-				mysql_options: None,
-			},
-			Operation::AddColumn {
-				table: leak_str("users").to_string(),
-				column: create_basic_column("last_name", FieldType::VarChar(Some(100))),
-				mysql_options: None,
-			},
+			Operation::from(Operation::add_column(leak_str("users").to_string(), create_basic_column("first_name", FieldType::from(FieldType::varchar(Some(100)))))),
+			Operation::from(Operation::add_column(leak_str("users").to_string(), create_basic_column("last_name", FieldType::from(FieldType::varchar(Some(100)))))),
 		],
 	);
 
@@ -490,19 +476,16 @@ async fn test_complex_data_transformation(
 	let create_orders_migration = create_test_migration(
 		"shop",
 		"0001_create_orders",
-		vec![Operation::CreateTable {
-			name: leak_str("orders").to_string(),
-			columns: vec![
-				ColumnDefinition::from_parts("id".to_string(), FieldType::Custom("SERIAL PRIMARY KEY".to_string()), true, false, true, true, None, None, None),
-				create_basic_column("item_name", FieldType::VarChar(Some(200))),
-				create_basic_column("item_category", FieldType::VarChar(Some(50))),
+		vec![Operation::from(Operation::create_table(leak_str("orders").to_string()).with_columns(vec![
+				ColumnDefinition::from_parts("id".to_string(), FieldType::from(FieldType::custom("SERIAL PRIMARY KEY".to_string())), true, false, true, true, None, None, None),
+				create_basic_column("item_name", FieldType::from(FieldType::varchar(Some(200)))),
+				create_basic_column("item_category", FieldType::from(FieldType::varchar(Some(50)))),
 				create_basic_column(
 					"item_price",
-					FieldType::Custom("DECIMAL(10, 2)".to_string()),
+					FieldType::from(FieldType::custom("DECIMAL(10, 2)".to_string())),
 				),
 				create_basic_column("quantity", FieldType::Integer),
-			],
-		}],
+			]))],
 	);
 
 	executor
@@ -541,22 +524,14 @@ async fn test_complex_data_transformation(
 		"shop",
 		"0002_add_tax_columns",
 		vec![
-			Operation::AddColumn {
-				table: leak_str("orders").to_string(),
-				column: create_basic_column(
+			Operation::from(Operation::add_column(leak_str("orders").to_string(), create_basic_column(
 					"tax_rate",
-					FieldType::Custom("DECIMAL(5, 4)".to_string()),
-				),
-				mysql_options: None,
-			},
-			Operation::AddColumn {
-				table: leak_str("orders").to_string(),
-				column: create_basic_column(
+					FieldType::from(FieldType::custom("DECIMAL(5, 4)".to_string())),
+				))),
+			Operation::from(Operation::add_column(leak_str("orders").to_string(), create_basic_column(
 					"total_price",
-					FieldType::Custom("DECIMAL(10, 2)".to_string()),
-				),
-				mysql_options: None,
-			},
+					FieldType::from(FieldType::custom("DECIMAL(10, 2)".to_string())),
+				))),
 		],
 	);
 
@@ -706,14 +681,11 @@ async fn test_external_configuration_integration(
 	let create_tenants_migration = create_test_migration(
 		"multi_tenant",
 		"0001_create_tenants",
-		vec![Operation::CreateTable {
-			name: leak_str("tenants").to_string(),
-			columns: vec![
-				ColumnDefinition::from_parts("id".to_string(), FieldType::Custom("SERIAL PRIMARY KEY".to_string()), true, false, true, true, None, None, None),
-				create_basic_column("name", FieldType::VarChar(Some(100))),
-				create_basic_column("tier", FieldType::VarChar(Some(20))),
-			],
-		}],
+		vec![Operation::from(Operation::create_table(leak_str("tenants").to_string()).with_columns(vec![
+				ColumnDefinition::from_parts("id".to_string(), FieldType::from(FieldType::custom("SERIAL PRIMARY KEY".to_string())), true, false, true, true, None, None, None),
+				create_basic_column("name", FieldType::from(FieldType::varchar(Some(100)))),
+				create_basic_column("tier", FieldType::from(FieldType::varchar(Some(20)))),
+			]))],
 	);
 
 	executor
@@ -755,11 +727,7 @@ async fn test_external_configuration_integration(
 	let add_retention_migration = create_test_migration(
 		"multi_tenant",
 		"0002_add_retention_policy",
-		vec![Operation::AddColumn {
-			table: leak_str("tenants").to_string(),
-			column: create_basic_column("data_retention_days", FieldType::Integer),
-			mysql_options: None,
-		}],
+		vec![Operation::from(Operation::add_column(leak_str("tenants").to_string(), create_basic_column("data_retention_days", FieldType::Integer)))],
 	);
 
 	executor
@@ -895,16 +863,13 @@ async fn test_future_extensibility_patterns(
 	let create_metadata_migration = create_test_migration(
 		"system",
 		"0001_create_migration_metadata",
-		vec![Operation::CreateTable {
-			name: leak_str("migration_metadata").to_string(),
-			columns: vec![
-				ColumnDefinition::from_parts("id".to_string(), FieldType::Custom("SERIAL PRIMARY KEY".to_string()), true, false, true, true, None, None, None),
-				create_basic_column("migration_name", FieldType::VarChar(Some(255))),
-				create_basic_column("schema_version", FieldType::VarChar(Some(20))),
-				create_basic_column("metadata", FieldType::Custom("JSONB".to_string())),
+		vec![Operation::from(Operation::create_table(leak_str("migration_metadata").to_string()).with_columns(vec![
+				ColumnDefinition::from_parts("id".to_string(), FieldType::from(FieldType::custom("SERIAL PRIMARY KEY".to_string())), true, false, true, true, None, None, None),
+				create_basic_column("migration_name", FieldType::from(FieldType::varchar(Some(255)))),
+				create_basic_column("schema_version", FieldType::from(FieldType::varchar(Some(20)))),
+				create_basic_column("metadata", FieldType::from(FieldType::custom("JSONB".to_string()))),
 				create_basic_column("applied_at", FieldType::Timestamp),
-			],
-		}],
+			]))],
 	);
 
 	executor

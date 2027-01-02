@@ -110,10 +110,10 @@ async fn test_unique_constraint_violation(
 	let migration = create_test_migration(
 		"testapp",
 		"0001_add_unique",
-		vec![Operation::AddConstraint {
-			table: "error_test_users".to_string(),
-			constraint_sql: leak_str("CONSTRAINT unique_email UNIQUE (email)").to_string(),
-		}],
+		vec![Operation::from(Operation::add_constraint(
+			"error_test_users".to_string(),
+			leak_str("CONSTRAINT unique_email UNIQUE (email)").to_string(),
+		))],
 	);
 
 	let result = executor.apply_migrations(&[migration]).await;
@@ -184,14 +184,16 @@ async fn test_not_null_constraint_violation(
 	let migration = create_test_migration(
 		"testapp",
 		"0001_set_notnull",
-		vec![Operation::RunSQL {
-			sql: leak_str("ALTER TABLE notnull_test ALTER COLUMN optional_field SET NOT NULL")
-				.to_string(),
-			reverse_sql: Some(
+		vec![Operation::from(
+			Operation::run_sql(
+				leak_str("ALTER TABLE notnull_test ALTER COLUMN optional_field SET NOT NULL")
+					.to_string(),
+			)
+			.with_reverse_sql(
 				leak_str("ALTER TABLE notnull_test ALTER COLUMN optional_field DROP NOT NULL")
 					.to_string(),
 			),
-		}],
+		)],
 	);
 
 	let result = executor.apply_migrations(&[migration]).await;
@@ -272,13 +274,11 @@ async fn test_foreign_key_violation(
 	let migration = create_test_migration(
 		"testapp",
 		"0001_add_fk",
-		vec![Operation::AddConstraint {
-			table: "fk_child".to_string(),
-			constraint_sql: leak_str(
-				"CONSTRAINT fk_parent_id FOREIGN KEY (parent_id) REFERENCES fk_parent(id)",
-			)
-			.to_string(),
-		}],
+		vec![Operation::from(Operation::add_constraint(
+			"fk_child".to_string(),
+			leak_str("CONSTRAINT fk_parent_id FOREIGN KEY (parent_id) REFERENCES fk_parent(id)")
+				.to_string(),
+		))],
 	);
 
 	let result = executor.apply_migrations(&[migration]).await;
@@ -326,34 +326,27 @@ async fn test_transaction_atomicity(
 		"0001_atomic_test",
 		vec![
 			// First operation: Create table (should succeed)
-			Operation::CreateTable {
-				name: leak_str("atomic_table1").to_string(),
-				columns: vec![create_basic_column(
-					"id",
-					FieldType::Custom("SERIAL PRIMARY KEY".to_string()),
-				)],
-				constraints: vec![],
-				without_rowid: None,
-				interleave_in_parent: None,
-				partition: None,
-			},
+			Operation::from(
+				Operation::create_table(leak_str("atomic_table1").to_string()).with_columns(vec![
+					create_basic_column(
+						"id",
+						FieldType::from(FieldType::custom("SERIAL PRIMARY KEY".to_string())),
+					),
+				]),
+			),
 			// Second operation: Create another table (should succeed)
-			Operation::CreateTable {
-				name: leak_str("atomic_table2").to_string(),
-				columns: vec![create_basic_column(
-					"id",
-					FieldType::Custom("SERIAL PRIMARY KEY".to_string()),
-				)],
-				constraints: vec![],
-				without_rowid: None,
-				interleave_in_parent: None,
-				partition: None,
-			},
+			Operation::from(
+				Operation::create_table(leak_str("atomic_table2").to_string()).with_columns(vec![
+					create_basic_column(
+						"id",
+						FieldType::from(FieldType::custom("SERIAL PRIMARY KEY".to_string())),
+					),
+				]),
+			),
 			// Third operation: Invalid SQL (should fail)
-			Operation::RunSQL {
-				sql: leak_str("THIS IS INVALID SQL SYNTAX").to_string(),
-				reverse_sql: None,
-			},
+			Operation::from(Operation::run_sql(
+				leak_str("THIS IS INVALID SQL SYNTAX").to_string(),
+			)),
 		],
 	);
 
@@ -415,9 +408,9 @@ async fn test_rollback_failure(
 	let migration = create_test_migration(
 		"testapp",
 		"0001_drop_nonexistent",
-		vec![Operation::DropTable {
-			name: leak_str("nonexistent_table_xyz").to_string(),
-		}],
+		vec![Operation::from(Operation::drop_table(
+			leak_str("nonexistent_table_xyz").to_string(),
+		))],
 	);
 
 	let result = executor.apply_migrations(&[migration]).await;
@@ -459,10 +452,9 @@ async fn test_corrupted_migration_file(
 	let migration = create_test_migration(
 		"testapp",
 		"0001_invalid_sql",
-		vec![Operation::RunSQL {
-			sql: leak_str("CRETE TABEL broken_syntax (id INT)").to_string(), // Typos in CREATE TABLE
-			reverse_sql: None,
-		}],
+		vec![Operation::from(Operation::run_sql(
+			leak_str("CRETE TABEL broken_syntax (id INT)").to_string(),
+		))],
 	);
 
 	let result = executor.apply_migrations(&[migration]).await;
@@ -510,17 +502,14 @@ async fn test_table_already_exists(
 	let migration = create_test_migration(
 		"testapp",
 		"0001_create_existing",
-		vec![Operation::CreateTable {
-			name: leak_str("already_exists_table").to_string(),
-			columns: vec![create_basic_column(
-				"id",
-				FieldType::Custom("SERIAL PRIMARY KEY".to_string()),
-			)],
-			constraints: vec![],
-			without_rowid: None,
-			interleave_in_parent: None,
-			partition: None,
-		}],
+		vec![Operation::from(
+			Operation::create_table(leak_str("already_exists_table").to_string()).with_columns(
+				vec![create_basic_column(
+					"id",
+					FieldType::from(FieldType::custom("SERIAL PRIMARY KEY".to_string())),
+				)],
+			),
+		)],
 	);
 
 	let result = executor.apply_migrations(&[migration]).await;
@@ -570,11 +559,10 @@ async fn test_column_already_exists(
 	let migration = create_test_migration(
 		"testapp",
 		"0001_add_existing_col",
-		vec![Operation::AddColumn {
-			table: "col_exists_table".to_string(),
-			column: create_basic_column("existing_column", FieldType::Text),
-			mysql_options: None,
-		}],
+		vec![Operation::from(Operation::add_column(
+			"col_exists_table".to_string(),
+			create_basic_column("existing_column", FieldType::Text),
+		))],
 	);
 
 	let result = executor.apply_migrations(&[migration]).await;
@@ -630,11 +618,10 @@ async fn test_schema_drift_detection(
 	let migration = create_test_migration(
 		"testapp",
 		"0001_alter_drifted",
-		vec![Operation::DropColumn {
-			table: "drift_table".to_string(),
-			column: leak_str("expected_column").to_string(), // Column doesn't exist
-			old_definition: None,
-		}],
+		vec![Operation::from(Operation::drop_column(
+			"drift_table".to_string(),
+			leak_str("expected_column").to_string(),
+		))],
 	);
 
 	let result = executor.apply_migrations(&[migration]).await;
@@ -676,17 +663,14 @@ async fn test_migration_history_corruption(
 	let migration1 = create_test_migration(
 		"testapp",
 		"0001_initial",
-		vec![Operation::CreateTable {
-			name: leak_str("history_test_table").to_string(),
-			columns: vec![create_basic_column(
-				"id",
-				FieldType::Custom("SERIAL PRIMARY KEY".to_string()),
-			)],
-			constraints: vec![],
-			without_rowid: None,
-			interleave_in_parent: None,
-			partition: None,
-		}],
+		vec![Operation::from(
+			Operation::create_table(leak_str("history_test_table").to_string()).with_columns(vec![
+				create_basic_column(
+					"id",
+					FieldType::from(FieldType::custom("SERIAL PRIMARY KEY".to_string())),
+				),
+			]),
+		)],
 	);
 
 	executor
@@ -714,11 +698,10 @@ async fn test_migration_history_corruption(
 	let migration2 = create_test_migration(
 		"testapp",
 		"0002_followup",
-		vec![Operation::AddColumn {
-			table: "history_test_table".to_string(),
-			column: create_basic_column("new_col", FieldType::Text),
-			mysql_options: None,
-		}],
+		vec![Operation::from(Operation::add_column(
+			"history_test_table".to_string(),
+			create_basic_column("new_col", FieldType::Text),
+		))],
 	);
 
 	// This should still work despite the corrupted history

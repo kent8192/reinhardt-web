@@ -1,0 +1,75 @@
+error[E0639]: cannot create non-exhaustive variant using struct expression
+  --> tests/ui/migration_non_exhaustive/fail/variant_struct_literals.rs:10:10
+   |
+10 |       let _ = Operation::DropTable {
+   |  _____________^
+11 | |         name: "legacy".to_string(),
+12 | |     };
+   | |_____^
+
+error[E0639]: cannot create non-exhaustive variant using struct expression
+  --> tests/ui/migration_non_exhaustive/fail/variant_struct_literals.rs:13:10
+   |
+13 |       let _ = Constraint::Unique {
+   |  _____________^
+14 | |         name: "uq_email".to_string(),
+15 | |         columns: vec!["email".to_string()],
+16 | |     };
+   | |_____^
+
+error[E0639]: cannot create non-exhaustive variant using struct expression
+  --> tests/ui/migration_non_exhaustive/fail/variant_struct_literals.rs:17:10
+   |
+17 |       let _ = SequenceOperation::Create {
+   |  _____________^
+18 | |         definition: SequenceDefinition::new(
+19 | |             SequenceKey::new("app", "seq"),
+20 | |             QualifiedName::new("seq"),
+21 | |         ),
+22 | |     };
+   | |_____^
+
+error[E0639]: cannot create non-exhaustive variant using struct expression
+  --> tests/ui/migration_non_exhaustive/fail/variant_struct_literals.rs:23:10
+   |
+23 |       let _ = RowSecurityOperation::SetTableRowSecurity {
+   |  _____________^
+24 | |         table: "docs".to_string(),
+25 | |         enabled: Some(true),
+26 | |         forced: None,
+27 | |     };
+   | |_____^
+
+error[E0639]: cannot create non-exhaustive variant using struct expression
+  --> tests/ui/migration_non_exhaustive/fail/variant_struct_literals.rs:28:10
+   |
+28 |       let _ = PrivilegeOperation::Grant {
+   |  _____________^
+29 | |         definition: ObjectPrivileges::new(
+30 | |             PrivilegeTarget::table("docs"),
+31 | |             [PrivilegeKind::Select],
+32 | |             [PrivilegeGrantee::role("app")],
+33 | |         ),
+34 | |     };
+   | |_____^
+
+error[E0639]: cannot create non-exhaustive variant using struct expression
+  --> tests/ui/migration_non_exhaustive/fail/variant_struct_literals.rs:35:10
+   |
+35 |       let _ = FieldDomain::Enum {
+   |  _____________^
+36 | |         repr: ModelEnumRepr::String,
+37 | |         values: vec![ModelEnumValue::string("open")],
+38 | |     };
+   | |_____^
+
+error[E0639]: cannot create non-exhaustive variant using struct expression
+  --> tests/ui/migration_non_exhaustive/fail/variant_struct_literals.rs:39:10
+   |
+39 |       let _ = SchemaExpr::Binary {
+   |  _____________^
+40 | |         left: Box::new(SchemaExpr::col("a")),
+41 | |         op: SchemaBinOper::Add,
+42 | |         right: Box::new(SchemaExpr::col("b")),
+43 | |     };
+   | |_____^

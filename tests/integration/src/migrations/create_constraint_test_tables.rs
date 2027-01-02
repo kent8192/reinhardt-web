@@ -17,78 +17,37 @@ pub(super) fn migration() -> Migration {
 		// Must depend on 0001 because test_posts references test_users
 		.add_dependency("tests", "0001_create_test_tables")
 		// test_posts table
-		.add_operation(Operation::CreateTable {
-			name: "test_posts".to_string(),
-			columns: vec![
+		.add_operation(Operation::from(Operation::create_table("test_posts".to_string()).with_columns(vec![
 				ColumnDefinition::new(
 					"id",
-					FieldType::Custom("SERIAL PRIMARY KEY".to_string()),
+					FieldType::from(FieldType::custom("SERIAL PRIMARY KEY".to_string())),
 				),
 				ColumnDefinition::new("user_id", FieldType::Integer),
-				ColumnDefinition::new("title", FieldType::VarChar(200)),
+				ColumnDefinition::new("title", FieldType::from(FieldType::varchar(200))),
 				ColumnDefinition::new("content", FieldType::Text),
 				ColumnDefinition::new(
 					"created_at",
-					FieldType::Custom("TIMESTAMP DEFAULT CURRENT_TIMESTAMP".to_string()),
+					FieldType::from(FieldType::custom("TIMESTAMP DEFAULT CURRENT_TIMESTAMP".to_string())),
 				),
-			],
-			constraints: vec![
-				Constraint::ForeignKey {
-					name: "test_posts_user_id_fkey".to_string(),
-					columns: vec!["user_id".to_string()],
-					referenced_table: "test_users".to_string(),
-					referenced_columns: vec!["id".to_string()],
-					on_delete: ForeignKeyAction::NoAction,
-					on_update: ForeignKeyAction::NoAction,
-					deferrable: None,
-				},
-				Constraint::Unique {
-					name: "test_posts_user_title_unique".to_string(),
-					columns: vec!["user_id".to_string(), "title".to_string()],
-				},
-			],
-			without_rowid: None,
-			interleave_in_parent: None,
-			partition: None,
-		})
+			]).with_constraints(vec![
+				Constraint::from(Constraint::foreign_key("test_posts_user_id_fkey".to_string(), vec!["user_id".to_string()], "test_users".to_string(), vec!["id".to_string()], ForeignKeyAction::NoAction, ForeignKeyAction::NoAction)),
+				Constraint::from(Constraint::unique("test_posts_user_title_unique".to_string(), vec!["user_id".to_string(), "title".to_string()])),
+			])))
 		// test_comments table
-		.add_operation(Operation::CreateTable {
-			name: "test_comments".to_string(),
-			columns: vec![
+		.add_operation(Operation::from(Operation::create_table("test_comments".to_string()).with_columns(vec![
 				ColumnDefinition::new(
 					"id",
-					FieldType::Custom("SERIAL PRIMARY KEY".to_string()),
+					FieldType::from(FieldType::custom("SERIAL PRIMARY KEY".to_string())),
 				),
 				ColumnDefinition::new("post_id", FieldType::Integer),
 				ColumnDefinition::new("user_id", FieldType::Integer),
 				ColumnDefinition::new("content", FieldType::Text),
 				ColumnDefinition::new(
 					"created_at",
-					FieldType::Custom("TIMESTAMP DEFAULT CURRENT_TIMESTAMP".to_string()),
+					FieldType::from(FieldType::custom("TIMESTAMP DEFAULT CURRENT_TIMESTAMP".to_string())),
 				),
-			],
-			constraints: vec![
-				Constraint::ForeignKey {
-					name: "test_comments_post_id_fkey".to_string(),
-					columns: vec!["post_id".to_string()],
-					referenced_table: "test_posts".to_string(),
-					referenced_columns: vec!["id".to_string()],
-					on_delete: ForeignKeyAction::Cascade,
-					on_update: ForeignKeyAction::NoAction,
-					deferrable: None,
-				},
-				Constraint::ForeignKey {
-					name: "test_comments_user_id_fkey".to_string(),
-					columns: vec!["user_id".to_string()],
-					referenced_table: "test_users".to_string(),
-					referenced_columns: vec!["id".to_string()],
-					on_delete: ForeignKeyAction::NoAction,
-					on_update: ForeignKeyAction::NoAction,
-					deferrable: None,
-				},
-			],
-			without_rowid: None,
-			interleave_in_parent: None,
-			partition: None,
-		})
+			]).with_constraints(vec![
+				Constraint::from(Constraint::foreign_key("test_comments_post_id_fkey".to_string(), vec!["post_id".to_string()], "test_posts".to_string(), vec!["id".to_string()], ForeignKeyAction::Cascade, ForeignKeyAction::NoAction)),
+				Constraint::from(Constraint::foreign_key("test_comments_user_id_fkey".to_string(), vec!["user_id".to_string()], "test_users".to_string(), vec!["id".to_string()], ForeignKeyAction::NoAction, ForeignKeyAction::NoAction)),
+			])))
 }

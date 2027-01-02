@@ -119,24 +119,21 @@ async fn test_simultaneous_migrate(
 	let migration = create_test_migration(
 		"testapp",
 		"0001_concurrent",
-		vec![Operation::CreateTable {
-			name: table_name.to_string(),
-			columns: vec![ColumnDefinition::from_parts(
-				"id".to_string(),
-				FieldType::Custom("SERIAL".to_string()),
-				true,
-				false,
-				true,
-				false,
-				None,
-				None,
-				None,
-			)],
-			constraints: vec![],
-			without_rowid: None,
-			interleave_in_parent: None,
-			partition: None,
-		}],
+		vec![Operation::from(
+			Operation::create_table(table_name.to_string()).with_columns(vec![
+				ColumnDefinition::from_parts(
+					"id".to_string(),
+					FieldType::from(FieldType::custom("SERIAL".to_string())),
+					true,
+					false,
+					true,
+					false,
+					None,
+					None,
+					None,
+				),
+			]),
+		)],
 	);
 
 	// Clone values for async tasks
@@ -443,28 +440,24 @@ async fn test_migration_timeout(
 		"testapp",
 		"0001_slow_migration",
 		vec![
-			Operation::RunSQL {
-				sql: leak_str("SELECT pg_sleep(0.5)").to_string(), // 500ms sleep
-				reverse_sql: None,
-			},
-			Operation::CreateTable {
-				name: leak_str("timeout_table").to_string(),
-				columns: vec![ColumnDefinition::from_parts(
-					"id".to_string(),
-					FieldType::Custom("SERIAL".to_string()),
-					true,
-					false,
-					true,
-					false,
-					None,
-					None,
-					None,
-				)],
-				constraints: vec![],
-				without_rowid: None,
-				interleave_in_parent: None,
-				partition: None,
-			},
+			Operation::from(Operation::run_sql(
+				leak_str("SELECT pg_sleep(0.5)").to_string(),
+			)),
+			Operation::from(
+				Operation::create_table(leak_str("timeout_table").to_string()).with_columns(vec![
+					ColumnDefinition::from_parts(
+						"id".to_string(),
+						FieldType::from(FieldType::custom("SERIAL".to_string())),
+						true,
+						false,
+						true,
+						false,
+						None,
+						None,
+						None,
+					),
+				]),
+			),
 		],
 	);
 
@@ -521,12 +514,11 @@ async fn test_crash_recovery(
 	let migration = create_test_migration(
 		"testapp",
 		"0001_crash_recovery",
-		vec![Operation::CreateTable {
-			name: leak_str("crash_test_table").to_string(),
-			columns: vec![
+		vec![Operation::from(
+			Operation::create_table(leak_str("crash_test_table").to_string()).with_columns(vec![
 				ColumnDefinition::from_parts(
 					"id".to_string(),
-					FieldType::Custom("SERIAL".to_string()),
+					FieldType::from(FieldType::custom("SERIAL".to_string())),
 					true,
 					false,
 					true,
@@ -536,12 +528,8 @@ async fn test_crash_recovery(
 					None,
 				),
 				create_basic_column("data", FieldType::Text),
-			],
-			constraints: vec![],
-			without_rowid: None,
-			interleave_in_parent: None,
-			partition: None,
-		}],
+			]),
+		)],
 	);
 
 	// The executor should handle existing table gracefully
@@ -614,11 +602,10 @@ async fn test_concurrent_add_column(
 			let migration = create_test_migration(
 				"testapp",
 				leak_str(format!("000{}_add_col", i + 1)),
-				vec![Operation::AddColumn {
-					table: "concurrent_alter_table".to_string(),
-					column: create_basic_column(col_name, FieldType::Text),
-					mysql_options: None,
-				}],
+				vec![Operation::from(Operation::add_column(
+					"concurrent_alter_table".to_string(),
+					create_basic_column(col_name, FieldType::Text),
+				))],
 			);
 
 			executor.apply_migrations(&[migration]).await
@@ -701,27 +688,24 @@ async fn test_sequential_migration_order(
 		create_test_migration(
 			"testapp",
 			"0001_first",
-			vec![Operation::RunSQL {
-				sql: leak_str("INSERT INTO execution_order (step) VALUES ('step1')").to_string(),
-				reverse_sql: None,
-			}],
+			vec![Operation::from(Operation::run_sql(
+				leak_str("INSERT INTO execution_order (step) VALUES ('step1')").to_string(),
+			))],
 		),
 		create_test_migration_with_deps(
 			"testapp",
 			"0002_second",
-			vec![Operation::RunSQL {
-				sql: leak_str("INSERT INTO execution_order (step) VALUES ('step2')").to_string(),
-				reverse_sql: None,
-			}],
+			vec![Operation::from(Operation::run_sql(
+				leak_str("INSERT INTO execution_order (step) VALUES ('step2')").to_string(),
+			))],
 			vec![("testapp".to_string(), "0001_first".to_string())],
 		),
 		create_test_migration_with_deps(
 			"testapp",
 			"0003_third",
-			vec![Operation::RunSQL {
-				sql: leak_str("INSERT INTO execution_order (step) VALUES ('step3')").to_string(),
-				reverse_sql: None,
-			}],
+			vec![Operation::from(Operation::run_sql(
+				leak_str("INSERT INTO execution_order (step) VALUES ('step3')").to_string(),
+			))],
 			vec![("testapp".to_string(), "0002_second".to_string())],
 		),
 	];

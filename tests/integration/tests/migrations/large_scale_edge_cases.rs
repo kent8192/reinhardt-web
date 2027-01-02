@@ -86,18 +86,11 @@ async fn test_ec_re_01_large_migration_set(
 		let migration = create_test_migration(
 			"testapp",
 			migration_name,
-			vec![Operation::CreateTable {
-				name: table_name.to_string(),
-				columns: vec![
+			vec![Operation::from(Operation::create_table(table_name.to_string()).with_columns(vec![
 					create_auto_pk_column("id", FieldType::Integer),
 					create_basic_column("data", FieldType::Text),
 					create_basic_column("created_at", FieldType::Timestamp),
-				],
-				constraints: vec![],
-				without_rowid: None,
-				interleave_in_parent: None,
-				partition: None,
-			}],
+				]))],
 		);
 
 		migrations.push(migration);
@@ -179,17 +172,10 @@ async fn test_ec_re_01_large_migration_set_with_dependencies(
 		let mut migration = create_test_migration(
 			"testapp",
 			migration_name,
-			vec![Operation::CreateTable {
-				name: table_name.to_string(),
-				columns: vec![
+			vec![Operation::from(Operation::create_table(table_name.to_string()).with_columns(vec![
 					create_auto_pk_column("id", FieldType::Integer),
 					create_basic_column("value", FieldType::Integer),
-				],
-				constraints: vec![],
-				without_rowid: None,
-				interleave_in_parent: None,
-				partition: None,
-			}],
+				]))],
 		);
 		migration.dependencies = dependencies;
 
@@ -262,17 +248,10 @@ async fn test_ec_re_01_large_migration_set_mixed_operations(
 	migrations.push(create_test_migration(
 		"testapp",
 		"0001_base_table",
-		vec![Operation::CreateTable {
-			name: leak_str("mixed_ops_table").to_string(),
-			columns: vec![
+		vec![Operation::from(Operation::create_table(leak_str("mixed_ops_table").to_string()).with_columns(vec![
 				create_auto_pk_column("id", FieldType::Integer),
 				create_basic_column("field_0", FieldType::Text),
-			],
-			constraints: vec![],
-			without_rowid: None,
-			interleave_in_parent: None,
-			partition: None,
-		}],
+			]))],
 	));
 
 	// Next 50 migrations: Add columns
@@ -280,14 +259,10 @@ async fn test_ec_re_01_large_migration_set_mixed_operations(
 		migrations.push(create_test_migration(
 			"testapp",
 			leak_str(format!("{:04}_add_column_{}", i + 1, i)),
-			vec![Operation::AddColumn {
-				table: leak_str("mixed_ops_table").to_string(),
-				column: create_basic_column(
+			vec![Operation::from(Operation::add_column(leak_str("mixed_ops_table").to_string(), create_basic_column(
 					leak_str(format!("field_{}", i)),
 					FieldType::Text,
-				),
-				mysql_options: None,
-			}],
+				)))],
 		));
 	}
 
@@ -296,17 +271,7 @@ async fn test_ec_re_01_large_migration_set_mixed_operations(
 		migrations.push(create_test_migration(
 			"testapp",
 			leak_str(format!("{:04}_add_index_{}", i + 51, i)),
-			vec![Operation::CreateIndex {
-				table: leak_str("mixed_ops_table").to_string(),
-				columns: vec![leak_str(format!("field_{}", i)).to_string()],
-				unique: false,
-				index_type: None,
-				where_clause: None,
-				concurrently: false,
-				expressions: None,
-				mysql_options: None,
-				operator_class: None,
-			}],
+			vec![Operation::from(Operation::create_index(leak_str("mixed_ops_table").to_string()).with_columns(vec![leak_str(format!("field_{}", i)).to_string()]))],
 		));
 	}
 
@@ -375,17 +340,10 @@ async fn test_ec_re_02_very_large_sql_statement(
 	let create_table = create_test_migration(
 		"testapp",
 		"0001_create_large_sql_table",
-		vec![Operation::CreateTable {
-			name: leak_str("large_sql_table").to_string(),
-			columns: vec![
+		vec![Operation::from(Operation::create_table(leak_str("large_sql_table").to_string()).with_columns(vec![
 				create_auto_pk_column("id", FieldType::Integer),
 				create_basic_column("data", FieldType::Text),
-			],
-			constraints: vec![],
-			without_rowid: None,
-			interleave_in_parent: None,
-			partition: None,
-		}],
+			]))],
 	);
 
 	executor
@@ -436,10 +394,7 @@ async fn test_ec_re_02_very_large_sql_statement(
 	let migration = create_test_migration(
 		"testapp",
 		"0002_large_sql_insert",
-		vec![Operation::RunSQL {
-			sql: leak_str(large_sql.clone()).to_string(),
-			reverse_sql: Some(leak_str("DELETE FROM large_sql_table".to_string()).to_string()),
-		}],
+		vec![Operation::from(Operation::run_sql(leak_str(large_sql.clone()).to_string()).with_reverse_sql(leak_str("DELETE FROM large_sql_table".to_string()).to_string()))],
 	);
 
 	let result = executor.apply_migrations(&[migration]).await;
@@ -525,10 +480,7 @@ async fn test_ec_re_02_large_sql_multi_statement(
 	let migration = create_test_migration(
 		"testapp",
 		"0001_large_batch_sql",
-		vec![Operation::RunSQL {
-			sql: leak_str(large_sql).to_string(),
-			reverse_sql: None,
-		}],
+		vec![Operation::from(Operation::run_sql(leak_str(large_sql).to_string()))],
 	);
 
 	let result = executor.apply_migrations(&[migration]).await;
@@ -588,14 +540,7 @@ async fn test_ec_re_02_large_alter_table_statement(
 	let create_table = create_test_migration(
 		"testapp",
 		"0001_create_alter_table",
-		vec![Operation::CreateTable {
-			name: leak_str("wide_table").to_string(),
-			columns: vec![create_auto_pk_column("id", FieldType::Integer)],
-			constraints: vec![],
-			without_rowid: None,
-			interleave_in_parent: None,
-			partition: None,
-		}],
+		vec![Operation::from(Operation::create_table(leak_str("wide_table").to_string()).with_columns(vec![create_auto_pk_column("id", FieldType::Integer)]))],
 	);
 
 	executor
@@ -627,10 +572,7 @@ async fn test_ec_re_02_large_alter_table_statement(
 	let migration = create_test_migration(
 		"testapp",
 		"0002_large_alter_table",
-		vec![Operation::RunSQL {
-			sql: leak_str(large_alter_sql).to_string(),
-			reverse_sql: None,
-		}],
+		vec![Operation::from(Operation::run_sql(leak_str(large_alter_sql).to_string()))],
 	);
 
 	let result = executor.apply_migrations(&[migration]).await;

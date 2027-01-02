@@ -80,13 +80,7 @@ fn migration() -> Migration {{
 	assert_eq!(loaded.len(), 1);
 	assert_eq!(
 		loaded[0].operations,
-		vec![
-			Operation::RunSQL {
-				sql: forward.into(),
-				reverse_sql: Some(reverse.into())
-			};
-			2
-		]
+		vec![Operation::from(Operation::run_sql(forward).with_reverse_sql(reverse)); 2]
 	);
 	assert_eq!(
 		loaded[0].replaces,
@@ -124,14 +118,10 @@ impl Drop for ProjectDirGuard {
 }
 
 fn create_table(name: &str) -> Operation {
-	Operation::CreateTable {
-		name: name.to_string(),
-		columns: vec![ColumnDefinition::new("id", FieldType::Integer)],
-		constraints: vec![],
-		without_rowid: None,
-		interleave_in_parent: None,
-		partition: None,
-	}
+	Operation::from(
+		Operation::create_table(name.to_string())
+			.with_columns(vec![ColumnDefinition::new("id", FieldType::Integer)]),
+	)
 }
 
 fn write_migration(repository: &FilesystemRepository, migration: &Migration) {
@@ -201,37 +191,34 @@ fn create_linear_project() -> TempDir {
 	initial.operations = vec![
 		create_table("entries"),
 		create_table("temporary_entries"),
-		Operation::AddColumn {
-			table: "entries".to_string(),
-			column: ColumnDefinition::new("temporary_note", FieldType::Text),
-			mysql_options: None,
-		},
+		Operation::from(Operation::add_column(
+			"entries".to_string(),
+			ColumnDefinition::new("temporary_note", FieldType::Text),
+		)),
 	];
 
 	let mut remove_temporary_table = Migration::new("0002_remove_temporary_table", "polls");
 	remove_temporary_table.dependencies = vec![("polls".to_string(), "0001_initial".to_string())];
-	remove_temporary_table.operations = vec![Operation::DropTable {
-		name: "temporary_entries".to_string(),
-	}];
+	remove_temporary_table.operations = vec![Operation::from(Operation::drop_table(
+		"temporary_entries".to_string(),
+	))];
 
 	let mut audit_barrier = Migration::new("0003_audit_barrier", "polls");
 	audit_barrier.dependencies = vec![(
 		"polls".to_string(),
 		"0002_remove_temporary_table".to_string(),
 	)];
-	audit_barrier.operations = vec![Operation::RunSQL {
-		sql: "UPDATE entries SET temporary_note = NULL".to_string(),
-		reverse_sql: None,
-	}];
+	audit_barrier.operations = vec![Operation::from(Operation::run_sql(
+		"UPDATE entries SET temporary_note = NULL".to_string(),
+	))];
 
 	let mut remove_temporary_column = Migration::new("0004_remove_temporary_column", "polls");
 	remove_temporary_column.dependencies =
 		vec![("polls".to_string(), "0003_audit_barrier".to_string())];
-	remove_temporary_column.operations = vec![Operation::DropColumn {
-		table: "entries".to_string(),
-		column: "temporary_note".to_string(),
-		old_definition: Some(ColumnDefinition::new("temporary_note", FieldType::Text)),
-	}];
+	remove_temporary_column.operations = vec![Operation::from(
+		Operation::drop_column("entries".to_string(), "temporary_note".to_string())
+			.with_old_definition(ColumnDefinition::new("temporary_note", FieldType::Text)),
+	)];
 
 	for migration in [
 		&auth,
@@ -260,31 +247,29 @@ async fn strict_catalog_squash_and_render_preserve_nested_semantics() {
 	let input = TempDir::new().expect("temporary input tree should be created");
 	let input_repository = FilesystemRepository::new(input.path());
 	let operations = vec![
-		Operation::CreateTable {
-			name: "tagged_posts".to_string(),
-			columns: vec![
-				ColumnDefinition::new("id", FieldType::Integer),
-				ColumnDefinition::new("tag_ids", FieldType::Array(Box::new(FieldType::Integer))),
-			],
-			constraints: vec![Constraint::Unique {
-				name: "tagged_posts_tag_ids_key".to_string(),
-				columns: vec!["tag_ids".to_string()],
-			}],
-			without_rowid: None,
-			interleave_in_parent: None,
-			partition: None,
-		},
-		Operation::CreateIndex {
-			table: "tagged_posts".to_string(),
-			columns: vec!["tag_ids".to_string(), "id".to_string()],
-			unique: true,
-			index_type: Some(IndexType::BTree),
-			where_clause: Some("id > 0".to_string()),
-			concurrently: false,
-			expressions: Some(vec!["LOWER(CAST(id AS TEXT))".to_string()]),
-			mysql_options: None,
-			operator_class: Some("text_pattern_ops".to_string()),
-		},
+		Operation::from(
+			Operation::create_table("tagged_posts".to_string())
+				.with_columns(vec![
+					ColumnDefinition::new("id", FieldType::Integer),
+					ColumnDefinition::new(
+						"tag_ids",
+						FieldType::from(FieldType::array(FieldType::Integer)),
+					),
+				])
+				.with_constraints(vec![Constraint::from(Constraint::unique(
+					"tagged_posts_tag_ids_key".to_string(),
+					vec!["tag_ids".to_string()],
+				))]),
+		),
+		Operation::from(
+			Operation::create_index("tagged_posts".to_string())
+				.with_columns(vec!["tag_ids".to_string(), "id".to_string()])
+				.with_unique(true)
+				.with_index_type(IndexType::BTree)
+				.with_where_clause("id > 0".to_string())
+				.with_expressions(vec!["LOWER(CAST(id AS TEXT))".to_string()])
+				.with_operator_class("text_pattern_ops".to_string()),
+		),
 	];
 	let mut migration = Migration::new("0001_initial", "posts");
 	migration.operations = operations.clone();
@@ -367,20 +352,17 @@ async fn cli_dispatch_generates_parseable_squash_with_exact_semantics() {
 		generated.operations,
 		vec![
 			create_table("entries"),
-			Operation::AddColumn {
-				table: "entries".to_string(),
-				column: ColumnDefinition::new("temporary_note", FieldType::Text),
-				mysql_options: None,
-			},
-			Operation::RunSQL {
-				sql: "UPDATE entries SET temporary_note = NULL".to_string(),
-				reverse_sql: None,
-			},
-			Operation::DropColumn {
-				table: "entries".to_string(),
-				column: "temporary_note".to_string(),
-				old_definition: Some(ColumnDefinition::new("temporary_note", FieldType::Text,)),
-			},
+			Operation::from(Operation::add_column(
+				"entries".to_string(),
+				ColumnDefinition::new("temporary_note", FieldType::Text)
+			)),
+			Operation::from(Operation::run_sql(
+				"UPDATE entries SET temporary_note = NULL".to_string()
+			)),
+			Operation::from(
+				Operation::drop_column("entries".to_string(), "temporary_note".to_string())
+					.with_old_definition(ColumnDefinition::new("temporary_note", FieldType::Text,))
+			),
 		]
 	);
 }
@@ -421,23 +403,18 @@ async fn no_optimize_and_no_header_preserve_every_operation_without_a_prompt() {
 		vec![
 			create_table("entries"),
 			create_table("temporary_entries"),
-			Operation::AddColumn {
-				table: "entries".to_string(),
-				column: ColumnDefinition::new("temporary_note", FieldType::Text),
-				mysql_options: None,
-			},
-			Operation::DropTable {
-				name: "temporary_entries".to_string(),
-			},
-			Operation::RunSQL {
-				sql: "UPDATE entries SET temporary_note = NULL".to_string(),
-				reverse_sql: None,
-			},
-			Operation::DropColumn {
-				table: "entries".to_string(),
-				column: "temporary_note".to_string(),
-				old_definition: Some(ColumnDefinition::new("temporary_note", FieldType::Text,)),
-			},
+			Operation::from(Operation::add_column(
+				"entries".to_string(),
+				ColumnDefinition::new("temporary_note", FieldType::Text)
+			)),
+			Operation::from(Operation::drop_table("temporary_entries".to_string())),
+			Operation::from(Operation::run_sql(
+				"UPDATE entries SET temporary_note = NULL".to_string()
+			)),
+			Operation::from(
+				Operation::drop_column("entries".to_string(), "temporary_note".to_string())
+					.with_old_definition(ColumnDefinition::new("temporary_note", FieldType::Text,))
+			),
 		]
 	);
 }

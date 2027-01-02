@@ -42,28 +42,22 @@ async fn alter_column_primary_key_round_trip(
 	let original =
 		ColumnDefinition::new("id", FieldType::Integer).with_primary_key(initially_primary);
 	let mut executor = DatabaseMigrationExecutor::new(connection.clone());
-	let initial =
-		Migration::new("0001_create", "primary_key_test").add_operation(Operation::CreateTable {
-			name: table.to_owned(),
-			columns: vec![original.clone()],
-			constraints: vec![],
-			without_rowid: None,
-			interleave_in_parent: None,
-			partition: None,
-		});
+	let initial = Migration::new("0001_create", "primary_key_test").add_operation(Operation::from(
+		Operation::create_table(table.to_owned()).with_columns(vec![original.clone()]),
+	));
 	executor.apply_migrations(&[initial]).await.unwrap();
 	sqlx::query(&format!("INSERT INTO {quoted_table} (id) VALUES (1)"))
 		.execute(&pool)
 		.await
 		.unwrap();
-	let change =
-		Migration::new("0002_change", "primary_key_test").add_operation(Operation::AlterColumn {
-			table: table.to_owned(),
-			column: "id".to_owned(),
-			old_definition: Some(original.clone()),
-			new_definition: original.with_primary_key(!initially_primary),
-			mysql_options: None,
-		});
+	let change = Migration::new("0002_change", "primary_key_test").add_operation(Operation::from(
+		Operation::alter_column(
+			table.to_owned(),
+			"id".to_owned(),
+			original.clone().with_primary_key(!initially_primary),
+		)
+		.with_old_definition(original),
+	));
 
 	// Act: migrate and inspect the actual constraints and column nullability.
 	executor
@@ -135,19 +129,15 @@ async fn autodetected_primary_key_replacement_round_trip(
 			.insert("primary_key".to_owned(), (name == "a_id").to_string());
 		after.add_field(field);
 	}
-	let initial =
-		Migration::new("0001_create", "primary_key_test").add_operation(Operation::CreateTable {
-			name: "events".to_owned(),
-			columns: before
+	let initial = Migration::new("0001_create", "primary_key_test").add_operation(Operation::from(
+		Operation::create_table("events".to_owned()).with_columns(
+			before
 				.fields
 				.iter()
 				.map(|(name, field)| ColumnDefinition::from_field_state(name, field))
-				.collect(),
-			constraints: vec![],
-			without_rowid: None,
-			interleave_in_parent: None,
-			partition: None,
-		});
+				.collect::<Vec<_>>(),
+		),
+	));
 	let mut from = ProjectState::new();
 	from.add_model(before);
 	let mut to = ProjectState::new();

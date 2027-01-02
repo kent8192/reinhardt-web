@@ -30,11 +30,7 @@ fn owned_extension_has_a_typed_inverse(owned_extension: Operation) {
 	// Assert
 	assert_eq!(
 		inverse,
-		Operation::DropExtension {
-			name: "hstore".into(),
-			if_exists: false,
-			cascade: false,
-		}
+		Operation::from(Operation::drop_extension("hstore").with_if_exists(false))
 	);
 	assert_eq!(sql, Some(vec!["DROP EXTENSION hstore;".into()]));
 }
@@ -45,11 +41,11 @@ fn owned_extension_has_a_typed_inverse(owned_extension: Operation) {
 #[case(false, true, "DROP EXTENSION \"extension\"\"name\" CASCADE;")]
 #[case(true, true, "DROP EXTENSION IF EXISTS \"extension\"\"name\" CASCADE;")]
 fn drop_extension_sql(#[case] if_exists: bool, #[case] cascade: bool, #[case] expected: &str) {
-	let operation = Operation::DropExtension {
-		name: "extension\"name".into(),
-		if_exists,
-		cascade,
-	};
+	let operation = Operation::from(
+		Operation::drop_extension("extension\"name")
+			.with_if_exists(if_exists)
+			.with_cascade(cascade),
+	);
 
 	assert_eq!(
 		operation.try_to_sql(&SqlDialect::Postgres).unwrap(),
@@ -66,11 +62,7 @@ fn drop_extension_sql(#[case] if_exists: bool, #[case] cascade: bool, #[case] ex
 #[case(SqlDialect::Sqlite, "sqlite")]
 #[case(SqlDialect::Cockroachdb, "cockroachdb")]
 fn drop_extension_rejects_unsupported_backends(#[case] dialect: SqlDialect, #[case] backend: &str) {
-	let operation = Operation::DropExtension {
-		name: "hstore".into(),
-		if_exists: false,
-		cascade: false,
-	};
+	let operation = Operation::from(Operation::drop_extension("hstore").with_if_exists(false));
 
 	assert_eq!(
 		operation.try_to_sql(&dialect).unwrap_err().to_string(),
@@ -107,11 +99,7 @@ fn legacy_extension_json_preserves_conditional_creation() {
 
 	assert_eq!(
 		operation,
-		Operation::CreateExtension {
-			name: "hstore".into(),
-			if_not_exists: true,
-			schema: Some("public".into()),
-		}
+		Operation::from(Operation::create_extension("hstore").with_schema("public"))
 	);
 }
 

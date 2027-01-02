@@ -166,7 +166,7 @@ fn test_detect_not_null_without_default_error() {
 		"email".to_string(),
 		FieldState::new(
 			"email".to_string(),
-			FieldType::VarChar(255),
+			FieldType::from(FieldType::varchar(255)),
 			true, // nullable
 			BTreeMap::new(),
 		),
@@ -180,7 +180,7 @@ fn test_detect_not_null_without_default_error() {
 		"email".to_string(),
 		FieldState::new(
 			"email".to_string(),
-			FieldType::VarChar(255),
+			FieldType::from(FieldType::varchar(255)),
 			false, // NOT NULL
 			BTreeMap::new(),
 		),
@@ -223,7 +223,7 @@ fn test_detect_unique_constraint_violation() {
 		"email".to_string(),
 		FieldState::new(
 			"email".to_string(),
-			FieldType::VarChar(255),
+			FieldType::from(FieldType::varchar(255)),
 			false,
 			BTreeMap::new(),
 		),
@@ -237,7 +237,7 @@ fn test_detect_unique_constraint_violation() {
 		"email".to_string(),
 		FieldState::new(
 			"email".to_string(),
-			FieldType::VarChar(255),
+			FieldType::from(FieldType::varchar(255)),
 			false,
 			BTreeMap::new(),
 		),
@@ -455,7 +455,7 @@ fn test_varchar_length_decrease_warning() {
 		"username".to_string(),
 		FieldState::new(
 			"username".to_string(),
-			FieldType::VarChar(255),
+			FieldType::from(FieldType::varchar(255)),
 			false,
 			BTreeMap::new(),
 		),
@@ -469,7 +469,7 @@ fn test_varchar_length_decrease_warning() {
 		"username".to_string(),
 		FieldState::new(
 			"username".to_string(),
-			FieldType::VarChar(50),
+			FieldType::from(FieldType::varchar(50)),
 			false,
 			BTreeMap::new(),
 		),
@@ -642,7 +642,7 @@ fn test_duplicate_index_name_error() {
 		"email".to_string(),
 		FieldState::new(
 			"email".to_string(),
-			FieldType::VarChar(255),
+			FieldType::from(FieldType::varchar(255)),
 			false,
 			BTreeMap::new(),
 		),
@@ -651,7 +651,7 @@ fn test_duplicate_index_name_error() {
 		"username".to_string(),
 		FieldState::new(
 			"username".to_string(),
-			FieldType::VarChar(100),
+			FieldType::from(FieldType::varchar(100)),
 			false,
 			BTreeMap::new(),
 		),
@@ -730,7 +730,7 @@ fn test_invalid_field_type_error() {
 		"code".to_string(),
 		FieldState::new(
 			"code".to_string(),
-			FieldType::VarChar(0), // Invalid: length 0
+			FieldType::from(FieldType::varchar(0)), // Invalid: length 0
 			true,
 			BTreeMap::new(),
 		),
@@ -776,7 +776,7 @@ fn test_index_on_deleted_field_error() {
 		"email".to_string(),
 		FieldState::new(
 			"email".to_string(),
-			FieldType::VarChar(255),
+			FieldType::from(FieldType::varchar(255)),
 			false,
 			BTreeMap::new(),
 		),

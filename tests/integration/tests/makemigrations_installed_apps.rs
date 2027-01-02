@@ -100,7 +100,7 @@ fn move_source_model(table: &str) -> ModelMetadata {
 	}
 	model.add_field(
 		"status".to_owned(),
-		FieldMetadata::new(FieldType::VarChar(32)),
+		FieldMetadata::new(FieldType::from(FieldType::varchar(32))),
 	);
 	model
 }
@@ -108,18 +108,15 @@ fn move_source_model(table: &str) -> ModelMetadata {
 async fn save_initial_model(project: &Path, model: &ModelMetadata) {
 	let state = model.to_model_state();
 	let mut initial = Migration::new("0001_initial", &model.app_label);
-	initial.operations.push(Operation::CreateTable {
-		name: state.table_name.clone(),
-		columns: state
-			.fields
-			.iter()
-			.map(|(name, field)| ColumnDefinition::from_field_state(name, field))
-			.collect(),
-		constraints: Vec::new(),
-		without_rowid: None,
-		interleave_in_parent: None,
-		partition: None,
-	});
+	initial.operations.push(Operation::from(
+		Operation::create_table(state.table_name.clone()).with_columns(
+			state
+				.fields
+				.iter()
+				.map(|(name, field)| ColumnDefinition::from_field_state(name, field))
+				.collect::<Vec<_>>(),
+		),
+	));
 	FilesystemRepository::new(project.join("migrations"))
 		.save(&initial)
 		.await
@@ -493,7 +490,7 @@ async fn previous_app_history_is_preserved_for_model_moves(
 	}
 	current.add_field(
 		"project_name".to_owned(),
-		FieldMetadata::new(FieldType::VarChar(255)).with_nullable(true),
+		FieldMetadata::new(FieldType::from(FieldType::varchar(255))).with_nullable(true),
 	);
 	global_registry().register_model(current);
 	let mut context = context(project.path(), Some(&["deployments"]));
@@ -598,18 +595,19 @@ async fn move_source_conflicts_require_and_support_merge(
 	] {
 		current.add_field(
 			column.to_owned(),
-			FieldMetadata::new(FieldType::VarChar(32)).with_nullable(true),
+			FieldMetadata::new(FieldType::from(FieldType::varchar(32))).with_nullable(true),
 		);
 		let mut branch = Migration::new(name, "legacy");
 		branch.dependencies = vec![("legacy".to_owned(), "0001_initial".to_owned())];
-		branch.operations.push(Operation::AddColumn {
-			table: current.table_name.clone(),
-			column: ColumnDefinition::from_field_state(
-				column,
-				&current.to_model_state().fields[column],
-			),
-			mysql_options: None,
-		});
+		branch
+			.operations
+			.push(Operation::from(Operation::add_column(
+				current.table_name.clone(),
+				ColumnDefinition::from_field_state(
+					column,
+					&current.to_model_state().fields[column],
+				),
+			)));
 		repository
 			.save(&branch)
 			.await
@@ -920,7 +918,8 @@ async fn app_specific_mutual_sequence_defaults_include_all_provider_stages(proje
 					&& matches!(
 						migration.operations.as_slice(),
 						[Operation::Sequence {
-							operation: SequenceOperation::Create { .. }
+							operation: SequenceOperation::Create { .. },
+							..
 						}]
 					)
 			})

@@ -584,10 +584,7 @@ async fn mysql_inspectdb_selects_exact_tables_and_rejects_views_without_primary_
 	);
 	assert_eq!(
 		accounts.columns["amount"].column_type,
-		FieldType::Decimal {
-			precision: 12,
-			scale: 4,
-		},
+		FieldType::from(FieldType::decimal(12, 4)),
 	);
 	let generated = accounts.columns["amount_copy"]
 		.generated

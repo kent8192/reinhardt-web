@@ -97,7 +97,10 @@ fn generated_file_field_metadata_stays_distinct_across_registration_layers() {
 
 	// Assert: ModelState keeps the bounded physical type and both metadata
 	// channels independently; `storage` is not conflated with `file_storage`.
-	assert_eq!(field_state.field_type, FieldType::VarChar(255));
+	assert_eq!(
+		field_state.field_type,
+		FieldType::from(FieldType::varchar(255))
+	);
 	assert_eq!(field_state.params["file_storage"], "private_uploads");
 	assert_eq!(field_state.params["storage"], "external");
 	assert_ne!(

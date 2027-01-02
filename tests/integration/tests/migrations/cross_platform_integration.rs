@@ -94,8 +94,7 @@ async fn test_unicode_and_special_character_handling(
 	let create_unicode_table_migration = create_test_migration(
 		"testapp",
 		"0001_create_unicode_table",
-		vec![Operation::RunSQL {
-			sql: leak_str(
+		vec![Operation::from(Operation::run_sql(leak_str(
 				r#"CREATE TABLE "ユーザー情報" (
 					id SERIAL PRIMARY KEY,
 					"名前" VARCHAR(100) NOT NULL,
@@ -103,9 +102,7 @@ async fn test_unicode_and_special_character_handling(
 					"🔑パスワード" VARCHAR(255) NOT NULL,
 					"作成日時" TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 				)"#,
-			),
-			reverse_sql: Some(r#"DROP TABLE "ユーザー情報""#),
-		}],
+			)).with_reverse_sql(r#"DROP TABLE "ユーザー情報""#))],
 	);
 
 	let apply_result = executor
@@ -229,22 +226,16 @@ async fn test_case_sensitivity_handling(
 	let create_unquoted_migration = create_test_migration(
 		"testapp",
 		"0001_create_unquoted",
-		vec![Operation::RunSQL {
-			sql: leak_str("CREATE TABLE UserProfiles (id SERIAL PRIMARY KEY, Name VARCHAR(100))"),
-			reverse_sql: Some("DROP TABLE UserProfiles"),
-		}],
+		vec![Operation::from(Operation::run_sql(leak_str("CREATE TABLE UserProfiles (id SERIAL PRIMARY KEY, Name VARCHAR(100))")).with_reverse_sql("DROP TABLE UserProfiles"))],
 	);
 
 	// Migration 2: Quoted identifier (PostgreSQL: preserves case)
 	let create_quoted_migration = create_test_migration(
 		"testapp",
 		"0002_create_quoted",
-		vec![Operation::RunSQL {
-			sql: leak_str(
+		vec![Operation::from(Operation::run_sql(leak_str(
 				r#"CREATE TABLE "UserSettings" (id SERIAL PRIMARY KEY, "PreferenceName" VARCHAR(100))"#,
-			),
-			reverse_sql: Some(r#"DROP TABLE "UserSettings""#),
-		}],
+			)).with_reverse_sql(r#"DROP TABLE "UserSettings""#))],
 	);
 
 	executor
@@ -364,28 +355,19 @@ async fn test_platform_specific_line_ending(
 	let migration_unix = create_test_migration(
 		"testapp",
 		"0001_unix_lf",
-		vec![Operation::RunSQL {
-			sql: leak_str(sql_unix).to_string(),
-			reverse_sql: Some("DROP TABLE test_unix"),
-		}],
+		vec![Operation::from(Operation::run_sql(leak_str(sql_unix).to_string()).with_reverse_sql("DROP TABLE test_unix"))],
 	);
 
 	let migration_windows = create_test_migration(
 		"testapp",
 		"0002_windows_crlf",
-		vec![Operation::RunSQL {
-			sql: leak_str(sql_windows).to_string(),
-			reverse_sql: Some("DROP TABLE test_windows"),
-		}],
+		vec![Operation::from(Operation::run_sql(leak_str(sql_windows).to_string()).with_reverse_sql("DROP TABLE test_windows"))],
 	);
 
 	let migration_mac = create_test_migration(
 		"testapp",
 		"0003_mac_cr",
-		vec![Operation::RunSQL {
-			sql: leak_str(sql_mac).to_string(),
-			reverse_sql: Some("DROP TABLE test_mac"),
-		}],
+		vec![Operation::from(Operation::run_sql(leak_str(sql_mac).to_string()).with_reverse_sql("DROP TABLE test_mac"))],
 	);
 
 	// Apply all migrations
@@ -493,16 +475,13 @@ async fn test_timezone_aware_migrations(
 	let create_table_migration = create_test_migration(
 		"testapp",
 		"0001_create_events",
-		vec![Operation::RunSQL {
-			sql: leak_str(
+		vec![Operation::from(Operation::run_sql(leak_str(
 				"CREATE TABLE events (
 					id SERIAL PRIMARY KEY,
 					name VARCHAR(100),
 					created_at TIMESTAMP WITHOUT TIME ZONE DEFAULT CURRENT_TIMESTAMP
 				)",
-			),
-			reverse_sql: Some("DROP TABLE events"),
-		}],
+			)).with_reverse_sql("DROP TABLE events"))],
 	);
 
 	executor
@@ -525,18 +504,13 @@ async fn test_timezone_aware_migrations(
 	let convert_timezone_migration = create_test_migration(
 		"testapp",
 		"0002_add_timezone",
-		vec![Operation::RunSQL {
-			sql: leak_str(
+		vec![Operation::from(Operation::run_sql(leak_str(
 				"ALTER TABLE events
 				ALTER COLUMN created_at TYPE TIMESTAMP WITH TIME ZONE
 				USING created_at AT TIME ZONE 'UTC'",
-			),
-			reverse_sql: Some(
-				"ALTER TABLE events
+			)).with_reverse_sql("ALTER TABLE events
 				ALTER COLUMN created_at TYPE TIMESTAMP WITHOUT TIME ZONE
-				USING created_at AT TIME ZONE 'UTC'",
-			),
-		}],
+				USING created_at AT TIME ZONE 'UTC'"))],
 	);
 
 	executor
@@ -651,15 +625,12 @@ async fn test_locale_specific_collation(
 	let create_table_migration = create_test_migration(
 		"testapp",
 		"0001_create_products",
-		vec![Operation::RunSQL {
-			sql: leak_str(
+		vec![Operation::from(Operation::run_sql(leak_str(
 				"CREATE TABLE products (
 					id SERIAL PRIMARY KEY,
 					name VARCHAR(100)
 				)",
-			),
-			reverse_sql: Some("DROP TABLE products"),
-		}],
+			)).with_reverse_sql("DROP TABLE products"))],
 	);
 
 	executor
@@ -699,16 +670,11 @@ async fn test_locale_specific_collation(
 		let change_collation_migration = create_test_migration(
 			"testapp",
 			"0002_change_collation",
-			vec![Operation::RunSQL {
-				sql: leak_str(
+			vec![Operation::from(Operation::run_sql(leak_str(
 					"ALTER TABLE products
 					ALTER COLUMN name TYPE VARCHAR(100) COLLATE \"ja-x-icu\"",
-				),
-				reverse_sql: Some(
-					"ALTER TABLE products
-					ALTER COLUMN name TYPE VARCHAR(100)",
-				),
-			}],
+				)).with_reverse_sql("ALTER TABLE products
+					ALTER COLUMN name TYPE VARCHAR(100)"))],
 		);
 
 		let collation_result = executor.apply_migration(&change_collation_migration).await;

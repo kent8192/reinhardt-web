@@ -322,10 +322,10 @@ async fn ec_mm_02_01_numbering_9998_to_9999() {
 		&migrations_path,
 		"overflow_test",
 		"9998_migration_a",
-		vec![Operation::RunSQL {
-			sql: "CREATE TABLE table_a (id INT PRIMARY KEY)".to_string(),
-			reverse_sql: Some("DROP TABLE table_a".to_string()),
-		}],
+		vec![Operation::from(
+			Operation::run_sql("CREATE TABLE table_a (id INT PRIMARY KEY)".to_string())
+				.with_reverse_sql("DROP TABLE table_a".to_string()),
+		)],
 	);
 
 	// Act - Get next migration number
@@ -343,10 +343,10 @@ async fn ec_mm_02_01_numbering_9998_to_9999() {
 		&migrations_path,
 		"overflow_test",
 		"9999_migration_b",
-		vec![Operation::RunSQL {
-			sql: "CREATE TABLE table_b (id INT PRIMARY KEY)".to_string(),
-			reverse_sql: Some("DROP TABLE table_b".to_string()),
-		}],
+		vec![Operation::from(
+			Operation::run_sql("CREATE TABLE table_b (id INT PRIMARY KEY)".to_string())
+				.with_reverse_sql("DROP TABLE table_b".to_string()),
+		)],
 	);
 
 	// Verify both migrations exist
@@ -390,10 +390,10 @@ async fn ec_mm_02_02_numbering_9999_to_10000() {
 		&migrations_path,
 		"overflow_test",
 		"9999_last_four_digit",
-		vec![Operation::RunSQL {
-			sql: "CREATE TABLE table_9999 (id INT PRIMARY KEY)".to_string(),
-			reverse_sql: Some("DROP TABLE table_9999".to_string()),
-		}],
+		vec![Operation::from(
+			Operation::run_sql("CREATE TABLE table_9999 (id INT PRIMARY KEY)".to_string())
+				.with_reverse_sql("DROP TABLE table_9999".to_string()),
+		)],
 	);
 
 	// Act - Get next migration number (should be 10000)
@@ -411,10 +411,10 @@ async fn ec_mm_02_02_numbering_9999_to_10000() {
 		&migrations_path,
 		"overflow_test",
 		"10000_first_five_digit",
-		vec![Operation::RunSQL {
-			sql: "CREATE TABLE table_10000 (id INT PRIMARY KEY)".to_string(),
-			reverse_sql: Some("DROP TABLE table_10000".to_string()),
-		}],
+		vec![Operation::from(
+			Operation::run_sql("CREATE TABLE table_10000 (id INT PRIMARY KEY)".to_string())
+				.with_reverse_sql("DROP TABLE table_10000".to_string()),
+		)],
 	);
 
 	// Verify both migrations exist
@@ -470,10 +470,10 @@ async fn ec_mm_02_03_large_number_sorting() {
 			&migrations_path,
 			"sort_test",
 			name,
-			vec![Operation::RunSQL {
-				sql: format!("CREATE TABLE table_{} (id INT PRIMARY KEY)", i),
-				reverse_sql: Some(format!("DROP TABLE table_{}", i)),
-			}],
+			vec![Operation::from(
+				Operation::run_sql(format!("CREATE TABLE table_{} (id INT PRIMARY KEY)", i))
+					.with_reverse_sql(format!("DROP TABLE table_{}", i)),
+			)],
 		);
 	}
 
@@ -533,10 +533,13 @@ async fn ec_mm_03_01_concurrent_migration_creation() {
 			let migration = Migration::from_parts(
 				format!("000{}_concurrent_{}", i + 1, i),
 				"concurrent_app".to_string(),
-				vec![Operation::RunSQL {
-					sql: format!("CREATE TABLE concurrent_{} (id INT PRIMARY KEY)", i),
-					reverse_sql: Some(format!("DROP TABLE concurrent_{}", i)),
-				}],
+				vec![Operation::from(
+					Operation::run_sql(format!(
+						"CREATE TABLE concurrent_{} (id INT PRIMARY KEY)",
+						i
+					))
+					.with_reverse_sql(format!("DROP TABLE concurrent_{}", i)),
+				)],
 				vec![],
 				Vec::new(),
 				true,
@@ -608,10 +611,10 @@ async fn ec_mm_03_02_concurrent_read_during_write() {
 		&migrations_path,
 		"rw_app",
 		"0001_initial",
-		vec![Operation::RunSQL {
-			sql: "CREATE TABLE initial_table (id INT PRIMARY KEY)".to_string(),
-			reverse_sql: Some("DROP TABLE initial_table".to_string()),
-		}],
+		vec![Operation::from(
+			Operation::run_sql("CREATE TABLE initial_table (id INT PRIMARY KEY)".to_string())
+				.with_reverse_sql("DROP TABLE initial_table".to_string()),
+		)],
 	);
 
 	let mut writer_handles = vec![];
@@ -626,10 +629,10 @@ async fn ec_mm_03_02_concurrent_read_during_write() {
 				&migrations_path,
 				"rw_app",
 				&format!("0002_write_{}", i),
-				vec![Operation::RunSQL {
-					sql: format!("CREATE TABLE write_{} (id INT PRIMARY KEY)", i),
-					reverse_sql: Some(format!("DROP TABLE write_{}", i)),
-				}],
+				vec![Operation::from(
+					Operation::run_sql(format!("CREATE TABLE write_{} (id INT PRIMARY KEY)", i))
+						.with_reverse_sql(format!("DROP TABLE write_{}", i)),
+				)],
 			);
 		});
 		writer_handles.push(handle);
@@ -702,10 +705,10 @@ async fn ec_mm_04_01_read_only_migrations_directory() {
 		&migrations_path,
 		"readonly_app",
 		"0001_initial",
-		vec![Operation::RunSQL {
-			sql: "CREATE TABLE readonly_table (id INT PRIMARY KEY)".to_string(),
-			reverse_sql: Some("DROP TABLE readonly_table".to_string()),
-		}],
+		vec![Operation::from(
+			Operation::run_sql("CREATE TABLE readonly_table (id INT PRIMARY KEY)".to_string())
+				.with_reverse_sql("DROP TABLE readonly_table".to_string()),
+		)],
 	);
 
 	// Make directory read-only (Unix-only)
@@ -724,10 +727,10 @@ async fn ec_mm_04_01_read_only_migrations_directory() {
 	let new_migration = Migration::from_parts(
 		"0002_should_fail".to_string(),
 		"readonly_app".to_string(),
-		vec![Operation::RunSQL {
-			sql: "CREATE TABLE should_fail (id INT PRIMARY KEY)".to_string(),
-			reverse_sql: Some("DROP TABLE should_fail".to_string()),
-		}],
+		vec![Operation::from(
+			Operation::run_sql("CREATE TABLE should_fail (id INT PRIMARY KEY)".to_string())
+				.with_reverse_sql("DROP TABLE should_fail".to_string()),
+		)],
 		vec![],
 		Vec::new(),
 		true,

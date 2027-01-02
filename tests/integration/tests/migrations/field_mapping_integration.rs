@@ -28,7 +28,8 @@ use rstest::*;
 fn test_string_field_mapping() {
 	// Arrange
 	let mut metadata = ModelMetadata::new("blog", "Post", "blog_post");
-	let title_field = FieldMetadata::new(FieldType::VarChar(200)).with_param("max_length", "200");
+	let title_field = FieldMetadata::new(FieldType::from(FieldType::varchar(200)))
+		.with_param("max_length", "200");
 	metadata.add_field("title".to_string(), title_field);
 
 	// Act
@@ -39,7 +40,10 @@ fn test_string_field_mapping() {
 	assert_eq!(model_state.name, "Post");
 	assert!(model_state.fields.contains_key("title"));
 	let field_state = &model_state.fields["title"];
-	assert_eq!(field_state.field_type, FieldType::VarChar(200));
+	assert_eq!(
+		field_state.field_type,
+		FieldType::from(FieldType::varchar(200))
+	);
 	assert_eq!(
 		field_state.params.get("max_length").map(String::as_str),
 		Some("200")
@@ -112,7 +116,8 @@ fn test_text_field_mapping() {
 fn test_nullable_option_propagation() {
 	// Arrange
 	let mut metadata = ModelMetadata::new("blog", "Post", "blog_post");
-	let nullable_field = FieldMetadata::new(FieldType::VarChar(255)).with_nullable(true);
+	let nullable_field =
+		FieldMetadata::new(FieldType::from(FieldType::varchar(255))).with_nullable(true);
 	metadata.add_field("subtitle".to_string(), nullable_field);
 
 	// Act
@@ -133,7 +138,7 @@ fn test_nullable_option_propagation() {
 fn test_not_nullable_default_propagation() {
 	// Arrange
 	let mut metadata = ModelMetadata::new("blog", "Post", "blog_post");
-	let required_field = FieldMetadata::new(FieldType::VarChar(100));
+	let required_field = FieldMetadata::new(FieldType::from(FieldType::varchar(100)));
 	metadata.add_field("title".to_string(), required_field);
 
 	// Act
@@ -154,8 +159,8 @@ fn test_not_nullable_default_propagation() {
 fn test_max_length_option_propagation() {
 	// Arrange
 	let mut metadata = ModelMetadata::new("auth", "User", "auth_user");
-	let username_field =
-		FieldMetadata::new(FieldType::VarChar(150)).with_param("max_length", "150");
+	let username_field = FieldMetadata::new(FieldType::from(FieldType::varchar(150)))
+		.with_param("max_length", "150");
 	metadata.add_field("username".to_string(), username_field);
 
 	// Act
@@ -176,7 +181,8 @@ fn test_max_length_option_propagation() {
 fn test_unique_option_generates_constraint() {
 	// Arrange
 	let mut metadata = ModelMetadata::new("auth", "User", "auth_user");
-	let email_field = FieldMetadata::new(FieldType::VarChar(255)).with_param("unique", "true");
+	let email_field =
+		FieldMetadata::new(FieldType::from(FieldType::varchar(255))).with_param("unique", "true");
 	metadata.add_field("email".to_string(), email_field);
 
 	// Act
@@ -201,7 +207,8 @@ fn test_multiple_field_types_mapping() {
 	let mut metadata = ModelMetadata::new("blog", "Article", "blog_article");
 	metadata.add_field(
 		"title".to_string(),
-		FieldMetadata::new(FieldType::VarChar(200)).with_param("max_length", "200"),
+		FieldMetadata::new(FieldType::from(FieldType::varchar(200)))
+			.with_param("max_length", "200"),
 	);
 	metadata.add_field("content".to_string(), FieldMetadata::new(FieldType::Text));
 	metadata.add_field("views".to_string(), FieldMetadata::new(FieldType::Integer));
@@ -215,10 +222,7 @@ fn test_multiple_field_types_mapping() {
 	);
 	metadata.add_field(
 		"rating".to_string(),
-		FieldMetadata::new(FieldType::Decimal {
-			precision: 5,
-			scale: 2,
-		}),
+		FieldMetadata::new(FieldType::from(FieldType::decimal(5, 2))),
 	);
 
 	// Act
@@ -228,7 +232,7 @@ fn test_multiple_field_types_mapping() {
 	assert_eq!(model_state.fields.len(), 6);
 	assert_eq!(
 		model_state.fields["title"].field_type,
-		FieldType::VarChar(200)
+		FieldType::from(FieldType::varchar(200))
 	);
 	assert_eq!(model_state.fields["content"].field_type, FieldType::Text);
 	assert_eq!(model_state.fields["views"].field_type, FieldType::Integer);
@@ -242,10 +246,7 @@ fn test_multiple_field_types_mapping() {
 	);
 	assert_eq!(
 		model_state.fields["rating"].field_type,
-		FieldType::Decimal {
-			precision: 5,
-			scale: 2,
-		}
+		FieldType::from(FieldType::decimal(5, 2))
 	);
 }
 
@@ -274,14 +275,12 @@ fn test_registry_preserves_field_metadata() {
 	let mut metadata = ModelMetadata::new("shop", "Product", "shop_product");
 	metadata.add_field(
 		"name".to_string(),
-		FieldMetadata::new(FieldType::VarChar(100)).with_param("max_length", "100"),
+		FieldMetadata::new(FieldType::from(FieldType::varchar(100)))
+			.with_param("max_length", "100"),
 	);
 	metadata.add_field(
 		"price".to_string(),
-		FieldMetadata::new(FieldType::Decimal {
-			precision: 10,
-			scale: 2,
-		}),
+		FieldMetadata::new(FieldType::from(FieldType::decimal(10, 2))),
 	);
 
 	// Act
@@ -292,13 +291,13 @@ fn test_registry_preserves_field_metadata() {
 	assert!(retrieved.is_some());
 	let model = retrieved.unwrap();
 	assert_eq!(model.fields.len(), 2);
-	assert_eq!(model.fields["name"].field_type, FieldType::VarChar(100));
+	assert_eq!(
+		model.fields["name"].field_type,
+		FieldType::from(FieldType::varchar(100))
+	);
 	assert_eq!(
 		model.fields["price"].field_type,
-		FieldType::Decimal {
-			precision: 10,
-			scale: 2,
-		}
+		FieldType::from(FieldType::decimal(10, 2))
 	);
 }
 
@@ -310,7 +309,7 @@ fn test_registry_preserves_field_metadata() {
 ///
 /// **Test Intent**: Verify ColumnDefinition correctly represents different field types
 #[rstest]
-#[case::varchar(FieldType::VarChar(255), "email")]
+#[case::varchar(FieldType::from(FieldType::varchar(255)), "email")]
 #[case::text(FieldType::Text, "body")]
 #[case::integer(FieldType::Integer, "count")]
 #[case::big_integer(FieldType::BigInteger, "big_count")]
@@ -352,7 +351,7 @@ fn test_column_definition_not_null() {
 	// Arrange & Act
 	let column = ColumnDefinition::from_parts(
 		"username".to_string(),
-		FieldType::VarChar(150),
+		FieldType::from(FieldType::varchar(150)),
 		true,
 		false,
 		false,
@@ -374,7 +373,7 @@ fn test_column_definition_with_default() {
 	// Arrange & Act
 	let column = ColumnDefinition::from_parts(
 		"status".to_string(),
-		FieldType::VarChar(20),
+		FieldType::from(FieldType::varchar(20)),
 		true,
 		false,
 		false,
@@ -396,7 +395,7 @@ fn test_column_definition_unique() {
 	// Arrange & Act
 	let column = ColumnDefinition::from_parts(
 		"email".to_string(),
-		FieldType::VarChar(255),
+		FieldType::from(FieldType::varchar(255)),
 		true,
 		true,
 		false,

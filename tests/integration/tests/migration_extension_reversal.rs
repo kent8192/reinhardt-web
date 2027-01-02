@@ -25,11 +25,11 @@ enum Namespaces {
 
 fn extension_migration(if_not_exists: bool) -> Migration {
 	let mut migration = Migration::new("0001_extension", "extension_reversal");
-	migration.operations = vec![Operation::CreateExtension {
-		name: "hstore".into(),
-		if_not_exists,
-		schema: Some("public".into()),
-	}];
+	migration.operations = vec![Operation::from(
+		Operation::create_extension("hstore")
+			.with_if_not_exists(if_not_exists)
+			.with_schema("public"),
+	)];
 	migration
 }
 

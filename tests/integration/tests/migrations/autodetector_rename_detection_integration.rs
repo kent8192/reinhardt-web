@@ -84,7 +84,7 @@ fn test_rename_field_high_similarity() {
 		"testapp_user",
 		&[
 			("id", FieldType::Integer, false),
-			("user_email", FieldType::VarChar(255), false),
+			("user_email", FieldType::from(FieldType::varchar(255)), false),
 		],
 	);
 	from_state.add_model(user_model);
@@ -97,7 +97,7 @@ fn test_rename_field_high_similarity() {
 		"testapp_user",
 		&[
 			("id", FieldType::Integer, false),
-			("user_email_address", FieldType::VarChar(255), false),
+			("user_email_address", FieldType::from(FieldType::varchar(255)), false),
 		],
 	);
 	to_state.add_model(user_model);
@@ -143,7 +143,7 @@ fn test_rename_field_threshold_boundary() {
 		"testapp_user",
 		&[
 			("id", FieldType::Integer, false),
-			("email", FieldType::VarChar(255), false),
+			("email", FieldType::from(FieldType::varchar(255)), false),
 		],
 	);
 	from_state.add_model(user_model);
@@ -156,7 +156,7 @@ fn test_rename_field_threshold_boundary() {
 		"testapp_user",
 		&[
 			("id", FieldType::Integer, false),
-			("mail", FieldType::VarChar(255), false),
+			("mail", FieldType::from(FieldType::varchar(255)), false),
 		],
 	);
 	to_state.add_model(user_model);
@@ -196,8 +196,8 @@ fn test_rename_field_multiple_candidates() {
 		"testapp_user",
 		&[
 			("id", FieldType::Integer, false),
-			("first_name", FieldType::VarChar(100), false),
-			("last_name", FieldType::VarChar(100), false),
+			("first_name", FieldType::from(FieldType::varchar(100)), false),
+			("last_name", FieldType::from(FieldType::varchar(100)), false),
 		],
 	);
 	from_state.add_model(user_model);
@@ -212,8 +212,8 @@ fn test_rename_field_multiple_candidates() {
 		"testapp_user",
 		&[
 			("id", FieldType::Integer, false),
-			("given_name", FieldType::VarChar(100), false),
-			("family_name", FieldType::VarChar(100), false),
+			("given_name", FieldType::from(FieldType::varchar(100)), false),
+			("family_name", FieldType::from(FieldType::varchar(100)), false),
 		],
 	);
 	to_state.add_model(user_model);
@@ -253,7 +253,7 @@ fn test_rename_model_with_field_changes() {
 		"testapp_user",
 		&[
 			("id", FieldType::Integer, false),
-			("email", FieldType::VarChar(255), false),
+			("email", FieldType::from(FieldType::varchar(255)), false),
 		],
 	);
 	from_state.add_model(user_model);
@@ -267,8 +267,8 @@ fn test_rename_model_with_field_changes() {
 		"testapp_account",
 		&[
 			("id", FieldType::Integer, false),
-			("email", FieldType::VarChar(255), false),
-			("username", FieldType::VarChar(100), false),
+			("email", FieldType::from(FieldType::varchar(255)), false),
+			("username", FieldType::from(FieldType::varchar(100)), false),
 		],
 	);
 	to_state.add_model(account_model);
@@ -323,7 +323,7 @@ fn test_rename_field_with_type_change() {
 		"testapp_user",
 		&[
 			("id", FieldType::Integer, false),
-			("age_years", FieldType::VarChar(50), true),
+			("age_years", FieldType::from(FieldType::varchar(50)), true),
 		],
 	);
 	to_state.add_model(user_model);
@@ -366,7 +366,7 @@ fn test_rename_detection_jaro_winkler_dominant() {
 		"testapp_user",
 		&[
 			("id", FieldType::Integer, false),
-			("user_email", FieldType::VarChar(255), false),
+			("user_email", FieldType::from(FieldType::varchar(255)), false),
 		],
 	);
 	from_state.add_model(user_model);
@@ -379,7 +379,7 @@ fn test_rename_detection_jaro_winkler_dominant() {
 		"testapp_user",
 		&[
 			("id", FieldType::Integer, false),
-			("user_email_addr", FieldType::VarChar(255), false),
+			("user_email_addr", FieldType::from(FieldType::varchar(255)), false),
 		],
 	);
 	to_state.add_model(user_model);
@@ -419,7 +419,7 @@ fn test_custom_similarity_threshold() {
 		"testapp_user",
 		&[
 			("id", FieldType::Integer, false),
-			("email", FieldType::VarChar(255), false),
+			("email", FieldType::from(FieldType::varchar(255)), false),
 		],
 	);
 	from_state.add_model(user_model);
@@ -432,7 +432,7 @@ fn test_custom_similarity_threshold() {
 		"testapp_user",
 		&[
 			("id", FieldType::Integer, false),
-			("mail", FieldType::VarChar(255), false),
+			("mail", FieldType::from(FieldType::varchar(255)), false),
 		],
 	);
 	to_state.add_model(user_model);

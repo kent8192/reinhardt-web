@@ -247,7 +247,7 @@ fn test_detect_add_field_to_model() {
 	// to_state: User with id + email
 	let mut to_state = ProjectState::new();
 	let mut user_model = create_basic_model("testapp", "User", "testapp_user");
-	add_field_to_model(&mut user_model, "email", FieldType::VarChar(255), false);
+	add_field_to_model(&mut user_model, "email", FieldType::from(FieldType::varchar(255)), false);
 	to_state.add_model(user_model);
 
 	// Run autodetector
@@ -282,7 +282,7 @@ fn test_detect_remove_field_from_model() {
 	// from_state: User with id + email
 	let mut from_state = ProjectState::new();
 	let mut user_model = create_basic_model("testapp", "User", "testapp_user");
-	add_field_to_model(&mut user_model, "email", FieldType::VarChar(255), false);
+	add_field_to_model(&mut user_model, "email", FieldType::from(FieldType::varchar(255)), false);
 	from_state.add_model(user_model);
 
 	// to_state: User with only id
@@ -321,7 +321,7 @@ fn test_detect_alter_field_type() {
 	// from_state: User with email VARCHAR(255)
 	let mut from_state = ProjectState::new();
 	let mut user_model = create_basic_model("testapp", "User", "testapp_user");
-	add_field_to_model(&mut user_model, "email", FieldType::VarChar(255), false);
+	add_field_to_model(&mut user_model, "email", FieldType::from(FieldType::varchar(255)), false);
 	from_state.add_model(user_model);
 
 	// to_state: User with email TEXT
@@ -362,13 +362,13 @@ fn test_detect_alter_field_nullable() {
 	// from_state: User with email nullable=false
 	let mut from_state = ProjectState::new();
 	let mut user_model = create_basic_model("testapp", "User", "testapp_user");
-	add_field_to_model(&mut user_model, "email", FieldType::VarChar(255), false);
+	add_field_to_model(&mut user_model, "email", FieldType::from(FieldType::varchar(255)), false);
 	from_state.add_model(user_model);
 
 	// to_state: User with email nullable=true
 	let mut to_state = ProjectState::new();
 	let mut user_model = create_basic_model("testapp", "User", "testapp_user");
-	add_field_to_model(&mut user_model, "email", FieldType::VarChar(255), true);
+	add_field_to_model(&mut user_model, "email", FieldType::from(FieldType::varchar(255)), true);
 	to_state.add_model(user_model);
 
 	// Run autodetector
@@ -403,13 +403,13 @@ fn test_detect_add_not_null_constraint() {
 	// from_state: User with email nullable=true
 	let mut from_state = ProjectState::new();
 	let mut user_model = create_basic_model("testapp", "User", "testapp_user");
-	add_field_to_model(&mut user_model, "email", FieldType::VarChar(255), true);
+	add_field_to_model(&mut user_model, "email", FieldType::from(FieldType::varchar(255)), true);
 	from_state.add_model(user_model);
 
 	// to_state: User with email nullable=false (NOT NULL)
 	let mut to_state = ProjectState::new();
 	let mut user_model = create_basic_model("testapp", "User", "testapp_user");
-	add_field_to_model(&mut user_model, "email", FieldType::VarChar(255), false);
+	add_field_to_model(&mut user_model, "email", FieldType::from(FieldType::varchar(255)), false);
 	to_state.add_model(user_model);
 
 	// Run autodetector
@@ -444,13 +444,13 @@ fn test_detect_add_unique_constraint() {
 	// from_state: User without unique index on email
 	let mut from_state = ProjectState::new();
 	let mut user_model = create_basic_model("testapp", "User", "testapp_user");
-	add_field_to_model(&mut user_model, "email", FieldType::VarChar(255), false);
+	add_field_to_model(&mut user_model, "email", FieldType::from(FieldType::varchar(255)), false);
 	from_state.add_model(user_model);
 
 	// to_state: User with unique index on email
 	let mut to_state = ProjectState::new();
 	let mut user_model = create_basic_model("testapp", "User", "testapp_user");
-	add_field_to_model(&mut user_model, "email", FieldType::VarChar(255), false);
+	add_field_to_model(&mut user_model, "email", FieldType::from(FieldType::varchar(255)), false);
 	user_model.indexes.push(IndexDefinition {
 		name: "idx_user_email_unique".to_string(),
 		fields: vec!["email".to_string()],
@@ -495,7 +495,7 @@ fn test_detect_change_default_value() {
 	params.insert("default".to_string(), "active".to_string());
 	user_model.fields.insert(
 		"status".to_string(),
-		FieldState::new("status".to_string(), FieldType::VarChar(50), false, params),
+		FieldState::new("status".to_string(), FieldType::from(FieldType::varchar(50)), false, params),
 	);
 	from_state.add_model(user_model);
 
@@ -506,7 +506,7 @@ fn test_detect_change_default_value() {
 	params.insert("default".to_string(), "pending".to_string());
 	user_model.fields.insert(
 		"status".to_string(),
-		FieldState::new("status".to_string(), FieldType::VarChar(50), false, params),
+		FieldState::new("status".to_string(), FieldType::from(FieldType::varchar(50)), false, params),
 	);
 	to_state.add_model(user_model);
 
@@ -676,7 +676,7 @@ fn test_detect_multiple_changes_same_model() {
 	// from_state: User with id, email, age
 	let mut from_state = ProjectState::new();
 	let mut user_model = create_basic_model("testapp", "User", "testapp_user");
-	add_field_to_model(&mut user_model, "email", FieldType::VarChar(255), false);
+	add_field_to_model(&mut user_model, "email", FieldType::from(FieldType::varchar(255)), false);
 	add_field_to_model(&mut user_model, "age", FieldType::Integer, true);
 	from_state.add_model(user_model);
 
@@ -685,7 +685,7 @@ fn test_detect_multiple_changes_same_model() {
 	let mut to_state = ProjectState::new();
 	let mut user_model = create_basic_model("testapp", "User", "testapp_user");
 	add_field_to_model(&mut user_model, "email", FieldType::Text, false); // Type change
-	add_field_to_model(&mut user_model, "username", FieldType::VarChar(100), false); // New
+	add_field_to_model(&mut user_model, "username", FieldType::from(FieldType::varchar(100)), false); // New
 	to_state.add_model(user_model);
 
 	// Run autodetector

@@ -66,43 +66,21 @@ pub async fn sqlite_with_fk_tables() -> (Arc<DatabaseConnection>, DatabaseMigrat
 	let create_parent = create_test_migration(
 		"testapp",
 		"0001_create_parent",
-		vec![Operation::CreateTable {
-			name: "edge_parent".to_string(),
-			columns: vec![
+		vec![Operation::from(Operation::create_table("edge_parent".to_string()).with_columns(vec![
 				create_pk_column("id"),
 				create_required_column("name", FieldType::Text),
-			],
-			constraints: vec![],
-			without_rowid: None,
-			interleave_in_parent: None,
-			partition: None,
-		}],
+			]))],
 	);
 
 	// Create child table with FK
 	let create_child = create_test_migration(
 		"testapp",
 		"0002_create_child",
-		vec![Operation::CreateTable {
-			name: "edge_child".to_string(),
-			columns: vec![
+		vec![Operation::from(Operation::create_table("edge_child".to_string()).with_columns(vec![
 				create_pk_column("id"),
 				create_column("parent_id", FieldType::Integer),
 				create_column("value", FieldType::Text),
-			],
-			constraints: vec![Constraint::ForeignKey {
-				name: "fk_child_parent".to_string(),
-				columns: vec!["parent_id".to_string()],
-				referenced_table: "edge_parent".to_string(),
-				referenced_columns: vec!["id".to_string()],
-				on_delete: ForeignKeyAction::Cascade,
-				on_update: ForeignKeyAction::NoAction,
-				deferrable: None,
-			}],
-			without_rowid: None,
-			interleave_in_parent: None,
-			partition: None,
-		}],
+			]).with_constraints(vec![Constraint::from(Constraint::foreign_key("fk_child_parent".to_string(), vec!["parent_id".to_string()], "edge_parent".to_string(), vec!["id".to_string()], ForeignKeyAction::Cascade, ForeignKeyAction::NoAction))]))],
 	);
 
 	executor
@@ -127,19 +105,12 @@ pub async fn sqlite_with_data_table() -> (Arc<DatabaseConnection>, DatabaseMigra
 	let create_table = create_test_migration(
 		"testapp",
 		"0001_create_data_table",
-		vec![Operation::CreateTable {
-			name: "edge_data".to_string(),
-			columns: vec![
+		vec![Operation::from(Operation::create_table("edge_data".to_string()).with_columns(vec![
 				create_pk_column("id"),
 				create_column("name", FieldType::Text),
 				create_column("description", FieldType::Text),
 				create_column("extra", FieldType::Text),
-			],
-			constraints: vec![],
-			without_rowid: None,
-			interleave_in_parent: None,
-			partition: None,
-		}],
+			]))],
 	);
 
 	executor
@@ -195,11 +166,7 @@ async fn ec_db_01_table_recreation_preserves_fk(
 	let drop_column = create_test_migration(
 		"testapp",
 		"0003_drop_value_column",
-		vec![Operation::DropColumn {
-			table: "edge_child".to_string(),
-			column: "value".to_string(),
-			old_definition: None,
-		}],
+		vec![Operation::from(Operation::drop_column("edge_child".to_string(), "value".to_string()))],
 	);
 
 	executor
@@ -307,71 +274,34 @@ async fn ec_db_01_multiple_fk_constraints_preserved() {
 	let create_parent1 = create_test_migration(
 		"testapp",
 		"0001_parent1",
-		vec![Operation::CreateTable {
-			name: "parent1".to_string(),
-			columns: vec![
+		vec![Operation::from(Operation::create_table("parent1".to_string()).with_columns(vec![
 				create_pk_column("id"),
 				create_column("name", FieldType::Text),
-			],
-			constraints: vec![],
-			without_rowid: None,
-			interleave_in_parent: None,
-			partition: None,
-		}],
+			]))],
 	);
 
 	let create_parent2 = create_test_migration(
 		"testapp",
 		"0002_parent2",
-		vec![Operation::CreateTable {
-			name: "parent2".to_string(),
-			columns: vec![
+		vec![Operation::from(Operation::create_table("parent2".to_string()).with_columns(vec![
 				create_pk_column("id"),
 				create_column("value", FieldType::Text),
-			],
-			constraints: vec![],
-			without_rowid: None,
-			interleave_in_parent: None,
-			partition: None,
-		}],
+			]))],
 	);
 
 	// Create child with multiple FKs
 	let create_child = create_test_migration(
 		"testapp",
 		"0003_child",
-		vec![Operation::CreateTable {
-			name: "multi_fk_child".to_string(),
-			columns: vec![
+		vec![Operation::from(Operation::create_table("multi_fk_child".to_string()).with_columns(vec![
 				create_pk_column("id"),
 				create_column("parent1_id", FieldType::Integer),
 				create_column("parent2_id", FieldType::Integer),
 				create_column("extra", FieldType::Text),
-			],
-			constraints: vec![
-				Constraint::ForeignKey {
-					name: "fk_parent1".to_string(),
-					columns: vec!["parent1_id".to_string()],
-					referenced_table: "parent1".to_string(),
-					referenced_columns: vec!["id".to_string()],
-					on_delete: ForeignKeyAction::Cascade,
-					on_update: ForeignKeyAction::NoAction,
-					deferrable: None,
-				},
-				Constraint::ForeignKey {
-					name: "fk_parent2".to_string(),
-					columns: vec!["parent2_id".to_string()],
-					referenced_table: "parent2".to_string(),
-					referenced_columns: vec!["id".to_string()],
-					on_delete: ForeignKeyAction::SetNull,
-					on_update: ForeignKeyAction::NoAction,
-					deferrable: None,
-				},
-			],
-			without_rowid: None,
-			interleave_in_parent: None,
-			partition: None,
-		}],
+			]).with_constraints(vec![
+				Constraint::from(Constraint::foreign_key("fk_parent1".to_string(), vec!["parent1_id".to_string()], "parent1".to_string(), vec!["id".to_string()], ForeignKeyAction::Cascade, ForeignKeyAction::NoAction)),
+				Constraint::from(Constraint::foreign_key("fk_parent2".to_string(), vec!["parent2_id".to_string()], "parent2".to_string(), vec!["id".to_string()], ForeignKeyAction::SetNull, ForeignKeyAction::NoAction)),
+			]))],
 	);
 
 	executor
@@ -396,11 +326,7 @@ async fn ec_db_01_multiple_fk_constraints_preserved() {
 	let drop_extra = create_test_migration(
 		"testapp",
 		"0004_drop_extra",
-		vec![Operation::DropColumn {
-			table: "multi_fk_child".to_string(),
-			column: "extra".to_string(),
-			old_definition: None,
-		}],
+		vec![Operation::from(Operation::drop_column("multi_fk_child".to_string(), "extra".to_string()))],
 	);
 
 	executor
@@ -485,11 +411,7 @@ async fn ec_db_02_data_preservation_with_1000_rows(
 	let drop_column = create_test_migration(
 		"testapp",
 		"0002_drop_extra_column",
-		vec![Operation::DropColumn {
-			table: "edge_data".to_string(),
-			column: "extra".to_string(),
-			old_definition: None,
-		}],
+		vec![Operation::from(Operation::drop_column("edge_data".to_string(), "extra".to_string()))],
 	);
 
 	executor
@@ -564,19 +486,12 @@ async fn ec_db_02_data_preservation_with_2000_rows() {
 	let create_table = create_test_migration(
 		"testapp",
 		"0001_create",
-		vec![Operation::CreateTable {
-			name: "large_data".to_string(),
-			columns: vec![
+		vec![Operation::from(Operation::create_table("large_data".to_string()).with_columns(vec![
 				create_pk_column("id"),
 				create_column("field_a", FieldType::Text),
 				create_column("field_b", FieldType::Text),
 				create_column("field_c", FieldType::Integer),
-			],
-			constraints: vec![],
-			without_rowid: None,
-			interleave_in_parent: None,
-			partition: None,
-		}],
+			]))],
 	);
 
 	executor
@@ -614,11 +529,7 @@ async fn ec_db_02_data_preservation_with_2000_rows() {
 	let drop_column = create_test_migration(
 		"testapp",
 		"0002_drop_field_c",
-		vec![Operation::DropColumn {
-			table: "large_data".to_string(),
-			column: "field_c".to_string(),
-			old_definition: None,
-		}],
+		vec![Operation::from(Operation::drop_column("large_data".to_string(), "field_c".to_string()))],
 	);
 
 	executor
@@ -676,18 +587,11 @@ async fn ec_db_02_data_preservation_with_special_characters() {
 	let create_table = create_test_migration(
 		"testapp",
 		"0001_create",
-		vec![Operation::CreateTable {
-			name: "special_chars".to_string(),
-			columns: vec![
+		vec![Operation::from(Operation::create_table("special_chars".to_string()).with_columns(vec![
 				create_pk_column("id"),
 				create_column("content", FieldType::Text),
 				create_column("extra", FieldType::Text),
-			],
-			constraints: vec![],
-			without_rowid: None,
-			interleave_in_parent: None,
-			partition: None,
-		}],
+			]))],
 	);
 
 	executor
@@ -722,11 +626,7 @@ async fn ec_db_02_data_preservation_with_special_characters() {
 	let drop_extra = create_test_migration(
 		"testapp",
 		"0002_drop_extra",
-		vec![Operation::DropColumn {
-			table: "special_chars".to_string(),
-			column: "extra".to_string(),
-			old_definition: None,
-		}],
+		vec![Operation::from(Operation::drop_column("special_chars".to_string(), "extra".to_string()))],
 	);
 
 	executor
@@ -780,19 +680,12 @@ async fn ec_db_02_data_preservation_with_nulls() {
 	let create_table = create_test_migration(
 		"testapp",
 		"0001_create",
-		vec![Operation::CreateTable {
-			name: "null_test".to_string(),
-			columns: vec![
+		vec![Operation::from(Operation::create_table("null_test".to_string()).with_columns(vec![
 				create_pk_column("id"),
 				create_column("col_a", FieldType::Text),
 				create_column("col_b", FieldType::Text),
 				create_column("col_c", FieldType::Integer),
-			],
-			constraints: vec![],
-			without_rowid: None,
-			interleave_in_parent: None,
-			partition: None,
-		}],
+			]))],
 	);
 
 	executor
@@ -848,11 +741,7 @@ async fn ec_db_02_data_preservation_with_nulls() {
 	let drop_col_c = create_test_migration(
 		"testapp",
 		"0002_drop_col_c",
-		vec![Operation::DropColumn {
-			table: "null_test".to_string(),
-			column: "col_c".to_string(),
-			old_definition: None,
-		}],
+		vec![Operation::from(Operation::drop_column("null_test".to_string(), "col_c".to_string()))],
 	);
 
 	executor

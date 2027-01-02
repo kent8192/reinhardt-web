@@ -3,8 +3,7 @@ use reinhardt_db::migrations::dependency::{
 };
 use reinhardt_db::migrations::squash::MigrationSquasher;
 use reinhardt_db::migrations::{
-	BulkLoadFormat, BulkLoadOptions, BulkLoadSource, ColumnDefinition, FieldType, Migration,
-	Operation, SquashRange,
+	BulkLoadFormat, BulkLoadSource, ColumnDefinition, FieldType, Migration, Operation, SquashRange,
 };
 
 fn column(name: &str, field_type: FieldType) -> ColumnDefinition {
@@ -12,46 +11,32 @@ fn column(name: &str, field_type: FieldType) -> ColumnDefinition {
 }
 
 fn create_table(name: &str) -> Operation {
-	Operation::CreateTable {
-		name: name.to_string(),
-		columns: vec![column("id", FieldType::Integer)],
-		constraints: vec![],
-		without_rowid: None,
-		interleave_in_parent: None,
-		partition: None,
-	}
+	Operation::from(
+		Operation::create_table(name.to_string())
+			.with_columns(vec![column("id", FieldType::Integer)]),
+	)
 }
 
 fn drop_table(name: &str) -> Operation {
-	Operation::DropTable {
-		name: name.to_string(),
-	}
+	Operation::from(Operation::drop_table(name.to_string()))
 }
 
 fn add_column(table: &str, name: &str, field_type: FieldType) -> Operation {
-	Operation::AddColumn {
-		table: table.to_string(),
-		column: column(name, field_type),
-		mysql_options: None,
-	}
+	Operation::from(Operation::add_column(
+		table.to_string(),
+		column(name, field_type),
+	))
 }
 
 fn drop_column(table: &str, name: &str) -> Operation {
-	Operation::DropColumn {
-		table: table.to_string(),
-		column: name.to_string(),
-		old_definition: None,
-	}
+	Operation::from(Operation::drop_column(table.to_string(), name.to_string()))
 }
 
 fn alter_column(table: &str, name: &str, old_type: FieldType, new_type: FieldType) -> Operation {
-	Operation::AlterColumn {
-		table: table.to_string(),
-		column: name.to_string(),
-		old_definition: Some(column(name, old_type)),
-		new_definition: column(name, new_type),
-		mysql_options: None,
-	}
+	Operation::from(
+		Operation::alter_column(table.to_string(), name.to_string(), column(name, new_type))
+			.with_old_definition(column(name, old_type)),
+	)
 }
 
 fn migration(name: &str, operations: Vec<Operation>) -> Migration {
@@ -78,24 +63,28 @@ fn optimizer_applies_only_proven_schema_reductions() {
 		expected: Vec<Operation>,
 	}
 
-	let retained_other_table = add_column("profiles", "display_name", FieldType::VarChar(120));
+	let retained_other_table = add_column(
+		"profiles",
+		"display_name",
+		FieldType::from(FieldType::varchar(120)),
+	);
 	let first_alter = alter_column(
 		"accounts",
 		"handle",
-		FieldType::VarChar(40),
-		FieldType::VarChar(80),
+		FieldType::from(FieldType::varchar(40)),
+		FieldType::from(FieldType::varchar(80)),
 	);
 	let second_alter = alter_column(
 		"accounts",
 		"handle",
-		FieldType::VarChar(80),
-		FieldType::VarChar(160),
+		FieldType::from(FieldType::varchar(80)),
+		FieldType::from(FieldType::varchar(160)),
 	);
 	let expected_alter = alter_column(
 		"accounts",
 		"handle",
-		FieldType::VarChar(40),
-		FieldType::VarChar(160),
+		FieldType::from(FieldType::varchar(40)),
+		FieldType::from(FieldType::varchar(160)),
 	);
 	let cases = vec![
 		Case {
@@ -157,14 +146,14 @@ fn optimizer_uses_original_adjacency_for_alter_reductions() {
 	let first_alter = alter_column(
 		"accounts",
 		"handle",
-		FieldType::VarChar(40),
-		FieldType::VarChar(80),
+		FieldType::from(FieldType::varchar(40)),
+		FieldType::from(FieldType::varchar(80)),
 	);
 	let second_alter = alter_column(
 		"accounts",
 		"handle",
-		FieldType::VarChar(80),
-		FieldType::VarChar(160),
+		FieldType::from(FieldType::varchar(80)),
+		FieldType::from(FieldType::varchar(160)),
 	);
 	let operations = vec![
 		first_alter.clone(),
@@ -183,30 +172,29 @@ fn optimizer_coalesces_only_alters_adjacent_in_the_original_segment() {
 	let first_alter = alter_column(
 		"accounts",
 		"handle",
-		FieldType::VarChar(40),
-		FieldType::VarChar(80),
+		FieldType::from(FieldType::varchar(40)),
+		FieldType::from(FieldType::varchar(80)),
 	);
 	let second_alter = alter_column(
 		"accounts",
 		"handle",
-		FieldType::VarChar(80),
-		FieldType::VarChar(160),
+		FieldType::from(FieldType::varchar(80)),
+		FieldType::from(FieldType::varchar(160)),
 	);
 	let expected_alter = alter_column(
 		"accounts",
 		"handle",
-		FieldType::VarChar(40),
-		FieldType::VarChar(160),
+		FieldType::from(FieldType::varchar(40)),
+		FieldType::from(FieldType::varchar(160)),
 	);
 
 	let adjacent = MigrationSquasher::new()
 		.optimize_operations(vec![first_alter.clone(), second_alter.clone()]);
 	let separated_by_barrier = MigrationSquasher::new().optimize_operations(vec![
 		first_alter.clone(),
-		Operation::RunSQL {
-			sql: "SELECT handle FROM accounts".to_string(),
-			reverse_sql: None,
-		},
+		Operation::from(Operation::run_sql(
+			"SELECT handle FROM accounts".to_string(),
+		)),
 		second_alter.clone(),
 	]);
 
@@ -215,10 +203,9 @@ fn optimizer_coalesces_only_alters_adjacent_in_the_original_segment() {
 		separated_by_barrier,
 		vec![
 			first_alter,
-			Operation::RunSQL {
-				sql: "SELECT handle FROM accounts".to_string(),
-				reverse_sql: None,
-			},
+			Operation::from(Operation::run_sql(
+				"SELECT handle FROM accounts".to_string()
+			)),
 			second_alter,
 		]
 	);
@@ -234,34 +221,31 @@ fn optimizer_does_not_reduce_across_barriers() {
 	let cases = vec![
 		Case {
 			name: "RunSQL",
-			barrier: Operation::RunSQL {
-				sql: "UPDATE accounts SET temporary = 1".to_string(),
-				reverse_sql: None,
-			},
+			barrier: Operation::from(Operation::run_sql(
+				"UPDATE accounts SET temporary = 1".to_string(),
+			)),
 		},
 		Case {
 			name: "BulkLoad",
-			barrier: Operation::BulkLoad {
-				table: "accounts".to_string(),
-				source: BulkLoadSource::Stdin,
-				format: BulkLoadFormat::Csv,
-				options: BulkLoadOptions::default(),
-			},
+			barrier: Operation::from(
+				Operation::bulk_load("accounts".to_string(), BulkLoadSource::Stdin)
+					.with_format(BulkLoadFormat::Csv),
+			),
 		},
 		Case {
 			name: "custom schema operation",
-			barrier: Operation::AddConstraint {
-				table: "accounts".to_string(),
-				constraint_sql: "CHECK (temporary >= 0)".to_string(),
-			},
+			barrier: Operation::from(Operation::add_constraint(
+				"accounts".to_string(),
+				"CHECK (temporary >= 0)".to_string(),
+			)),
 		},
 		Case {
 			name: "otherwise unknown operation",
-			barrier: Operation::RenameColumn {
-				table: "profiles".to_string(),
-				old_name: "label".to_string(),
-				new_name: "display_name".to_string(),
-			},
+			barrier: Operation::from(Operation::rename_column(
+				"profiles".to_string(),
+				"label".to_string(),
+				"display_name".to_string(),
+			)),
 		},
 	];
 
@@ -288,13 +272,12 @@ fn squash_range_preserves_order_metadata_replacements_and_flags() {
 	let optional = OptionalDependency::new(
 		"audit",
 		"0002_events",
-		DependencyCondition::FeatureEnabled("audit".to_string()),
+		DependencyCondition::feature_enabled("audit".to_string()),
 	);
 	let first_operation = add_column("accounts", "temporary", FieldType::Integer);
-	let barrier = Operation::RunSQL {
-		sql: "UPDATE accounts SET temporary = 1".to_string(),
-		reverse_sql: None,
-	};
+	let barrier = Operation::from(Operation::run_sql(
+		"UPDATE accounts SET temporary = 1".to_string(),
+	));
 	let last_operation = drop_column("accounts", "temporary");
 
 	let mut first = migration("0003_previous_squash", vec![first_operation.clone()]);
@@ -379,7 +362,11 @@ fn squash_range_rejects_mixed_whole_migration_modes() {
 fn squash_range_rejects_publicly_constructed_cross_app_ranges() {
 	let first = migration(
 		"0001_initial",
-		vec![add_column("accounts", "handle", FieldType::VarChar(80))],
+		vec![add_column(
+			"accounts",
+			"handle",
+			FieldType::from(FieldType::varchar(80)),
+		)],
 	);
 	let mut second = migration(
 		"0002_profile",
@@ -401,10 +388,9 @@ fn squash_range_rejects_publicly_constructed_cross_app_ranges() {
 fn squash_range_without_optimization_preserves_exact_source_order() {
 	let operations = vec![
 		add_column("accounts", "temporary", FieldType::Integer),
-		Operation::RunSQL {
-			sql: "UPDATE accounts SET temporary = 1".to_string(),
-			reverse_sql: None,
-		},
+		Operation::from(Operation::run_sql(
+			"UPDATE accounts SET temporary = 1".to_string(),
+		)),
 		drop_column("accounts", "temporary"),
 		create_table("scratch"),
 		drop_table("scratch"),

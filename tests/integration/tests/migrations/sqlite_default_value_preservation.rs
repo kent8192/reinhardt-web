@@ -80,13 +80,12 @@ async fn issue_4454_string_default_survives_drop_column_recreation() {
 	let m0001 = migration(
 		"orders",
 		"0001_initial",
-		vec![Operation::CreateTable {
-			name: "orders".to_string(),
-			columns: vec![
+		vec![Operation::from(
+			Operation::create_table("orders".to_string()).with_columns(vec![
 				pk_column("id"),
 				ColumnDefinition::from_parts(
 					"status".to_string(),
-					FieldType::VarChar(20),
+					FieldType::from(FieldType::varchar(20)),
 					true,
 					false,
 					false,
@@ -97,7 +96,7 @@ async fn issue_4454_string_default_survives_drop_column_recreation() {
 				),
 				ColumnDefinition::from_parts(
 					"note".to_string(),
-					FieldType::VarChar(255),
+					FieldType::from(FieldType::varchar(255)),
 					false,
 					false,
 					false,
@@ -106,12 +105,8 @@ async fn issue_4454_string_default_survives_drop_column_recreation() {
 					None,
 					None,
 				),
-			],
-			constraints: vec![],
-			without_rowid: None,
-			interleave_in_parent: None,
-			partition: None,
-		}],
+			]),
+		)],
 	);
 
 	// Act 1: apply the initial migration.
@@ -145,11 +140,10 @@ async fn issue_4454_string_default_survives_drop_column_recreation() {
 	let m0002 = migration(
 		"orders",
 		"0002_drop_note",
-		vec![Operation::DropColumn {
-			table: "orders".to_string(),
-			column: "note".to_string(),
-			old_definition: None,
-		}],
+		vec![Operation::from(Operation::drop_column(
+			"orders".to_string(),
+			"note".to_string(),
+		))],
 	);
 
 	executor

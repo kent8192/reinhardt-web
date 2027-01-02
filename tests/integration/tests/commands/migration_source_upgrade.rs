@@ -168,10 +168,9 @@ pub fn migration() -> Migration {
 	);
 	assert_eq!(
 		loaded[0].operations,
-		vec![Operation::RunSQL {
-			sql: forward.into(),
-			reverse_sql: Some(reverse.into())
-		}]
+		vec![Operation::from(
+			Operation::run_sql(forward).with_reverse_sql(reverse)
+		)]
 	);
 	let upgraded = fs::read_to_string(directory.path().join(relative_path)).unwrap();
 	assert!(upgraded.starts_with("// reinhardt-migration-source: 2\n"));
@@ -240,11 +239,7 @@ pub fn migration() -> Migration {
 	let compiled = compile_sources(directory.path(), &[relative_path]);
 	assert_eq!(
 		compiled.get(relative_path).unwrap().operations,
-		vec![Operation::DropColumn {
-			table: "items".into(),
-			column: "owner_id".into(),
-			old_definition: None,
-		}]
+		vec![Operation::from(Operation::drop_column("items", "owner_id"))]
 	);
 }
 

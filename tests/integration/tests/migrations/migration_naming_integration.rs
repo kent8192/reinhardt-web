@@ -66,14 +66,7 @@ fn test_migration_numbering_for_new_app() {
 
 #[test]
 fn test_migration_naming_with_single_operation() {
-	let operations = vec![Operation::CreateTable {
-		name: leak_str("users").to_string(),
-		columns: vec![ColumnDefinition::new("id", FieldType::Integer)],
-		constraints: vec![],
-		without_rowid: None,
-		interleave_in_parent: None,
-		partition: None,
-	}];
+	let operations = vec![Operation::from(Operation::create_table(leak_str("users").to_string()).with_columns(vec![ColumnDefinition::new("id", FieldType::Integer)]))];
 
 	let name = MigrationNamer::generate_name(&operations, false);
 
@@ -83,16 +76,8 @@ fn test_migration_naming_with_single_operation() {
 #[test]
 fn test_migration_naming_with_multiple_operations() {
 	let operations = vec![
-		Operation::AddColumn {
-			table: leak_str("users").to_string(),
-			column: ColumnDefinition::new("email", FieldType::VarChar(255)),
-			mysql_options: None,
-		},
-		Operation::AddColumn {
-			table: leak_str("users").to_string(),
-			column: ColumnDefinition::new("phone", FieldType::VarChar(20)),
-			mysql_options: None,
-		},
+		Operation::from(Operation::add_column(leak_str("users").to_string(), ColumnDefinition::new("email", FieldType::from(FieldType::varchar(255))))),
+		Operation::from(Operation::add_column(leak_str("users").to_string(), ColumnDefinition::new("phone", FieldType::from(FieldType::varchar(20))))),
 	];
 
 	let name = MigrationNamer::generate_name(&operations, false);
@@ -116,10 +101,7 @@ fn test_migration_naming_initial() {
 
 #[test]
 fn test_migration_naming_with_run_sql() {
-	let operations = vec![Operation::RunSQL {
-		sql: leak_str("CREATE TRIGGER update_timestamp ...").to_string(),
-		reverse_sql: None,
-	}];
+	let operations = vec![Operation::from(Operation::run_sql(leak_str("CREATE TRIGGER update_timestamp ...").to_string()))];
 
 	let name = MigrationNamer::generate_name(&operations, false);
 
@@ -144,11 +126,7 @@ fn test_full_migration_name_generation() {
 	let number = MigrationNumbering::next_number(&migrations_dir, "myapp");
 
 	// Generate migration name
-	let operations = vec![Operation::AddColumn {
-		table: leak_str("users").to_string(),
-		column: ColumnDefinition::new("status", FieldType::VarChar(20)),
-		mysql_options: None,
-	}];
+	let operations = vec![Operation::from(Operation::add_column(leak_str("users").to_string(), ColumnDefinition::new("status", FieldType::from(FieldType::varchar(20)))))];
 	let name = MigrationNamer::generate_name(&operations, false);
 
 	// Combine to create full migration filename
@@ -163,22 +141,11 @@ fn test_full_migration_name_generation() {
 #[test]
 fn test_migration_struct_with_generated_name() {
 	let operations = vec![
-		Operation::CreateTable {
-			name: leak_str("posts").to_string(),
-			columns: vec![
+		Operation::from(Operation::create_table(leak_str("posts").to_string()).with_columns(vec![
 				ColumnDefinition::new("id", FieldType::Integer),
 				ColumnDefinition::new("title", FieldType::Text),
-			],
-			constraints: vec![],
-			without_rowid: None,
-			interleave_in_parent: None,
-			partition: None,
-		},
-		Operation::CreateIndex {
-			table: leak_str("posts").to_string(),
-			columns: vec!["title"],
-			unique: false,
-		},
+			])),
+		Operation::from(Operation::create_index(leak_str("posts").to_string()).with_columns(vec!["title"])),
 	];
 
 	let migration_name = MigrationNamer::generate_name(&operations, false);
@@ -229,13 +196,10 @@ fn test_migration_naming_truncation() {
 	// Create operations that will generate a very long name
 	let mut operations = Vec::new();
 	for i in 0..20 {
-		operations.push(Operation::AddColumn {
-			table: leak_str(format!("table_{}", i)),
-			column: ColumnDefinition::new(
+		operations.push(Operation::from(Operation::add_column(leak_str(format!("table_{}", i)), ColumnDefinition::new(
 				leak_str(format!("field_{}", i)),
-				FieldType::VarChar(255),
-			),
-		});
+				FieldType::from(FieldType::varchar(255)),
+			))));
 	}
 
 	let name = MigrationNamer::generate_name(&operations, false);
@@ -255,24 +219,9 @@ fn test_migration_naming_truncation() {
 #[test]
 fn test_migration_operation_describe_for_logging() {
 	let operations = [
-		Operation::CreateTable {
-			name: leak_str("users").to_string(),
-			columns: vec![],
-			constraints: vec![],
-			without_rowid: None,
-			interleave_in_parent: None,
-			partition: None,
-		},
-		Operation::AddColumn {
-			table: leak_str("posts").to_string(),
-			column: ColumnDefinition::new("author_id", FieldType::Integer),
-			mysql_options: None,
-		},
-		Operation::CreateIndex {
-			table: leak_str("posts").to_string(),
-			columns: vec!["author_id"],
-			unique: false,
-		},
+		Operation::from(Operation::create_table(leak_str("users").to_string())),
+		Operation::from(Operation::add_column(leak_str("posts").to_string(), ColumnDefinition::new("author_id", FieldType::Integer))),
+		Operation::from(Operation::create_index(leak_str("posts").to_string()).with_columns(vec!["author_id"])),
 	];
 
 	let descriptions: Vec<String> = operations.iter().map(|op| op.describe()).collect();
@@ -326,29 +275,15 @@ fn test_combined_workflow_new_migration() {
 
 	// Step 1: Define operations
 	let operations = vec![
-		Operation::CreateTable {
-			name: leak_str("products").to_string(),
-			columns: vec![
+		Operation::from(Operation::create_table(leak_str("products").to_string()).with_columns(vec![
 				ColumnDefinition::new("id", FieldType::Integer),
 				ColumnDefinition::new("name", FieldType::Text),
 				ColumnDefinition::new(
 					"price",
-					FieldType::Decimal {
-						precision: 10,
-						scale: 2,
-					},
+					FieldType::from(FieldType::decimal(10, 2)),
 				),
-			],
-			constraints: vec![Constraint::Check {
-				name: "check_price_positive".to_string(),
-				expression: "price >= 0".to_string(),
-			}],
-		},
-		Operation::CreateIndex {
-			table: leak_str("products").to_string(),
-			columns: vec!["name"],
-			unique: false,
-		},
+			]).with_constraints(vec![Constraint::from(Constraint::check("check_price_positive".to_string(), "price >= 0".to_string()))])),
+		Operation::from(Operation::create_index(leak_str("products").to_string()).with_columns(vec!["name"])),
 	];
 
 	// Step 2: Generate migration number
@@ -391,23 +326,9 @@ fn test_combined_workflow_new_migration() {
 #[test]
 fn test_migration_naming_consistency_with_case() {
 	// Test that case doesn't affect consistency
-	let ops1 = vec![Operation::CreateTable {
-		name: leak_str("Users").to_string(),
-		columns: vec![],
-		constraints: vec![],
-		without_rowid: None,
-		interleave_in_parent: None,
-		partition: None,
-	}];
+	let ops1 = vec![Operation::from(Operation::create_table(leak_str("Users").to_string()))];
 
-	let ops2 = vec![Operation::CreateTable {
-		name: leak_str("users").to_string(),
-		columns: vec![],
-		constraints: vec![],
-		without_rowid: None,
-		interleave_in_parent: None,
-		partition: None,
-	}];
+	let ops2 = vec![Operation::from(Operation::create_table(leak_str("users").to_string()))];
 
 	let name1 = MigrationNamer::generate_name(&ops1, false);
 	let name2 = MigrationNamer::generate_name(&ops2, false);

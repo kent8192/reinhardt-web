@@ -217,10 +217,10 @@ fn actual_table_rename_preserves_unchanged_peers(
 	// Assert
 	assert_eq!(
 		operations,
-		vec![Operation::RenameTable {
-			old_name: table_name.to_owned(),
-			new_name: new_table,
-		}]
+		vec![Operation::from(Operation::rename_table(
+			table_name.to_owned(),
+			new_table
+		))]
 	);
 }
 
@@ -250,9 +250,9 @@ fn removed_table_drops_only_its_physical_table(
 	// Assert
 	assert_eq!(
 		operations,
-		vec![Operation::DropTable {
-			name: table_name.to_owned(),
-		}]
+		vec![Operation::from(Operation::drop_table(
+			table_name.to_owned()
+		))]
 	);
 	assert_eq!(migration_operations, operations);
 }
